@@ -2,6 +2,11 @@
 
 Where a choice has a credible alternative, the alternative is recorded so the call can be reversed cheaply.
 
+## External audit
+
+Cyfrin completed its security audit of the Stellar escrow on November 23, 2026. See the
+[public audit summary](../audits/2026-11-23-cyfrin-atum-stellar-escrow-v2.0.pdf).
+
 ## Escrow
 
 Source of truth for behaviour is EVM `Escrow.sol`; the Solana port is the model for structure and byte
