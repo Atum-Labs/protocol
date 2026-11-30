@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import { SigningKey, Wallet } from "ethers";
 
-import { KNOWN_TO_ATUM_V1_CONTEXT_URL, W3C_VC_V1_CONTEXT_URL } from "@atum-labs/ld-data-integrity";
+import {
+  KNOWN_TO_ATUM_V1_CONTEXT_URL,
+  SECP256K1_RECOVERY_2020_V2_CTX_URL,
+  W3C_VC_V1_CONTEXT_URL,
+} from "@atum-labs/ld-data-integrity";
 
 import { signVCProofSecp256k1 } from "./sign-vc.js";
 import { signVP } from "./sign-vp.js";
@@ -560,11 +564,14 @@ describe("newReservedTypeMatcher: an unreadable credential", () => {
     issuer: THIRD_PARTY_ISSUER,
     issuanceDate: "2026-01-01T00:00:00Z",
     credentialSubject: { id: "did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000002" },
+    proof: { type: "EcdsaSecp256k1RecoverySignature2020", created: "2026-01-01T00:00:00Z" },
   });
   const loader = fqLoader.toJsonldLoader();
 
   it("is reserved when it names a context the loader doesn't hold, or expansion drops it", async () => {
-    let m = await newReservedTypeMatcher([KTA], [W3C_VC_V1_CONTEXT_URL], loader);
+    // The cryptosuite context defines the stub proof's type, as it does in
+    // every presentation signVP produces.
+    let m = await newReservedTypeMatcher([KTA], [W3C_VC_V1_CONTEXT_URL, SECP256K1_RECOVERY_2020_V2_CTX_URL], loader);
     expect(await m!.reserved(vc([W3C_VC_V1_CONTEXT_URL]))).toBe(false);
     expect(await m!.reserved(vc([W3C_VC_V1_CONTEXT_URL, "https://unknown.example/credentials/v1"]))).toBe(true);
     m = await newReservedTypeMatcher([KTA], [], loader);
@@ -588,5 +595,52 @@ describe("nestedTypesResolve", () => {
   ];
   for (const [name, v, want] of cases) {
     it(name, () => expect(nestedTypesResolve(v)).toBe(want));
+  }
+});
+
+// Go refuses a whole presentation over a credential its binding can't decode,
+// so TypeScript never passes such a credential through: it is checked, and
+// refused here on its unlisted issuer or its subject. Each case changes one
+// member of a credential that otherwise passes through, as the control shows.
+describe("verifyVP: a credential Go can't decode is never passed through", () => {
+  const cases: [string, (vc: Record<string, unknown>) => void][] = [
+    ["without an id", (vc) => delete vc.id],
+    ["without a proof", (vc) => delete vc.proof],
+    ["with a date-only issuanceDate", (vc) => (vc.issuanceDate = "2026-01-01")],
+    ["with a lowercase t in its issuanceDate", (vc) => (vc.issuanceDate = "2026-01-01t00:00:00Z")],
+    ["with an issuanceDate on the 31st of April", (vc) => (vc.issuanceDate = "2026-04-31T00:00:00Z")],
+    ["with an issuanceDate offset by 25 hours", (vc) => (vc.issuanceDate = "2026-01-01T00:00:00+25:00")],
+    ["with a date-only expirationDate", (vc) => (vc.expirationDate = "2026-12-31")],
+    ["whose @context is a single URL", (vc) => (vc["@context"] = W3C_VC_V1_CONTEXT_URL)],
+    ["whose credentialSubject is a string", (vc) => (vc.credentialSubject = "did:web:subject.example")],
+    ["whose credentialStatus is a string", (vc) => (vc.credentialStatus = "https://example.org/status/1#0")],
+  ];
+  const build = (holder: string) =>
+    spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL], ["VerifiableCredential", THIRD_PARTY_TYPE]);
+
+  it("control: the well-formed credential passes through", async () => {
+    const { wallet, holder } = newHolder();
+    const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+    const signed = await signPresentation(wallet, holder, [kta, build(holder)]);
+    expectPassedThrough(signed, await verifyVP(signed, strictOpts(holder)));
+  });
+
+  it("passes through a credential whose dates are at the edges Go decodes", async () => {
+    const { wallet, holder } = newHolder();
+    const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+    const vc = { ...build(holder), issuanceDate: "2026-01-01T00:00:00.123456789123+24:60", proof: null };
+    const signed = await signPresentation(wallet, holder, [kta, vc]);
+    expectPassedThrough(signed, await verifyVP(signed, strictOpts(holder)));
+  });
+
+  for (const [name, mutate] of cases) {
+    it(`checks a credential ${name}`, async () => {
+      const { wallet, holder } = newHolder();
+      const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+      const vc = build(holder);
+      mutate(vc);
+      const signed = await signPresentation(wallet, holder, [kta, vc]);
+      await expect(verifyVP(signed, strictOpts(holder))).rejects.toThrow(/verifiableCredential\[1\]/);
+    });
   }
 });

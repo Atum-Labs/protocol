@@ -707,6 +707,7 @@ func TestReservedTypeMatcher_UnreadableCredential_IsReserved(t *testing.T) {
 			"issuer":            thirdPartyIssuer,
 			"issuanceDate":      "2026-01-01T00:00:00Z",
 			"credentialSubject": map[string]any{"id": "did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000002"},
+			"proof":             map[string]any{"type": ProofTypeSecp256k1Recovery2020, "created": "2026-01-01T00:00:00Z"},
 		})
 		if err != nil {
 			t.Fatalf("marshal VC: %v", err)
@@ -715,7 +716,9 @@ func TestReservedTypeMatcher_UnreadableCredential_IsReserved(t *testing.T) {
 	}
 	types := []string{"VerifiableCredential", thirdPartyType}
 	reserved := []string{"KnownToAtumVerifiableCredential"}
-	presentation := []byte(`{"@context":["` + w3c + `"]}`)
+	// The cryptosuite context defines the stub proof's type, as it does in
+	// every presentation SignVP produces.
+	presentation := []byte(`{"@context":["` + w3c + `","` + lddataintegrity.Secp256k1Recovery2020V2CtxURL + `"]}`)
 
 	m := newReservedTypeMatcher(reserved, presentation, fqLoader, nil)
 	if m.reserved(types, vc([]any{w3c})) {

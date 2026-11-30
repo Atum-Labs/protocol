@@ -15,7 +15,7 @@
 // expansion gives it, wherever they were written. A credential is RESERVED,
 // and so walks every per-VC check, when any of these holds:
 //
-//   - it isn't a credential Go would decode (see the gate in reserved());
+//   - it isn't a credential Go decodes (see goDecodes);
 //   - its `type` is empty;
 //   - one of its `type` strings is a reserved name, or ends in one after its
 //     last '#', '/' or ':' (the lexical net);
@@ -174,6 +174,54 @@ async function reservedTypeIRIs(name: string): Promise<string[]> {
   return iris;
 }
 
+// RFC_3339 is the date-time form Go's time.Time decodes: uppercase T and Z,
+// an optional fraction of a second, and a numeric offset otherwise.
+const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+// isGoTime reports whether Go's time.Time decodes v: an RFC 3339 date-time
+// string with its date a real one, the hour up to 23, minutes and seconds up
+// to 59, and an offset of at most 24 hours and 60 minutes, the ranges Go's
+// decoder admits.
+function isGoTime(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const m = RFC_3339.exec(v);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  const offsetOK = m[7] === undefined || (Number(m[7]) <= 24 && Number(m[8]) <= 60);
+  return (
+    month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth && hour <= 23 && minute <= 59 && second <= 59 && offsetOK
+  );
+}
+
+const isStringArray = (v: unknown): boolean => Array.isArray(v) && v.every((e) => typeof e === "string");
+const nullOr = (v: unknown, ok: (v: unknown) => boolean): boolean => v === null || ok(v);
+
+// GO_REQUIRED_MEMBERS are the members Go's VerifiableCredential binding
+// refuses a credential without.
+const GO_REQUIRED_MEMBERS = ["@context", "credentialSubject", "id", "issuanceDate", "issuer", "proof", "type"];
+
+// goDecodes reports whether Go's VerifyVP decodes vc as a credential: it
+// carries every member Go requires, each of a type Go decodes it into, and
+// the optional expirationDate and credentialStatus are of theirs when
+// present. Go accepts null for any of them; `type` is checked on its own by
+// the caller, since only a list of types can pass through. Go refuses the whole presentation
+// over a credential it can't decode, so such a credential is never passed
+// through here. Mirror of the generated Go VerifiableCredential binding.
+function goDecodes(vc: Record<string, unknown>): boolean {
+  if (!GO_REQUIRED_MEMBERS.every((k) => k in vc)) return false;
+  return (
+    nullOr(vc["@context"], isStringArray) &&
+    nullOr(vc.credentialSubject, isPlainObject) &&
+    nullOr(vc.id, (v) => typeof v === "string") &&
+    nullOr(vc.issuanceDate, isGoTime) &&
+    nullOr(vc.proof, isPlainObject) &&
+    (!("expirationDate" in vc) || nullOr(vc.expirationDate, isGoTime)) &&
+    (!("credentialStatus" in vc) || nullOr(vc.credentialStatus, isPlainObject))
+  );
+}
+
 export interface ReservedTypeMatcher {
   reserved(vc: unknown): Promise<boolean>;
 }
@@ -203,10 +251,11 @@ export async function newReservedTypeMatcher(
 
   return {
     async reserved(vc: unknown): Promise<boolean> {
-      // Only a plain object whose `type` is an array of strings can pass
-      // through. Go refuses any other shape while decoding the envelope, so
-      // anything else walks every check here and is refused there.
-      if (!isPlainObject(vc)) return true;
+      // Only a credential Go decodes can pass through: a plain object whose
+      // `type` is an array of strings and whose other members are what Go's
+      // binding requires (see goDecodes). Go refuses the whole presentation
+      // over any other, so here it walks every check instead.
+      if (!isPlainObject(vc) || !goDecodes(vc)) return true;
       const types = vc.type;
       if (!Array.isArray(types) || !types.every((t) => typeof t === "string")) return true;
       const declared = types as string[];

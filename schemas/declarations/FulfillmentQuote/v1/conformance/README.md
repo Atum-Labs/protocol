@@ -140,7 +140,14 @@ only when all of these hold:
   canonicalization. Contexts are named by URL only; an inline context object is
   refused. A supplied context can't replace a bundled one, and can't redefine one
   of Atum's protected terms.
-- **It is a JSON object whose `type` is an array of strings.**
+- **It is a credential Go decodes.** A JSON object with `@context` (a list of
+  URLs), `id` (a string), `type` (a list of strings), `issuer`, `issuanceDate` (an
+  RFC 3339 date-time), `credentialSubject` and `proof` (objects), and, when
+  present, an RFC 3339 `expirationDate` and an object `credentialStatus`. Null is
+  accepted for any of these but `type`, as Go's decoder accepts it; a credential
+  whose `type` is null has no types and is checked. Go refuses the whole
+  presentation over any other credential, so TypeScript checks it instead of
+  passing it through.
 
 Passing through means nothing about the credential was verified beyond the
 holder's signature over the presentation, and that signature covers only the
