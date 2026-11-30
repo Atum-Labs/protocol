@@ -255,7 +255,7 @@ const ConfigSchema = z
           .array(z.number().int().min(1))
           .nonempty()
           .refine((versions) => new Set(versions).size === versions.length, {
-            message: 'depositRequestHashVersions must not repeat a version',
+            error: 'depositRequestHashVersions must not repeat a version',
           })
           .optional(),
       }),
@@ -266,7 +266,7 @@ const ConfigSchema = z
   // (boot) so a misconfigured merchant fails fast with an actionable error, instead of
   // booting, serving 402s, and having every payment fail downstream.
   .refine((c) => c.quoteDeadlineSeconds < c.fulfillmentDeadlineSeconds, {
-    message: 'quoteDeadlineSeconds must be strictly less than fulfillmentDeadlineSeconds',
+    error: 'quoteDeadlineSeconds must be strictly less than fulfillmentDeadlineSeconds',
     path: ['quoteDeadlineSeconds'],
   })
   .superRefine((c, ctx) => {
