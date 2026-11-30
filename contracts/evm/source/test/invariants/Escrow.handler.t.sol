@@ -1,402 +1,641 @@
-// // SPDX-License-Identifier: MIT
-// pragma solidity 0.8.27;
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.27;
 
-// import {Test, console, Vm, StdCheats} from "forge-std/Test.sol";
-// import {IEscrow, Escrow} from "../../src/Escrow.sol";
-// import {IPermit2} from "permit2/src/interfaces/IPermit2.sol";
-// import {MockToken, MockToken8Decimals, MockToken6Decimals} from "../mock/MockToken.sol";
-// import {IERC20, ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-// import {EnumerableMap} from "@openzeppelin/contracts/utils/structs/EnumerableMap.sol";
-// import {IMintable} from "../mock/MockToken.sol";
-// import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
-// import {TestHelpers} from "../helpers/TestHelpers.sol";
+import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
+import {IPermit2} from "permit2/src/interfaces/IPermit2.sol";
+import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
+import {Escrow} from "../../src/Escrow.sol";
+import {IEscrow} from "../../src/interfaces/IEscrow.sol";
+import {ITokenConfig} from "../../src/interfaces/ITokenConfig.sol";
+import {TestHelpers} from "../helpers/TestHelpers.sol";
 
-// contract EscrowInvariantsHandler is Test, TestHelpers {
-//     using EnumerableMap for EnumerableMap.Bytes32ToAddressMap;
+/// @notice Handler for the multi-token escrow invariant suite (Escrow.invariants.t.sol).
+///
+/// It drives the escrow the way production does: Permit2 deposits reserved at deposit time
+/// (single and batched), direct deposits that a later `reserve()` charges for a quote, release and
+/// refund by the releaser (single and batched), refund of an unreserved direct deposit by its
+/// depositor, fee withdrawal by the treasurer, fee-config changes by the token-config role while
+/// deposits are in flight, and stray transfers with no deposit behind them. Three tokens with
+/// different decimals and fee terms share the escrow's pooled balance, and three depositors spend
+/// their own Permit2 and direct-deposit nonces.
+///
+/// Every input is bounded so that no honest action reverts (foundry.toml sets
+/// `fail_on_revert = true`). The one action that expects reverts, `replaySettled`, catches them
+/// and counts the calls that did not revert; the invariants require those counts to stay zero.
+///
+/// Ghost accounting is per token. The payout ghosts are measured: they read the settlers' and
+/// depositors' balances around each settlement call instead of trusting the witness.
+///
+/// Every signature is built BEFORE the `vm.prank` that precedes the escrow call: the signing
+/// helpers make cheatcode and console calls, and the prank must land on the escrow call.
+contract EscrowInvariantsHandler is TestHelpers {
+    enum Status {
+        None,
+        Active,
+        Released,
+        Refunded
+    }
 
-//     struct InvariantStats {
-//         uint256 totalDeposits;
-//         uint256 totalReleases;
-//         uint256 totalRefunds;
-//         uint256 totalRandomlySentTokensToEscrow;
-//         uint256 sumOfDepositAmounts;
-//     }
+    /// @dev Everything needed to rebuild a deposit's release or refund witness.
+    struct Deposit {
+        bytes32 id;
+        address depositor;
+        address token;
+        uint256 amount;
+        uint256 feeAmount;
+        bytes32 quoteHash;
+        address settler;
+        bool reserved;
+        bool direct;
+        Status status;
+    }
 
-//     struct Keys {
-//         address reserver;
-//         uint256 reserverPrivateKey;
-//         address releaser;
-//         uint256 releaserPrivateKey;
-//     }
+    uint256 internal constant NUM_TOKENS = 3;
+    uint256 internal constant NUM_DEPOSITORS = 3;
+    uint256 internal constant NUM_SETTLERS = 2;
+    uint256 internal constant MAX_BATCH = 4;
+    // Amounts are bounded to [1, MAX_WHOLE_TOKENS] whole tokens. The floor keeps every fee preset
+    // below the amount: `determineFee` reverts with FeeExceedsDepositAmount when it is not.
+    uint256 internal constant MAX_WHOLE_TOKENS = 1_000_000;
 
-//     InvariantStats public s_invariantStats;
-//     Escrow public s_escrow;
-//     IPermit2 private s_permit2;
+    Escrow public immutable s_escrow;
+    IPermit2 public immutable s_permit2;
+    IERC20[NUM_TOKENS] internal s_tokens;
+    uint8[NUM_TOKENS] internal s_decimals;
 
-//     IEscrow.AllowlistedToken[] private s_allowlistedTokens;
+    address[NUM_DEPOSITORS] internal s_depositors;
+    uint256[NUM_DEPOSITORS] internal s_depositorKeys;
+    address[NUM_SETTLERS] internal s_settlers;
+    address public reserver;
+    uint256 internal s_reserverKey;
+    address public releaser;
+    uint256 internal s_releaserKey;
+    address public treasurer = makeAddr("treasurer");
+    address public tokenAdmin = makeAddr("tokenAdmin");
+    address public stranger = makeAddr("stranger");
+    address public relayer = makeAddr("relayer");
 
-//     mapping(bytes32 depositId => IEscrow.ActiveDeposit depositDetails) private s_activeDeposits;
-//     mapping(bytes32 depositId => Keys keys) private s_keys;
-//     bytes32[] private s_activeDepositIds;
+    mapping(address depositor => uint256 nonce) internal s_permitNonce;
+    mapping(address depositor => uint256 nonce) internal s_directNonce;
 
-//     mapping(address => uint256) private s_depositorNonces;
+    Deposit[] internal s_deposits;
+    // Indices into s_deposits, and each active index's position in s_active plus one
+    uint256[] internal s_active;
+    mapping(uint256 index => uint256 positionPlusOne) internal s_activePosition;
+    uint256[] internal s_settled;
 
-//     constructor() {
-//         s_invariantStats = InvariantStats({
-//             totalDeposits: 0,
-//             totalReleases: 0,
-//             totalRefunds: 0,
-//             totalRandomlySentTokensToEscrow: 0,
-//             sumOfDepositAmounts: 0
-//         });
-//     }
+    // Ghosts, per token
+    mapping(address token => uint256) public ghostFeesAccrued;
+    mapping(address token => uint256) public ghostFeesWithdrawn;
+    mapping(address token => uint256) public ghostStray;
+    mapping(address token => uint256) public ghostExpectedToSettlers;
+    mapping(address token => uint256) public ghostPaidToSettlers;
+    mapping(address token => uint256) public ghostExpectedToDepositors;
+    mapping(address token => uint256) public ghostPaidToDepositors;
 
-//     function setState(Escrow escrow, IPermit2 permit2, IEscrow.AllowlistedToken[] memory allowlistedTokens) external {
-//         s_escrow = escrow;
-//         s_permit2 = permit2;
-//         // Clear existing array
-//         delete s_allowlistedTokens;
-//         // Copy each element from memory to storage
-//         for (uint256 i = 0; i < allowlistedTokens.length; i++) {
-//             s_allowlistedTokens.push(allowlistedTokens[i]);
-//         }
-//     }
+    // Settlement calls on an already settled deposit that did not revert
+    uint256 public ghostReleasedTwice;
+    uint256 public ghostRefundedTwice;
+    uint256 public ghostReleasedAndRefunded;
 
-//     function getSumOfEscrowBalances() external view returns (uint256) {
-//         uint256 sum = 0;
-//         for (uint256 i = 0; i < s_allowlistedTokens.length; i++) {
-//             sum += s_allowlistedTokens[i].token.balanceOf(address(s_escrow));
-//         }
-//         return sum;
-//     }
+    // Action counters, so a run in which an action never fired is visible with -vv
+    uint256 public s_calls;
+    uint256 public s_permit2Deposits;
+    uint256 public s_batchedDeposits;
+    uint256 public s_directDeposits;
+    uint256 public s_reserves;
+    uint256 public s_releases;
+    uint256 public s_batchedReleases;
+    uint256 public s_refunds;
+    uint256 public s_batchedRefunds;
+    uint256 public s_unreservedRefunds;
+    uint256 public s_withdrawals;
+    uint256 public s_feeConfigChanges;
+    uint256 public s_strays;
+    uint256 public s_replayAttempts;
 
-//     function depositMany(uint256 howMany) public {
-//         howMany = bound(howMany, 1, 10);
-//         IEscrow.DepositInput[] memory depositInputs = new IEscrow.DepositInput[](howMany);
-//         // Secp256k1 curve order (n)
-//         uint256 SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
-//         for (uint256 i = 0; i < howMany; i++) {
-//             address token = address(s_allowlistedTokens[vm.randomUint() % s_allowlistedTokens.length].token);
-//             uint96 amount = uint96(vm.randomUint() % type(uint96).max);
-//             if (amount == 0) {
-//                 amount = 1;
-//             }
-//             uint256 reserverPrivateKey = vm.randomUint() % SECP256K1_ORDER;
-//             uint256 releaserPrivateKey = vm.randomUint() % SECP256K1_ORDER;
-//             address settler = vm.addr(vm.randomUint());
-//             vm.assume(settler != address(0));
-//             address reserver = vm.addr(reserverPrivateKey);
-//             address releaser = vm.addr(releaserPrivateKey);
-//             vm.assume(reserver.code.length == 0);
-//             vm.assume(releaser.code.length == 0);
-//             (address depositor, uint256 depositorPrivateKey) = makeAddrAndKey(string(vm.randomBytes(32)));
-//             vm.assume(depositor.code.length == 0);
-//             // Mint and approve
-//             IMintable(token).mint(depositor, amount);
-//             vm.startPrank(depositor);
-//             IERC20(token).approve(address(s_permit2), type(uint256).max);
-//             vm.stopPrank();
-//             s_depositorNonces[depositor]++;
-//             uint256 currentNonce = s_depositorNonces[depositor];
-//             // Setup permit data and witness for this deposit
-//             (ISignatureTransfer.PermitTransferFrom memory permit, IEscrow.DepositWitness memory depositWitness) =
-//                 _constructDepositPermitWitness(token, amount, reserver, releaser, currentNonce);
+    constructor(Escrow escrow, IPermit2 permit2, IERC20[NUM_TOKENS] memory tokens, uint8[NUM_TOKENS] memory decimals) {
+        s_escrow = escrow;
+        s_permit2 = permit2;
+        s_tokens = tokens;
+        s_decimals = decimals;
+        (reserver, s_reserverKey) = makeAddrAndKey("reserver");
+        (releaser, s_releaserKey) = makeAddrAndKey("releaser");
+        for (uint256 i; i < NUM_SETTLERS; i++) {
+            s_settlers[i] = makeAddr(string.concat("settler", vm.toString(i)));
+        }
+        for (uint256 i; i < NUM_DEPOSITORS; i++) {
+            (s_depositors[i], s_depositorKeys[i]) = makeAddrAndKey(string.concat("depositor", vm.toString(i)));
+            for (uint256 t; t < NUM_TOKENS; t++) {
+                vm.prank(s_depositors[i]);
+                tokens[t].approve(address(permit2), type(uint256).max);
+            }
+        }
+    }
 
-//             // Generate deposit signature
-//             bytes memory depositSignature =
-//                 _constructDepositSignature(permit, depositWitness, s_permit2, address(s_escrow), depositorPrivateKey);
+    ///////////////
+    /// ACTIONS ///
+    ///////////////
 
-//             // Generate expected deposit ID
-//             bytes32 expectedDepositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
+    /// @dev A Permit2 deposit reserved at deposit time, submitted by a relayer. The permit is a
+    ///      ceiling at or above the charged source amount, as when the winning quote comes in under
+    ///      what the depositor authorized.
+    function deposit(uint256 depositorSeed, uint256 tokenSeed, uint256 amount, uint256 headroom, uint256 settlerSeed)
+        external
+    {
+        s_calls++;
+        IEscrow.DepositInput memory input = _permit2Deposit(depositorSeed, tokenSeed, amount, headroom, settlerSeed);
+        vm.prank(relayer);
+        s_escrow.deposit(input);
+        s_permit2Deposits++;
+    }
 
-//             // Construct reserve witness
-//             IEscrow.ReserveWitness memory reserveWitness =
-//                 _constructReserveWitness(expectedDepositId, depositor, token, amount, reserver, releaser, settler);
+    /// @dev One to MAX_BATCH Permit2 deposits in one `depositMany`, mixing depositors and tokens.
+    function depositMany(uint256 seed, uint256 count) external {
+        s_calls++;
+        count = bound(count, 1, MAX_BATCH);
+        IEscrow.DepositInput[] memory inputs = new IEscrow.DepositInput[](count);
+        for (uint256 i; i < count; i++) {
+            uint256 itemSeed = uint256(keccak256(abi.encode(seed, i)));
+            inputs[i] = _permit2Deposit(itemSeed, itemSeed >> 8, itemSeed >> 16, itemSeed >> 24, itemSeed >> 32);
+        }
+        vm.prank(relayer);
+        s_escrow.depositMany(inputs);
+        s_batchedDeposits += count;
+    }
 
-//             // Generate reserve signature
-//             bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
+    /// @dev A direct deposit: the depositor approves the exact amount and calls the escrow, as in
+    ///      the originator's batch. Stored unreserved, with no fee until `reserve`.
+    function directDeposit(uint256 depositorSeed, uint256 tokenSeed, uint256 amount) external {
+        s_calls++;
+        address depositor = s_depositors[depositorSeed % NUM_DEPOSITORS];
+        uint256 t = tokenSeed % NUM_TOKENS;
+        IERC20 depositToken = s_tokens[t];
+        amount = _boundAmount(t, amount);
+        _fund(depositToken, depositor, amount);
+        uint256 nonce = s_directNonce[depositor]++;
+        IEscrow.DepositWitness memory witness = _depositWitness();
+        bytes32 depositId =
+            _directDepositId(address(s_escrow), depositor, address(depositToken), nonce, witness, amount);
+        // Single pranks: the fuzzer wraps every handler call in a `vm.prank` of its own, which a
+        // `vm.startPrank` here cannot override
+        vm.prank(depositor);
+        depositToken.approve(address(s_escrow), amount);
+        vm.prank(depositor);
+        s_escrow.directDeposit(
+            IEscrow.DirectDepositInput({
+                token: address(depositToken), amount: amount, nonce: nonce, depositWitness: witness
+            })
+        );
+        _track(
+            Deposit({
+                id: depositId,
+                depositor: depositor,
+                token: address(depositToken),
+                amount: amount,
+                feeAmount: 0,
+                quoteHash: bytes32(0),
+                settler: address(0),
+                reserved: false,
+                direct: true,
+                status: Status.Active
+            })
+        );
+        s_directDeposits++;
+    }
 
-//             // Build the deposit input
-//             depositInputs[i] = IEscrow.DepositInput({
-//                 permit: permit,
-//                 depositor: depositor,
-//                 depositWitness: depositWitness,
-//                 depositSignature: depositSignature,
-//                 reserveWitness: reserveWitness,
-//                 reserveSignature: reserveSignature
-//             });
+    /// @dev Reserves an unreserved direct deposit for a quote charging up to its amount, at the
+    ///      fee terms fixed when it was funded. The escrow refunds the difference to the depositor.
+    function reserve(uint256 seed, uint256 sourceAmount, uint256 settlerSeed) external {
+        s_calls++;
+        (bool found, uint256 index) = _pickActive(seed, false);
+        if (!found) return;
+        Deposit storage d = s_deposits[index];
+        sourceAmount = bound(sourceAmount, 10 ** s_decimals[_tokenIndex(d.token)], d.amount);
+        bytes32 quoteHash = keccak256(abi.encode("quote", index));
+        address settler = s_settlers[settlerSeed % NUM_SETTLERS];
+        IEscrow.ReserveWitness memory reserveWitness = _constructReserveWitness(d.id, quoteHash, settler, sourceAmount);
+        IEscrow.ReserveInput memory input = IEscrow.ReserveInput({
+            depositor: d.depositor,
+            token: d.token,
+            amount: d.amount,
+            depositWitness: _depositWitness(),
+            reserveWitness: reserveWitness,
+            reserveSignature: _constructReserveSignature(s_escrow, reserveWitness, s_reserverKey)
+        });
+        // Read before the call: a successful reserve consumes the snapshotted terms
+        ITokenConfig.TokenConfig memory fundedTerms = s_escrow.getDirectDepositFeeConfig(d.id);
+        uint256[NUM_TOKENS] memory depositorsBefore = _depositorBalances();
+        vm.prank(relayer);
+        s_escrow.reserve(input);
+        _recordPaid(depositorsBefore, _depositorBalances(), ghostPaidToDepositors);
+        ghostExpectedToDepositors[d.token] += d.amount - sourceAmount;
+        d.amount = sourceAmount;
+        d.feeAmount = s_escrow.determineFee(sourceAmount, fundedTerms);
+        d.quoteHash = quoteHash;
+        d.settler = settler;
+        d.reserved = true;
+        s_reserves++;
+    }
 
-//             s_activeDepositIds.push(expectedDepositId);
-//             s_activeDeposits[expectedDepositId] = IEscrow.ActiveDeposit({
-//                 depositor: depositor,
-//                 token: token,
-//                 amount: amount,
-//                 reserver: reserver,
-//                 releaser: releaser,
-//                 settler: settler
-//             });
-//             s_keys[expectedDepositId] = Keys({
-//                 reserver: reserver,
-//                 reserverPrivateKey: reserverPrivateKey,
-//                 releaser: releaser,
-//                 releaserPrivateKey: releaserPrivateKey
-//             });
-//             s_invariantStats.totalDeposits++;
-//             s_invariantStats.sumOfDepositAmounts += amount;
-//         }
-//         s_escrow.depositMany(depositInputs);
-//     }
+    /// @dev Releases one reserved deposit: the settler is paid the amount less the fee, and the fee
+    ///      is booked as revenue.
+    function release(uint256 seed) external {
+        s_calls++;
+        (bool found, uint256 index) = _pickActive(seed, true);
+        if (!found) return;
+        IEscrow.ReleaseInput memory input = _releaseInput(s_deposits[index]);
+        uint256[NUM_TOKENS] memory settlersBefore = _settlerBalances();
+        vm.prank(relayer);
+        s_escrow.release(input);
+        _recordPaid(settlersBefore, _settlerBalances(), ghostPaidToSettlers);
+        _settleReleased(index);
+        s_releases++;
+    }
 
-//     function deposit(
-//         uint8 allowlistedTokenIndex,
-//         uint96 amount,
-//         uint256 reserverPrivateKey,
-//         uint256 releaserPrivateKey,
-//         address settler
-//     ) public {
-//         vm.assume(amount > 0);
-//         vm.assume(settler != address(0));
+    /// @dev Releases up to MAX_BATCH reserved deposits in one `releaseMany`.
+    function releaseMany(uint256 seed, uint256 count) external {
+        s_calls++;
+        uint256[] memory picked = _pickManyReserved(seed, bound(count, 1, MAX_BATCH));
+        if (picked.length == 0) return;
+        IEscrow.ReleaseInput[] memory inputs = new IEscrow.ReleaseInput[](picked.length);
+        for (uint256 i; i < picked.length; i++) {
+            inputs[i] = _releaseInput(s_deposits[picked[i]]);
+        }
+        uint256[NUM_TOKENS] memory settlersBefore = _settlerBalances();
+        vm.prank(relayer);
+        s_escrow.releaseMany(inputs);
+        _recordPaid(settlersBefore, _settlerBalances(), ghostPaidToSettlers);
+        for (uint256 i; i < picked.length; i++) {
+            _settleReleased(picked[i]);
+        }
+        s_batchedReleases += picked.length;
+    }
 
-//         // Secp256k1 curve order (n)
-//         uint256 SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+    /// @dev Refunds any active deposit: the releaser refunds a reserved one in full (no fee), the
+    ///      depositor refunds an unreserved direct deposit with `refundUnreserved` and no signature.
+    function refund(uint256 seed) external {
+        s_calls++;
+        if (s_active.length == 0) return;
+        uint256 index = s_active[seed % s_active.length];
+        Deposit memory d = s_deposits[index];
+        uint256[NUM_TOKENS] memory depositorsBefore = _depositorBalances();
+        if (d.reserved) {
+            IEscrow.RefundInput memory input = _refundInput(d);
+            vm.prank(relayer);
+            s_escrow.refund(input);
+            s_refunds++;
+        } else {
+            IEscrow.RefundUnreservedInput memory input = _refundUnreservedInput(d);
+            vm.prank(d.depositor);
+            s_escrow.refundUnreserved(input);
+            s_unreservedRefunds++;
+        }
+        _recordPaid(depositorsBefore, _depositorBalances(), ghostPaidToDepositors);
+        _settleRefunded(index);
+    }
 
-//         // Bound private keys to valid ECDSA range [1, n-1]
-//         reserverPrivateKey = bound(reserverPrivateKey, 1, SECP256K1_ORDER - 1);
-//         releaserPrivateKey = bound(releaserPrivateKey, 1, SECP256K1_ORDER - 1);
+    /// @dev Refunds up to MAX_BATCH reserved deposits in one `refundMany`.
+    function refundMany(uint256 seed, uint256 count) external {
+        s_calls++;
+        uint256[] memory picked = _pickManyReserved(seed, bound(count, 1, MAX_BATCH));
+        if (picked.length == 0) return;
+        IEscrow.RefundInput[] memory inputs = new IEscrow.RefundInput[](picked.length);
+        for (uint256 i; i < picked.length; i++) {
+            inputs[i] = _refundInput(s_deposits[picked[i]]);
+        }
+        uint256[NUM_TOKENS] memory depositorsBefore = _depositorBalances();
+        vm.prank(relayer);
+        s_escrow.refundMany(inputs);
+        _recordPaid(depositorsBefore, _depositorBalances(), ghostPaidToDepositors);
+        for (uint256 i; i < picked.length; i++) {
+            _settleRefunded(picked[i]);
+        }
+        s_batchedRefunds += picked.length;
+    }
 
-//         address token = address(s_allowlistedTokens[allowlistedTokenIndex % s_allowlistedTokens.length].token);
+    function withdrawFees(uint256 tokenSeed) external {
+        s_calls++;
+        IERC20 feeToken = s_tokens[tokenSeed % NUM_TOKENS];
+        uint256 revenue = s_escrow.getFeeRevenue(feeToken);
+        if (revenue == 0) return;
+        vm.prank(treasurer);
+        s_escrow.withdrawFeeRevenue(feeToken, treasurer);
+        ghostFeesWithdrawn[address(feeToken)] += revenue;
+        s_withdrawals++;
+    }
 
-//         bytes32 depositId;
-//         IEscrow.ActiveDeposit memory activeDeposit;
-//         address reserver = vm.addr(reserverPrivateKey);
-//         address releaser = vm.addr(releaserPrivateKey);
+    /// @dev The token-config role moves a token to another fee preset while deposits are in
+    ///      flight. A reserved deposit keeps the fee fixed when it was reserved, and an unreserved
+    ///      direct deposit keeps the terms fixed when it was funded, so later settlements must still
+    ///      match the witnesses the handler holds.
+    function setFeeConfig(uint256 tokenSeed, uint256 presetSeed) external {
+        s_calls++;
+        IERC20 configToken = s_tokens[tokenSeed % NUM_TOKENS];
+        (uint88 feePercentage, uint80 minFee, uint80 maxFee) = feePreset(presetSeed);
+        vm.prank(tokenAdmin);
+        s_escrow.setTokenFeeConfig(configToken, feePercentage, minFee, maxFee);
+        s_feeConfigChanges++;
+    }
 
-//         vm.assume(reserver.code.length == 0);
-//         vm.assume(releaser.code.length == 0);
+    /// @dev A transfer with no deposit behind it. No path credits it, so it stays in the balance.
+    function strayTransfer(uint256 tokenSeed, uint256 amount) external {
+        s_calls++;
+        uint256 t = tokenSeed % NUM_TOKENS;
+        amount = bound(amount, 1, MAX_WHOLE_TOKENS * 10 ** s_decimals[t]);
+        _fund(s_tokens[t], stranger, amount);
+        vm.prank(stranger);
+        s_tokens[t].transfer(address(s_escrow), amount);
+        ghostStray[address(s_tokens[t])] += amount;
+        s_strays++;
+    }
 
-//         // Scoped block to manage stack depth
-//         (address depositor, uint256 depositorPrivateKey) = makeAddrAndKey(string(vm.randomBytes(32)));
+    /// @dev Tries to settle an already settled deposit again, with correctly signed witnesses: a
+    ///      release and a refund for a reserved deposit, the depositor's unreserved refund for an
+    ///      unreserved direct deposit. Each must revert; a call that does not is counted, and the
+    ///      invariants require the counts to stay zero.
+    function replaySettled(uint256 seed) external {
+        s_calls++;
+        if (s_settled.length == 0) return;
+        Deposit memory d = s_deposits[s_settled[seed % s_settled.length]];
+        s_replayAttempts++;
+        if (d.reserved) {
+            IEscrow.ReleaseInput memory releaseInput = _releaseInput(d);
+            IEscrow.RefundInput memory refundInput = _refundInput(d);
+            try s_escrow.release(releaseInput) {
+                if (d.status == Status.Released) ghostReleasedTwice++;
+                else ghostReleasedAndRefunded++;
+            } catch {}
+            try s_escrow.refund(refundInput) {
+                if (d.status == Status.Refunded) ghostRefundedTwice++;
+                else ghostReleasedAndRefunded++;
+            } catch {}
+        } else {
+            IEscrow.RefundUnreservedInput memory input = _refundUnreservedInput(d);
+            vm.prank(d.depositor);
+            try s_escrow.refundUnreserved(input) {
+                ghostRefundedTwice++;
+            } catch {}
+        }
+    }
 
-//         // Mint and approve
-//         IMintable(token).mint(depositor, amount);
-//         vm.startPrank(depositor);
-//         IERC20(token).approve(address(s_permit2), type(uint256).max);
-//         vm.stopPrank();
+    /////////////////////////////
+    /// VIEWS FOR THE TEST ///
+    /////////////////////////////
 
-//         s_depositorNonces[depositor]++;
-//         uint256 currentNonce = s_depositorNonces[depositor];
+    function tokenAt(uint256 t) external view returns (IERC20) {
+        return s_tokens[t];
+    }
 
-//         // Setup permit data, transfer details, and witness
-//         (ISignatureTransfer.PermitTransferFrom memory permit, IEscrow.DepositWitness memory depositWitness) =
-//             _constructDepositPermitWitness(token, amount, reserver, releaser, currentNonce);
+    function activeCount() external view returns (uint256) {
+        return s_active.length;
+    }
 
-//         // Generate signature
-//         bytes memory depositSignature =
-//             _constructDepositSignature(permit, depositWitness, s_permit2, address(s_escrow), depositorPrivateKey);
+    function settledCount() external view returns (uint256) {
+        return s_settled.length;
+    }
 
-//         // Generate deposit ID
-//         depositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
+    function activeDepositId(uint256 position) external view returns (bytes32) {
+        return s_deposits[s_active[position]].id;
+    }
 
-//         IEscrow.ReserveWitness memory reserveWitness =
-//             _constructReserveWitness(depositId, depositor, token, amount, reserver, releaser, settler);
-//         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
+    function settledDepositId(uint256 position) external view returns (bytes32) {
+        return s_deposits[s_settled[position]].id;
+    }
 
-//         IEscrow.DepositInput memory depositInput = IEscrow.DepositInput({
-//             permit: permit,
-//             depositor: depositor,
-//             depositWitness: depositWitness,
-//             depositSignature: depositSignature,
-//             reserveWitness: reserveWitness,
-//             reserveSignature: reserveSignature
-//         });
-//         vm.prank(settler);
-//         s_escrow.deposit(depositInput);
+    /// @dev Sum of the stored amounts of one token's active deposits, from the per-deposit records.
+    function activeTotal(IERC20 tokenToSum) external view returns (uint256 total) {
+        for (uint256 i; i < s_active.length; i++) {
+            Deposit storage d = s_deposits[s_active[i]];
+            if (d.token == address(tokenToSum)) total += d.amount;
+        }
+    }
 
-//         activeDeposit = IEscrow.ActiveDeposit({
-//             depositor: depositor, token: token, amount: amount, reserver: reserver, releaser: releaser, settler: settler
-//         });
+    /// @notice The fee presets, in the escrow's 6-decimal units: (percentage, min, max). Each keeps
+    ///         the fee below one whole token, the handler's floor on an amount.
+    function feePreset(uint256 seed) public pure returns (uint88 feePercentage, uint80 minFee, uint80 maxFee) {
+        uint256 preset = seed % 4;
+        if (preset == 0) return (0, 0, 0); // no fee
+        if (preset == 1) return (20_000, 0, 25_000_000); // 0.02%, capped at 25
+        if (preset == 2) return (1_000_000, 10_000, 0); // 1%, at least 0.01
+        return (50_000, 1_000, 250_000_000); // 0.05%, at least 0.001, capped at 250
+    }
 
-//         // Update state outside of scoped block
-//         s_activeDepositIds.push(depositId);
-//         s_activeDeposits[depositId] = activeDeposit;
-//         s_keys[depositId] = Keys({
-//             reserver: reserver,
-//             reserverPrivateKey: reserverPrivateKey,
-//             releaser: releaser,
-//             releaserPrivateKey: releaserPrivateKey
-//         });
-//         s_invariantStats.totalDeposits++;
-//         s_invariantStats.sumOfDepositAmounts += amount;
-//     }
+    ////////////////
+    /// INTERNAL ///
+    ////////////////
 
-//     function releaseMany(uint256 howMany) public {
-//         if (s_activeDepositIds.length == 0) {
-//             depositMany(howMany);
-//             return;
-//         }
+    function _permit2Deposit(
+        uint256 depositorSeed,
+        uint256 tokenSeed,
+        uint256 amount,
+        uint256 headroom,
+        uint256 settlerSeed
+    ) internal returns (IEscrow.DepositInput memory input) {
+        uint256 d = depositorSeed % NUM_DEPOSITORS;
+        address depositor = s_depositors[d];
+        uint256 t = tokenSeed % NUM_TOKENS;
+        address tokenAddress = address(s_tokens[t]);
+        amount = _boundAmount(t, amount);
+        // The permit authorizes up to twice the charge; only the charge is pulled
+        uint256 permitAmount = amount + bound(headroom, 0, amount);
+        _fund(s_tokens[t], depositor, amount);
+        uint256 nonce = s_permitNonce[depositor]++;
+        (ISignatureTransfer.PermitTransferFrom memory permit, IEscrow.DepositWitness memory witness) = _constructDepositPermitWitness(
+            tokenAddress, permitAmount, reserver, releaser, nonce, DEFAULT_DEPOSIT_REQUEST_HASH, DEFAULT_DESTINATION
+        );
+        bytes memory depositSignature =
+            _constructDepositSignature(permit, witness, s_permit2, address(s_escrow), s_depositorKeys[d]);
+        bytes32 depositId = keccak256(abi.encode(depositor, depositSignature, nonce));
+        bytes32 quoteHash = keccak256(abi.encode("quote", s_deposits.length));
+        address settler = s_settlers[settlerSeed % NUM_SETTLERS];
+        IEscrow.ReserveWitness memory reserveWitness = _constructReserveWitness(depositId, quoteHash, settler, amount);
+        input = IEscrow.DepositInput({
+            permit: permit,
+            depositor: depositor,
+            depositWitness: witness,
+            depositSignature: depositSignature,
+            reserveWitness: reserveWitness,
+            reserveSignature: _constructReserveSignature(s_escrow, reserveWitness, s_reserverKey)
+        });
+        _track(
+            Deposit({
+                id: depositId,
+                depositor: depositor,
+                token: tokenAddress,
+                amount: amount,
+                feeAmount: s_escrow.determineFee(amount, s_escrow.getTokenConfig(IERC20(tokenAddress))),
+                quoteHash: quoteHash,
+                settler: settler,
+                reserved: true,
+                direct: false,
+                status: Status.Active
+            })
+        );
+    }
 
-//         bound(howMany, 1, 10);
+    function _releaseInput(Deposit memory d) internal view returns (IEscrow.ReleaseInput memory) {
+        IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
+            depositId: d.id,
+            quoteHash: d.quoteHash,
+            depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
+            destinationHash: DEFAULT_DESTINATION_HASH,
+            depositor: d.depositor,
+            token: d.token,
+            amount: d.amount,
+            feeAmount: d.feeAmount,
+            reserver: reserver,
+            releaser: releaser,
+            settler: d.settler
+        });
+        return IEscrow.ReleaseInput({
+            releaseWitness: witness,
+            releaseSignature: _constructReleaseSignature(witness, address(s_escrow), s_releaserKey)
+        });
+    }
 
-//         if (howMany > s_activeDepositIds.length) {
-//             howMany = s_activeDepositIds.length;
-//         }
+    function _refundInput(Deposit memory d) internal view returns (IEscrow.RefundInput memory) {
+        IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
+            depositId: d.id,
+            quoteHash: d.quoteHash,
+            depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
+            destinationHash: DEFAULT_DESTINATION_HASH,
+            depositor: d.depositor,
+            token: d.token,
+            amount: d.amount,
+            feeAmount: d.feeAmount,
+            reserver: reserver,
+            releaser: releaser,
+            settler: d.settler
+        });
+        return IEscrow.RefundInput({
+            refundWitness: witness,
+            refundSignature: _constructRefundSignature(witness, address(s_escrow), s_releaserKey)
+        });
+    }
 
-//         IEscrow.ReleaseInput[] memory releaseInputs = new IEscrow.ReleaseInput[](howMany);
-//         for (uint256 i = 0; i < howMany; i++) {
-//             // We hage to use this index because we're removing the element from the array at the end of each loop iteration.
-//             uint256 index = s_activeDepositIds.length - 1;
-//             bytes32 depositId = s_activeDepositIds[index];
-//             IEscrow.ActiveDeposit memory activeDeposit = s_activeDeposits[depositId];
-//             IEscrow.ReleaseWitness memory releaseWitness = IEscrow.ReleaseWitness({
-//                 depositId: depositId,
-//                 depositor: activeDeposit.depositor,
-//                 token: activeDeposit.token,
-//                 amount: activeDeposit.amount,
-//                 reserver: activeDeposit.reserver,
-//                 releaser: activeDeposit.releaser,
-//                 settler: activeDeposit.settler
-//             });
-//             bytes memory releaseSignature =
-//                 _constructReleaseSignature(releaseWitness, address(s_escrow), s_keys[depositId].releaserPrivateKey);
-//             releaseInputs[i] =
-//                 IEscrow.ReleaseInput({releaseWitness: releaseWitness, releaseSignature: releaseSignature});
-//             s_invariantStats.totalReleases++;
-//             s_invariantStats.sumOfDepositAmounts -= activeDeposit.amount;
-//             _removeDepositIdAtIndex(index);
-//             delete s_activeDeposits[depositId];
-//         }
-//         s_escrow.releaseMany(releaseInputs);
-//     }
+    function _refundUnreservedInput(Deposit memory d) internal view returns (IEscrow.RefundUnreservedInput memory) {
+        return IEscrow.RefundUnreservedInput({
+            depositId: d.id,
+            depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
+            destinationHash: DEFAULT_DESTINATION_HASH,
+            token: d.token,
+            amount: d.amount,
+            reserver: reserver,
+            releaser: releaser
+        });
+    }
 
-//     function release(uint256 depositIndex, uint256 one, uint256 two, address three) public {
-//         if (s_activeDepositIds.length == 0) {
-//             // split depositIndex, use first 8 bits as allowlistedTokenIndex, use last 24 bits as depositIndex
-//             // Then call deposit with the allowlistedTokenIndex and the depositIndex
-//             uint8 allowlistedTokenIndex = uint8(depositIndex >> 24);
-//             uint96 amount = uint96(depositIndex & 0x00000000000000000000000000000000000000000000000000000000000000FF);
-//             deposit(allowlistedTokenIndex, amount, one, two, three);
-//             return;
-//         }
+    function _depositWitness() internal view returns (IEscrow.DepositWitness memory) {
+        return IEscrow.DepositWitness({
+            depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
+            destination: DEFAULT_DESTINATION,
+            reserver: reserver,
+            releaser: releaser
+        });
+    }
 
-//         // Use mod of depositIndex to get the index of the depositId
-//         uint256 index = depositIndex % s_activeDepositIds.length;
-//         bytes32 depositId = s_activeDepositIds[index];
-//         IEscrow.ActiveDeposit memory activeDeposit = s_activeDeposits[depositId];
+    function _boundAmount(uint256 t, uint256 amount) internal view returns (uint256) {
+        uint256 unit = 10 ** s_decimals[t];
+        return bound(amount, unit, MAX_WHOLE_TOKENS * unit);
+    }
 
-//         IEscrow.ReleaseWitness memory releaseWitness = IEscrow.ReleaseWitness(
-//             depositId,
-//             activeDeposit.depositor,
-//             activeDeposit.token,
-//             activeDeposit.amount,
-//             activeDeposit.reserver,
-//             activeDeposit.releaser,
-//             activeDeposit.settler
-//         );
+    function _fund(IERC20 tokenToFund, address account, uint256 amount) internal {
+        deal(address(tokenToFund), account, tokenToFund.balanceOf(account) + amount);
+    }
 
-//         s_invariantStats.sumOfDepositAmounts -= activeDeposit.amount;
-//         releaseDeposit(s_escrow, releaseWitness, s_keys[depositId].releaserPrivateKey);
-//         _removeDepositIdAtIndex(index);
-//         delete s_activeDeposits[depositId];
-//         s_invariantStats.totalReleases++;
-//     }
+    function _tokenIndex(address tokenAddress) internal view returns (uint256) {
+        for (uint256 t; t < NUM_TOKENS; t++) {
+            if (address(s_tokens[t]) == tokenAddress) return t;
+        }
+        revert("unknown token");
+    }
 
-//     function refundMany(uint256 howMany) public {
-//         if (s_activeDepositIds.length == 0) {
-//             depositMany(howMany);
-//             return;
-//         }
+    function _settlerBalances() internal view returns (uint256[NUM_TOKENS] memory b) {
+        for (uint256 t; t < NUM_TOKENS; t++) {
+            for (uint256 i; i < NUM_SETTLERS; i++) {
+                b[t] += s_tokens[t].balanceOf(s_settlers[i]);
+            }
+        }
+    }
 
-//         bound(howMany, 1, 10);
+    function _depositorBalances() internal view returns (uint256[NUM_TOKENS] memory b) {
+        for (uint256 t; t < NUM_TOKENS; t++) {
+            for (uint256 i; i < NUM_DEPOSITORS; i++) {
+                b[t] += s_tokens[t].balanceOf(s_depositors[i]);
+            }
+        }
+    }
 
-//         if (howMany > s_activeDepositIds.length) {
-//             howMany = s_activeDepositIds.length;
-//         }
+    /// @dev Adds what a settlement call actually paid, per token, to a measured ghost.
+    function _recordPaid(
+        uint256[NUM_TOKENS] memory before,
+        uint256[NUM_TOKENS] memory afterCall,
+        mapping(address => uint256) storage paid
+    ) internal {
+        for (uint256 t; t < NUM_TOKENS; t++) {
+            paid[address(s_tokens[t])] += afterCall[t] - before[t];
+        }
+    }
 
-//         IEscrow.RefundInput[] memory refundInputs = new IEscrow.RefundInput[](howMany);
-//         for (uint256 i = 0; i < howMany; i++) {
-//             // We hage to use this index because we're removing the element from the array at the end of each loop iteration.
-//             uint256 index = s_activeDepositIds.length - 1;
-//             bytes32 depositId = s_activeDepositIds[index];
-//             IEscrow.ActiveDeposit memory activeDeposit = s_activeDeposits[depositId];
-//             IEscrow.RefundWitness memory refundWitness = IEscrow.RefundWitness({
-//                 depositId: depositId,
-//                 depositor: activeDeposit.depositor,
-//                 token: activeDeposit.token,
-//                 amount: activeDeposit.amount,
-//                 reserver: activeDeposit.reserver,
-//                 releaser: activeDeposit.releaser,
-//                 settler: activeDeposit.settler
-//             });
-//             bytes memory refundSignature =
-//                 _constructRefundSignature(refundWitness, address(s_escrow), s_keys[depositId].releaserPrivateKey);
-//             refundInputs[i] = IEscrow.RefundInput({refundWitness: refundWitness, refundSignature: refundSignature});
-//             s_invariantStats.totalRefunds++;
-//             s_invariantStats.sumOfDepositAmounts -= activeDeposit.amount;
-//             _removeDepositIdAtIndex(index);
-//             delete s_activeDeposits[depositId];
-//         }
-//         s_escrow.refundMany(refundInputs);
-//     }
+    function _track(Deposit memory d) internal {
+        s_deposits.push(d);
+        uint256 index = s_deposits.length - 1;
+        s_active.push(index);
+        s_activePosition[index] = s_active.length;
+    }
 
-//     function refund(uint256 depositIndex, uint256 one, uint256 two, address three) public {
-//         if (s_activeDepositIds.length == 0) {
-//             // split depositIndex, use first 8 bits as allowlistedTokenIndex, use last 24 bits as depositIndex
-//             // Then call deposit with the allowlistedTokenIndex and the depositIndex
-//             uint8 allowlistedTokenIndex = uint8(depositIndex >> 24);
-//             uint96 amount = uint96(depositIndex & 0x00000000000000000000000000000000000000000000000000000000000000FF);
-//             deposit(allowlistedTokenIndex, amount, one, two, three);
-//             return;
-//         }
+    function _settleReleased(uint256 index) internal {
+        Deposit storage d = s_deposits[index];
+        ghostExpectedToSettlers[d.token] += d.amount - d.feeAmount;
+        ghostFeesAccrued[d.token] += d.feeAmount;
+        _untrack(index, Status.Released);
+    }
 
-//         // Use mod of depositIndex to get the index of the depositId
-//         uint256 index = depositIndex % s_activeDepositIds.length;
+    function _settleRefunded(uint256 index) internal {
+        Deposit storage d = s_deposits[index];
+        ghostExpectedToDepositors[d.token] += d.amount;
+        _untrack(index, Status.Refunded);
+    }
 
-//         // If index is even, redirect to release to mimic production behavior more closely
-//         if (index % 2 == 0) {
-//             release(depositIndex, one, two, three);
-//             return;
-//         }
+    function _untrack(uint256 index, Status status) internal {
+        s_deposits[index].status = status;
+        uint256 position = s_activePosition[index] - 1;
+        uint256 last = s_active[s_active.length - 1];
+        s_active[position] = last;
+        s_activePosition[last] = position + 1;
+        s_active.pop();
+        delete s_activePosition[index];
+        s_settled.push(index);
+    }
 
-//         bytes32 depositId = s_activeDepositIds[index];
-//         IEscrow.ActiveDeposit memory activeDeposit = s_activeDeposits[depositId];
-//         address depositor = activeDeposit.depositor;
+    /// @dev Picks an active deposit with the given reserved state, scanning from `seed`.
+    function _pickActive(uint256 seed, bool reserved) internal view returns (bool found, uint256 index) {
+        uint256 count = s_active.length;
+        if (count == 0) return (false, 0);
+        uint256 start = seed % count;
+        for (uint256 i; i < count; i++) {
+            index = s_active[(start + i) % count];
+            if (s_deposits[index].reserved == reserved) return (true, index);
+        }
+        return (false, 0);
+    }
 
-//         IEscrow.RefundWitness memory refundWitness = IEscrow.RefundWitness(
-//             depositId,
-//             depositor,
-//             activeDeposit.token,
-//             activeDeposit.amount,
-//             activeDeposit.reserver,
-//             activeDeposit.releaser,
-//             activeDeposit.settler
-//         );
-
-//         s_invariantStats.sumOfDepositAmounts -= activeDeposit.amount;
-//         refundDeposit(s_escrow, refundWitness, s_keys[depositId].releaserPrivateKey);
-//         _removeDepositIdAtIndex(index);
-//         delete s_activeDeposits[depositId];
-//         s_invariantStats.totalRefunds++;
-//     }
-
-//     function randomlySendTokensToEscrow(uint256 tokenIndex, uint256 amount) public {
-//         tokenIndex = bound(tokenIndex, 0, s_allowlistedTokens.length - 1);
-//         amount = bound(amount, 1, type(uint32).max);
-//         IMintable(address(s_allowlistedTokens[tokenIndex].token)).mint(address(s_escrow), amount);
-//         s_invariantStats.totalRandomlySentTokensToEscrow++;
-//     }
-
-//     function _removeDepositIdAtIndex(uint256 index) internal {
-//         uint256 lastIndex = s_activeDepositIds.length - 1;
-//         if (index != lastIndex) {
-//             s_activeDepositIds[index] = s_activeDepositIds[lastIndex];
-//         }
-//         s_activeDepositIds.pop();
-//     }
-
-//     function printInvariantStats() public view {
-//         console.log("totalDeposits", s_invariantStats.totalDeposits);
-//         console.log("totalReleases", s_invariantStats.totalReleases);
-//         console.log("totalRefunds", s_invariantStats.totalRefunds);
-//         console.log("totalRandomTokenTransfersToEscrow", s_invariantStats.totalRandomlySentTokensToEscrow);
-//     }
-// }
+    /// @dev Up to `wanted` distinct reserved active deposits, scanning from `seed`.
+    function _pickManyReserved(uint256 seed, uint256 wanted) internal view returns (uint256[] memory picked) {
+        uint256 count = s_active.length;
+        uint256[] memory buffer = new uint256[](wanted);
+        uint256 n;
+        if (count != 0) {
+            uint256 start = seed % count;
+            for (uint256 i; i < count && n < wanted; i++) {
+                uint256 index = s_active[(start + i) % count];
+                if (s_deposits[index].reserved) buffer[n++] = index;
+            }
+        }
+        picked = new uint256[](n);
+        for (uint256 i; i < n; i++) {
+            picked[i] = buffer[i];
+        }
+    }
+}
