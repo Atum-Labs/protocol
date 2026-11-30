@@ -720,14 +720,14 @@ func TestReservedTypeMatcher_UnreadableCredential_IsReserved(t *testing.T) {
 	// every presentation SignVP produces.
 	presentation := []byte(`{"@context":["` + w3c + `","` + lddataintegrity.Secp256k1Recovery2020V2CtxURL + `"]}`)
 
-	m := newReservedTypeMatcher(reserved, presentation, fqLoader, nil)
+	m := newReservedTypeMatcher(reserved, newCredentialReader(presentation, fqLoader), nil)
 	if m.reserved(types, vc([]any{w3c})) {
 		t.Fatal("control: a readable third-party credential is reserved")
 	}
 	if !m.reserved(types, vc([]any{w3c, "https://unknown.example/credentials/v1"})) {
 		t.Fatal("a credential naming a context the loader doesn't hold is not reserved")
 	}
-	m = newReservedTypeMatcher(reserved, []byte(`{"@context":[]}`), fqLoader, nil)
+	m = newReservedTypeMatcher(reserved, newCredentialReader([]byte(`{"@context":[]}`), fqLoader), nil)
 	if !m.reserved(types, vc([]any{w3c})) {
 		t.Fatal("a credential expansion drops is not reserved")
 	}

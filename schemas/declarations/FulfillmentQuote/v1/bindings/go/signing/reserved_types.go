@@ -52,27 +52,50 @@ import (
 // never fetches a context. Mirror of the TypeScript verifier's reserved-type
 // matching; both must classify every credential the same way.
 type reservedTypeMatcher struct {
-	names        map[string]bool
-	iris         map[string]bool
+	names  map[string]bool
+	iris   map[string]bool
+	reader *credentialReader
+}
+
+// credentialReader expands a presentation's credentials with JSON-LD exactly
+// as they are signed: nested under the presentation's verifiableCredential
+// member, so the presentation's @context applies and then the credential's
+// own, with the per-call loader.
+type credentialReader struct {
 	loader       *lddataintegrity.DocumentLoader
 	vpContext    any
 	hasVPContext bool
 }
 
+// newCredentialReader reads the presentation's @context from envelopeJSON.
+func newCredentialReader(envelopeJSON []byte, loader *lddataintegrity.DocumentLoader) *credentialReader {
+	r := &credentialReader{loader: loader}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(envelopeJSON, &envelope); err == nil {
+		if raw, ok := envelope["@context"]; ok {
+			var ctx any
+			if err := json.Unmarshal(raw, &ctx); err == nil {
+				r.vpContext, r.hasVPContext = ctx, true
+			}
+		}
+	}
+	return r
+}
+
 // newReservedTypeMatcher returns nil when there is no reserved set, which
-// checks every credential. envelopeJSON supplies the presentation's
-// @context, under which every embedded credential is expanded.
-// suppliedContexts are the URLs of the caller's ExtraCredentialContexts:
-// each reserved name is expanded under each of them too, so a reserved name
-// only a supplied context defines is matched by its IRI as well.
-func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *lddataintegrity.DocumentLoader, suppliedContexts []string) *reservedTypeMatcher {
+// checks every credential. reader expands each credential as the
+// presentation carries it. suppliedContexts are the URLs of the caller's
+// ExtraCredentialContexts: each reserved name is expanded under each of them
+// too, so a reserved name only a supplied context defines is matched by its
+// IRI as well.
+func newReservedTypeMatcher(reserved []string, reader *credentialReader, suppliedContexts []string) *reservedTypeMatcher {
 	if len(reserved) == 0 {
 		return nil
 	}
 	m := &reservedTypeMatcher{
 		names:  make(map[string]bool, len(reserved)),
 		iris:   map[string]bool{},
-		loader: loader,
+		reader: reader,
 	}
 	for _, name := range reserved {
 		m.names[name] = true
@@ -80,17 +103,8 @@ func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *ldda
 			m.iris[iri] = true
 		}
 		for _, url := range suppliedContexts {
-			for _, iri := range nameIRIs(name, []any{lddataintegrity.W3CVCV1ContextURL, url}, loader) {
+			for _, iri := range nameIRIs(name, []any{lddataintegrity.W3CVCV1ContextURL, url}, reader.loader) {
 				m.iris[iri] = true
-			}
-		}
-	}
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(envelopeJSON, &envelope); err == nil {
-		if raw, ok := envelope["@context"]; ok {
-			var ctx any
-			if err := json.Unmarshal(raw, &ctx); err == nil {
-				m.vpContext, m.hasVPContext = ctx, true
 			}
 		}
 	}
@@ -108,7 +122,7 @@ func (m *reservedTypeMatcher) reserved(types []string, rawVC json.RawMessage) bo
 			return true
 		}
 	}
-	node, ok := m.expandCredential(rawVC)
+	node, ok := m.reader.expandCredential(rawVC)
 	if !ok {
 		return true
 	}
@@ -129,16 +143,16 @@ func (m *reservedTypeMatcher) lexical(t string) bool {
 // the presentation's context applies and then the credential's own. ok is
 // false when expansion fails or the result isn't the single nested node it
 // must be.
-func (m *reservedTypeMatcher) expandCredential(rawVC json.RawMessage) (map[string]any, bool) {
+func (r *credentialReader) expandCredential(rawVC json.RawMessage) (map[string]any, bool) {
 	var vc any
 	if err := json.Unmarshal(rawVC, &vc); err != nil {
 		return nil, false
 	}
 	doc := map[string]any{"verifiableCredential": []any{vc}}
-	if m.hasVPContext {
-		doc["@context"] = m.vpContext
+	if r.hasVPContext {
+		doc["@context"] = r.vpContext
 	}
-	out, err := expandForTypes(doc, m.loader)
+	out, err := expandForTypes(doc, r.loader)
 	if err != nil {
 		return nil, false
 	}
@@ -240,6 +254,72 @@ func typesAllowPassThrough(v any, reserved map[string]bool) bool {
 				continue
 			}
 			if !typesAllowPassThrough(e, reserved) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// holderIssuedIRIs are the IRIs a holder-issued credential's types may expand
+// to: VerifiableCredential's and each holder-issued type's, under the bundled
+// contexts.
+func holderIssuedIRIs(names []string) map[string]bool {
+	allowed := map[string]bool{}
+	for _, name := range append([]string{"VerifiableCredential"}, names...) {
+		for _, iri := range reservedTypeIRIs(name) {
+			allowed[iri] = true
+		}
+	}
+	return allowed
+}
+
+// holderIssuedTypesOnly reports whether JSON-LD gives a credential that takes
+// the holder-issued carve-out no type but VerifiableCredential and the
+// holder-issued types, which allowed holds: on the credential node, and on any
+// node sharing its @id, which JSON-LD merges into the credential. No node in
+// it may carry an IRI in reserved that allowed doesn't hold either. A
+// credential it can't read reports false, so it is refused.
+func (r *credentialReader) holderIssuedTypesOnly(rawVC json.RawMessage, allowed, reserved map[string]bool) bool {
+	node, ok := r.expandCredential(rawVC)
+	if !ok {
+		return false
+	}
+	id, _ := node["@id"].(string)
+	return typesConfined(node, true, id, allowed, reserved)
+}
+
+// typesConfined walks v for holderIssuedTypesOnly. own marks the credential
+// node; a node whose @id is the credential's id counts as the credential too.
+func typesConfined(v any, own bool, id string, allowed, reserved map[string]bool) bool {
+	switch t := v.(type) {
+	case []any:
+		for _, e := range t {
+			if !typesConfined(e, false, id, allowed, reserved) {
+				return false
+			}
+		}
+	case map[string]any:
+		if _, isValue := t["@value"]; isValue {
+			return true
+		}
+		if nodeID, ok := t["@id"].(string); ok && id != "" && nodeID == id {
+			own = true
+		}
+		for k, e := range t {
+			if k == "@type" {
+				types, ok := expandedTypeStrings(map[string]any{"@type": e})
+				if !ok {
+					return false
+				}
+				for _, typ := range types {
+					if (own && !allowed[typ]) || (reserved[typ] && !allowed[typ]) {
+						return false
+					}
+				}
+				continue
+			}
+			if !typesConfined(e, false, id, allowed, reserved) {
 				return false
 			}
 		}
