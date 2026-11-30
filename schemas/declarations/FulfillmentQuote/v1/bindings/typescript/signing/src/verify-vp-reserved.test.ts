@@ -518,6 +518,30 @@ describe("verifyVP: every type a credential carries is matched", () => {
       expectPassedThrough(plain, await verifyVP(plain, pinnedOnly(holder)));
     });
   }
+
+  // Contexts are named by URL only. Mirror of Go
+  // TestVerifyVP_InlinePresentationContext_Refused.
+  const inline: [string, Record<string, unknown>, string[], Record<string, unknown>][] = [
+    [
+      "an inline type term",
+      { PartnerInlineCredential: "https://partner.example/inline#PartnerInlineCredential" },
+      ["VerifiableCredential", "PartnerInlineCredential"],
+      {},
+    ],
+    ["an inline alias of @type", { kind: "@type" }, ["VerifiableCredential"], { kind: KTA_TYPE_IRI }],
+  ];
+  for (const [name, context, types, extra] of inline) {
+    it(`refuses a presentation whose @context carries ${name}, before anything is checked`, async () => {
+      const { wallet, holder } = newHolder();
+      const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+      const second = { ...spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL], types), ...extra };
+      const signed = await signPresentation(wallet, holder, [kta, second]);
+      const mutated = { ...signed, "@context": [...(signed["@context"] as unknown[]), context] };
+      await expect(
+        verifyVP(mutated, strictOpts(holder, { isIssuerTrusted: () => ({ allowed: true, enforced: true }) }))
+      ).rejects.toThrow(/context-shape at "\/@context"/);
+    });
+  }
 });
 
 // A credential the matcher can't read under the presentation's context is

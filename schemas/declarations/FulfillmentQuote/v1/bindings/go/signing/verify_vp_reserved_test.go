@@ -723,6 +723,60 @@ func TestReservedTypeMatcher_UnreadableCredential_IsReserved(t *testing.T) {
 	}
 }
 
+// Contexts are named by URL only. A presentation whose @context gains an
+// inline context object, defining a type term the second credential declares
+// or an alias of @type carrying the Known-to-Atum type's IRI, is refused
+// while it is admitted for canonicalization, before its signature or any
+// credential is checked, whatever is trusted. Mirrored in TypeScript; the
+// shared admission vectors pin the rule itself for both languages.
+func TestVerifyVP_InlinePresentationContext_Refused(t *testing.T) {
+	cases := []struct {
+		name    string
+		context map[string]any
+		types   []string
+		extra   map[string]any
+	}{
+		{"an inline type term", map[string]any{"PartnerInlineCredential": "https://partner.example/inline#PartnerInlineCredential"},
+			[]string{"VerifiableCredential", "PartnerInlineCredential"}, nil},
+		{"an inline alias of @type", map[string]any{"kind": "@type"},
+			[]string{"VerifiableCredential"}, map[string]any{"kind": knownToAtumTypeIRI}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			holderPriv := newSecpKey(t)
+			holderDID := holderDIDForKey(holderPriv)
+			issuerPriv := newSecpKey(t)
+			trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
+			second := impostorVCForTest(t, holderDID, c.types, func(vc map[string]any) {
+				for k, v := range c.extra {
+					vc[k] = v
+				}
+			})
+			signed := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, second})
+			var envelope map[string]any
+			if err := json.Unmarshal(signed, &envelope); err != nil {
+				t.Fatalf("parse envelope: %v", err)
+			}
+			envelope["@context"] = append(envelope["@context"].([]any), c.context)
+			mutated, err := json.Marshal(envelope)
+			if err != nil {
+				t.Fatalf("marshal envelope: %v", err)
+			}
+
+			opts := happyOpts(holderDID)
+			opts.IsIssuerTrusted = func(string) (bool, bool) { return true, true }
+			_, err = VerifyVP(mutated, opts)
+			var admission *lddataintegrity.AdmissionError
+			if !errors.As(err, &admission) || admission.Rule != lddataintegrity.RuleContextShape || admission.Path != "/@context" {
+				t.Fatalf("VerifyVP: want the context-shape refusal at /@context, got %v", err)
+			}
+			if !errors.Is(err, ErrMalformedProof) {
+				t.Fatalf("VerifyVP: want the refusal to match ErrMalformedProof, got %v", err)
+			}
+		})
+	}
+}
+
 // nestedTypesResolve reads every node object's types, at any depth, and only
 // node objects': a literal's datatype is skipped, and a type that isn't a
 // list of strings, which expanded JSON-LD never gives a node, is refused.
