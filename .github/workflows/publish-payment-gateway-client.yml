@@ -127,13 +127,13 @@ jobs:
         # Token-less publish via OIDC: the npm CLI (>= 11.5.1) authenticates with
         # the workflow id-token against the package's configured trusted publisher,
         # so no NPM_TOKEN is needed. pnpm does not perform the OIDC handshake, so
-        # this step uses npm. No --provenance: npm accepts provenance only when the
-        # source repository is public, and this repo is private.
+        # this step uses npm. On a public package, --provenance fails the publish
+        # rather than ship it without an attestation linking it to this commit.
         run: |
           npm install -g 'npm@^11.5.1'
           npm -v
           if [ "$ACCESS" = "public" ]; then
-            npm publish --access public --ignore-scripts --tag "$DIST_TAG"
+            npm publish --access public --provenance --ignore-scripts --tag "$DIST_TAG"
           else
             npm publish --access restricted --ignore-scripts --tag "$DIST_TAG"
           fi
