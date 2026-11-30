@@ -27,7 +27,47 @@ const (
 	// name no loaded context defines can't be resolved and is checked,
 	// not passed through (see TestVerifyVP_ReservedTypeSpellings_AreChecked).
 	thirdPartyType = "https://example.org/credentials#PartnerAttestationCredential"
+	// An issuer on no trust list, presenting credentials about the holder
+	// that are valid by date, so only the issuer check can refuse them.
+	impostorIssuer = "did:web:impersonator.example"
 )
+
+// assertCheckedNotPassedThrough asserts the envelope's
+// verifiableCredential[1] is checked, not passed through: with only
+// trustedIssuer trusted it is refused on its issuer, and trusting
+// impostorIssuer too makes the same envelope verify with both credentials
+// checked, so the refusal came from the issuer check on a checked
+// credential. opts.IsIssuerTrusted is overwritten.
+func assertCheckedNotPassedThrough(t *testing.T, envelope []byte, opts VerifyVPOptions, trustedIssuer string) {
+	t.Helper()
+	opts.IsIssuerTrusted = strictTrust(trustedIssuer)
+	_, err := VerifyVP(envelope, opts)
+	if !errors.Is(err, ErrVPIssuerNotTrusted) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+		t.Fatalf("VerifyVP: want ErrVPIssuerNotTrusted on verifiableCredential[1], got %v", err)
+	}
+	opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == trustedIssuer || d == impostorIssuer, true }
+	res, err := VerifyVP(envelope, opts)
+	if err != nil {
+		t.Fatalf("VerifyVP with %s trusted too: %v", impostorIssuer, err)
+	}
+	if len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
+		t.Fatalf("got %d attested and %d passed through, want both credentials checked", len(res.AttestedClaims), len(res.PassThroughClaims))
+	}
+}
+
+// assertPassedThrough asserts res attests exactly the envelope's
+// verifiableCredential[0] and passes verifiableCredential[1] through,
+// byte-identical to the wire.
+func assertPassedThrough(t *testing.T, envelope []byte, res VPResult) {
+	t.Helper()
+	if len(res.AttestedClaims) != 1 || !bytes.Equal(res.AttestedClaims[0], wireVC(t, envelope, 0)) {
+		t.Fatalf("AttestedClaims = %d entries, want exactly verifiableCredential[0]", len(res.AttestedClaims))
+	}
+	if len(res.PassThroughClaims) != 1 || !bytes.Equal(res.PassThroughClaims[0], wireVC(t, envelope, 1)) {
+		t.Fatalf("PassThroughClaims = %d entries, want verifiableCredential[1] byte-identical:\n got %s\nwant %s",
+			len(res.PassThroughClaims), res.PassThroughClaims, wireVC(t, envelope, 1))
+	}
+}
 
 // guardResolver resolves only the trusted issuer and fails the test the
 // moment any other issuer reaches it: a pass-through credential's issuer
@@ -112,16 +152,7 @@ func TestVerifyVP_UnreservedVC_PassedThroughUnchecked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyVP refused a presentation over an unreserved third-party credential: %v", err)
 	}
-	if len(res.AttestedClaims) != 1 || !bytes.Equal(res.AttestedClaims[0], wireVC(t, envelope, 0)) {
-		t.Fatalf("AttestedClaims = %d entries, want exactly the Known-to-Atum credential", len(res.AttestedClaims))
-	}
-	if len(res.PassThroughClaims) != 1 {
-		t.Fatalf("PassThroughClaims = %d entries, want 1", len(res.PassThroughClaims))
-	}
-	if !bytes.Equal(res.PassThroughClaims[0], wireVC(t, envelope, 1)) {
-		t.Fatalf("PassThroughClaims[0] is not byte-identical to the wire credential:\n got %s\nwant %s",
-			res.PassThroughClaims[0], wireVC(t, envelope, 1))
-	}
+	assertPassedThrough(t, envelope, res)
 	if len(res.IssuerTrustObservations) != 0 {
 		t.Fatalf("IssuerTrustObservations = %+v, want none: a pass-through credential's issuer isn't judged", res.IssuerTrustObservations)
 	}
@@ -134,9 +165,8 @@ func TestVerifyVP_ReservedTypeFromUnknownIssuer_Refused(t *testing.T) {
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
 	impostorPriv := newSecpKey(t)
-	const impostor = "did:web:impersonator.example"
 
-	forged := mintTrustedVCForSubject(t, impostorPriv, impostor, holderDID)
+	forged := mintTrustedVCForSubject(t, impostorPriv, impostorIssuer, holderDID)
 	envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{forged})
 
 	opts := happyOpts(holderDID)
@@ -269,9 +299,8 @@ func spelledVCForTest(t *testing.T, issuer, subject string, ctx []any, types []s
 // TestVerifyVP_SuppliedContextAliasingReservedType_IsChecked.
 func TestVerifyVP_ReservedTypeSpellings_AreChecked(t *testing.T) {
 	const (
-		w3c      = "https://www.w3.org/2018/credentials/v1"
-		ktaCtx   = "https://schemas.atum.xyz/credentials/known-to-atum/v1"
-		impostor = "did:web:impersonator.example"
+		w3c    = "https://www.w3.org/2018/credentials/v1"
+		ktaCtx = "https://schemas.atum.xyz/credentials/known-to-atum/v1"
 	)
 	cases := []struct {
 		name  string
@@ -290,24 +319,9 @@ func TestVerifyVP_ReservedTypeSpellings_AreChecked(t *testing.T) {
 			issuerPriv := newSecpKey(t)
 
 			trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
-			spelled := spelledVCForTest(t, impostor, holderDID, c.ctx, c.types)
+			spelled := spelledVCForTest(t, impostorIssuer, holderDID, c.ctx, c.types)
 			envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, spelled})
-
-			opts := happyOpts(holderDID)
-			opts.IsIssuerTrusted = strictTrust(reservedTrustedIssuer)
-			_, err := VerifyVP(envelope, opts)
-			if !errors.Is(err, ErrVPIssuerNotTrusted) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
-				t.Fatalf("VerifyVP: want ErrVPIssuerNotTrusted on verifiableCredential[1], got %v", err)
-			}
-
-			opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == reservedTrustedIssuer || d == impostor, true }
-			res, err := VerifyVP(envelope, opts)
-			if err != nil {
-				t.Fatalf("VerifyVP with both issuers trusted: %v", err)
-			}
-			if len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
-				t.Fatalf("got %d attested and %d passed through, want both credentials checked", len(res.AttestedClaims), len(res.PassThroughClaims))
-			}
+			assertCheckedNotPassedThrough(t, envelope, happyOpts(holderDID), reservedTrustedIssuer)
 		})
 	}
 }
@@ -317,13 +331,12 @@ func TestVerifyVP_ReservedTypeSpellings_AreChecked(t *testing.T) {
 // Known-to-Atum credential from an issuer outside the trust list beside
 // Atum's is still checked and refused.
 func TestVerifyVP_ReservedVCTypesKeepsRequiredTypesReserved(t *testing.T) {
-	const impostor = "did:web:impersonator.example"
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
 	issuerPriv := newSecpKey(t)
 
 	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
-	foreign := spelledVCForTest(t, impostor, holderDID,
+	foreign := spelledVCForTest(t, impostorIssuer, holderDID,
 		[]any{"https://www.w3.org/2018/credentials/v1", lddataintegrity.KnownToAtumV1ContextURL},
 		[]string{"VerifiableCredential", "KnownToAtumVerifiableCredential"})
 	envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, foreign})
@@ -372,7 +385,6 @@ func TestVerifyVP_PassThroughClaims_AreTheWireBytes(t *testing.T) {
 // it records no IssuerTrustObservation. A checked credential from the same
 // kind of issuer does, which shows the audit path is live.
 func TestVerifyVP_PassThroughVC_RecordsNoAuditObservation(t *testing.T) {
-	const impostor = "did:web:impersonator.example"
 	audit := func(d string) (bool, bool) { return d == reservedTrustedIssuer, false }
 
 	holderPriv := newSecpKey(t)
@@ -392,7 +404,7 @@ func TestVerifyVP_PassThroughVC_RecordsNoAuditObservation(t *testing.T) {
 		t.Fatalf("got %d passed through and observations %+v, want 1 and none", len(res.PassThroughClaims), res.IssuerTrustObservations)
 	}
 
-	foreign := spelledVCForTest(t, impostor, holderDID,
+	foreign := spelledVCForTest(t, impostorIssuer, holderDID,
 		[]any{"https://www.w3.org/2018/credentials/v1", lddataintegrity.KnownToAtumV1ContextURL},
 		[]string{"VerifiableCredential", "KnownToAtumVerifiableCredential"})
 	envelope = signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, foreign})
@@ -400,8 +412,8 @@ func TestVerifyVP_PassThroughVC_RecordsNoAuditObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyVP (audit, checked): %v", err)
 	}
-	if len(res.IssuerTrustObservations) != 1 || res.IssuerTrustObservations[0].VCIndex != 1 || res.IssuerTrustObservations[0].IssuerDID != impostor {
-		t.Fatalf("observations = %+v, want one for verifiableCredential[1] from %s", res.IssuerTrustObservations, impostor)
+	if len(res.IssuerTrustObservations) != 1 || res.IssuerTrustObservations[0].VCIndex != 1 || res.IssuerTrustObservations[0].IssuerDID != impostorIssuer {
+		t.Fatalf("observations = %+v, want one for verifiableCredential[1] from %s", res.IssuerTrustObservations, impostorIssuer)
 	}
 }
 
@@ -410,24 +422,16 @@ const (
 	partnerMembershipContextURL = "https://partner.example/membership/v1"
 )
 
-// partnerContext defines a partner's own credential type and subject terms.
-func partnerContext() map[string]any {
-	return map[string]any{"@context": map[string]any{
-		"@version":                     1.1,
-		"@protected":                   true,
-		"pt":                           "https://partner.example/credentials/v1#",
-		"PartnerAttestationCredential": "pt:PartnerAttestationCredential",
-		"riskScore":                    "pt:riskScore",
-	}}
+// partnerContext and partnerMembershipContext are the partner context
+// documents the conformance fixtures use, read from the fixture files: the
+// first defines a partner's own credential type and subject terms, the
+// second a term standing for the Known-to-Atum type's IRI under another name.
+func partnerContext(t *testing.T) map[string]any {
+	return partnerContexts(t, partnerContextURL, "partner-credentials-v1-context.jsonld")
 }
 
-// partnerMembershipContext defines a term that stands for the Known-to-Atum
-// type's IRI under another name.
-func partnerMembershipContext() map[string]any {
-	return map[string]any{"@context": map[string]any{
-		"@version":                    1.1,
-		"PartnerMembershipCredential": knownToAtumTypeIRI,
-	}}
+func partnerMembershipContext(t *testing.T) map[string]any {
+	return partnerContexts(t, partnerMembershipContextURL, "partner-membership-v1-context.jsonld")
 }
 
 // partnerVCForTest is a credential under the partner's own context.
@@ -485,7 +489,7 @@ func TestVerifyVP_PartnerCredentialWithSuppliedContext_PassesThrough(t *testing.
 	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
 	partner := partnerVCForTest(t, thirdPartyIssuer, "did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000002",
 		partnerContextURL, "PartnerAttestationCredential", true)
-	contexts := map[string]any{partnerContextURL: partnerContext()}
+	contexts := partnerContext(t)
 	envelope := signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, partner}, contexts)
 
 	resolver := &mockResolver{issuerDID: reservedTrustedIssuer, vmSet: issuerVMSet(t, issuerPriv, reservedTrustedIssuer)}
@@ -495,9 +499,7 @@ func TestVerifyVP_PartnerCredentialWithSuppliedContext_PassesThrough(t *testing.
 	if err != nil {
 		t.Fatalf("VerifyVP with the partner context supplied: %v", err)
 	}
-	if len(res.PassThroughClaims) != 1 || !bytes.Equal(res.PassThroughClaims[0], wireVC(t, envelope, 1)) {
-		t.Fatalf("PassThroughClaims = %d entries, want the partner credential byte-identical", len(res.PassThroughClaims))
-	}
+	assertPassedThrough(t, envelope, res)
 
 	opts.ExtraCredentialContexts = nil
 	if _, err := VerifyVP(envelope, opts); err == nil || !strings.Contains(err.Error(), partnerContextURL) {
@@ -510,32 +512,18 @@ func TestVerifyVP_PartnerCredentialWithSuppliedContext_PassesThrough(t *testing.
 // is refused, and trusting that issuer too makes it verify with both
 // credentials checked.
 func TestVerifyVP_SuppliedContextAliasingReservedType_IsChecked(t *testing.T) {
-	const impostor = "did:web:impersonator.example"
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
 	issuerPriv := newSecpKey(t)
 
 	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
-	aliased := partnerVCForTest(t, impostor, holderDID, partnerMembershipContextURL, "PartnerMembershipCredential", false)
-	contexts := map[string]any{partnerMembershipContextURL: partnerMembershipContext()}
+	aliased := partnerVCForTest(t, impostorIssuer, holderDID, partnerMembershipContextURL, "PartnerMembershipCredential", false)
+	contexts := partnerMembershipContext(t)
 	envelope := signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, aliased}, contexts)
 
 	opts := happyOpts(holderDID)
 	opts.ExtraCredentialContexts = contexts
-	opts.IsIssuerTrusted = strictTrust(reservedTrustedIssuer)
-	_, err := VerifyVP(envelope, opts)
-	if !errors.Is(err, ErrVPIssuerNotTrusted) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
-		t.Fatalf("VerifyVP: want ErrVPIssuerNotTrusted on verifiableCredential[1], got %v", err)
-	}
-
-	opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == reservedTrustedIssuer || d == impostor, true }
-	res, err := VerifyVP(envelope, opts)
-	if err != nil {
-		t.Fatalf("VerifyVP with both issuers trusted: %v", err)
-	}
-	if len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
-		t.Fatalf("got %d attested and %d passed through, want both checked", len(res.AttestedClaims), len(res.PassThroughClaims))
-	}
+	assertCheckedNotPassedThrough(t, envelope, opts, reservedTrustedIssuer)
 }
 
 // A supplied credential context may add a vocabulary, never replace one of
@@ -550,11 +538,11 @@ func TestVerifyVP_ExtraCredentialContexts_CannotReplaceAContext(t *testing.T) {
 
 	for name, mutate := range map[string]func(*VerifyVPOptions){
 		"a bundled context": func(o *VerifyVPOptions) {
-			o.ExtraCredentialContexts = map[string]any{lddataintegrity.KnownToAtumV1ContextURL: partnerMembershipContext()}
+			o.ExtraCredentialContexts = map[string]any{lddataintegrity.KnownToAtumV1ContextURL: partnerMembershipContext(t)[partnerMembershipContextURL]}
 		},
 		"an envelope context": func(o *VerifyVPOptions) {
-			o.ExtraEnvelopeContexts = map[string]any{partnerContextURL: partnerContext()}
-			o.ExtraCredentialContexts = map[string]any{partnerContextURL: partnerContext()}
+			o.ExtraEnvelopeContexts = partnerContext(t)
+			o.ExtraCredentialContexts = partnerContext(t)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -7,6 +7,9 @@
 // other credential is passed through untouched and returned in
 // passThroughClaims.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import { SigningKey, Wallet } from "ethers";
 
@@ -15,7 +18,7 @@ import { KNOWN_TO_ATUM_V1_CONTEXT_URL, W3C_VC_V1_CONTEXT_URL } from "@atum-labs/
 import { signVCProofSecp256k1 } from "./sign-vc.js";
 import { signVP } from "./sign-vp.js";
 import type { IssuerKeyResolver, VerificationMethodSet } from "./verify-vc.js";
-import { verifyVP, type VerifyVPOptions } from "./verify-vp.js";
+import { verifyVP, type VPResult, type VerifyVPOptions } from "./verify-vp.js";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
 const FIXTURE_NOW = new Date("2026-05-20T00:00:30.000Z");
@@ -30,8 +33,37 @@ const THIRD_PARTY_ISSUER = "did:web:unlisted-issuer.example";
 // through (see the spelling cases below).
 const THIRD_PARTY_TYPE = "https://example.org/credentials#PartnerAttestationCredential";
 const KTA_TYPE_IRI = "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential";
+// An issuer on no trust list, presenting credentials about the holder that
+// are valid by date, so only the issuer check can refuse them.
 const IMPOSTOR = "did:web:impersonator.example";
 const KTA = "KnownToAtumVerifiableCredential";
+
+// expectCheckedNotPassedThrough asserts the presentation's
+// verifiableCredential[1] is checked, not passed through: with only
+// TRUSTED_ISSUER trusted it is refused on its issuer, and trusting IMPOSTOR
+// too makes the same presentation verify with both credentials checked, so
+// the refusal came from the issuer check on a checked credential. Mirror of
+// Go assertCheckedNotPassedThrough.
+async function expectCheckedNotPassedThrough(signed: Record<string, unknown>, opts: VerifyVPOptions): Promise<void> {
+  await expect(
+    verifyVP(signed, { ...opts, isIssuerTrusted: (d: string) => ({ allowed: d === TRUSTED_ISSUER, enforced: true }) })
+  ).rejects.toThrow(/verifiableCredential\[1\] issuer .* not in trust anchors/);
+  const res = await verifyVP(signed, {
+    ...opts,
+    isIssuerTrusted: (d: string) => ({ allowed: d === TRUSTED_ISSUER || d === IMPOSTOR, enforced: true }),
+  });
+  expect(res.attestedClaims).toHaveLength(2);
+  expect(res.passThroughClaims).toHaveLength(0);
+}
+
+// expectPassedThrough asserts res attests exactly verifiableCredential[0]
+// and passes verifiableCredential[1] through. Mirror of Go
+// assertPassedThrough.
+function expectPassedThrough(signed: Record<string, unknown>, res: VPResult): void {
+  const wire = signed.verifiableCredential as unknown[];
+  expect(res.attestedClaims).toEqual([wire[0]]);
+  expect(res.passThroughClaims).toEqual([wire[1]]);
+}
 
 function credentialId(seed: string): string {
   const b = createHash("sha256").update(seed).digest().subarray(0, 16);
@@ -176,15 +208,13 @@ describe("verifyVP: reserved and pass-through credentials", () => {
     const signed = await signPresentation(wallet, holder, [kta, third]);
 
     const res = await verifyVP(signed, strictOpts(holder, { verifyVCProofs: new GuardResolver(vmSet) }));
-    const wire = signed.verifiableCredential as unknown[];
-    expect(res.attestedClaims).toEqual([wire[0]]);
-    expect(res.passThroughClaims).toEqual([wire[1]]);
+    expectPassedThrough(signed, res);
     expect(res.vcProofsVerifiedCount).toBe(1);
   });
 
   it("refuses a reserved credential from an issuer outside the trust list (the impersonator)", async () => {
     const { wallet, holder } = newHolder();
-    const { vc: forged } = await signedKnownToAtumVC(Wallet.createRandom().privateKey, "did:web:impersonator.example", holder);
+    const { vc: forged } = await signedKnownToAtumVC(Wallet.createRandom().privateKey, IMPOSTOR, holder);
     const signed = await signPresentation(wallet, holder, [forged]);
     await expect(verifyVP(signed, strictOpts(holder))).rejects.toThrow(/not in trust anchors|issuer.*not trusted/i);
   });
@@ -201,7 +231,7 @@ describe("verifyVP: reserved and pass-through credentials", () => {
     const third = thirdPartyVC(["VerifiableCredential", THIRD_PARTY_TYPE]);
     const signed = await signPresentation(wallet, holder, [kta, third]);
     await expect(
-      verifyVP(signed, strictOpts(holder, { reservedVCTypes: [THIRD_PARTY_TYPE], verifyVCProofs: new GuardResolverAllowingAny(vmSet) }))
+      verifyVP(signed, strictOpts(holder, { reservedVCTypes: [THIRD_PARTY_TYPE], verifyVCProofs: new GuardResolver(vmSet) }))
     ).rejects.toThrow(/verifiableCredential\[1\]/);
   });
 
@@ -303,35 +333,24 @@ describe("verifyVP: reserved and pass-through credentials", () => {
       const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
       const spelled = spelledVC(IMPOSTOR, holder, context, types);
       const signed = await signPresentation(wallet, holder, [kta, spelled]);
-      await expect(verifyVP(signed, strictOpts(holder))).rejects.toThrow(
-        /verifiableCredential\[1\] issuer .* not in trust anchors/
-      );
-      const res = await verifyVP(
-        signed,
-        strictOpts(holder, { isIssuerTrusted: (d: string) => ({ allowed: d === TRUSTED_ISSUER || d === IMPOSTOR, enforced: true }) })
-      );
-      expect(res.attestedClaims).toHaveLength(2);
-      expect(res.passThroughClaims).toHaveLength(0);
+      await expectCheckedNotPassedThrough(signed, strictOpts(holder));
     });
   }
 });
 
 // Partner credentials under their own contexts (extraCredentialContexts).
 // Mirror of the Go canonical's partner-context tests.
+// The partner context documents the conformance fixtures use, read from the
+// fixture files: the first defines a partner's own credential type and
+// subject terms, the second a term standing for the Known-to-Atum type's IRI
+// under another name.
 const PARTNER_CONTEXT_URL = "https://partner.example/credentials/v1";
 const PARTNER_MEMBERSHIP_CONTEXT_URL = "https://partner.example/membership/v1";
-const PARTNER_CONTEXT = {
-  "@context": {
-    "@version": 1.1,
-    "@protected": true,
-    pt: "https://partner.example/credentials/v1#",
-    PartnerAttestationCredential: "pt:PartnerAttestationCredential",
-    riskScore: "pt:riskScore",
-  },
-};
-const PARTNER_MEMBERSHIP_CONTEXT = {
-  "@context": { "@version": 1.1, PartnerMembershipCredential: KTA_TYPE_IRI },
-};
+const FIXTURES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../conformance/fixtures");
+const readContext = (file: string): Record<string, unknown> =>
+  JSON.parse(readFileSync(resolve(FIXTURES_DIR, file), "utf-8")) as Record<string, unknown>;
+const PARTNER_CONTEXT = readContext("partner-credentials-v1-context.jsonld");
+const PARTNER_MEMBERSHIP_CONTEXT = readContext("partner-membership-v1-context.jsonld");
 
 function partnerVC(issuer: string, subject: string, ctxURL: string, type: string, expires: boolean): Record<string, unknown> {
   const vc: Record<string, unknown> = {
@@ -384,8 +403,7 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     const signed = await signWithContexts(wallet, holder, [kta, partner], contexts);
 
     const opts = strictOpts(holder, { verifyVCProofs: new GuardResolver(vmSet), extraCredentialContexts: contexts });
-    const res = await verifyVP(signed, opts);
-    expect(res.passThroughClaims).toEqual([(signed.verifiableCredential as unknown[])[1]]);
+    expectPassedThrough(signed, await verifyVP(signed, opts));
 
     await expect(verifyVP(signed, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
   });
@@ -397,18 +415,7 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     const contexts = { [PARTNER_MEMBERSHIP_CONTEXT_URL]: PARTNER_MEMBERSHIP_CONTEXT };
     const signed = await signWithContexts(wallet, holder, [kta, aliased], contexts);
 
-    await expect(verifyVP(signed, strictOpts(holder, { extraCredentialContexts: contexts }))).rejects.toThrow(
-      /verifiableCredential\[1\] issuer .* not in trust anchors/
-    );
-    const res = await verifyVP(
-      signed,
-      strictOpts(holder, {
-        extraCredentialContexts: contexts,
-        isIssuerTrusted: (d: string) => ({ allowed: d === TRUSTED_ISSUER || d === IMPOSTOR, enforced: true }),
-      })
-    );
-    expect(res.attestedClaims).toHaveLength(2);
-    expect(res.passThroughClaims).toHaveLength(0);
+    await expectCheckedNotPassedThrough(signed, strictOpts(holder, { extraCredentialContexts: contexts }));
   });
 
   it("refuses a supplied context that would replace a bundled or envelope context", async () => {
@@ -430,15 +437,4 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     await expect(verifyVP(signed, strictOpts(holder))).resolves.toBeDefined();
   });
 });
-
-// For the explicitly reserved case the third-party credential is checked,
-// so its issuer may reach the resolver; it fails on its subject or dates
-// before that, but the resolver must not abort the test if it is asked.
-class GuardResolverAllowingAny implements IssuerKeyResolver {
-  constructor(private readonly vmSet: VerificationMethodSet) {}
-  async resolve(issuerDID: string): Promise<VerificationMethodSet> {
-    if (issuerDID !== TRUSTED_ISSUER) throw new Error(`unknown issuer ${issuerDID}`);
-    return this.vmSet;
-  }
-}
 

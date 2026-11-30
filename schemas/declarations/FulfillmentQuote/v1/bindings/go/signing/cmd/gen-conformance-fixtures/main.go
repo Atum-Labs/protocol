@@ -40,6 +40,7 @@
 package main
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -105,40 +106,46 @@ func main() {
 	if err := genEd25519(outDir); err != nil {
 		die("ed25519: %v", err)
 	}
-	if err := genSecp256k1VP(outDir, "secp256k1-go-vp.json", pinnedVCIssuanceDate); err != nil {
+	if err := genSecp256k1VP(outDir, "secp256k1-go-vp.json", pinnedVCIssuanceDate, vpExtras{}); err != nil {
 		die("secp256k1 VP: %v", err)
 	}
-	if err := genEd25519VP(outDir, "ed25519-go-vp.json", pinnedVCIssuanceDate); err != nil {
+	if err := genEd25519VP(outDir, "ed25519-go-vp.json", pinnedVCIssuanceDate, vpExtras{}); err != nil {
 		die("ed25519 VP: %v", err)
 	}
 	// Negative fixtures: the same envelopes with the credential's
 	// issuanceDate set to JSON null. The holder signature verifies; the
 	// verifiers on both sides must refuse the credential.
-	if err := genSecp256k1VP(outDir, "secp256k1-go-vp-null-issuance-date.json", nil); err != nil {
+	if err := genSecp256k1VP(outDir, "secp256k1-go-vp-null-issuance-date.json", nil, vpExtras{}); err != nil {
 		die("secp256k1 VP, null issuanceDate: %v", err)
 	}
-	if err := genEd25519VP(outDir, "ed25519-go-vp-null-issuance-date.json", nil); err != nil {
+	if err := genEd25519VP(outDir, "ed25519-go-vp-null-issuance-date.json", nil, vpExtras{}); err != nil {
 		die("ed25519 VP, null issuanceDate: %v", err)
 	}
 	// Pass-through fixtures: the pinned Known-to-Atum credential plus a
 	// third-party credential from an unlisted issuer that a verifier with
 	// a reserved set must pass through unchecked.
-	if err := genPassThroughVP(outDir, "secp256k1-go-vp-pass-through.json", ldverification.ProofTypeSecp256k1Recovery2020); err != nil {
+	if err := genSecp256k1VP(outDir, "secp256k1-go-vp-pass-through.json", pinnedVCIssuanceDate,
+		vpExtras{vcs: thirdPartyVCs(ldverification.ProofTypeSecp256k1Recovery2020)}); err != nil {
 		die("secp256k1 VP, pass-through: %v", err)
 	}
-	if err := genPassThroughVP(outDir, "ed25519-go-vp-pass-through.json", ldverification.ProofTypeEd25519Signature2020); err != nil {
+	if err := genEd25519VP(outDir, "ed25519-go-vp-pass-through.json", pinnedVCIssuanceDate,
+		vpExtras{vcs: thirdPartyVCs(ldverification.ProofTypeEd25519Signature2020)}); err != nil {
 		die("ed25519 VP, pass-through: %v", err)
 	}
 	for _, sp := range reservedSpellings {
-		if err := genReservedSpellingVP(outDir, "secp256k1-go-vp-reserved-"+sp.name+".json", sp.context, sp.types); err != nil {
+		if err := genSecp256k1VP(outDir, "secp256k1-go-vp-reserved-"+sp.name+".json", pinnedVCIssuanceDate,
+			vpExtras{vcs: spelledVCs(sp.context, sp.types)}); err != nil {
 			die("secp256k1 VP, reserved spelling %s: %v", sp.name, err)
 		}
 	}
-	if err := genPartnerVP(outDir, "secp256k1-go-vp-partner-context.json", partnerContextURL, partnerContextFile, partnerAttestationVC); err != nil {
-		die("secp256k1 VP, partner context: %v", err)
-	}
-	if err := genPartnerVP(outDir, "secp256k1-go-vp-partner-alias.json", partnerMembershipContextURL, partnerMembershipContextFile, partnerMembershipVC); err != nil {
-		die("secp256k1 VP, partner alias: %v", err)
+	for _, pf := range partnerFixtures {
+		extras, err := partnerExtras(outDir, pf)
+		if err != nil {
+			die("secp256k1 VP, %s: %v", pf.name, err)
+		}
+		if err := genSecp256k1VP(outDir, "secp256k1-go-vp-"+pf.name+".json", pinnedVCIssuanceDate, extras); err != nil {
+			die("secp256k1 VP, %s: %v", pf.name, err)
+		}
 	}
 	if err := genSecp256k1PREVP(outDir); err != nil {
 		die("secp256k1 PRE VP: %v", err)
@@ -163,7 +170,7 @@ func main() {
 	if err := genJWKSidecars(outDir); err != nil {
 		die("JWK sidecars: %v", err)
 	}
-	fmt.Printf("wrote %d fixtures to %s\n", 15+2*len(knownToAtumV2Fixtures), outDir)
+	fmt.Printf("wrote %d files to %s\n", written, outDir)
 }
 
 func genSecp256k1(outDir string) error {
@@ -199,11 +206,7 @@ func genSecp256k1(outDir string) error {
 		return fmt.Errorf("sign: %w", err)
 	}
 
-	dst := filepath.Join(outDir, "secp256k1-go-signed.json")
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	return nil
+	return writeFile(outDir, "secp256k1-go-signed.json", append(signed, '\n'))
 }
 
 func genEd25519(outDir string) error {
@@ -241,11 +244,32 @@ func genEd25519(outDir string) error {
 		return fmt.Errorf("sign: %w", err)
 	}
 
-	dst := filepath.Join(outDir, "ed25519-go-signed.json")
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
+	return writeFile(outDir, "ed25519-go-signed.json", append(signed, '\n'))
+}
+
+// vpExtras is what a VP fixture carries after the pinned Known-to-Atum
+// credential: further credentials built for the fixture's holder, and the
+// contexts the envelope is canonicalized with. The zero value adds nothing.
+// MUST mirror the TS generator's genSecp256k1VP / genEd25519VP options.
+type vpExtras struct {
+	vcs      func(holder string) ([]json.RawMessage, error)
+	contexts map[string]any
+}
+
+// envelopeVCs is the pinned credential followed by the extras' credentials.
+func (e vpExtras) envelopeVCs(holder, cryptosuite string, issuanceDate any) ([]json.RawMessage, error) {
+	vcs, err := pinnedVCsFor(holder, cryptosuite, issuanceDate)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if e.vcs == nil {
+		return vcs, nil
+	}
+	more, err := e.vcs(holder)
+	if err != nil {
+		return nil, err
+	}
+	return append(vcs, more...), nil
 }
 
 // genSecp256k1VP signs a FulfillmentQuoteEnvelope (VP wrapping VCs) under
@@ -253,74 +277,74 @@ func genEd25519(outDir string) error {
 // as genSecp256k1 — holder DID = did:pkh:eip155:1:<address> — so the
 // settler identity that signed the inner FQ matches the VP holder (this
 // is the consistency invariant VerifyVP enforces). issuanceDate is the
-// embedded credential's issuanceDate (nil writes JSON null).
-func genSecp256k1VP(outDir, name string, issuanceDate any) error {
-	keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
-	if err != nil {
-		return fmt.Errorf("decode privkey: %w", err)
-	}
-	priv, err := crypto.ToECDSA(keyBytes)
-	if err != nil {
-		return fmt.Errorf("ToECDSA: %w", err)
-	}
-	address := strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
-	holder := "did:pkh:eip155:1:" + address
-
-	vcs, err := pinnedVCsFor(holder, ldverification.ProofTypeSecp256k1Recovery2020, issuanceDate)
+// pinned credential's issuanceDate (nil writes JSON null).
+func genSecp256k1VP(outDir, name string, issuanceDate any, extras vpExtras) error {
+	priv, holder, err := hardhatHolder()
 	if err != nil {
 		return err
 	}
-
+	vcs, err := extras.envelopeVCs(holder, ldverification.ProofTypeSecp256k1Recovery2020, issuanceDate)
+	if err != nil {
+		return err
+	}
 	signed, err := ldverification.SignVPWithCreatedString(vcs, priv, ldverification.SignVPOptions{
-		Holder:             holder,
-		VerificationMethod: holder + "#blockchainAccountId",
-		Challenge:          pinnedVPChallenge,
-		Domain:             pinnedVPDomain,
+		Holder:                holder,
+		VerificationMethod:    holder + "#blockchainAccountId",
+		Challenge:             pinnedVPChallenge,
+		Domain:                pinnedVPDomain,
+		ExtraEnvelopeContexts: extras.contexts,
 	}, pinnedCreated)
 	if err != nil {
 		return fmt.Errorf("SignVP: %w", err)
 	}
-
-	dst := filepath.Join(outDir, name)
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	return nil
+	return writeFile(outDir, name, append(signed, '\n'))
 }
 
 // genEd25519VP signs a FulfillmentQuoteEnvelope under Ed25519Signature2020.
 // Same RFC 8032 zero-seed key as genEd25519; holder is the Solana-style
 // did:pkh from the base58 pubkey. RFC 8032 deterministic — the
 // TS-generated counterpart MUST byte-match (pinned by the cross-language
-// byte-identity test on both sides). issuanceDate is the embedded
+// byte-identity test on both sides). issuanceDate is the pinned
 // credential's issuanceDate (nil writes JSON null).
-func genEd25519VP(outDir, name string, issuanceDate any) error {
-	var seed [32]byte
-	priv := ed25519.NewKeyFromSeed(seed[:])
-	pub := priv.Public().(ed25519.PublicKey)
-	pubBase58 := base58.Encode(pub)
-	holder := "did:pkh:solana:devnet:" + pubBase58
-
-	vcs, err := pinnedVCsFor(holder, ldverification.ProofTypeEd25519Signature2020, issuanceDate)
+func genEd25519VP(outDir, name string, issuanceDate any, extras vpExtras) error {
+	priv, holder := zeroSeedHolder()
+	vcs, err := extras.envelopeVCs(holder, ldverification.ProofTypeEd25519Signature2020, issuanceDate)
 	if err != nil {
 		return err
 	}
-
 	signed, err := ldverification.SignVPEd25519WithCreatedString(vcs, priv, ldverification.SignVPEd25519Options{
-		Holder:             holder,
-		VerificationMethod: holder + "#blockchainAccountId",
-		Challenge:          pinnedVPChallenge,
-		Domain:             pinnedVPDomain,
+		Holder:                holder,
+		VerificationMethod:    holder + "#blockchainAccountId",
+		Challenge:             pinnedVPChallenge,
+		Domain:                pinnedVPDomain,
+		ExtraEnvelopeContexts: extras.contexts,
 	}, pinnedCreated)
 	if err != nil {
 		return fmt.Errorf("SignVPEd25519: %w", err)
 	}
+	return writeFile(outDir, name, append(signed, '\n'))
+}
 
-	dst := filepath.Join(outDir, name)
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
+// hardhatHolder is the secp256k1 VP signer: Hardhat account #0 and its
+// did:pkh holder DID.
+func hardhatHolder() (*ecdsa.PrivateKey, string, error) {
+	keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
+	if err != nil {
+		return nil, "", fmt.Errorf("decode privkey: %w", err)
 	}
-	return nil
+	priv, err := crypto.ToECDSA(keyBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("ToECDSA: %w", err)
+	}
+	return priv, "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex()), nil
+}
+
+// zeroSeedHolder is the ed25519 VP signer: the RFC 8032 zero-seed key and
+// its Solana-style did:pkh holder DID.
+func zeroSeedHolder() (ed25519.PrivateKey, string) {
+	var seed [32]byte
+	priv := ed25519.NewKeyFromSeed(seed[:])
+	return priv, "did:pkh:solana:devnet:" + base58.Encode(priv.Public().(ed25519.PublicKey))
 }
 
 // loadPREContext reads the canonical PaymentRequestEnvelope declaration
@@ -385,11 +409,7 @@ func genSecp256k1PREVP(outDir string) error {
 		return fmt.Errorf("SignVP (PRE): %w", err)
 	}
 
-	dst := filepath.Join(outDir, "secp256k1-go-pre-vp.json")
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	return nil
+	return writeFile(outDir, "secp256k1-go-pre-vp.json", append(signed, '\n'))
 }
 
 // genSecp256k1TypedPREVP signs the same PaymentRequestEnvelope as genSecp256k1PREVP, in the typed
@@ -432,7 +452,7 @@ func genSecp256k1TypedPREVP(outDir string) error {
 	if err != nil {
 		return fmt.Errorf("SignVPTyped (PRE): %w", err)
 	}
-	return os.WriteFile(filepath.Join(outDir, "secp256k1-typed-go-pre-vp.json"), append(signed, '\n'), 0o644)
+	return writeFile(outDir, "secp256k1-typed-go-pre-vp.json", append(signed, '\n'))
 }
 
 // genEd25519PREVP signs a PaymentRequestEnvelope under Ed25519Signature2020.
@@ -470,11 +490,7 @@ func genEd25519PREVP(outDir string) error {
 		return fmt.Errorf("SignVPEd25519 (PRE): %w", err)
 	}
 
-	dst := filepath.Join(outDir, "ed25519-go-pre-vp.json")
-	if err := os.WriteFile(dst, append(signed, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write: %w", err)
-	}
-	return nil
+	return writeFile(outDir, "ed25519-go-pre-vp.json", append(signed, '\n'))
 }
 
 // genVCProofSecp256k1 signs vcBody under
@@ -616,9 +632,19 @@ func writeFixture(outDir, name string, signed map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", name, err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, name), append(body, '\n'), 0o644); err != nil {
+	return writeFile(outDir, name, append(body, '\n'))
+}
+
+// written counts the files the run writes, the JWK sidecars included. Every
+// write goes through writeFile, so the summary line counts what the run
+// actually wrote.
+var written int
+
+func writeFile(outDir, name string, body []byte) error {
+	if err := os.WriteFile(filepath.Join(outDir, name), body, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", name, err)
 	}
+	written++
 	return nil
 }
 
@@ -668,8 +694,8 @@ func genJWKSidecars(outDir string) error {
 	if err != nil {
 		return fmt.Errorf("marshal secp sidecar: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "vc-issuer-secp256k1.jwk.json"), append(secpBytes, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write secp sidecar: %w", err)
+	if err := writeFile(outDir, "vc-issuer-secp256k1.jwk.json", append(secpBytes, '\n')); err != nil {
+		return err
 	}
 
 	// ed25519 JWK from the RFC 8032 zero-seed key.
@@ -695,10 +721,7 @@ func genJWKSidecars(outDir string) error {
 	if err != nil {
 		return fmt.Errorf("marshal ed25519 sidecar: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "vc-issuer-ed25519.jwk.json"), append(edBytes, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write ed25519 sidecar: %w", err)
-	}
-	return nil
+	return writeFile(outDir, "vc-issuer-ed25519.jwk.json", append(edBytes, '\n'))
 }
 
 func b64UrlNoPad(b []byte) string {
@@ -794,60 +817,15 @@ func pinnedThirdPartyVC(cryptosuite string) (json.RawMessage, error) {
 	return json.Marshal(vc)
 }
 
-// genPassThroughVP signs an envelope carrying the pinned Known-to-Atum
-// credential followed by the third-party credential, with the same keys,
-// holders and pinned bindings as genSecp256k1VP / genEd25519VP.
-func genPassThroughVP(outDir, name, cryptosuite string) error {
-	third, err := pinnedThirdPartyVC(cryptosuite)
-	if err != nil {
-		return fmt.Errorf("marshal third-party VC: %w", err)
+// thirdPartyVCs adds the third-party credential to a pass-through fixture.
+func thirdPartyVCs(cryptosuite string) func(string) ([]json.RawMessage, error) {
+	return func(string) ([]json.RawMessage, error) {
+		third, err := pinnedThirdPartyVC(cryptosuite)
+		if err != nil {
+			return nil, fmt.Errorf("marshal third-party VC: %w", err)
+		}
+		return []json.RawMessage{third}, nil
 	}
-	var signed []byte
-	switch cryptosuite {
-	case ldverification.ProofTypeSecp256k1Recovery2020:
-		keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
-		if err != nil {
-			return fmt.Errorf("decode privkey: %w", err)
-		}
-		priv, err := crypto.ToECDSA(keyBytes)
-		if err != nil {
-			return fmt.Errorf("ToECDSA: %w", err)
-		}
-		holder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
-		vcs, err := pinnedVCsFor(holder, cryptosuite, pinnedVCIssuanceDate)
-		if err != nil {
-			return err
-		}
-		signed, err = ldverification.SignVPWithCreatedString(append(vcs, third), priv, ldverification.SignVPOptions{
-			Holder:             holder,
-			VerificationMethod: holder + "#blockchainAccountId",
-			Challenge:          pinnedVPChallenge,
-			Domain:             pinnedVPDomain,
-		}, pinnedCreated)
-		if err != nil {
-			return fmt.Errorf("SignVP: %w", err)
-		}
-	case ldverification.ProofTypeEd25519Signature2020:
-		var seed [32]byte
-		priv := ed25519.NewKeyFromSeed(seed[:])
-		holder := "did:pkh:solana:devnet:" + base58.Encode(priv.Public().(ed25519.PublicKey))
-		vcs, err := pinnedVCsFor(holder, cryptosuite, pinnedVCIssuanceDate)
-		if err != nil {
-			return err
-		}
-		signed, err = ldverification.SignVPEd25519WithCreatedString(append(vcs, third), priv, ldverification.SignVPEd25519Options{
-			Holder:             holder,
-			VerificationMethod: holder + "#blockchainAccountId",
-			Challenge:          pinnedVPChallenge,
-			Domain:             pinnedVPDomain,
-		}, pinnedCreated)
-		if err != nil {
-			return fmt.Errorf("SignVPEd25519: %w", err)
-		}
-	default:
-		return fmt.Errorf("unsupported cryptosuite %q", cryptosuite)
-	}
-	return os.WriteFile(filepath.Join(outDir, name), append(signed, '\n'), 0o644)
 }
 
 // reservedSpellings are the reserved-type spelling fixtures: the pinned
@@ -877,52 +855,31 @@ const (
 	pinnedSpelledVCIssuer = "did:web:impersonator.example"
 )
 
-// genReservedSpellingVP signs a secp256k1 envelope carrying the pinned
-// Known-to-Atum credential followed by the spelled credential.
-func genReservedSpellingVP(outDir, name string, context, types []any) error {
-	keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
-	if err != nil {
-		return fmt.Errorf("decode privkey: %w", err)
+// spelledVCs adds the spelled credential to a reserved-spelling fixture.
+func spelledVCs(context, types []any) func(string) ([]json.RawMessage, error) {
+	return func(holder string) ([]json.RawMessage, error) {
+		spelled, err := json.Marshal(map[string]any{
+			"@context":     context,
+			"id":           pinnedSpelledVCID,
+			"type":         types,
+			"issuer":       pinnedSpelledVCIssuer,
+			"issuanceDate": pinnedVCIssuanceDate,
+			"credentialSubject": map[string]any{
+				"id":   holder,
+				"role": "settler",
+			},
+			"proof": map[string]any{
+				"type":               ldverification.ProofTypeSecp256k1Recovery2020,
+				"created":            pinnedVCIssuanceDate,
+				"verificationMethod": pinnedSpelledVCIssuer + "#key-1",
+				"proofPurpose":       "assertionMethod",
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("marshal spelled VC: %w", err)
+		}
+		return []json.RawMessage{spelled}, nil
 	}
-	priv, err := crypto.ToECDSA(keyBytes)
-	if err != nil {
-		return fmt.Errorf("ToECDSA: %w", err)
-	}
-	holder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
-	vcs, err := pinnedVCsFor(holder, ldverification.ProofTypeSecp256k1Recovery2020, pinnedVCIssuanceDate)
-	if err != nil {
-		return err
-	}
-	spelled, err := json.Marshal(map[string]any{
-		"@context":     context,
-		"id":           pinnedSpelledVCID,
-		"type":         types,
-		"issuer":       pinnedSpelledVCIssuer,
-		"issuanceDate": pinnedVCIssuanceDate,
-		"credentialSubject": map[string]any{
-			"id":   holder,
-			"role": "settler",
-		},
-		"proof": map[string]any{
-			"type":               ldverification.ProofTypeSecp256k1Recovery2020,
-			"created":            pinnedVCIssuanceDate,
-			"verificationMethod": pinnedSpelledVCIssuer + "#key-1",
-			"proofPurpose":       "assertionMethod",
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("marshal spelled VC: %w", err)
-	}
-	signed, err := ldverification.SignVPWithCreatedString(append(vcs, spelled), priv, ldverification.SignVPOptions{
-		Holder:             holder,
-		VerificationMethod: holder + "#blockchainAccountId",
-		Challenge:          pinnedVPChallenge,
-		Domain:             pinnedVPDomain,
-	}, pinnedCreated)
-	if err != nil {
-		return fmt.Errorf("SignVP: %w", err)
-	}
-	return os.WriteFile(filepath.Join(outDir, name), append(signed, '\n'), 0o644)
 }
 
 // The partner-context fixtures carry a credential under a partner's own
@@ -981,46 +938,40 @@ func partnerMembershipVC(holder string) map[string]any {
 	}
 }
 
-// genPartnerVP signs a secp256k1 envelope carrying the pinned Known-to-Atum
-// credential followed by build(holder), canonicalized with the partner
-// context read from contextFile.
-func genPartnerVP(outDir, name, contextURL, contextFile string, build func(holder string) map[string]any) error {
-	raw, err := os.ReadFile(filepath.Join(outDir, contextFile))
+// partnerFixtures are the partner-context fixtures, each written as
+// secp256k1-go-vp-<name>.json. MUST exactly mirror the TS generator's
+// PARTNER_FIXTURES.
+var partnerFixtures = []partnerFixture{
+	{"partner-context", partnerContextURL, partnerContextFile, partnerAttestationVC},
+	{"partner-alias", partnerMembershipContextURL, partnerMembershipContextFile, partnerMembershipVC},
+}
+
+type partnerFixture struct {
+	name, contextURL, contextFile string
+	build                         func(holder string) map[string]any
+}
+
+// partnerExtras adds pf's credential to the envelope, canonicalized with the
+// partner context read from pf.contextFile.
+func partnerExtras(outDir string, pf partnerFixture) (vpExtras, error) {
+	raw, err := os.ReadFile(filepath.Join(outDir, pf.contextFile))
 	if err != nil {
-		return fmt.Errorf("read %s: %w", contextFile, err)
+		return vpExtras{}, fmt.Errorf("read %s: %w", pf.contextFile, err)
 	}
 	var partnerCtx any
 	if err := json.Unmarshal(raw, &partnerCtx); err != nil {
-		return fmt.Errorf("parse %s: %w", contextFile, err)
+		return vpExtras{}, fmt.Errorf("parse %s: %w", pf.contextFile, err)
 	}
-	keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
-	if err != nil {
-		return fmt.Errorf("decode privkey: %w", err)
-	}
-	priv, err := crypto.ToECDSA(keyBytes)
-	if err != nil {
-		return fmt.Errorf("ToECDSA: %w", err)
-	}
-	holder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
-	vcs, err := pinnedVCsFor(holder, ldverification.ProofTypeSecp256k1Recovery2020, pinnedVCIssuanceDate)
-	if err != nil {
-		return err
-	}
-	partner, err := json.Marshal(build(holder))
-	if err != nil {
-		return fmt.Errorf("marshal partner VC: %w", err)
-	}
-	signed, err := ldverification.SignVPWithCreatedString(append(vcs, partner), priv, ldverification.SignVPOptions{
-		Holder:                holder,
-		VerificationMethod:    holder + "#blockchainAccountId",
-		Challenge:             pinnedVPChallenge,
-		Domain:                pinnedVPDomain,
-		ExtraEnvelopeContexts: map[string]any{contextURL: partnerCtx},
-	}, pinnedCreated)
-	if err != nil {
-		return fmt.Errorf("SignVP: %w", err)
-	}
-	return os.WriteFile(filepath.Join(outDir, name), append(signed, '\n'), 0o644)
+	return vpExtras{
+		vcs: func(holder string) ([]json.RawMessage, error) {
+			partner, err := json.Marshal(pf.build(holder))
+			if err != nil {
+				return nil, fmt.Errorf("marshal partner VC: %w", err)
+			}
+			return []json.RawMessage{partner}, nil
+		},
+		contexts: map[string]any{pf.contextURL: partnerCtx},
+	}, nil
 }
 
 // resolveOutDir walks up from the binary's current working directory to

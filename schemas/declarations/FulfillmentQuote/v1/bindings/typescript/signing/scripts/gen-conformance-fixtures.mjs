@@ -130,23 +130,20 @@ async function main() {
   // Pass-through fixtures: the pinned Known-to-Atum credential plus a
   // third-party credential from an unlisted issuer that a verifier with a
   // reserved set must pass through unchecked.
-  await genSecp256k1VP("secp256k1-ts-vp-pass-through.json", PINNED_VC_ISSUANCE_DATE, true);
-  await genEd25519VP("ed25519-ts-vp-pass-through.json", PINNED_VC_ISSUANCE_DATE, true);
+  await genSecp256k1VP("secp256k1-ts-vp-pass-through.json", PINNED_VC_ISSUANCE_DATE, {
+    extraVCs: () => [pinnedThirdPartyVC("EcdsaSecp256k1RecoverySignature2020")],
+  });
+  await genEd25519VP("ed25519-ts-vp-pass-through.json", PINNED_VC_ISSUANCE_DATE, {
+    extraVCs: () => [pinnedThirdPartyVC("Ed25519Signature2020")],
+  });
   for (const sp of RESERVED_SPELLINGS) {
-    await genReservedSpellingVP(`secp256k1-ts-vp-reserved-${sp.name}.json`, sp.context, sp.types);
+    await genSecp256k1VP(`secp256k1-ts-vp-reserved-${sp.name}.json`, PINNED_VC_ISSUANCE_DATE, {
+      extraVCs: (holder) => [spelledVC(sp.context, sp.types, holder)],
+    });
   }
-  await genPartnerVP(
-    "secp256k1-ts-vp-partner-context.json",
-    PARTNER_CONTEXT_URL,
-    PARTNER_CONTEXT_FILE,
-    partnerAttestationVC
-  );
-  await genPartnerVP(
-    "secp256k1-ts-vp-partner-alias.json",
-    PARTNER_MEMBERSHIP_CONTEXT_URL,
-    PARTNER_MEMBERSHIP_CONTEXT_FILE,
-    partnerMembershipVC
-  );
+  for (const pf of PARTNER_FIXTURES) {
+    await genSecp256k1VP(`secp256k1-ts-vp-${pf.name}.json`, PINNED_VC_ISSUANCE_DATE, partnerExtras(pf));
+  }
   await genSecp256k1PREVP();
   await genEd25519PREVP();
   await genSecp256k1TypedPREVP();
@@ -155,9 +152,7 @@ async function main() {
   for (const f of KNOWN_TO_ATUM_V2_FIXTURES) {
     await genKnownToAtumV2VCProofs(f);
   }
-  console.log(
-    `wrote ${15 + RESERVED_SPELLINGS.length + 2 * KNOWN_TO_ATUM_V2_FIXTURES.length} fixtures to ${fixturesDir}`
-  );
+  console.log(`wrote ${written} files to ${fixturesDir}`);
 }
 
 async function genSecp256k1() {
@@ -178,9 +173,7 @@ async function genSecp256k1() {
     chainId: 1,
     created: PINNED_CREATED,
   });
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, "secp256k1-ts-signed.json"), out);
+  writeFixture("secp256k1-ts-signed.json", signed);
 }
 
 async function genEd25519() {
@@ -210,34 +203,30 @@ async function genEd25519() {
     created: PINNED_CREATED,
   });
 
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, "ed25519-ts-signed.json"), out);
+  writeFixture("ed25519-ts-signed.json", signed);
 }
 
-// issuanceDate is the embedded credential's issuanceDate (null writes JSON
-// null).
-async function genSecp256k1VP(fileName, issuanceDate, withThirdParty = false) {
+// genSecp256k1VP and genEd25519VP sign an envelope carrying the pinned
+// Known-to-Atum credential, whose issuanceDate is `issuanceDate` (null writes
+// JSON null), followed by extraVCs(holder), canonicalized with extraContexts.
+// MUST mirror the Go generator's genSecp256k1VP / genEd25519VP and vpExtras.
+async function genSecp256k1VP(fileName, issuanceDate, { extraVCs = () => [], extraContexts } = {}) {
   const wallet = new Wallet(HARDHAT_PRIVKEY);
   const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
 
-  const vcs = pinnedVCsFor(holder, "EcdsaSecp256k1RecoverySignature2020", issuanceDate);
-  if (withThirdParty) vcs.push(pinnedThirdPartyVC("EcdsaSecp256k1RecoverySignature2020"));
+  const vcs = [...pinnedVCsFor(holder, "EcdsaSecp256k1RecoverySignature2020", issuanceDate), ...extraVCs(holder)];
   const signed = await signVP(vcs, HARDHAT_PRIVKEY, {
     holder,
     verificationMethod: `${holder}#blockchainAccountId`,
     challenge: PINNED_VP_CHALLENGE,
     domain: PINNED_VP_DOMAIN,
     created: PINNED_CREATED,
+    ...(extraContexts ? { extraEnvelopeContexts: extraContexts } : {}),
   });
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, fileName), out);
+  writeFixture(fileName, signed);
 }
 
-// issuanceDate is the embedded credential's issuanceDate (null writes JSON
-// null). withThirdParty appends pinnedThirdPartyVC.
-async function genEd25519VP(fileName, issuanceDate, withThirdParty = false) {
+async function genEd25519VP(fileName, issuanceDate, { extraVCs = () => [], extraContexts } = {}) {
   const seed = new Uint8Array(32);
   const keyPair = nacl.sign.keyPair.fromSeed(seed);
   const pub = keyPair.publicKey;
@@ -245,18 +234,16 @@ async function genEd25519VP(fileName, issuanceDate, withThirdParty = false) {
   const pubBase58 = bs58.encode(pub);
   const holder = `did:pkh:solana:devnet:${pubBase58}`;
 
-  const vcs = pinnedVCsFor(holder, "Ed25519Signature2020", issuanceDate);
-  if (withThirdParty) vcs.push(pinnedThirdPartyVC("Ed25519Signature2020"));
+  const vcs = [...pinnedVCsFor(holder, "Ed25519Signature2020", issuanceDate), ...extraVCs(holder)];
   const signed = await signVPEd25519(vcs, priv, {
     holder,
     verificationMethod: `${holder}#blockchainAccountId`,
     challenge: PINNED_VP_CHALLENGE,
     domain: PINNED_VP_DOMAIN,
     created: PINNED_CREATED,
+    ...(extraContexts ? { extraEnvelopeContexts: extraContexts } : {}),
   });
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, fileName), out);
+  writeFixture(fileName, signed);
 }
 
 // genSecp256k1PREVP signs a PaymentRequestEnvelope (the originator-side
@@ -280,9 +267,7 @@ async function genSecp256k1PREVP() {
     envelopeContextUrl: PRE_CONTEXT_URL,
     extraEnvelopeContexts: { [PRE_CONTEXT_URL]: PRE_CONTEXT },
   });
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, "secp256k1-ts-pre-vp.json"), out);
+  writeFixture("secp256k1-ts-pre-vp.json", signed);
 }
 
 // genSecp256k1TypedPREVP signs the same PaymentRequestEnvelope as genSecp256k1PREVP, in the typed
@@ -303,8 +288,7 @@ async function genSecp256k1TypedPREVP() {
     envelopeContextUrl: PRE_CONTEXT_URL,
     extraEnvelopeContexts: { [PRE_CONTEXT_URL]: PRE_CONTEXT },
   });
-  const out = JSON.stringify(sortKeysRecursively(signed)) + "\n";
-  writeFileSync(resolve(fixturesDir, "secp256k1-typed-ts-pre-vp.json"), out);
+  writeFixture("secp256k1-typed-ts-pre-vp.json", signed);
 }
 
 // genEd25519PREVP signs a PaymentRequestEnvelope under Ed25519Signature2020.
@@ -330,9 +314,7 @@ async function genEd25519PREVP() {
     envelopeContextUrl: PRE_CONTEXT_URL,
     extraEnvelopeContexts: { [PRE_CONTEXT_URL]: PRE_CONTEXT },
   });
-  const sortedSigned = sortKeysRecursively(signed);
-  const out = JSON.stringify(sortedSigned) + "\n";
-  writeFileSync(resolve(fixturesDir, "ed25519-ts-pre-vp.json"), out);
+  writeFixture("ed25519-ts-pre-vp.json", signed);
 }
 
 // genVCProofSecp256k1 signs vcBody under
@@ -356,8 +338,7 @@ async function genVCProofSecp256k1(vcBody, fileName) {
     proofPurpose: "assertionMethod",
     created: PINNED_VC_ISSUANCE_DATE,
   });
-  const out = JSON.stringify(sortKeysRecursively(signed)) + "\n";
-  writeFileSync(resolve(fixturesDir, fileName), out);
+  writeFixture(fileName, signed);
 }
 
 // genVCProofEd25519 signs vcBody under Ed25519Signature2020 with the
@@ -374,8 +355,7 @@ async function genVCProofEd25519(vcBody, fileName) {
     proofPurpose: "assertionMethod",
     created: PINNED_VC_ISSUANCE_DATE,
   });
-  const out = JSON.stringify(sortKeysRecursively(signed)) + "\n";
-  writeFileSync(resolve(fixturesDir, fileName), out);
+  writeFixture(fileName, signed);
 }
 
 // genKnownToAtumV2VCProofs mints the two signed credentials for one
@@ -527,13 +507,10 @@ const RESERVED_SPELLINGS = [
 const PINNED_SPELLED_VC_ID = "urn:uuid:3c6b9e1a-7d2f-4b8e-9a1c-2e4f6a8b0c1d";
 const PINNED_SPELLED_VC_ISSUER = "did:web:impersonator.example";
 
-// genReservedSpellingVP signs a secp256k1 envelope carrying the pinned
-// Known-to-Atum credential followed by the spelled credential.
-async function genReservedSpellingVP(fileName, context, types) {
-  const wallet = new Wallet(HARDHAT_PRIVKEY);
-  const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
-  const vcs = pinnedVCsFor(holder, "EcdsaSecp256k1RecoverySignature2020", PINNED_VC_ISSUANCE_DATE);
-  vcs.push({
+// spelledVC is the spelled credential of a reserved-spelling fixture. MUST
+// mirror the Go generator's spelledVCs.
+function spelledVC(context, types, holder) {
+  return {
     "@context": context,
     id: PINNED_SPELLED_VC_ID,
     type: types,
@@ -546,22 +523,14 @@ async function genReservedSpellingVP(fileName, context, types) {
       verificationMethod: `${PINNED_SPELLED_VC_ISSUER}#key-1`,
       proofPurpose: "assertionMethod",
     },
-  });
-  const signed = await signVP(vcs, HARDHAT_PRIVKEY, {
-    holder,
-    verificationMethod: `${holder}#blockchainAccountId`,
-    challenge: PINNED_VP_CHALLENGE,
-    domain: PINNED_VP_DOMAIN,
-    created: PINNED_CREATED,
-  });
-  writeFileSync(resolve(fixturesDir, fileName), JSON.stringify(sortKeysRecursively(signed)) + "\n");
+  };
 }
 
 // The partner-context fixtures carry a credential under a partner's own
 // JSON-LD context, which a verifier reads only when the caller supplies it
 // (verifyVP's extraCredentialContexts). The context documents are the two
-// *-context.json files beside the fixtures, read by both generators and both
-// conformance suites. MUST exactly mirror the Go generator.
+// *-context.jsonld files beside the fixtures, read by both generators and
+// both conformance suites. MUST exactly mirror the Go generator.
 const PARTNER_CONTEXT_URL = "https://partner.example/credentials/v1";
 const PARTNER_CONTEXT_FILE = "partner-credentials-v1-context.jsonld";
 const PARTNER_MEMBERSHIP_CONTEXT_URL = "https://partner.example/membership/v1";
@@ -611,24 +580,34 @@ function partnerMembershipVC(holder) {
   };
 }
 
-// genPartnerVP signs a secp256k1 envelope carrying the pinned Known-to-Atum
-// credential followed by build(holder), canonicalized with the partner context
-// read from contextFile.
-async function genPartnerVP(fileName, contextUrl, contextFile, build) {
+// PARTNER_FIXTURES are the partner-context fixtures, each written as
+// secp256k1-ts-vp-<name>.json. MUST exactly mirror the Go generator's
+// partnerFixtures.
+const PARTNER_FIXTURES = [
+  { name: "partner-context", contextUrl: PARTNER_CONTEXT_URL, contextFile: PARTNER_CONTEXT_FILE, build: partnerAttestationVC },
+  {
+    name: "partner-alias",
+    contextUrl: PARTNER_MEMBERSHIP_CONTEXT_URL,
+    contextFile: PARTNER_MEMBERSHIP_CONTEXT_FILE,
+    build: partnerMembershipVC,
+  },
+];
+
+// partnerExtras adds the fixture's credential to the envelope, canonicalized
+// with the partner context read from its contextFile. MUST mirror the Go
+// generator's partnerExtras.
+function partnerExtras({ contextUrl, contextFile, build }) {
   const partnerCtx = JSON.parse(readFileSync(resolve(fixturesDir, contextFile), "utf-8"));
-  const wallet = new Wallet(HARDHAT_PRIVKEY);
-  const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
-  const vcs = pinnedVCsFor(holder, "EcdsaSecp256k1RecoverySignature2020", PINNED_VC_ISSUANCE_DATE);
-  vcs.push(build(holder));
-  const signed = await signVP(vcs, HARDHAT_PRIVKEY, {
-    holder,
-    verificationMethod: `${holder}#blockchainAccountId`,
-    challenge: PINNED_VP_CHALLENGE,
-    domain: PINNED_VP_DOMAIN,
-    created: PINNED_CREATED,
-    extraEnvelopeContexts: { [contextUrl]: partnerCtx },
-  });
-  writeFileSync(resolve(fixturesDir, fileName), JSON.stringify(sortKeysRecursively(signed)) + "\n");
+  return { extraVCs: (holder) => [build(holder)], extraContexts: { [contextUrl]: partnerCtx } };
+}
+
+// written counts the files the run writes. Every write goes through
+// writeFixture, so the summary line counts what the run actually wrote.
+let written = 0;
+
+function writeFixture(fileName, value) {
+  writeFileSync(resolve(fixturesDir, fileName), JSON.stringify(sortKeysRecursively(value)) + "\n");
+  written++;
 }
 
 // sortKeysRecursively normalizes the JSON object so the on-disk output

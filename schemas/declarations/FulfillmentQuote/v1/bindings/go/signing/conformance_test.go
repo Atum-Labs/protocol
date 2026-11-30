@@ -948,6 +948,10 @@ func prefix(b []byte, n int) string {
 	return string(b[:n]) + "..."
 }
 
+// pinnedConformanceIssuer is the issuer of the pinned Known-to-Atum
+// credential every VP fixture carries.
+const pinnedConformanceIssuer = "did:web:atumlabs.xyz"
+
 // passThroughVPFixtures carry the pinned Known-to-Atum credential followed
 // by a third-party credential from an unlisted issuer that fails every
 // per-VC check (expired, another account's subject, unresolvable issuer).
@@ -980,17 +984,12 @@ func TestConformance_VPPassThroughThirdPartyCredential(t *testing.T) {
 
 			opts := vpHappyOpts(t, f.holder)
 			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
-			opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == "did:web:atumlabs.xyz", true }
+			opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
 			res, err := VerifyVP(signed, opts)
 			if err != nil {
 				t.Fatalf("VerifyVP(%s) refused an unreserved third-party credential: %v", f.file, err)
 			}
-			if len(res.AttestedClaims) != 1 || !bytes.Equal(res.AttestedClaims[0], env.VerifiableCredential[0]) {
-				t.Fatalf("%s: AttestedClaims = %d entries, want exactly the Known-to-Atum credential", f.file, len(res.AttestedClaims))
-			}
-			if len(res.PassThroughClaims) != 1 || !bytes.Equal(res.PassThroughClaims[0], env.VerifiableCredential[1]) {
-				t.Fatalf("%s: PassThroughClaims = %d entries, want the third-party credential byte-identical", f.file, len(res.PassThroughClaims))
-			}
+			assertPassedThrough(t, signed, res)
 
 			opts.RequiredVCTypes = nil
 			if _, err := VerifyVP(signed, opts); err == nil {
@@ -1043,28 +1042,13 @@ func TestConformance_VPReservedTypeSpellingsAreChecked(t *testing.T) {
 					}
 					return
 				}
-				opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == "did:web:atumlabs.xyz", true }
-				_, err := VerifyVP(signed, opts)
-				if !errors.Is(err, ErrVPIssuerNotTrusted) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
-					t.Fatalf("VerifyVP(%s): want ErrVPIssuerNotTrusted on verifiableCredential[1], got %v", file, err)
-				}
-
-				opts.IsIssuerTrusted = func(d string) (bool, bool) {
-					return d == "did:web:atumlabs.xyz" || d == "did:web:impersonator.example", true
-				}
-				res, err := VerifyVP(signed, opts)
-				if err != nil {
-					t.Fatalf("VerifyVP(%s) with both issuers trusted: %v", file, err)
-				}
-				if len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
-					t.Fatalf("%s: %d attested and %d passed through, want both checked", file, len(res.AttestedClaims), len(res.PassThroughClaims))
-				}
+				assertCheckedNotPassedThrough(t, signed, opts, pinnedConformanceIssuer)
 			})
 		}
 	}
 }
 
-// partnerContext reads a partner context document the conformance fixtures
+// partnerContexts reads a partner context document the conformance fixtures
 // were canonicalized with and returns it as ExtraCredentialContexts.
 func partnerContexts(t *testing.T, url, file string) map[string]any {
 	t.Helper()
@@ -1096,18 +1080,13 @@ func TestConformance_VPPartnerContextCredentialPassesThrough(t *testing.T) {
 			}
 			opts := vpHappyOpts(t, holder)
 			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
-			opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == "did:web:atumlabs.xyz", true }
+			opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
 			opts.ExtraCredentialContexts = contexts
 			res, err := VerifyVP(signed, opts)
 			if err != nil {
 				t.Fatalf("VerifyVP(%s) with the partner context: %v", file, err)
 			}
-			if len(res.AttestedClaims) != 1 || !bytes.Equal(res.AttestedClaims[0], env.VerifiableCredential[0]) {
-				t.Fatalf("%s: AttestedClaims = %d entries, want exactly the Known-to-Atum credential", file, len(res.AttestedClaims))
-			}
-			if len(res.PassThroughClaims) != 1 || !bytes.Equal(res.PassThroughClaims[0], env.VerifiableCredential[1]) {
-				t.Fatalf("%s: PassThroughClaims = %d entries, want the partner credential byte-identical", file, len(res.PassThroughClaims))
-			}
+			assertPassedThrough(t, signed, res)
 			opts.ExtraCredentialContexts = nil
 			if _, err := VerifyVP(signed, opts); err == nil {
 				t.Fatalf("VerifyVP(%s) accepted the partner credential without its context", file)
@@ -1130,21 +1109,7 @@ func TestConformance_VPSuppliedContextAliasIsChecked(t *testing.T) {
 			opts := vpHappyOpts(t, holder)
 			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
 			opts.ExtraCredentialContexts = contexts
-			opts.IsIssuerTrusted = func(d string) (bool, bool) { return d == "did:web:atumlabs.xyz", true }
-			_, err := VerifyVP(signed, opts)
-			if !errors.Is(err, ErrVPIssuerNotTrusted) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
-				t.Fatalf("VerifyVP(%s): want ErrVPIssuerNotTrusted on verifiableCredential[1], got %v", file, err)
-			}
-			opts.IsIssuerTrusted = func(d string) (bool, bool) {
-				return d == "did:web:atumlabs.xyz" || d == "did:web:impersonator.example", true
-			}
-			res, err := VerifyVP(signed, opts)
-			if err != nil {
-				t.Fatalf("VerifyVP(%s) with both issuers trusted: %v", file, err)
-			}
-			if len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
-				t.Fatalf("%s: %d attested and %d passed through, want both checked", file, len(res.AttestedClaims), len(res.PassThroughClaims))
-			}
+			assertCheckedNotPassedThrough(t, signed, opts, pinnedConformanceIssuer)
 		})
 	}
 }

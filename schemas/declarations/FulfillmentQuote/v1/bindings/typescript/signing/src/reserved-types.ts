@@ -30,17 +30,17 @@
 import jsonld from "jsonld";
 import type { JsonLdDocument } from "jsonld";
 
-import { W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL } from "@atum-labs/ld-data-integrity";
+import {
+  W3C_VC_V1_CONTEXT_URL,
+  KNOWN_TO_ATUM_V1_CONTEXT_URL,
+  KNOWN_TO_ATUM_V2_CONTEXT_URL,
+  KYC_V1_CONTEXT_URL,
+  SENDER_COMPLIANCE_V1_CONTEXT_URL,
+} from "@atum-labs/ld-data-integrity";
 
 import { fqLoader } from "./canonicalize.js";
 
 type JsonldLoader = ReturnType<typeof fqLoader.toJsonldLoader>;
-
-// Mirrors of the Go lddataintegrity constants the reserved names expand
-// under.
-const KNOWN_TO_ATUM_V2_CONTEXT_URL = "https://schemas.atum.xyz/credentials/known-to-atum/v2";
-const KYC_V1_CONTEXT_URL = "https://schemas.atum.xyz/credentials/kyc/v1";
-const SENDER_COMPLIANCE_V1_CONTEXT_URL = "https://schemas.atum.xyz/credentials/sender-compliance/v1";
 
 // The contexts a reserved name is expanded under to find the IRIs it stands
 // for. Only the bundled loader is used, so a caller-supplied context can

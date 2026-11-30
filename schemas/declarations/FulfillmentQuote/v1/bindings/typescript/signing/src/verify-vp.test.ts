@@ -519,12 +519,13 @@ describe("verifyVP: rejection paths", () => {
   // control signs the same two credentials with a valid date on the second,
   // so the refusal is the second credential's null.
   describe("checks the issuanceDate of every credential", () => {
+    const UNRELATED_TYPE = "https://example.org/credentials#Unrelated";
     async function signWithSecond(issuanceDate: string | null) {
       const wallet = Wallet.createRandom();
       const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
       const second = fixtureVC(holder, {
         id: "urn:uuid:vc-second",
-        type: ["VerifiableCredential", "Unrelated"],
+        type: ["VerifiableCredential", UNRELATED_TYPE],
       }) as unknown as Record<string, unknown>;
       second.issuanceDate = issuanceDate;
       const signed = await signVP(
@@ -542,8 +543,10 @@ describe("verifyVP: rejection paths", () => {
     }
 
     // The second credential's type is reserved, so it walks every check;
-    // an unreserved one is passed through unchecked instead.
-    const reservedSecond = (holder: string) => ({ ...happyOpts(holder), reservedVCTypes: ["Unrelated"] });
+    // an unreserved one is passed through unchecked instead. The type is an
+    // absolute IRI: a short name no loaded context defines would be checked
+    // whatever reservedVCTypes holds.
+    const reservedSecond = (holder: string) => ({ ...happyOpts(holder), reservedVCTypes: [UNRELATED_TYPE] });
 
     it("rejects a null issuanceDate on the second credential", async () => {
       const { signed, holder } = await signWithSecond(null);

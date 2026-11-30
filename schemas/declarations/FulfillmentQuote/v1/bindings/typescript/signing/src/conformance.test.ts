@@ -238,6 +238,40 @@ describe("conformance: VP with a null credential issuanceDate is refused", () =>
   });
 });
 
+// The issuer of the pinned Known-to-Atum credential every VP fixture carries,
+// and the issuer on no trust list of the fixtures' checked credentials.
+const PINNED_ISSUER = "did:web:atumlabs.xyz";
+const IMPOSTOR = "did:web:impersonator.example";
+const pinnedOnly = (d: string) => ({ allowed: d === PINNED_ISSUER, enforced: true });
+
+// expectCheckedNotPassedThrough asserts the fixture's verifiableCredential[1]
+// is checked, not passed through: with only PINNED_ISSUER trusted it is
+// refused on its issuer, and trusting IMPOSTOR too makes the same fixture
+// verify with both credentials checked. Mirror of Go
+// assertCheckedNotPassedThrough.
+async function expectCheckedNotPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  await expect(verifyVP(text, { ...opts, isIssuerTrusted: pinnedOnly })).rejects.toThrow(
+    /verifiableCredential\[1\] issuer .* not in trust anchors/
+  );
+  const res = await verifyVP(text, {
+    ...opts,
+    isIssuerTrusted: (d: string) => ({ allowed: d === PINNED_ISSUER || d === IMPOSTOR, enforced: true }),
+  });
+  expect(res.attestedClaims).toHaveLength(2);
+  expect(res.passThroughClaims).toHaveLength(0);
+}
+
+// expectPassedThrough asserts the fixture verifies with verifiableCredential[0]
+// attested and verifiableCredential[1] passed through. Mirror of Go
+// assertPassedThrough.
+async function expectPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  const vcs = (JSON.parse(text) as { verifiableCredential: Record<string, unknown>[] }).verifiableCredential;
+  expect(vcs).toHaveLength(2);
+  const res = await verifyVP(text, opts);
+  expect(res.attestedClaims).toEqual([vcs[0]]);
+  expect(res.passThroughClaims).toEqual([vcs[1]]);
+}
+
 // Mirror of the Go canonical's TestConformance_VPPassThroughThirdPartyCredential.
 // Each fixture carries the pinned Known-to-Atum credential followed by a
 // third-party credential from an unlisted issuer that fails every per-VC
@@ -258,18 +292,12 @@ describe("conformance: an unreserved third-party credential is passed through", 
   for (const [file, holder] of fixtures) {
     it(`${file}: verifies, with the third-party credential passed through`, async () => {
       const text = readFixture(file).toString("utf-8");
-      const vcs = (JSON.parse(text) as { verifiableCredential: Record<string, unknown>[] })
-        .verifiableCredential;
-      expect(vcs).toHaveLength(2);
-
       const opts: VerifyVPOptions = {
         ...vpHappyOpts(holder),
         requiredVCTypes: ["KnownToAtumVerifiableCredential"],
-        isIssuerTrusted: (d: string) => ({ allowed: d === "did:web:atumlabs.xyz", enforced: true }),
+        isIssuerTrusted: pinnedOnly,
       };
-      const res = await verifyVP(text, opts);
-      expect(res.attestedClaims).toEqual([vcs[0]]);
-      expect(res.passThroughClaims).toEqual([vcs[1]]);
+      await expectPassedThrough(text, opts);
 
       await expect(verifyVP(text, { ...opts, requiredVCTypes: undefined })).rejects.toThrow();
     });
@@ -309,18 +337,7 @@ describe("conformance: a reserved type in another spelling is checked", () => {
           ).rejects.toThrow(/signer|holder|signature/i);
           return;
         }
-        await expect(
-          verifyVP(text, { ...base, isIssuerTrusted: (d: string) => ({ allowed: d === "did:web:atumlabs.xyz", enforced: true }) })
-        ).rejects.toThrow(/verifiableCredential\[1\] issuer .* not in trust anchors/);
-        const res = await verifyVP(text, {
-          ...base,
-          isIssuerTrusted: (d: string) => ({
-            allowed: d === "did:web:atumlabs.xyz" || d === "did:web:impersonator.example",
-            enforced: true,
-          }),
-        });
-        expect(res.attestedClaims).toHaveLength(2);
-        expect(res.passThroughClaims).toHaveLength(0);
+        await expectCheckedNotPassedThrough(text, base);
       });
     }
   }
@@ -336,22 +353,17 @@ describe("conformance: partner credentials under their own contexts", () => {
   const contexts = (url: string, file: string): Record<string, unknown> => ({
     [url]: JSON.parse(readFixture(file).toString("utf-8")),
   });
-  const pinnedOnly = (d: string) => ({ allowed: d === "did:web:atumlabs.xyz", enforced: true });
-
   for (const signer of ["go", "ts"]) {
     const file = `secp256k1-${signer}-vp-partner-context.json`;
     it(`${file}: passes the partner credential through with its context, refused without it`, async () => {
       const text = readFixture(file).toString("utf-8");
-      const vcs = (JSON.parse(text) as { verifiableCredential: Record<string, unknown>[] }).verifiableCredential;
       const opts: VerifyVPOptions = {
         ...vpHappyOpts(holder),
         requiredVCTypes: ["KnownToAtumVerifiableCredential"],
         isIssuerTrusted: pinnedOnly,
         extraCredentialContexts: contexts("https://partner.example/credentials/v1", "partner-credentials-v1-context.jsonld"),
       };
-      const res = await verifyVP(text, opts);
-      expect(res.attestedClaims).toEqual([vcs[0]]);
-      expect(res.passThroughClaims).toEqual([vcs[1]]);
+      await expectPassedThrough(text, opts);
       await expect(verifyVP(text, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
     });
   }
@@ -365,18 +377,7 @@ describe("conformance: partner credentials under their own contexts", () => {
         requiredVCTypes: ["KnownToAtumVerifiableCredential"],
         extraCredentialContexts: contexts("https://partner.example/membership/v1", "partner-membership-v1-context.jsonld"),
       };
-      await expect(verifyVP(text, { ...base, isIssuerTrusted: pinnedOnly })).rejects.toThrow(
-        /verifiableCredential\[1\] issuer .* not in trust anchors/
-      );
-      const res = await verifyVP(text, {
-        ...base,
-        isIssuerTrusted: (d: string) => ({
-          allowed: d === "did:web:atumlabs.xyz" || d === "did:web:impersonator.example",
-          enforced: true,
-        }),
-      });
-      expect(res.attestedClaims).toHaveLength(2);
-      expect(res.passThroughClaims).toHaveLength(0);
+      await expectCheckedNotPassedThrough(text, base);
     });
   }
 });
