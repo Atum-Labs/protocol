@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/x402-atum-escrow",
-  "version": "0.6.0",
+  "version": "0.7.0-rc.1",
   "description": "The atum-escrow x402 scheme as installable mechanisms: client (payer), server (resource-server 402 builder), facilitator (keyless relay to Atum), and a payment-identifier-aware fetch wrapper.",
   "author": "Atum Labs, Inc.",
   "license": "Apache-2.0",
