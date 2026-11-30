@@ -221,6 +221,12 @@ type VerifyVPOptions struct {
 	// of a resolver-published key (see VerifyVCProof / VerifyVCProofOptions
 	// .HolderDID). Empty disables the carve-out — every VC follows the
 	// standard policy path.
+	//
+	// Only a VC that declares one of these types exactly as written gets
+	// the carve-out. When there is a reserved set (see ReservedVCTypes),
+	// every other spelling of one of them (its full IRI, a compact form, a
+	// context term aliasing it) is reserved: such a VC walks the standard
+	// policy path and needs a trusted issuer, whoever issued it.
 	HolderIssuedVCTypes []string
 
 	// MaxVerifiableCredentials caps the envelope's VC array size. The
@@ -661,7 +667,7 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader, suppliedContextURLs(opts))
+	matcher := newReservedTypeMatcher(matcherNames(opts), envelopeJSON, loader, suppliedContextURLs(opts))
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
@@ -749,7 +755,7 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader, suppliedContextURLs(opts))
+	matcher := newReservedTypeMatcher(matcherNames(opts), envelopeJSON, loader, suppliedContextURLs(opts))
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
@@ -881,9 +887,13 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 		// HolderIssuedVCTypes swaps the subject-holder binding + issuer-
 		// trust gates for the (strictly harder) issuer==holder gate — see
 		// VerifyVPOptions.HolderIssuedVCTypes for the trust model. The
-		// carve-out is type-driven so a holder-issued VC masquerading
-		// under a non-carved type (e.g. a self-signed KYCCredential)
-		// still walks the standard policy path and gets rejected there.
+		// carve-out matches a type exactly as written. A holder-issued VC
+		// under a type it doesn't list (a self-signed KYCCredential, say)
+		// gets no carve-out: it walks the standard policy path and is
+		// refused there when its type is reserved, or is passed through
+		// below when it isn't, like any other unreserved VC. Any other
+		// spelling of a listed type is reserved whenever there is a
+		// reserved set (see matcherNames), so it is checked too.
 		holderIssued := vcTypeIntersects(vc, opts.HolderIssuedVCTypes)
 
 		// Pass-through. A VC that declares no reserved type, and isn't
@@ -1003,6 +1013,27 @@ func reservedVCTypes(opts VerifyVPOptions) []string {
 		}
 	}
 	return reserved
+}
+
+// matcherNames are the names the reserved-type matcher matches: the reserved
+// set and, when there is one, HolderIssuedVCTypes. A VC that declares a
+// holder-issued type exactly as written takes the holder-issued path before
+// the matcher is asked; one that spells a holder-issued type any other way
+// (its full IRI, say) is reserved, so it walks the standard policy path and
+// needs a trusted issuer. Nil when there is no reserved set, which checks
+// every VC.
+func matcherNames(opts VerifyVPOptions) []string {
+	reserved := reservedVCTypes(opts)
+	if len(reserved) == 0 {
+		return nil
+	}
+	names := slices.Clone(reserved)
+	for _, t := range opts.HolderIssuedVCTypes {
+		if !slices.Contains(names, t) {
+			names = append(names, t)
+		}
+	}
+	return names
 }
 
 // suppliedContextURLs are the URLs of the caller's ExtraCredentialContexts.

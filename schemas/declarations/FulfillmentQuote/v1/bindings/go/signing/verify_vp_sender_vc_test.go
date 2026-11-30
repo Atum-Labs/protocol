@@ -553,3 +553,38 @@ func TestVerifyVP_HolderIssuedVC_DualTypeSmuggling_Rejected(t *testing.T) {
 		assertRejected(t, opts)
 	})
 }
+
+// A holder-issued type spelled any way other than exactly as listed gets no
+// carve-out: with a reserved set it is reserved, so it walks the standard
+// policy path. A SenderComplianceCredential typed as its full IRI is refused
+// on the subject-holder binding whether the holder or another key issued it,
+// where the listed short name takes the carve-out (see
+// TestVerifyVP_HolderIssuedSenderVC_HappyPath_StrictModes).
+func TestVerifyVP_HolderIssuedTypeInAnotherSpelling_IsChecked(t *testing.T) {
+	const senderComplianceIRI = "https://schemas.atum.xyz/credentials/sender-compliance/v1#SenderComplianceCredential"
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+	const issuerDID = "did:web:atumlabs.test"
+	senderPriv := newSecpKey(t)
+	senderDID := holderDIDForKey(senderPriv)
+	trustedVC := mintTrustedVCForSubject(t, issuerPriv, issuerDID, holderDID)
+	resolver := &mockResolver{issuerDID: issuerDID, vmSet: issuerVMSet(t, issuerPriv, issuerDID)}
+
+	otherPriv := newSecpKey(t)
+	for name, signer := range map[string]*ecdsa.PrivateKey{"issued by the holder": holderPriv, "issued by another key": otherPriv} {
+		t.Run(name, func(t *testing.T) {
+			senderVC := mintSenderVCForTest(t, signer, senderVCParams{
+				IssuerDID:  holderDIDForKey(signer),
+				SubjectDID: senderDID,
+				VCTypes:    []any{"VerifiableCredential", senderComplianceIRI},
+			})
+			envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trustedVC, senderVC})
+			res, err := VerifyVP(envelope, senderHappyOpts(holderDID, issuerDID, resolver))
+			if !errors.Is(err, ErrVPSubjectHolderMismatch) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+				t.Fatalf("want ErrVPSubjectHolderMismatch on verifiableCredential[1] (standard path), got %v with %d passed through",
+					err, len(res.PassThroughClaims))
+			}
+		})
+	}
+}
