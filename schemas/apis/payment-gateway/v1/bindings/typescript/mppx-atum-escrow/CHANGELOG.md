@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Supports `mppx` up to 0.21.2 (peer range `>=0.8.12 <0.21.3`), so `npm install` in a new project resolves without pinning `viem`. Projects on `mppx` 0.8.x keep working unchanged.
 - The bundled signing-policy library moves to zod 4, matching this package's existing `zod` peer (`^4.4.3`, unchanged). The API and payment behavior do not change.
 - The bundled payment-gateway client's quote-request response types gain an optional `error`. Payments made through this package never create a quote request, so they behave as before.
 - The package moved within the protocol repository, from `schemas/apis/payment-gateway/v1/bindings/mppx-atum-escrow/` to `schemas/apis/payment-gateway/v1/bindings/typescript/mppx-atum-escrow/`, beside the other payment-gateway bindings split by language. Only the manifest `homepage` and `repository.directory` change; the published name, entry points and behavior do not.
