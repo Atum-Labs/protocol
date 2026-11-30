@@ -151,6 +151,9 @@ jobs:
               - 'contracts/evm/source/**'
               - 'contracts/evm/bindings/**'
               - 'contracts/evm/conformance/**'
+              # The fee vectors test/Escrow.feeVectors.t.sol runs through determineFee; the Solana and
+              # Stellar suites read the same file.
+              - 'contracts/conformance/**'
               # The SDK-built awards test/Escrow.awardSdkVectors.t.sol submits to the escrow.
               - 'schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json'
             tvm:
@@ -164,6 +167,9 @@ jobs:
               - 'contracts/svm/source/**'
               - 'contracts/svm/bindings/**'
               - 'contracts/svm/conformance/**'
+              # The fee vectors cross_vm_fee_parity_tests runs through compute_fee; the EVM and
+              # Stellar suites read the same file.
+              - 'contracts/conformance/**'
               # tests/16_reserve_sdk.ts runs the SDK's award builders on the local validator.
               - 'schemas/declarations/PaymentRequest/v1/bindings/typescript/sender-auth/src/**'
               - 'schemas/declarations/PaymentRequest/v1/bindings/typescript/sender-auth/package.json'
@@ -172,6 +178,9 @@ jobs:
             # to this lane is exercised by the PR that makes it.
             stellar:
               - 'contracts/stellar/**'
+              # The fee vectors test_fees.rs runs through determine_fee; the EVM and Solana suites
+              # read the same file.
+              - 'contracts/conformance/**'
               - '.github/workflows/ci.yml'
             # Wire (proto) contracts: lint + regenerate-and-check the committed bindings.
             proto:
@@ -857,6 +866,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/vectors-venv"
           "$RUNNER_TEMP/vectors-venv/bin/pip" install --quiet cryptography==46.0.3
           "$RUNNER_TEMP/vectors-venv/bin/python" contracts/stellar/conformance/regenerate_vectors.py --check
+      # The fee fixture the EVM, Solana and Stellar suites all read; its generator needs no packages.
+      - name: Check the shared fee vectors are in sync
+        working-directory: .
+        run: python3 contracts/conformance/fees/regenerate_vectors.py --check
 
   # The Stellar wasm is what gets deployed, and nothing else in CI builds it: the lane above runs the
   # contracts natively. This one builds it with the Stellar CLI the deploy README pins and PUBLISHES the
