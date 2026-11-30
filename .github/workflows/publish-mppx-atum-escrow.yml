@@ -85,17 +85,23 @@ jobs:
         working-directory: schemas/apis/payment-gateway/v1/bindings/typescript/mppx-atum-escrow
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      # Fail fast on a malformed package_name. This is format hygiene, not access
-      # control (the scope is fixed and only maintainers can dispatch this): it
+      # Fail fast on a malformed package_name. This is format hygiene, not a
+      # permission check (the scope is fixed and only maintainers can dispatch this): it
       # stops a typo from publishing an unremovable mis-named package. The pattern
       # stays permissive so distinct names like mppx-atum-escrow-visa still pass.
       - name: Validate inputs
         run: |
-          if ! printf '%s' "$PACKAGE_NAME" | grep -Eq '^[a-z0-9][a-z0-9._-]*$'; then
+          if ! [[ "$PACKAGE_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
             echo "Invalid package_name '$PACKAGE_NAME'. Use lowercase letters, digits, dot, underscore, or dash, starting with a letter or digit."
             exit 1
           fi
-          echo "inputs ok: ${SCOPE}/${PACKAGE_NAME}"
+          # npm applies --access to an existing package, so a restricted publish
+          # of this public package would make it private.
+          if [ "$PACKAGE_NAME" = "mppx-atum-escrow" ] && [ "$ACCESS" != "public" ]; then
+            echo "access must be public for ${SCOPE}/$PACKAGE_NAME. Use a distinct package_name for a restricted package."
+            exit 1
+          fi
+          echo "inputs ok: ${SCOPE}/${PACKAGE_NAME} ($ACCESS)"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -133,8 +139,10 @@ jobs:
         # Token-less publish via OIDC: the npm CLI (>= 11.5.1) authenticates with
         # the workflow id-token against the package's configured trusted publisher,
         # so no NPM_TOKEN is needed. pnpm does not perform the OIDC handshake, so
-        # this step uses npm. On a public package, --provenance fails the publish
-        # rather than ship it without an attestation linking it to this commit.
+        # this step uses npm. From a public repo npm turns provenance on by itself
+        # only when it can confirm the package is public, and publishes without it
+        # when that check fails; --provenance makes the publish fail instead. The
+        # restricted publish has no flag: provenance is only for public packages.
         run: |
           npm install -g 'npm@^11.5.1'
           npm -v
