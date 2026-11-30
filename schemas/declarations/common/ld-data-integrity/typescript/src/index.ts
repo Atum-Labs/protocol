@@ -13,6 +13,8 @@ export {
   ED25519_SIGNATURE_2020_V1_CTX_URL,
   KNOWN_TO_ATUM_V1_CONTEXT_URL,
   KNOWN_TO_ATUM_V2_CONTEXT_URL,
+  KYC_V1_CONTEXT_URL,
+  SENDER_COMPLIANCE_V1_CONTEXT_URL,
 } from "./documentLoader.js";
 
 export { canonicalize } from "./canonicalize.js";
