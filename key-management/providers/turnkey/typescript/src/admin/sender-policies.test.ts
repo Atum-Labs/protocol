@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildEscrowDestination } from '@atum-labs/payment-request-sender-auth';
+import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-request-sender-auth';
 
 import {
   TRON_PERMIT2,
@@ -8,6 +8,13 @@ import {
   tronBase58ToEvmHex,
   tronTip712ChainId,
 } from './sender-policies';
+
+const ESCROW = '0xA61a0C025943Aa79B73D8D07E3aDbEe1873738b4';
+const RESERVER = '0xd0f080E23F95571D26eEb1FAD24a5F3d66835195';
+const RELEASER = '0x27050EE47befC43F4dF7807a7AA8073039e5fa89';
+const PAYEE = '0xc0ffee254729296a45a3885639ac7e10f9d54979';
+const TRON_ESCROW = 'TFsgzfpVixWBCHEaHUsXtwe6ebVqTgbRYg';
+const TRON_ACCOUNT = 'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs';
 
 describe('tronBase58ToEvmHex', () => {
   it('decodes a valid Tron base58check address to its 20-byte EVM hex form', () => {
@@ -19,7 +26,7 @@ describe('tronBase58ToEvmHex', () => {
     expect(tronBase58ToEvmHex(TRON_PERMIT2.shasta)).toBe(
       '9433ffaad19a9aaff9ec184b879dd23ba5a6553d',
     );
-    expect(tronBase58ToEvmHex('TFsgzfpVixWBCHEaHUsXtwe6ebVqTgbRYg')).toBe(
+    expect(tronBase58ToEvmHex(TRON_ESCROW)).toBe(
       '40c5a066175440cf577b80431d0ac8936212caa9',
     );
   });
@@ -84,19 +91,13 @@ describe('buildSenderPolicies Solana escrow programs', () => {
 describe('buildSenderPolicies Permit2 typed-data allow', () => {
   const BASE = 'eip155:8453';
   const TRON = 'tron:shasta';
-  const ESCROW = '0xA61a0C025943Aa79B73D8D07E3aDbEe1873738b4';
   const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
-  const RESERVER = '0xd0f080E23F95571D26eEb1FAD24a5F3d66835195';
-  const RELEASER = '0x27050EE47befC43F4dF7807a7AA8073039e5fa89';
   // Composed through the SAME function the payer signs through, not transcribed. That is the
   // point of the test: it pins the emitted literal to the producer, so a change to the casing
   // rule breaks here instead of silently denying every payment in production. The Solana one is
   // here on purpose — a Base-to-Solana payment is an EVM-source deposit whose witness carries a
   // base58 destination, and base58 is where folding does the damage.
-  const DEST_EVM = buildEscrowDestination(
-    `eip155:8453/erc20:${USDC}`,
-    '0xc0ffee254729296a45a3885639ac7e10f9d54979',
-  );
+  const DEST_EVM = buildEscrowDestination(`eip155:8453/erc20:${USDC}`, PAYEE);
   const DEST_SOL = buildEscrowDestination(
     'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/spl:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
@@ -136,6 +137,25 @@ describe('buildSenderPolicies Permit2 typed-data allow', () => {
     // Integer, not the hex string ethers puts on the wire — Turnkey re-parses it and refuses
     // the hex form at policy-create time.
     expect(c).toContain('eth.eip_712.domain.chain_id == 8453');
+  });
+
+  it('pins the exact EVM condition, so a dropped or reordered clause fails here', () => {
+    const p = allow();
+    expect(p.effect).toBe('EFFECT_ALLOW');
+    expect(p.condition).toBe(
+      "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && " +
+        "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712' && " +
+        "activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && " +
+        "eth.eip_712.primary_type == 'PermitWitnessTransferFrom' && " +
+        "eth.eip_712.domain.name == 'Permit2' && " +
+        "eth.eip_712.domain.verifying_contract == '0x000000000022d473030f116ddee9f6b43ac78ba3' && " +
+        'eth.eip_712.domain.chain_id == 8453 && ' +
+        "eth.eip_712.message['spender'] in ['0xa61a0c025943aa79b73d8d07e3adbee1873738b4'] && " +
+        "eth.eip_712.message['permitted']['token'] in ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] && " +
+        "eth.eip_712.message['witness']['reserver'] in ['0xd0f080e23f95571d26eeb1fad24a5f3d66835195'] && " +
+        "eth.eip_712.message['witness']['releaser'] in ['0x27050ee47befc43f4df7807a7aa8073039e5fa89'] && " +
+        `eth.eip_712.message['witness']['destination'] in ['${DEST_EVM}', '${DEST_SOL}']`,
+    );
   });
 
   it('binds spender, which is the funds destination Permit2 leaves unsigned', () => {
@@ -187,10 +207,10 @@ describe('buildSenderPolicies Permit2 typed-data allow', () => {
     const policies = buildSenderPolicies(
       {
         network: 'testnet',
-        allowedTokens: { Tron: ['TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs'] },
+        allowedTokens: { Tron: [TRON_ACCOUNT] },
         // Base58 on purpose: the emitter must convert these to the TIP-712 message form while
         // the calldata policy keeps the base58 spelling.
-        escrows: { Tron: ['TFsgzfpVixWBCHEaHUsXtwe6ebVqTgbRYg'] },
+        escrows: { Tron: [TRON_ESCROW] },
         allowedDestinations: { Tron: [DEST_EVM] },
         reservers: { Tron: [RESERVER] },
         releasers: { Tron: [RELEASER] },
@@ -202,16 +222,16 @@ describe('buildSenderPolicies Permit2 typed-data allow', () => {
     expect(c).toContain('eth.eip_712.domain.chain_id == 2494104990');
     // Address MEMBERS are hex on Tron: the TIP-712 message strips the 0x41 prefix. A base58
     // literal here would match nothing, while the calldata policy below still needs base58.
-    const tokenHex = tronBase58ToEvmHex('TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs');
+    const tokenHex = tronBase58ToEvmHex(TRON_ACCOUNT);
     expect(c).toContain(`eth.eip_712.message['permitted']['token'] in ['0x${tokenHex}']`);
-    expect(c).not.toContain('TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs');
+    expect(c).not.toContain(TRON_ACCOUNT);
     // A base58 spender is converted too, not just the token.
     expect(c).toContain(
-      `eth.eip_712.message['spender'] in ['0x${tronBase58ToEvmHex('TFsgzfpVixWBCHEaHUsXtwe6ebVqTgbRYg')}']`,
+      `eth.eip_712.message['spender'] in ['0x${tronBase58ToEvmHex(TRON_ESCROW)}']`,
     );
     // …while the calldata policy still matches the base58 contract address on the wire.
     const approve = policies.find((p) => p.policyName === `allowApproveToPermit2 (${TRON})`)!;
-    expect(approve.condition).toContain("'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs'");
+    expect(approve.condition).toContain(`'${TRON_ACCOUNT}'`);
   });
 
   it('rejects a Tron address that is neither base58 nor 20-byte hex', () => {
@@ -271,6 +291,106 @@ describe('buildSenderPolicies Permit2 typed-data allow', () => {
     expect(
       policies.find((p) => p.policyName === `allowApproveToPermit2 (${BASE})`)!.condition,
     ).toContain(`eth.tx.data[34..74] == '${alt.replace(/^0x/, '')}'`);
+  });
+});
+
+describe('buildSenderPolicies reserve-witness typed-data allow', () => {
+  const BASE = 'eip155:84532';
+  const TRON = 'tron:shasta';
+  const SOLANA = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+  const ESCROW_2 = '0x0f875601504c9179562506afa34b2d084268869b';
+  const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
+  const DEST = buildEscrowDestination(`eip155:84532/erc20:${USDC}`, PAYEE);
+  const extras = {
+    network: 'testnet' as const,
+    allowedTokens: { Base: [USDC], Tron: [TRON_ACCOUNT] },
+    escrows: { Base: [ESCROW], Tron: [TRON_ESCROW] },
+    allowedDestinations: { Base: [DEST], Tron: [DEST] },
+    reservers: { Base: [RESERVER], Tron: [TRON_ACCOUNT] },
+    releasers: { Base: [RELEASER], Tron: [TRON_ACCOUNT] },
+    solanaEscrowProgramId: 'AAAAescrow',
+  };
+  const chains = [
+    { key: 'Base', kind: 'evm' as const, chainId: BASE },
+    { key: 'Tron', kind: 'tron' as const, chainId: TRON },
+    { key: 'Solana', kind: 'solana' as const, chainId: SOLANA },
+  ];
+  const reserveAllow = (chainId: string, over: Record<string, unknown> = {}) =>
+    buildSenderPolicies({ ...extras, ...over } as never, chains).find(
+      (p) => p.policyName === `allowReserveWitnessTypedData (${chainId})`,
+    );
+
+  it('emits one reserve allow per EVM and Tron chain and none for Solana', () => {
+    const names = buildSenderPolicies(extras as never, chains)
+      .map((p) => p.policyName)
+      .filter((n) => n.startsWith('allowReserveWitnessTypedData'));
+    expect(names).toEqual([
+      `allowReserveWitnessTypedData (${BASE})`,
+      `allowReserveWitnessTypedData (${TRON})`,
+    ]);
+  });
+
+  it('pins the exact EVM condition', () => {
+    const p = reserveAllow(BASE)!;
+    expect(p.effect).toBe('EFFECT_ALLOW');
+    expect(p.condition).toBe(
+      "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && " +
+        "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712' && " +
+        "activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && " +
+        "eth.eip_712.primary_type == 'ReserveWitness' && " +
+        "eth.eip_712.domain.name == 'Escrow' && " +
+        "eth.eip_712.domain.version == '3' && " +
+        'eth.eip_712.domain.chain_id == 84532 && ' +
+        `eth.eip_712.domain.verifying_contract in ['${ESCROW.toLowerCase()}']`,
+    );
+  });
+
+  it('pins the exact Tron condition: masked chain id, escrow in hex', () => {
+    expect(reserveAllow(TRON)!.condition).toBe(
+      "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && " +
+        "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712' && " +
+        "activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && " +
+        "eth.eip_712.primary_type == 'ReserveWitness' && " +
+        "eth.eip_712.domain.name == 'Escrow' && " +
+        "eth.eip_712.domain.version == '3' && " +
+        'eth.eip_712.domain.chain_id == 2494104990 && ' +
+        `eth.eip_712.domain.verifying_contract in ['0x${tronBase58ToEvmHex(TRON_ESCROW)}']`,
+    );
+  });
+
+  // Built by the same function the award signs through, so a domain drift in either encoder
+  // breaks here instead of refusing every award.
+  it.each([
+    [BASE, ESCROW, RESERVER],
+    [TRON, TRON_ESCROW, TRON_ACCOUNT],
+  ])('binds the domain the award reserve carries on %s', (network, escrowContract, settler) => {
+    const prehash = JSON.parse(
+      buildReserveMessage({
+        network,
+        escrowContract,
+        depositId: '0x' + '11'.repeat(32),
+        quoteHash: '0x' + '22'.repeat(32),
+        settler,
+        sourceAmount: '1000000',
+      }).message_prehash,
+    ) as {
+      primaryType: string;
+      domain: { name: string; version: string; chainId: string; verifyingContract: string };
+    };
+    const c = reserveAllow(network)!.condition;
+    expect(c).toContain(`eth.eip_712.primary_type == '${prehash.primaryType}'`);
+    expect(c).toContain(`eth.eip_712.domain.name == '${prehash.domain.name}'`);
+    expect(c).toContain(`eth.eip_712.domain.version == '${prehash.domain.version}'`);
+    expect(c).toContain(`eth.eip_712.domain.chain_id == ${BigInt(prehash.domain.chainId)}`);
+    expect(c).toContain(
+      `eth.eip_712.domain.verifying_contract in ['${prehash.domain.verifyingContract.toLowerCase()}']`,
+    );
+  });
+
+  it('lists every configured escrow as a verifying contract', () => {
+    expect(reserveAllow(BASE, { escrows: { Base: [ESCROW, ESCROW_2], Tron: [TRON_ESCROW] } })!.condition).toContain(
+      `eth.eip_712.domain.verifying_contract in ['${ESCROW.toLowerCase()}', '${ESCROW_2}']`,
+    );
   });
 });
 

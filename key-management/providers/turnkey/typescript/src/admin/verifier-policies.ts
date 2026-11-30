@@ -26,6 +26,8 @@
 import { buildAllowStellarRawPayloadPolicy, type PolicyDefinition } from './policies';
 import type { ChainEntry } from './sender-policies';
 import {
+  ESCROW_DOMAIN_NAME,
+  ESCROW_DOMAIN_VERSION,
   assertEvmAddress,
   evmNumericChainId,
   toTronEvmHex,
@@ -33,9 +35,7 @@ import {
   typedDataOnlyRawSigningDenies,
 } from './sender-policies';
 
-/** The escrow's EIP-712 domain for every V3 witness, on EVM and Tron alike. */
-export const ESCROW_DOMAIN_NAME = 'Escrow';
-export const ESCROW_DOMAIN_VERSION = '3';
+export { ESCROW_DOMAIN_NAME, ESCROW_DOMAIN_VERSION };
 
 /** The two structs the verifier signs, one allow each. */
 export const VERIFIER_WITNESSES = ['ReleaseWitness', 'RefundWitness'] as const;

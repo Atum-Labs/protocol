@@ -947,3 +947,224 @@ func prefix(b []byte, n int) string {
 	}
 	return string(b[:n]) + "..."
 }
+
+// pinnedConformanceIssuer is the issuer of the pinned Known-to-Atum
+// credential every VP fixture carries.
+const pinnedConformanceIssuer = "did:web:atumlabs.xyz"
+
+// passThroughVPFixtures carry the pinned Known-to-Atum credential followed
+// by a third-party credential from an unlisted issuer that fails every
+// per-VC check (expired, another account's subject, unresolvable issuer).
+var passThroughVPFixtures = []struct{ file, holder string }{
+	{"secp256k1-go-vp-pass-through.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+	{"secp256k1-ts-vp-pass-through.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+	{"ed25519-go-vp-pass-through.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+	{"ed25519-ts-vp-pass-through.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+}
+
+// TestConformance_VPPassThroughThirdPartyCredential: with Known-to-Atum
+// required (so reserved) and issuer trust strict on the pinned issuer,
+// every pass-through fixture, Go-signed and TS-signed, verifies; the
+// third-party credential comes back byte-identical in PassThroughClaims.
+// With no reserved set the same envelope is refused: every credential walks
+// every check.
+// The TS conformance suite asserts the same verdicts.
+func TestConformance_VPPassThroughThirdPartyCredential(t *testing.T) {
+	for _, f := range passThroughVPFixtures {
+		t.Run(f.file, func(t *testing.T) {
+			signed := readFixture(t, f.file)
+			var env struct {
+				VerifiableCredential []json.RawMessage `json:"verifiableCredential"`
+			}
+			if err := json.Unmarshal(signed, &env); err != nil {
+				t.Fatalf("parse %s: %v", f.file, err)
+			}
+			if len(env.VerifiableCredential) != 2 {
+				t.Fatalf("%s carries %d credentials, want 2", f.file, len(env.VerifiableCredential))
+			}
+
+			opts := vpHappyOpts(t, f.holder)
+			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+			opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
+			res, err := VerifyVP(signed, opts)
+			if err != nil {
+				t.Fatalf("VerifyVP(%s) refused an unreserved third-party credential: %v", f.file, err)
+			}
+			assertPassedThrough(t, signed, res)
+
+			opts.RequiredVCTypes = nil
+			if _, err := VerifyVP(signed, opts); err == nil {
+				t.Fatalf("VerifyVP(%s) accepted the third-party credential with no reserved set", f.file)
+			}
+		})
+	}
+}
+
+// TestConformance_Ed25519PassThroughVPFixturesAreByteIdentical: the
+// pass-through pair is RFC 8032 deterministic like the others.
+func TestConformance_Ed25519PassThroughVPFixturesAreByteIdentical(t *testing.T) {
+	goSigned := readFixture(t, "ed25519-go-vp-pass-through.json")
+	tsSigned := readFixture(t, "ed25519-ts-vp-pass-through.json")
+	if !bytes.Equal(goSigned, tsSigned) {
+		t.Fatalf("ed25519 pass-through VP fixtures differ between Go and TS signers")
+	}
+}
+
+// reservedSpellingVPFixtures carry the pinned Known-to-Atum credential
+// followed by a credential from an issuer on no trust list whose type is the
+// reserved type in another JSON-LD spelling, a short name no context defines,
+// no type at all, or whose nested status entry has a type no context defines.
+// Its subject is the holder and its dates are valid.
+var reservedSpellingVPFixtures = []string{"iri", "compact", "compact-no-context", "undefined", "empty", "nested-undefined"}
+
+// crossLanguageDivergentSpellings are the reserved-spelling fixtures with a
+// type no context defines. json-gold and jsonld.js canonicalize such a type
+// differently, so the other language's fixture never verifies: its holder
+// signature fails.
+var crossLanguageDivergentSpellings = map[string]bool{"undefined": true, "nested-undefined": true}
+
+// TestConformance_VPReservedTypeSpellingsAreChecked: with Known-to-Atum
+// required and issuer trust strict on the pinned issuer, every
+// reserved-spelling fixture, Go-signed and TS-signed, is refused on the
+// spelled credential's issuer; trusting that issuer too makes it verify
+// with both credentials checked. So the spelled credential was checked, not
+// passed through. The TS conformance suite asserts the same verdicts.
+//
+// A type no context defines, on the credential or nested in it,
+// canonicalizes differently in json-gold and jsonld.js, so the other
+// language's "undefined" and "nested-undefined" fixtures never verify here:
+// their holder signature fails. They are refused either way and never passed
+// through, which is what this asserts for those.
+func TestConformance_VPReservedTypeSpellingsAreChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	for _, spelling := range reservedSpellingVPFixtures {
+		for _, signer := range []string{"go", "ts"} {
+			file := "secp256k1-" + signer + "-vp-reserved-" + spelling + ".json"
+			t.Run(file, func(t *testing.T) {
+				signed := readFixture(t, file)
+				opts := vpHappyOpts(t, holder)
+				opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+				if crossLanguageDivergentSpellings[spelling] && signer == "ts" {
+					opts.IsIssuerTrusted = func(string) (bool, bool) { return true, true }
+					if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
+						t.Fatalf("VerifyVP(%s): want the cross-language holder-signature refusal, got %v", file, err)
+					}
+					return
+				}
+				assertCheckedNotPassedThrough(t, signed, opts, pinnedConformanceIssuer)
+			})
+		}
+	}
+}
+
+// partnerContexts reads a partner context document the conformance fixtures
+// were canonicalized with and returns it as ExtraCredentialContexts.
+func partnerContexts(t *testing.T, url, file string) map[string]any {
+	t.Helper()
+	var ctx any
+	if err := json.Unmarshal(readFixture(t, file), &ctx); err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	return map[string]any{url: ctx}
+}
+
+// TestConformance_VPPartnerContextCredentialPassesThrough: a partner
+// credential under its own context, from an unlisted issuer, expired and
+// about another account, passes through, byte-identical, when the verifier
+// is given that context; without it the presentation is refused, since the
+// loader never fetches a context. Go-signed and TS-signed alike; the TS
+// conformance suite asserts the same verdicts.
+func TestConformance_VPPartnerContextCredentialPassesThrough(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	contexts := partnerContexts(t, "https://partner.example/credentials/v1", "partner-credentials-v1-context.jsonld")
+	for _, signer := range []string{"go", "ts"} {
+		file := "secp256k1-" + signer + "-vp-partner-context.json"
+		t.Run(file, func(t *testing.T) {
+			signed := readFixture(t, file)
+			var env struct {
+				VerifiableCredential []json.RawMessage `json:"verifiableCredential"`
+			}
+			if err := json.Unmarshal(signed, &env); err != nil || len(env.VerifiableCredential) != 2 {
+				t.Fatalf("parse %s: %v (%d credentials)", file, err, len(env.VerifiableCredential))
+			}
+			opts := vpHappyOpts(t, holder)
+			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+			opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
+			opts.ExtraCredentialContexts = contexts
+			res, err := VerifyVP(signed, opts)
+			if err != nil {
+				t.Fatalf("VerifyVP(%s) with the partner context: %v", file, err)
+			}
+			assertPassedThrough(t, signed, res)
+			opts.ExtraCredentialContexts = nil
+			if _, err := VerifyVP(signed, opts); err == nil {
+				t.Fatalf("VerifyVP(%s) accepted the partner credential without its context", file)
+			}
+		})
+	}
+}
+
+// TestConformance_VPMergedNodeTypeIsChecked: a credential whose declared
+// types are all unreserved, but whose subject or issuer object names the
+// credential's own id with the Known-to-Atum type. JSON-LD merges nodes that
+// share an @id, so the credential has that type, and it is checked: its holder
+// signature verifies in both languages, and it is then refused at
+// verifiableCredential[1], on its subject (which isn't the holder) or its
+// issuer (the credential's id, on no trust list). It never passes through.
+func TestConformance_VPMergedNodeTypeIsChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	for _, name := range []string{"subject-merge", "issuer-merge"} {
+		for _, signer := range []string{"go", "ts"} {
+			file := "secp256k1-" + signer + "-vp-reserved-" + name + ".json"
+			t.Run(file, func(t *testing.T) {
+				opts := vpHappyOpts(t, holder)
+				opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+				opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
+				res, err := VerifyVP(readFixture(t, file), opts)
+				if err == nil || errors.Is(err, ErrVPSignerHolderMismatch) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+					t.Fatalf("VerifyVP(%s): want a refusal of the checked verifiableCredential[1], got %v (%d passed through)",
+						file, err, len(res.PassThroughClaims))
+				}
+			})
+		}
+	}
+}
+
+// TestConformance_VPSuppliedTypeAliasIsChecked: a partner context that
+// aliases @type lets a credential declare only VerifiableCredential in
+// `type` and the Known-to-Atum type's IRI in another member. JSON-LD gives it
+// that type, so it is reserved: with that context supplied it is refused on
+// its unlisted issuer, and trusting that issuer too makes it verify with both
+// credentials checked.
+func TestConformance_VPSuppliedTypeAliasIsChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	contexts := partnerContexts(t, "https://partner.example/type-alias/v1", "partner-type-alias-v1-context.jsonld")
+	for _, signer := range []string{"go", "ts"} {
+		file := "secp256k1-" + signer + "-vp-partner-type-alias.json"
+		t.Run(file, func(t *testing.T) {
+			opts := vpHappyOpts(t, holder)
+			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+			opts.ExtraCredentialContexts = contexts
+			assertCheckedNotPassedThrough(t, readFixture(t, file), opts, pinnedConformanceIssuer)
+		})
+	}
+}
+
+// TestConformance_VPSuppliedContextAliasIsChecked: a partner context term
+// that stands for the reserved type's IRI makes the credential reserved:
+// with that context supplied it is refused on its unlisted issuer, and
+// trusting that issuer too makes it verify with both credentials checked.
+func TestConformance_VPSuppliedContextAliasIsChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	contexts := partnerContexts(t, "https://partner.example/membership/v1", "partner-membership-v1-context.jsonld")
+	for _, signer := range []string{"go", "ts"} {
+		file := "secp256k1-" + signer + "-vp-partner-alias.json"
+		t.Run(file, func(t *testing.T) {
+			signed := readFixture(t, file)
+			opts := vpHappyOpts(t, holder)
+			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+			opts.ExtraCredentialContexts = contexts
+			assertCheckedNotPassedThrough(t, signed, opts, pinnedConformanceIssuer)
+		})
+	}
+}

@@ -46,7 +46,7 @@ import {
 } from '@solana/spl-token';
 import { TronWeb } from 'tronweb';
 
-import { buildEscrowDestination } from '@atum-labs/payment-request-sender-auth';
+import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-request-sender-auth';
 
 import {
   EVM_PERMIT2,
@@ -568,7 +568,7 @@ async function main() {
     }
   }
 
-  // ── Sender: the Permit2 deposit typed-data binding ───────────────────────
+  // ── Sender: the Permit2 deposit and award reserve typed-data bindings ────
   // Every case differs from the canonical request in exactly ONE field, so a denial is
   // attributable to that binding rather than to a malformed request. The destination cases are
   // the ones this policy set exists for.
@@ -749,6 +749,65 @@ async function main() {
         run: () => signTyped(senderPayload({ spender: ATTACKER })),
       });
 
+      // The award's reserve, built by the producer the award signs through and sent the way the
+      // EVM and Tron signers send it. Its settler is unbound, so the sender's own address serves.
+      const reserve = JSON.parse(
+        buildReserveMessage({
+          network: sEvm[1].chainId,
+          escrowContract: escrowRaw,
+          depositId: '0x' + '33'.repeat(32),
+          quoteHash: '0x' + '44'.repeat(32),
+          settler: signWithForChain,
+          sourceAmount: '1000000',
+        }).message_prehash,
+      ) as {
+        types: Record<string, ethers.TypedDataField[]>;
+        domain: ethers.TypedDataDomain;
+        message: Record<string, unknown>;
+      };
+      const reservePayload = (
+        o: { domain?: Partial<ethers.TypedDataDomain>; primaryType?: string } = {},
+      ): string =>
+        JSON.stringify(
+          ethers.TypedDataEncoder.getPayload(
+            { ...reserve.domain, ...o.domain },
+            o.primaryType ? { [o.primaryType]: reserve.types['ReserveWitness']! } : reserve.types,
+            reserve.message,
+          ),
+        );
+      tests.push({
+        name: `Sender award reserve on an allowlisted escrow on ${chainLabel} (positive control)`,
+        expect: 'ALLOW',
+        run: () => signTyped(reservePayload()),
+      });
+      tests.push({
+        name: `Sender award reserve on ${chainLabel} naming another verifying contract`,
+        expect: 'DENY',
+        run: () => signTyped(reservePayload({ domain: { verifyingContract: ATTACKER } })),
+      });
+      if (deep) {
+        tests.push({
+          name: `Sender award reserve on ${chainLabel} under another chain id`,
+          expect: 'DENY',
+          run: () => signTyped(reservePayload({ domain: { chainId: sCid + 1 } })),
+        });
+        tests.push({
+          name: `Sender award reserve on ${chainLabel} under another escrow domain version`,
+          expect: 'DENY',
+          run: () => signTyped(reservePayload({ domain: { version: '4' } })),
+        });
+        tests.push({
+          name: `Sender award reserve on ${chainLabel} under another domain name`,
+          expect: 'DENY',
+          run: () => signTyped(reservePayload({ domain: { name: 'NotEscrow' } })),
+        });
+        tests.push({
+          name: `Sender ReleaseWitness under the escrow domain on ${chainLabel} (the sender never releases)`,
+          expect: 'DENY',
+          run: () => signTyped(reservePayload({ primaryType: 'ReleaseWitness' })),
+        });
+      }
+
       if (tokens.length === 0) {
         note(`senderExtras.allowedTokens is unset for "${chainLabel}" — any token may be deposited.`);
       } else if (deep) {
@@ -757,6 +816,20 @@ async function main() {
           expect: 'DENY',
           run: () => signTyped(senderPayload({ token: ATTACKER })),
         });
+      }
+      // A Quote API payer that is its own quote selector names itself as the permit's reserver.
+      const self = asMember(signWithForChain).toLowerCase();
+      if (reservers.some((r) => r.toLowerCase() === self)) {
+        tests.push({
+          name: `Sender deposit naming itself as reserver on ${chainLabel} (Quote API award, positive control)`,
+          expect: 'ALLOW',
+          run: () => signTyped(senderPayload({ reserver: self })),
+        });
+      } else {
+        note(
+          `senderExtras.reservers for "${chainLabel}" does not list the sender's own account, so a ` +
+            'Quote API award where the sender is its own quote selector is denied on this chain.',
+        );
       }
       if (reservers.length === 0) {
         note(`senderExtras.reservers is unset for "${chainLabel}" — witness.reserver is unbound.`);
