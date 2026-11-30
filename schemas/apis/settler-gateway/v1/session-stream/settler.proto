@@ -508,6 +508,12 @@ enum DeclineReason {
   // asset, or has the restriction lifted first.
   DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED = 22;
 
+  // The escrow fee charged on the quoted source amount would be at least that amount, so nothing
+  // would remain to fund the payout. The BidDecline declaration may carry min_source_amount, the
+  // lowest source amount the settler's fee terms would accept. The requester raises the payment
+  // amount, or max_source_amount when it caps the quote.
+  DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23;
+
   reserved 6, 16;
   reserved "DECLINE_REASON_NOT_CONFIGURED", "DECLINE_REASON_UNSUPPORTED_ESCROW";
 }

@@ -324,6 +324,13 @@ export enum DeclineReason {
    * asset, or has the restriction lifted first.
    */
   DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED = 22,
+  /**
+   * DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM - The escrow fee charged on the quoted source amount would be at least that amount, so nothing
+   * would remain to fund the payout. The BidDecline declaration may carry min_source_amount, the
+   * lowest source amount the settler's fee terms would accept. The requester raises the payment
+   * amount, or max_source_amount when it caps the quote.
+   */
+  DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23,
   UNRECOGNIZED = -1,
 }
 
@@ -392,6 +399,9 @@ export function declineReasonFromJSON(object: any): DeclineReason {
     case 22:
     case "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED":
       return DeclineReason.DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED;
+    case 23:
+    case "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM":
+      return DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -443,6 +453,8 @@ export function declineReasonToJSON(object: DeclineReason): string {
       return "DECLINE_REASON_ASSET_PAUSED";
     case DeclineReason.DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED:
       return "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED";
+    case DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM:
+      return "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM";
     case DeclineReason.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";

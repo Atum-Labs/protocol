@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -46,15 +47,16 @@ func TestComputeBidDeclineHash_FormatAndDeterministic(t *testing.T) {
 	}
 }
 
-// Tampering with any declared field must change the hash, so no field can be altered under a signature.
+// Tampering with or adding any declared field must change the hash, so no field can be altered under a signature.
 func TestComputeBidDeclineHash_EveryFieldIsBound(t *testing.T) {
 	want := mustHashDoc(t, baseDoc())
 	tampered := map[string]string{
-		"payment_id":       "0x00000000000000000000000000000000000000000000000000000000000000ff",
-		"quote_request_id": "qr-1",
-		"reason_code":      "AUCTION_CLOSED",
-		"message":          "other",
-		"issued_at":        "2026-10-13T12:00:01.000Z",
+		"payment_id":        "0x00000000000000000000000000000000000000000000000000000000000000ff",
+		"quote_request_id":  "qr-1",
+		"reason_code":       "AUCTION_CLOSED",
+		"message":           "other",
+		"issued_at":         "2026-10-13T12:00:01.000Z",
+		"min_source_amount": "10001",
 	}
 	for field, v := range tampered {
 		doc := baseDoc()
@@ -86,15 +88,20 @@ func TestComputeBidDeclineHash_WireContextDoesNotMatter(t *testing.T) {
 
 func TestComputeBidDeclineHash_RejectsMalformed(t *testing.T) {
 	cases := map[string]func(map[string]any){
-		"unknown key":                 func(d map[string]any) { d["reason"] = "DECLINE_REASON_DEADLINE_TOO_SHORT" },
-		"proof block":                 func(d map[string]any) { d["proof"] = map[string]any{"type": "x"} },
-		"missing field":               func(d map[string]any) { delete(d, "message") },
-		"omitted optional field":      func(d map[string]any) { delete(d, "quote_request_id") },
-		"prefixed reason_code":        func(d map[string]any) { d["reason_code"] = "decline_reason_internal" },
-		"empty reason_code":           func(d map[string]any) { d["reason_code"] = "" },
-		"null field":                  func(d map[string]any) { d["message"] = nil },
-		"non-UTC issued_at":           func(d map[string]any) { d["issued_at"] = "2026-10-13T12:00:00+00:00" },
-		"context without declaration": func(d map[string]any) { d["@context"] = []any{"https://example.com/other"} },
+		"unknown key":                    func(d map[string]any) { d["reason"] = "DECLINE_REASON_DEADLINE_TOO_SHORT" },
+		"proof block":                    func(d map[string]any) { d["proof"] = map[string]any{"type": "x"} },
+		"missing field":                  func(d map[string]any) { delete(d, "message") },
+		"omitted optional field":         func(d map[string]any) { delete(d, "quote_request_id") },
+		"prefixed reason_code":           func(d map[string]any) { d["reason_code"] = "decline_reason_internal" },
+		"empty reason_code":              func(d map[string]any) { d["reason_code"] = "" },
+		"null field":                     func(d map[string]any) { d["message"] = nil },
+		"non-UTC issued_at":              func(d map[string]any) { d["issued_at"] = "2026-10-13T12:00:00+00:00" },
+		"context without declaration":    func(d map[string]any) { d["@context"] = []any{"https://example.com/other"} },
+		"zero min_source_amount":         func(d map[string]any) { d["min_source_amount"] = "0" },
+		"leading zero min_source_amount": func(d map[string]any) { d["min_source_amount"] = "010" },
+		"empty min_source_amount":        func(d map[string]any) { d["min_source_amount"] = "" },
+		"numeric min_source_amount":      func(d map[string]any) { d["min_source_amount"] = 10001 },
+		"79 digit min_source_amount":     func(d map[string]any) { d["min_source_amount"] = "1" + strings.Repeat("0", 78) },
 	}
 	for name, mutate := range cases {
 		doc := baseDoc()

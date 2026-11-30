@@ -105,3 +105,14 @@ test('token transfer restrictions project to their own codes and retry advice', 
     assert.ok(pub.message.includes(advice), `${code} message does not advise ${advice}: ${pub.message}`);
   }
 });
+
+test('SOURCE_AMOUNT_BELOW_FEE_MINIMUM asks for a changed request and names min_source_amount', () => {
+  const pub = reasonFor('SOURCE_AMOUNT_BELOW_FEE_MINIMUM');
+  assert.strictEqual(pub.code, 'SOURCE_AMOUNT_BELOW_FEE_MINIMUM');
+  assert.strictEqual(pub.retry_classification, 'NOT_RETRYABLE_FIX_REQUEST');
+  assert.ok(pub.docs_url.endsWith('#source-amount-below-fee-minimum'), pub.docs_url);
+  // The payer only sees this message, so it names the fields to change and read.
+  for (const want of ['escrow fee', 'max_source_amount', 'min_source_amount']) {
+    assert.ok(pub.message.includes(want), `message does not mention ${want}: ${pub.message}`);
+  }
+});

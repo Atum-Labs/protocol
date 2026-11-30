@@ -465,6 +465,13 @@ type DeclineSummaryEntry struct {
 	// published, so a reader never follows a link to the site root.
 	DocsUrl *string `json:"docs_url,omitempty"`
 
+	// MinSourceAmount Lowest minimum source amount reported by settlers that declined for this reason, in the
+	// source asset's smallest unit as a decimal string. Present only for
+	// SOURCE_AMOUNT_BELOW_FEE_MINIMUM when at least one of those settlers reported a minimum.
+	// Raise the payment amount, or max_source_amount when it caps the quote, so the quoted
+	// source amount reaches it.
+	MinSourceAmount *string `json:"min_source_amount,omitempty"`
+
 	// Reason A settler's reason for not bidding, projected from its internal reason code through
 	// the shared decline catalog (`apis/decline/v1/catalog.json`), which is the single
 	// source of truth for the reason set. Several internal codes may map to one public

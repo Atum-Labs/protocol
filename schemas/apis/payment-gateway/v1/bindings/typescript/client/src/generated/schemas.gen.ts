@@ -2318,6 +2318,17 @@ Optional, and a pattern-constrained string for the same reason \`DeclineReason\`
 published, so a reader never follows a link to the site root.
 `,
             example: 'https://docs.atum.xyz/decline-reasons#insufficient-liquidity'
+        },
+        min_source_amount: {
+            type: 'string',
+            pattern: '^[0-9]+$',
+            description: `Lowest minimum source amount reported by settlers that declined for this reason, in the
+source asset's smallest unit as a decimal string. Present only for
+SOURCE_AMOUNT_BELOW_FEE_MINIMUM when at least one of those settlers reported a minimum.
+Raise the payment amount, or max_source_amount when it caps the quote, so the quoted
+source amount reaches it.
+`,
+            example: '10001'
         }
     }
 } as const;

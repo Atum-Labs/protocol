@@ -297,3 +297,23 @@ func TestTokenRestrictionReasonsProjectToTheirOwnCodes(t *testing.T) {
 		}
 	}
 }
+
+// The fee minimum decline asks for a changed request and points the payer at the
+// min_source_amount carried on its decline_summary entry.
+func TestSourceAmountBelowFeeMinimumNamesTheMinimum(t *testing.T) {
+	got := ReasonFor("SOURCE_AMOUNT_BELOW_FEE_MINIMUM")
+	if got.Code != "SOURCE_AMOUNT_BELOW_FEE_MINIMUM" {
+		t.Errorf("Code = %q, want its own public code", got.Code)
+	}
+	if got.RetryClassification != "NOT_RETRYABLE_FIX_REQUEST" {
+		t.Errorf("RetryClassification = %q, want NOT_RETRYABLE_FIX_REQUEST", got.RetryClassification)
+	}
+	if !strings.HasSuffix(got.DocsUrl, "#source-amount-below-fee-minimum") {
+		t.Errorf("DocsUrl = %q, want a link ending in #source-amount-below-fee-minimum", got.DocsUrl)
+	}
+	for _, want := range []string{"escrow fee", "max_source_amount", "min_source_amount"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("Message = %q, want it to mention %q", got.Message, want)
+		}
+	}
+}

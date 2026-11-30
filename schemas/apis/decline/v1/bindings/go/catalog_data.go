@@ -136,6 +136,12 @@ const catalogJSON = `{
       "public_message": "The destination account cannot receive this asset, for example because it is frozen or blocked by the issuer or only accepts certain transfers. Use a destination account that can receive this asset, or have the recipient or the issuer lift the restriction first.",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "docs_slug": "destination-account-restricted"
+    },
+    "SOURCE_AMOUNT_BELOW_FEE_MINIMUM": {
+      "public_code": "SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+      "public_message": "The quoted source amount could not cover the escrow fee. Raise the payment amount, or max_source_amount when it caps the quote, so the quoted source amount reaches the min_source_amount on this decline_summary entry.",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "docs_slug": "source-amount-below-fee-minimum"
     }
   }
 }
