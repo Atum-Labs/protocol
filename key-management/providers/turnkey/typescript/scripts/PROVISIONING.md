@@ -40,12 +40,13 @@ There are four steps, in order:
   - A **settler** wallet moves inventory: it calls allowlisted contracts, transfers tokens to
     allowlisted recipients, and needs a cancel/replace-by-fee nonce-burn carve-out. Its policies
     come from a per-chain allowlist plus recipient/cap extras.
-  - A **sender** wallet only authorizes Permit2 pulls: it signs `approve(Permit2, …)` and Permit2
-    typed data on EVM/Tron, and one raw ed25519 digest for the Solana deposit's inner signature —
-    nothing else. Its typed-data allow is scoped to `PAYLOAD_ENCODING_EIP712` and binds the
-    domain, the verifying contract, `spender`, the token, both witness roles and the payment
-    destination; the broad `NOT_APPLICABLE` allow it keeps is scoped to the encodings only its
-    ed25519 account can use.
+  - A **sender** wallet only authorizes Permit2 pulls and Quote API award reserves: it signs
+    `approve(Permit2, …)`, Permit2 typed data and the escrow's `ReserveWitness` typed data on
+    EVM/Tron, and raw ed25519 digests for the Solana deposit's inner signature and reserve —
+    nothing else. Its Permit2 allow is scoped to `PAYLOAD_ENCODING_EIP712` and binds the domain,
+    the verifying contract, `spender`, the token, both witness roles and the payment destination;
+    its reserve allow binds the escrow domain and verifying contract; the broad `NOT_APPLICABLE`
+    allow it keeps is scoped to the encodings only its ed25519 account can use.
 
 ---
 
@@ -471,11 +472,16 @@ only live copy of that policy, and never run two applies against one sub-org at 
 
 **sender** (`buildSenderPolicies`) assembles the Permit2-bounded set from `senderExtras`:
 
-- per EVM/Tron chain, `allowPermit2DepositTypedData` — the sender's only fund-moving signature,
+- per EVM/Tron chain, `allowPermit2DepositTypedData` — the sender's deposit authorization,
   scoped to `PAYLOAD_ENCODING_EIP712` and binding the primary type, the Permit2 domain and
   verifying contract, the domain chain id, `spender`, `permitted.token`, the witness roles and
   `witness.destination`;
-- `allowEd25519RawPayload`, emitted only when the sub-org holds a Solana chain;
+- per EVM/Tron chain, `allowReserveWitnessTypedData` — a Quote API award's reserve, which names the
+  winning quote for a deposit. It binds the primary type `ReserveWitness`, the escrow domain
+  (`Escrow`, version `3`), the domain chain id and the verifying contract (one of `escrows`). It
+  names the settler and charge of the deposit it completes;
+- `allowEd25519RawPayload`, emitted only when the sub-org holds a Solana chain. It also covers a
+  Solana award's reserve, which is raw ed25519 like the deposit signature;
 - three universal raw-signing denies: `denyNonTypedDataHashFunctions` (NO_OP, SHA256, KECCAK256),
   `denyAccountDelegationEncoding` (EIP-7702) and `denyBatchRawPayloads`;
 - per-chain `allowApproveToPermit2` allow, zero-native-value deny, gas/fee caps, and the Solana
@@ -519,6 +525,15 @@ allowlisted escrow addressed to an allowlisted destination, so this is a forced-
 lockup risk rather than theft, but only while every entry in `allowedDestinations` is an address
 Atum controls. Nothing enforces that, so treat the destination list as a funds-custody decision,
 not a routing convenience.
+
+A reserve's `depositId`, `quoteHash`, `settler` and `sourceAmount` are unbound. The escrow accepts
+a reserve only from the deposit's reserver, and charges `sourceAmount`, at most the permit's
+`permitted.amount`, which is unbound too. A Quote API payer that is its own quote selector needs
+its own account in `reservers`; the sender's key then completes a deposit alone, naming its settler
+and charge, and the gateway never sees it. Once reserved, only a release or refund signed by one of
+the chain's `releasers` ends that deposit; the depositor gets back any amount above `sourceAmount`
+and cannot reclaim the rest. List it only for a sender that pays through Quote API awards, and keep
+that wallet's balance to what it pays.
 
 `eth.eip_712.primary_type` carries more weight than it looks: it is what shuts out Permit2's
 `PermitSingle` / `PermitBatch` allowance modes and a bare `PermitTransferFrom`, each of which would

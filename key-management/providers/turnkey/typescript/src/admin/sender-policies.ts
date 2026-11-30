@@ -1,19 +1,28 @@
 // Sender sub-org Turnkey policy emitter.
 //
 // What the sender sub-org signs:
-//   - secp256k1 accounts sign one thing: a Permit2 `PermitWitnessTransferFrom` EIP-712 / TIP-712
-//     struct authorizing a deposit into the escrow, sent as `PAYLOAD_ENCODING_EIP712` so the allow
-//     can bind the domain, the verifying contract and the message members. `spender` is bound
-//     because Permit2 leaves the transfer recipient unsigned; `witness.destination` binds the payee.
+//   - secp256k1 accounts sign two EIP-712 / TIP-712 structs, each sent as `PAYLOAD_ENCODING_EIP712`
+//     so the allow can bind the domain, the verifying contract and the message members:
+//       - a Permit2 `PermitWitnessTransferFrom` authorizing a deposit into the escrow. `spender` is
+//         bound because Permit2 leaves the transfer recipient unsigned; `witness.destination`
+//         binds the payee.
+//       - on a Quote API award, the escrow's `ReserveWitness`, which names the winning quote for
+//         that deposit. It is bound to the escrow domain and the allowlisted escrows.
 //   - The only transaction the EVM/Tron wallet signs is `approve(Permit2, ...)`; token movement
 //     goes through Permit2 under the signed authorization.
-//   - On Solana the sender signs a raw ed25519 digest for the deposit's inner signature and
-//     broadcasts only the escrow delegate create/revoke transactions. The settler assembles and
-//     signs the deposit transaction.
+//   - On Solana the sender signs raw ed25519 digests (the deposit's inner signature and an
+//     award's reserve) and broadcasts only the escrow delegate create/revoke transactions. The
+//     settler assembles and signs the deposit transaction.
 //
 // What it does NOT bound (see "What the sender set does NOT bind" in scripts/PROVISIONING.md):
 //   - `permitted.amount`, `nonce`, `deadline` and `witness.depositRequestHash` are unbound, so a
 //     stolen key can authorize deposits for the wallet's full balance into an allowlisted escrow.
+//   - A reserve's `depositId`, `quoteHash`, `settler` and `sourceAmount` are unbound. The escrow
+//     accepts it only from the deposit's reserver and charges `sourceAmount`, at most the permit's
+//     (unbound) `permitted.amount`. With the sender's own account in `reservers`, as a Quote API
+//     payer that is its own quote selector needs, the sender's key alone completes a deposit and
+//     names its settler and charge. That deposit never reaches the gateway, and once reserved
+//     only a release or refund signed by one of the chain's `releasers` ends it.
 //   - The Solana account is not bounded against a stolen key. A Solana transaction signature is
 //     raw ed25519 over the serialized message, so anyone holding the API key can produce one
 //     through the raw-payload allow without calling signTransaction, which is where the
@@ -48,6 +57,13 @@ const PERMIT2_PRIMARY_TYPE = 'PermitWitnessTransferFrom';
 
 /** Permit2's EIP-712 domain carries no `version`, so a policy must not assert one. */
 const PERMIT2_DOMAIN_NAME = 'Permit2';
+
+/** The escrow's EIP-712 domain for every V3 witness, on EVM and Tron alike. */
+export const ESCROW_DOMAIN_NAME = 'Escrow';
+export const ESCROW_DOMAIN_VERSION = '3';
+
+/** The award's reserve, signed by the deposit's reserver. */
+const RESERVE_PRIMARY_TYPE = 'ReserveWitness';
 
 /**
  * Tron's TIP-712 domain chain id, masked to 32 bits the way the TVM deposit encoder masks it, so
@@ -195,8 +211,8 @@ export interface SenderExtras {
   /** Per-chain ERC-20 token contracts the sender may approve. Lowercased before policy emit. */
   readonly allowedTokens: Readonly<Record<string, readonly string[]>>;
   /**
-   * Escrow contracts the sender may name as Permit2 `spender`, per chain key. REQUIRED for every
-   * EVM and Tron chain.
+   * Escrow contracts the sender may name as Permit2 `spender` and sign an award's reserve for, per
+   * chain key. REQUIRED for every EVM and Tron chain.
    *
    * Permit2 leaves the transfer recipient out of the signed struct, so `spender` IS the funds
    * destination: whoever is named here is who may pull the approved allowance. A sender that
@@ -265,10 +281,14 @@ export function buildSenderPolicies(
   // its domain and message members to the policy engine.
   for (const chain of chains) {
     if (chain.kind !== 'evm' && chain.kind !== 'tron') continue;
-    policies.push(permit2TypedDataAllow(chain, extras, permit2Evm));
+    policies.push(
+      permit2TypedDataAllow(chain, extras, permit2Evm),
+      reserveWitnessTypedDataAllow(chain, extras),
+    );
   }
 
-  // Solana's deposit signature is raw ed25519 over a 32-byte digest, which needs NOT_APPLICABLE.
+  // Solana's deposit and reserve signatures are raw ed25519 over a 32-byte digest, which needs
+  // NOT_APPLICABLE.
   if (chains.some((c) => c.kind === 'solana')) {
     policies.push(buildAllowSignRawPayloadPolicy());
   }
@@ -454,17 +474,10 @@ export function buildSenderPolicies(
   return policies;
 }
 
-/**
- * The per-chain Permit2 typed-data ALLOW: the sender's single fund-moving signature, with the
- * domain, `spender`, token, witness roles and destination pinned to the deployment's values.
- */
-function permit2TypedDataAllow(
-  chain: ChainEntry,
-  extras: SenderExtras,
-  permit2Evm: string,
-): PolicyDefinition {
-  const escrowsRaw = extras.escrows?.[chain.key] ?? [];
-  if (escrowsRaw.length === 0) {
+/** The escrows a chain's typed data may name. Required for every EVM and Tron chain. */
+function requiredEscrows(chain: ChainEntry, extras: SenderExtras): readonly string[] {
+  const escrows = extras.escrows?.[chain.key] ?? [];
+  if (escrows.length === 0) {
     throw new Error(
       `Sender extras: chain "${chain.key}" has no escrows. Permit2 leaves the transfer recipient ` +
         `out of the signed struct, so the escrow named as \`spender\` is the funds destination and ` +
@@ -472,10 +485,17 @@ function permit2TypedDataAllow(
         `/v1/defaults?chain_id=${chain.chainId} (escrow_contract).`,
     );
   }
+  return escrows;
+}
 
+/**
+ * What every typed-data allow on a chain derives the same way: the domain chain id and the form an
+ * address takes in the struct.
+ */
+function typedDataChain(chain: ChainEntry, extras: SenderExtras) {
   // Tron's TIP-712 shares the EIP-712 wire format, so one condition shape covers both. What
-  // differs is the domain: Tron masks its chain id to 32 bits and carries Permit2 as the
-  // EVM-hex form of its base58 address, matching what the deposit encoder puts on the wire.
+  // differs is the domain: Tron masks its chain id to 32 bits and carries addresses as the
+  // EVM-hex form of their base58, matching what the encoders put on the wire.
   const isTron = chain.kind === 'tron';
   // Both Tron domain values must come from the same cluster: `extras.network` selects the Permit2
   // deployment and the CAIP-2 selects the chain id. A mismatched pairing would match no signature
@@ -491,9 +511,6 @@ function permit2TypedDataAllow(
       );
     }
   }
-  const permit2 = isTron
-    ? `0x${tronBase58ToEvmHex(TRON_PERMIT2[tronCluster as keyof typeof TRON_PERMIT2])}`
-    : permit2Evm;
   const chainIdValue = isTron ? tronTip712ChainId(chain.chainId) : evmNumericChainId(chain.chainId);
 
   // Address MEMBERS of the struct are hex on both chains. Tron carries base58 on-chain but the
@@ -501,6 +518,24 @@ function permit2TypedDataAllow(
   // nothing — the same list feeds the calldata policy below, where base58 IS what appears.
   const addr = (xs: readonly string[]): string =>
     quotedLower(xs.map((x) => (isTron ? toTronEvmHex(x) : assertEvmAddress(x, chain.key))));
+
+  return { isTron, tronCluster, chainIdValue, addr };
+}
+
+/**
+ * The per-chain Permit2 typed-data ALLOW: the sender's deposit authorization, with the
+ * domain, `spender`, token, witness roles and destination pinned to the deployment's values.
+ */
+function permit2TypedDataAllow(
+  chain: ChainEntry,
+  extras: SenderExtras,
+  permit2Evm: string,
+): PolicyDefinition {
+  const escrowsRaw = requiredEscrows(chain, extras);
+  const { isTron, tronCluster, chainIdValue, addr } = typedDataChain(chain, extras);
+  const permit2 = isTron
+    ? `0x${tronBase58ToEvmHex(TRON_PERMIT2[tronCluster as keyof typeof TRON_PERMIT2])}`
+    : permit2Evm;
 
   // Asserted here as well as in the approve policy, so the token clause can never be dropped.
   const tokens = extras.allowedTokens[chain.key] ?? [];
@@ -555,8 +590,31 @@ function permit2TypedDataAllow(
       releaserClause +
       destinationClause,
     notes:
-      "The sender's only fund-moving signature: a Permit2 deposit authorization into an " +
+      "The sender's deposit authorization: a Permit2 deposit authorization into an " +
       'allowlisted escrow, for an allowlisted token, committing to an allowlisted destination.',
+  };
+}
+
+/**
+ * The per-chain reserve typed-data ALLOW: the award's `ReserveWitness` under the escrow domain, on
+ * an allowlisted escrow. It names the settler and charge of the deposit it completes.
+ */
+function reserveWitnessTypedDataAllow(chain: ChainEntry, extras: SenderExtras): PolicyDefinition {
+  const escrows = requiredEscrows(chain, extras);
+  const { chainIdValue, addr } = typedDataChain(chain, extras);
+  return {
+    policyName: `allowReserveWitnessTypedData (${chain.chainId})`,
+    effect: 'EFFECT_ALLOW',
+    condition:
+      `${EIP712_RAW_PAYLOAD_CONDITION} && ` +
+      `eth.eip_712.primary_type == '${RESERVE_PRIMARY_TYPE}' && ` +
+      `eth.eip_712.domain.name == '${ESCROW_DOMAIN_NAME}' && ` +
+      `eth.eip_712.domain.version == '${ESCROW_DOMAIN_VERSION}' && ` +
+      `eth.eip_712.domain.chain_id == ${chainIdValue} && ` +
+      `eth.eip_712.domain.verifying_contract in [${addr(escrows)}]`,
+    notes:
+      "An award's reserve on an allowlisted escrow: names the settler and charge of a " +
+      'deposit.',
   };
 }
 

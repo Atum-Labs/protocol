@@ -1,12 +1,14 @@
 # Example SENDER sub-org policy config for `apply-policies`.
 #
-# The sender's secp256k1 accounts sign ONE thing: a Permit2 PermitWitnessTransferFrom authorizing
-# a deposit into the Atum escrow, sent as typed data so Turnkey can read its members. Its Solana
-# account signs one raw ed25519 digest. buildSenderPolicies emits the whole bounded set from this
-# file: a per-chain typed-data ALLOW binding the domain, escrow, token, witness roles and
-# destination, the ed25519 raw allow, the raw-signing denies (batch form, KECCAK256/SHA256/NO_OP,
-# 7702 delegation), the per-chain approve-to-Permit2 ALLOW, zero-native-value DENY, gas/fee caps,
-# and the Solana program allowlist.
+# The sender's secp256k1 accounts sign two things, both sent as typed data so Turnkey can read
+# their members: a Permit2 PermitWitnessTransferFrom authorizing a deposit into the Atum escrow,
+# and, on a Quote API award, the escrow's ReserveWitness naming the winning quote. Its Solana
+# account signs raw ed25519 digests. buildSenderPolicies emits the whole bounded set from this
+# file: a per-chain Permit2 typed-data ALLOW binding the domain, escrow, token, witness roles and
+# destination, a per-chain reserve typed-data ALLOW binding the escrow domain and escrow, the
+# ed25519 raw allow, the raw-signing denies (batch form, KECCAK256/SHA256/NO_OP, 7702 delegation),
+# the per-chain approve-to-Permit2 ALLOW, zero-native-value DENY, gas/fee caps, and the Solana
+# program allowlist.
 type: sender
 
 chains:
@@ -18,7 +20,8 @@ senderExtras:
   # "mainnet" or "testnet" — selects the Tron Permit2 deployment address.
   network: testnet
 
-  # The escrow the sender may name as Permit2 `spender`. REQUIRED for every EVM/Tron chain.
+  # The escrow the sender may name as Permit2 `spender`, and the verifying contract of an award's
+  # reserve. REQUIRED for every EVM/Tron chain.
   # Permit2 does not sign the transfer recipient, so whoever is named here is who can pull the
   # approved allowance — this is the funds-destination binding, not a formality. Read it from
   # the gateway's GET /v1/defaults?chain_id=<caip2> (escrow_contract).
@@ -71,6 +74,11 @@ senderExtras:
   # settlement and the payer pins neither client-side, so the policy is the only place they are
   # bound. Read from the gateway's GET /v1/defaults?chain_id=<caip2> as `quote_selector` and
   # `fulfillment_verifier.account`.
+  #
+  # Quote API awards: the reserver is the quote request's `quote_selector`, usually the payer's own
+  # account (the gateway refuses its own selector there). A sender that pays through awards lists
+  # its own account here too, per chain, or the award's permit is denied. That lets this key
+  # complete a deposit alone; see "What the sender set does NOT bind" in PROVISIONING.md.
   #
   # Both roles are PER CHAIN. The quote selector is keyed per chain in the deployment
   # (`quote_selector_<chain>_private_key`), so the Tron values are different accounts from the
