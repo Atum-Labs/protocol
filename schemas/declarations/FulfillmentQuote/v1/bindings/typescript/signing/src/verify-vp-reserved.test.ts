@@ -420,7 +420,7 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     await expectCheckedNotPassedThrough(signed, strictOpts(holder, { extraCredentialContexts: contexts }));
   });
 
-  it("refuses a supplied context that would replace a bundled or envelope context", async () => {
+  it("refuses a supplied context that would replace a bundled or envelope context, in either option", async () => {
     const { wallet, holder } = newHolder();
     const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
     const signed = await signPresentation(wallet, holder, [kta]);
@@ -436,6 +436,9 @@ describe("verifyVP: partner credentials under their own contexts", () => {
         })
       )
     ).rejects.toThrow(/extraCredentialContexts: .* is also an extraEnvelopeContexts key/);
+    await expect(
+      verifyVP(signed, strictOpts(holder, { extraEnvelopeContexts: { [W3C_VC_V1_CONTEXT_URL]: PARTNER_CONTEXT } }))
+    ).rejects.toThrow(/extraEnvelopeContexts: .* is a bundled context/);
     await expect(verifyVP(signed, strictOpts(holder))).resolves.toBeDefined();
   });
 });

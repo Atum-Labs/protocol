@@ -526,31 +526,38 @@ func TestVerifyVP_SuppliedContextAliasingReservedType_IsChecked(t *testing.T) {
 	assertCheckedNotPassedThrough(t, envelope, opts, reservedTrustedIssuer)
 }
 
-// A supplied credential context may add a vocabulary, never replace one of
-// Atum's: a bundled context URL, or an ExtraEnvelopeContexts key, is refused
-// before anything is verified.
-func TestVerifyVP_ExtraCredentialContexts_CannotReplaceAContext(t *testing.T) {
+// A supplied context may add a vocabulary, never replace one of Atum's: a
+// bundled context URL in ExtraCredentialContexts or ExtraEnvelopeContexts, or
+// an ExtraCredentialContexts key that is also an ExtraEnvelopeContexts key,
+// is refused before anything is verified, naming the option.
+func TestVerifyVP_ExtraContexts_CannotReplaceAContext(t *testing.T) {
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
 	issuerPriv := newSecpKey(t)
 	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
 	envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted})
 
-	for name, mutate := range map[string]func(*VerifyVPOptions){
-		"a bundled context": func(o *VerifyVPOptions) {
+	for name, c := range map[string]struct {
+		mutate func(*VerifyVPOptions)
+		option string
+	}{
+		"a bundled context as a credential context": {func(o *VerifyVPOptions) {
 			o.ExtraCredentialContexts = map[string]any{lddataintegrity.KnownToAtumV1ContextURL: partnerMembershipContext(t)[partnerMembershipContextURL]}
-		},
-		"an envelope context": func(o *VerifyVPOptions) {
+		}, "ExtraCredentialContexts"},
+		"an envelope context as a credential context": {func(o *VerifyVPOptions) {
 			o.ExtraEnvelopeContexts = partnerContext(t)
 			o.ExtraCredentialContexts = partnerContext(t)
-		},
+		}, "ExtraCredentialContexts"},
+		"a bundled context as an envelope context": {func(o *VerifyVPOptions) {
+			o.ExtraEnvelopeContexts = map[string]any{lddataintegrity.W3CVCV1ContextURL: partnerContext(t)[partnerContextURL]}
+		}, "ExtraEnvelopeContexts"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts := happyOpts(holderDID)
-			mutate(&opts)
+			c.mutate(&opts)
 			_, err := VerifyVP(envelope, opts)
-			if !errors.Is(err, ErrMalformedProof) || !strings.Contains(err.Error(), "ExtraCredentialContexts") {
-				t.Fatalf("VerifyVP: want the ExtraCredentialContexts refusal, got %v", err)
+			if !errors.Is(err, ErrMalformedProof) || !strings.Contains(err.Error(), c.option+": ") {
+				t.Fatalf("VerifyVP: want the %s refusal, got %v", c.option, err)
 			}
 		})
 	}

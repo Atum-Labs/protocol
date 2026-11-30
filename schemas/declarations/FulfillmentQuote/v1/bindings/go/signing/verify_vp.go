@@ -306,7 +306,9 @@ type VerifyVPOptions struct {
 	// block still canonicalizes under the FQE context URL (PRE's proof
 	// block carries no @context, so vpProofContext falls back to the FQE
 	// URL — byte-identical term definitions, see the two context.jsonld
-	// files).
+	// files). A key that equals a bundled context URL is refused before
+	// anything is verified, so an envelope context can never replace one of
+	// Atum's.
 	ExtraEnvelopeContexts map[string]any
 
 	// ExtraCredentialContexts supplies the JSON-LD contexts of credentials
@@ -472,7 +474,7 @@ func VerifyVP(envelopeJSON []byte, opts VerifyVPOptions) (result VPResult, err e
 	if opts.ExpectedHolder == "" {
 		return VPResult{}, fmt.Errorf("VerifyVPOptions.ExpectedHolder is required: %w", ErrMalformedProof)
 	}
-	if err := checkExtraCredentialContexts(opts); err != nil {
+	if err := checkExtraContexts(opts); err != nil {
 		return VPResult{}, err
 	}
 
@@ -1064,10 +1066,16 @@ func verifyLoader(opts VerifyVPOptions) *lddataintegrity.DocumentLoader {
 	return loaderWithExtraEnvelopeContexts(merged)
 }
 
-// checkExtraCredentialContexts refuses a supplied credential context whose
-// URL is a bundled context or an ExtraEnvelopeContexts key: a supplied
-// context may add a vocabulary, never replace one of Atum's.
-func checkExtraCredentialContexts(opts VerifyVPOptions) error {
+// checkExtraContexts refuses a supplied context, in ExtraEnvelopeContexts or
+// ExtraCredentialContexts, whose URL is a bundled context, and an
+// ExtraCredentialContexts key that is also an ExtraEnvelopeContexts key: a
+// caller may add a vocabulary, never replace one of Atum's.
+func checkExtraContexts(opts VerifyVPOptions) error {
+	for url := range opts.ExtraEnvelopeContexts {
+		if _, err := fqLoader.LoadDocument(url); err == nil {
+			return fmt.Errorf("VerifyVPOptions.ExtraEnvelopeContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)
+		}
+	}
 	for url := range opts.ExtraCredentialContexts {
 		if _, err := fqLoader.LoadDocument(url); err == nil {
 			return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)

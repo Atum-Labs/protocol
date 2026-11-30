@@ -189,7 +189,9 @@ export interface VerifyVPOptions {
   // Per-call loader overlay (URL → parsed context) so a non-FQE
   // declaration context (the PRE context) resolves under the strict
   // no-network loader. REQUIRED when verifying an envelope whose context the
-  // shared loader doesn't know. Mirror of Go VerifyVPOptions.ExtraEnvelopeContexts.
+  // shared loader doesn't know. A key that equals a bundled context URL is
+  // refused before anything is verified, so an envelope context can never
+  // replace one of Atum's. Mirror of Go VerifyVPOptions.ExtraEnvelopeContexts.
   extraEnvelopeContexts?: Record<string, unknown>;
   // The JSON-LD contexts of credentials that are not Atum's, so a
   // presentation can carry them to the counterparties: context URL → parsed
@@ -299,7 +301,7 @@ async function verifyVPInner(
   if (!options.expectedHolder) {
     throw new Error("verifyVP: options.expectedHolder is required");
   }
-  checkExtraCredentialContexts(options);
+  checkExtraContexts(options);
 
   // Refused before anything reads the envelope, as Go's VerifyVP refuses it.
   // A member named twice, exactly or under the case folding Go's encoding/json
@@ -718,19 +720,29 @@ function verifyLoader(options: VerifyVPOptions): typeof fqLoader {
   return fqLoader.withExtraContexts(extra as Parameters<typeof fqLoader.withExtraContexts>[0]);
 }
 
-// checkExtraCredentialContexts refuses a supplied credential context whose
-// URL is a bundled context or an extraEnvelopeContexts key: a supplied
-// context may add a vocabulary, never replace one of Atum's. Mirror of the Go
-// canonical's checkExtraCredentialContexts.
-function checkExtraCredentialContexts(options: VerifyVPOptions): void {
-  for (const url of Object.keys(options.extraCredentialContexts ?? {})) {
-    let bundled = true;
-    try {
-      fqLoader.load(url);
-    } catch {
-      bundled = false;
+// isBundledContext reports whether the shared loader already holds url.
+function isBundledContext(url: string): boolean {
+  try {
+    fqLoader.load(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// checkExtraContexts refuses a supplied context, in extraEnvelopeContexts or
+// extraCredentialContexts, whose URL is a bundled context, and an
+// extraCredentialContexts key that is also an extraEnvelopeContexts key: a
+// caller may add a vocabulary, never replace one of Atum's. Mirror of the Go
+// canonical's checkExtraContexts.
+function checkExtraContexts(options: VerifyVPOptions): void {
+  for (const url of Object.keys(options.extraEnvelopeContexts ?? {})) {
+    if (isBundledContext(url)) {
+      throw new Error(`verifyVP: extraEnvelopeContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
     }
-    if (bundled) {
+  }
+  for (const url of Object.keys(options.extraCredentialContexts ?? {})) {
+    if (isBundledContext(url)) {
       throw new Error(`verifyVP: extraCredentialContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
     }
     if (options.extraEnvelopeContexts && Object.prototype.hasOwnProperty.call(options.extraEnvelopeContexts, url)) {
