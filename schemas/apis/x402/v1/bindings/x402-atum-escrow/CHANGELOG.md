@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admits.
 
 ### Changed
+- The `zod` dependency moves from 3 to 4 (`^4.6.6`) and `zod-validation-error` from 3 to 5. A malformed server config is still refused with `INVALID_CONFIG` and a message that ends with the field's path. Messages from the config rules (deadlines, Solana signature domain, Stellar deadline, repeated hash versions) read as before; for a field of the wrong shape, zod's wording changes, for example `Invalid URL` instead of `Invalid url`.
 - The bundled signing libraries can verify a payer's wallet-signed (EIP-712) payment request and payment request envelope where the verifier asks, and no longer accept the settler identity typed form on a payment request envelope. The facilitator verifies neither, so payments behave as before.
 - The bundled PaymentRequest schema describes `quote_selector` as the account that picks the settler and signs the reserve. Only the description changed: payments are validated as before.
 - The facilitator verifies a Solana deposit signature the way the Solana ed25519 program does, so a

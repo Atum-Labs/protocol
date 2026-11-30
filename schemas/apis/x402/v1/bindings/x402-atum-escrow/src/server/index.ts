@@ -237,7 +237,7 @@ const ConfigSchema = z
     fulfillmentProxy: z.string().regex(CHAIN_ADDRESS),
     reserver: z.string().regex(CHAIN_ADDRESS),
     releaser: z.string().regex(CHAIN_ADDRESS),
-    fulfillmentVerifierEndpoint: z.string().url(),
+    fulfillmentVerifierEndpoint: z.url(),
     quoteDeadlineSeconds: z.number().int().positive(),
     fulfillmentDeadlineSeconds: z.number().int().positive(),
     sources: z.record(
@@ -281,7 +281,7 @@ const ConfigSchema = z
           source.svmSignatureDomainVersion === undefined)
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `Solana source ${network} requires svmSignatureClusterId and svmSignatureDomainVersion`,
           path: ['sources', network],
         });
@@ -295,7 +295,7 @@ const ConfigSchema = z
         c.fulfillmentDeadlineSeconds > STELLAR_MAX_FULFILLMENT_DEADLINE_SECS
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `fulfillmentDeadlineSeconds must be at most ${STELLAR_MAX_FULFILLMENT_DEADLINE_SECS} (a day) for Stellar source ${network}: the escrow refuses a deposit whose deadline is further than a day from its issue time`,
           path: ['fulfillmentDeadlineSeconds'],
         });

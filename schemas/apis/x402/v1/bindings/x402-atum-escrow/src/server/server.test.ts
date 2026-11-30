@@ -132,6 +132,75 @@ describe('AtumEscrowServerScheme', () => {
         }),
     ).toThrow(/invalid atum-escrow server config/);
   });
+
+  const STELLAR_CONTRACT = 'C' + 'A'.repeat(55);
+  const SOLANA_NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+  const SOLANA_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  it.each<[string, AtumEscrowServerConfig, string]>([
+    [
+      'a quote deadline not before the fulfillment deadline',
+      { ...config, quoteDeadlineSeconds: 300, fulfillmentDeadlineSeconds: 20 },
+      'quoteDeadlineSeconds must be strictly less than fulfillmentDeadlineSeconds at "quoteDeadlineSeconds"',
+    ],
+    [
+      'a repeated deposit request hash version',
+      {
+        ...config,
+        sources: {
+          [SOURCE_NETWORK]: {
+            ...config.sources[SOURCE_NETWORK],
+            depositRequestHashVersions: [2, 2],
+          },
+        },
+      },
+      `depositRequestHashVersions must not repeat a version at "sources.${SOURCE_NETWORK}.depositRequestHashVersions"`,
+    ],
+    [
+      'a Solana source without its signature domain',
+      {
+        ...config,
+        sources: {
+          [SOLANA_NETWORK]: {
+            asset: SOLANA_MINT,
+            escrow: SOLANA_MINT,
+            symbol: 'USDC',
+            decimals: 6,
+          },
+        },
+      },
+      `Solana source ${SOLANA_NETWORK} requires svmSignatureClusterId and svmSignatureDomainVersion at "sources.${SOLANA_NETWORK}"`,
+    ],
+    [
+      'a Stellar source with a fulfillment deadline over a day',
+      {
+        ...config,
+        fulfillmentDeadlineSeconds: 90_000,
+        sources: {
+          'stellar:testnet': {
+            asset: STELLAR_CONTRACT,
+            escrow: STELLAR_CONTRACT,
+            symbol: 'USDC',
+            decimals: 6,
+          },
+        },
+      },
+      'fulfillmentDeadlineSeconds must be at most 86400 (a day) for Stellar source stellar:testnet: the escrow refuses a deposit whose deadline is further than a day from its issue time at "fulfillmentDeadlineSeconds"',
+    ],
+  ])('refuses %s with the exact INVALID_CONFIG message', (_label, badConfig, detail) => {
+    const err = thrownBy(() => new AtumEscrowServerScheme(badConfig));
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toBe(
+      `invalid atum-escrow server config: Validation error: ${detail}`,
+    );
+  });
+
+  it('names the field of a malformed value in the INVALID_CONFIG message', () => {
+    const err = thrownBy(
+      () => new AtumEscrowServerScheme({ ...config, fulfillmentVerifierEndpoint: 'not a url' }),
+    );
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toMatch(
+      /^invalid atum-escrow server config: Validation error: .+ at "fulfillmentVerifierEndpoint"$/,
+    );
+  });
 });
 
 /**
