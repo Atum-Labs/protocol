@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled Solana escrow encoding keeps a frozen copy of the v4 escrow IDL and names the raw 32 byte hash signing scheme its v4 deposits use. What is signed and sent is unchanged.
 - The bundled payment gateway client's signing library changed how it verifies a presentation. This package does not verify presentations, so its payments are unchanged.
 - The bundled signing-policy library moves to zod 4, matching this package's existing `zod` peer (`^4.4.3`, unchanged). The API and payment behavior do not change.
 - The bundled payment-gateway client's quote-request response types gain an optional `error`. Payments made through this package never create a quote request, so they behave as before.
