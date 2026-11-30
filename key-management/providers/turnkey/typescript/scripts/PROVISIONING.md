@@ -485,7 +485,19 @@ only live copy of that policy, and never run two applies against one sub-org at 
 - three universal raw-signing denies: `denyNonTypedDataHashFunctions` (NO_OP, SHA256, KECCAK256),
   `denyAccountDelegationEncoding` (EIP-7702) and `denyBatchRawPayloads`;
 - per-chain `allowApproveToPermit2` allow, zero-native-value deny, gas/fee caps, and the Solana
-  program allowlist (system + SPL + escrow programs).
+  program allowlist (system + SPL + escrow programs);
+- optionally, per EVM chain listed under `senderExtras.originatorDeposit`, the two allows of an
+  originator-executed direct deposit: `allowApproveToEscrow` (`approve(spender, amount)` on an
+  allowlisted token, spender in the listed escrows, amount at most `maxAmount`) and
+  `allowDirectDepositToEscrow (<caip2>) [<n>]`, one policy per ABI-encoded destination length
+  (`directDeposit` on a listed escrow, selector `0xf0028919`, with token, amount, reserver, releaser
+  and destination bound; `n` is the calldata length in hex chars of a canonical call, `0x`
+  included, which is where the destination slice ends, and each policy holds only the destinations
+  of that length). A config without the block emits the same set as before, and a
+  chain not listed gets nothing. The zero-native-value deny and the gas/fee caps apply to both. The
+  listed escrows are their own list, not a subset of `escrows`, because the escrow that supports
+  `directDeposit` can be a different deployment from the Permit2 one; they never widen the Permit2
+  `spender` list. Check each one's bytecode for the `directDeposit` selector before listing it.
 
 Notes on this set:
 
@@ -538,6 +550,58 @@ Solana, release returns anything above it to the depositor. The depositor cannot
 `sourceAmount` itself. List it only for a sender that pays through Quote API awards, and keep that
 wallet's balance to what it pays. Adding it changes `allowPermit2DepositTypedData`, so a sub-org
 that already has the sender set applies it with `--update`.
+
+**The originator-deposit allows** (`senderExtras.originatorDeposit`, off unless listed) sign a
+transaction, not a typed-data struct, and bind it from calldata:
+
+- The escrows named here are the contracts the sender may approve and call, and nothing else checks
+  them: the builder validates only that each is a 20-byte address. A reviewer must compare each
+  with the deployment record (and its bytecode with the `directDeposit` selector), since a wrong
+  entry is an allow for an arbitrary contract.
+- `approve` is bound to an allowlisted token, a listed escrow as spender and an amount of at most
+  `maxAmount`. `maxAmount` is required, in token base units, one number per chain for every token on
+  it. The policy language has no numeric comparison on calldata, so the cap is a digit-by-digit
+  string test on the amount word. It is exact, not rounded.
+- `directDeposit` is bound to a listed escrow, an allowlisted token, an amount of at most
+  `maxAmount`, `witness.reserver` in `reservers`, `witness.releaser` in `releasers` and
+  `witness.destination` in `allowedDestinations`, the same lists the Permit2 allow binds. They are
+  read from calldata at fixed positions, which is sound only because the allow also pins the three
+  ABI offsets (`input` at 0x20, the witness at 0x80, the destination at 0x80) to the canonical
+  encoding; the escrow decodes through those offsets, which the caller otherwise picks.
+  `contract_call_args` is not used: it needs an uploaded ABI per contract and does not reliably fire.
+- Why the roles and destination are bound: `reserve` needs the reserver's signature over the settler
+  that is paid, and `release` the releaser's, each checked against the addresses in the deposit's
+  witness (`EscrowReserveLib.reserve`, `Escrow._consumeActiveDeposit`). A deposit that named a
+  reserver and a releaser the key holder controls could be reserved and released to an address of
+  their choosing, so a stolen key would drain the wallet. Bound as above, they must be Atum's.
+- **One deposit policy per destination length, and why.** Turnkey evaluates a slice past the end of
+  `eth.tx.data` as an error, `&&` and `||` do not short-circuit, and an ALLOW that errors does not
+  match. A single policy that ORed destinations of different lengths therefore matched only calls
+  as long as its longest alternative: measured on staging-testnet, a canonical call with an EVM
+  destination (906 chars) was refused, the same call plus 32 zero bytes (970) and a Solana-destination
+  call (970) were allowed. Each bucket's slices all end at its own `n`, so they are in range for the
+  calls it is meant to match. **Upgrading an already-applied sub-org:** the earlier single,
+  unsuffixed `allowDirectDepositToEscrow (<caip2>)` is not emitted any more, so it becomes stale.
+  Apply creates the `[n]` policies; the old one only ever matched calls at least as long as its
+  longest destination, which a bucket also matches, so it is dead weight, but delete it with
+  `--prune` (or `turnkey:delete-policies`) after the new ones are live. Adding a destination of a
+  length not yet seen adds a policy; removing the last one of a length leaves a stale policy.
+  Turnkey's documentation states no maximum number of policies per organization or condition length.
+- Trailing bytes after the destination are NOT bound: the policy language has no calldata length
+  test (an out-of-range slice is an error, indistinguishable from a mismatch), so a policy refuses a
+  call shorter than its destination slice but accepts extra bytes after it. Solidity's ABI decoder
+  for a `calldata` parameter reads only what its offsets point at and does not reject extra
+  trailing bytes, so they cannot change what is deposited (from the decoder's semantics; not
+  re-run against the escrow here, as the forge dependencies are not installed in this checkout).
+- Still unbound: `nonce` (replay protection only) and `witness.depositRequestHash` (a commitment the
+  settlement checks later; it directs no funds). The cap is per approve and per deposit, not
+  cumulative: a stolen key can repeat approve and deposit, each up to `maxAmount`, until the wallet
+  is empty, into a listed escrow, naming Atum's roles and an allowlisted destination, as on the
+  Permit2 path, where `permitted.amount` is also unbound.
+- Not live-verified. The slices use `eth.tx.data[a..b]` equality and `in` as the existing
+  approve policy does, but the long destination literal, the `||` groups and the single-digit
+  slices have only been checked against a local evaluator of the emitted grammar, not against
+  Turnkey. Run the `turnkey:test-policies` matrix before relying on them.
 
 `eth.eip_712.primary_type` carries more weight than it looks: it is what shuts out Permit2's
 `PermitSingle` / `PermitBatch` allowance modes and a bare `PermitTransferFrom`, each of which would
