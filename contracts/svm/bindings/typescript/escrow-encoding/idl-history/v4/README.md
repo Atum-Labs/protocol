@@ -4,9 +4,9 @@ The Anchor IDL of the v4 escrow program served on devnet and mainnet (ids in
 `../../../../../deployments-v4.json`). Use it to decode what that program emitted and the
 `deposit` instructions it accepted.
 
-`escrow.json` is `src/generated/escrow.json` as of `499bbeb5`, byte for byte. It is a snapshot,
+`escrow.json` is `src/generated/escrow.json` as of `8b6c1790`, byte for byte. It is a snapshot,
 not build output, so `sync-idl` does not touch it. The localnet image (`contracts/svm/docker`) builds v4 from
-`8b6c1790` and fails when its IDL differs from this file other than in the program id.
+that commit and fails when its IDL differs from this file other than in the program id.
 
 ## What differs from `src/generated`
 
@@ -20,8 +20,8 @@ The permanent delegate pin: the current source's `allow_mint` takes `expected_pe
 `PermanentDelegateChanged` (6053). A v4 `MintFeeConfig` or `MintAllowed` does not decode with
 `src/generated`.
 
-The served programs were last deployed on 2026-09-16, before #271 and #272 merged (2026-10-20),
-so they also lack what those two added, although this snapshot carries it: `InvalidDepositorAta`
+The served programs were last deployed on 2026-09-16, before the source gained the checks below,
+so they lack them, although this snapshot carries them: `InvalidDepositorAta`
 (6049), `PermanentDelegateMintNotAllowed` (6050) and the `memo_program` account on `release` and
 `refund`. `MintExtensionNotAllowed` (6051) and `HookAccountSignerNotAllowed` (6052) are in neither,
 only the current source has them.

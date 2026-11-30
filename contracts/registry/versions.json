@@ -54,7 +54,7 @@
         "eip155:43113",
         "eip155:42431"
       ],
-      "reason": "testnet proxy deployed before #217, replaced by the preview proxy 0xd1254EF0f2bc75AD577FE48fC5CC9c3ec13B0144; trusted until the last payment created on it finishes (contracts/README.md)"
+      "reason": "testnet proxy replaced by the preview proxy 0xd1254EF0f2bc75AD577FE48fC5CC9c3ec13B0144; trusted until the last payment created on it finishes (contracts/README.md)"
     }
   ]
 }

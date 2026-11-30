@@ -18,11 +18,10 @@ if the v4 IDL differs from
 `bindings/typescript/escrow-encoding/idl-history/v4/escrow.json` other than in the
 program id.
 
-`ESCROW_V4_REF` is fetched from GitHub. While the repository is private, pass a
-token, or hand the stage a local copy of that commit:
+`ESCROW_V4_REF` is fetched from GitHub. To build offline, hand the stage a local copy of that
+commit:
 
 ```bash
-GIT_AUTH_TOKEN=<token> docker build --secret id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN ...
 git archive 8b6c17901ffd855eb84ed5ed1d2e24a9c7b5ac62 contracts/svm/source | tar -x -C /tmp/escrow-v4
 docker build --build-context escrow-v4-source=/tmp/escrow-v4 ...
 ```

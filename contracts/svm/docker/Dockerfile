@@ -10,9 +10,8 @@
 # same local ids as always, and v5 (readable text signing) from the current source, escrow only,
 # at its own local id beside the v4 fulfillment proxy.
 #
-# ESCROW_V4_REF is fetched from ESCROW_V4_REPO. While that repository is private, pass a token
-# (`--secret id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN`), or replace the stage with a local checkout of
-# that commit (`--build-context escrow-v4-source=<dir holding contracts/svm/source>`).
+# ESCROW_V4_REF is fetched from ESCROW_V4_REPO. To build offline, replace the stage with a local
+# checkout of that commit (`--build-context escrow-v4-source=<dir holding contracts/svm/source>`).
 #
 # platform: linux/amd64 — cargo-build-sbf / the Solana toolchain target x86_64;
 # on Apple Silicon this builds under emulation.
@@ -20,9 +19,9 @@
 # =====================================================================
 # Stage 0: the v4 escrow source, pinned. The build checks that the v4 IDL it
 # compiles equals the frozen v4 IDL (idl-history/v4/escrow.json).
-# This ref is the frozen v4 IDL's source, which carries #271 and #272. The v4 programs served on
-# devnet and mainnet predate both (idl-history/v4/README.md), so localnet v4 is stricter than
-# deployed v4: it refuses a mismatched depositor token account and permanent delegate mints, and
+# This ref is the frozen v4 IDL's source. The v4 programs served on devnet and mainnet predate
+# its depositor token account and permanent delegate checks (idl-history/v4/README.md), so
+# localnet v4 is stricter than deployed v4: it refuses a mismatched depositor token account and permanent delegate mints, and
 # takes memo_program on release and refund. A localnet run says nothing about those paths on
 # deployed v4.
 # =====================================================================
