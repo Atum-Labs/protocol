@@ -152,7 +152,9 @@ only when all of these hold:
 - **It is a credential Go decodes.** A JSON object with `@context` (a list of
   URLs), `id` (a string), `type` (a list of strings), `issuer`, `issuanceDate` (an
   RFC 3339 date-time), `credentialSubject` and `proof` (objects), and, when
-  present, an RFC 3339 `expirationDate` and an object `credentialStatus`. Null is
+  present, an RFC 3339 `expirationDate` and an object `credentialStatus`. A date
+  is read as Go's decoder reads it, which also takes a comma before the fraction
+  of a second. Null is
   accepted for any of these but `type`, as Go's decoder accepts it; a credential
   whose `type` is null has no types and is checked. Go refuses the whole
   presentation over any other credential, so TypeScript checks it instead of

@@ -178,8 +178,9 @@ async function reservedTypeIRIs(name: string): Promise<string[]> {
 }
 
 // RFC_3339 is the date-time form Go's time.Time decodes: uppercase T and Z,
-// an optional fraction of a second, and a numeric offset otherwise.
-const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+// an optional fraction of a second after a period or a comma, and a numeric
+// offset otherwise.
+const RFC_3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,]\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 
 // isGoTime reports whether Go's time.Time decodes v: an RFC 3339 date-time
 // string with its date a real one, the hour up to 23, minutes and seconds up

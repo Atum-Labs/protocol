@@ -613,6 +613,7 @@ describe("verifyVP: a credential Go can't decode is never passed through", () =>
     ["with a lowercase t in its issuanceDate", (vc) => (vc.issuanceDate = "2026-01-01t00:00:00Z")],
     ["with an issuanceDate on the 31st of April", (vc) => (vc.issuanceDate = "2026-04-31T00:00:00Z")],
     ["with an issuanceDate offset by 25 hours", (vc) => (vc.issuanceDate = "2026-01-01T00:00:00+25:00")],
+    ["with a comma and no fraction in its issuanceDate", (vc) => (vc.issuanceDate = "2026-01-01T00:00:00,Z")],
     ["with a date-only expirationDate", (vc) => (vc.expirationDate = "2026-12-31")],
     ["whose @context is a single URL", (vc) => (vc["@context"] = W3C_VC_V1_CONTEXT_URL)],
     ["whose credentialSubject is a string", (vc) => (vc.credentialSubject = "did:web:subject.example")],
@@ -628,13 +629,20 @@ describe("verifyVP: a credential Go can't decode is never passed through", () =>
     expectPassedThrough(signed, await verifyVP(signed, strictOpts(holder)));
   });
 
-  it("passes through a credential whose dates are at the edges Go decodes", async () => {
-    const { wallet, holder } = newHolder();
-    const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
-    const vc = { ...build(holder), issuanceDate: "2026-01-01T00:00:00.123456789123+24:60", proof: null };
-    const signed = await signPresentation(wallet, holder, [kta, vc]);
-    expectPassedThrough(signed, await verifyVP(signed, strictOpts(holder)));
-  });
+  // Dates at the edges of what Go's time.Time decodes: a long fraction, an
+  // offset of 24 hours and 60 minutes, and a comma before the fraction.
+  const edges: [string, Record<string, unknown>][] = [
+    ["a long fraction and the largest offset", { issuanceDate: "2026-01-01T00:00:00.123456789123+24:60", proof: null }],
+    ["a comma before the fraction", { issuanceDate: "2026-01-01T00:00:00,5Z", expirationDate: "2026-12-31T23:59:59,123+05:30" }],
+  ];
+  for (const [name, dates] of edges) {
+    it(`passes through a credential whose dates Go decodes: ${name}`, async () => {
+      const { wallet, holder } = newHolder();
+      const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+      const signed = await signPresentation(wallet, holder, [kta, { ...build(holder), ...dates }]);
+      expectPassedThrough(signed, await verifyVP(signed, strictOpts(holder)));
+    });
+  }
 
   for (const [name, mutate] of cases) {
     it(`checks a credential ${name}`, async () => {
