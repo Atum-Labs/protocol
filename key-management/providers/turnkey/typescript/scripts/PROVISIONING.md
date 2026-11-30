@@ -498,8 +498,10 @@ Notes on this set:
   base58 segments keep their exact case). Address members of the struct are hex on Tron, since the
   TIP-712 message strips the `0x41` prefix, so the emitter converts the base58 you configure.
 - **`allowedDestinations` is a funds-custody decision.** List only destinations you control.
-- **`eth.eip_712.primary_type` restricts signing to the deposit type**, which excludes Permit2's
-  `PermitSingle` / `PermitBatch` allowance modes and a bare `PermitTransferFrom`. Do not widen it.
+- **`eth.eip_712.primary_type` limits each typed-data allow to one type**: the Permit2 allow to
+  `PermitWitnessTransferFrom`, which excludes Permit2's `PermitSingle` / `PermitBatch` allowance
+  modes and a bare `PermitTransferFrom`, and the reserve allow to `ReserveWitness` under the
+  escrow domain, which excludes release and refund witnesses. Do not widen either.
 - **`HASH_FUNCTION_KECCAK256` is denied**, as on the settler. A raw keccak signature over an
   assembled EIP-712 preimage (`0x1901 ‖ domainSeparator ‖ hashStruct`) would not be evaluated
   against the `eth.eip_712.*` conditions, and the sender's secp256k1 accounts only call
@@ -531,9 +533,11 @@ a reserve only from the deposit's reserver, and charges `sourceAmount`, at most 
 `permitted.amount`, which is unbound too. A Quote API payer that is its own quote selector needs
 its own account in `reservers`; the sender's key then completes a deposit alone, naming its settler
 and charge, and the gateway never sees it. Once reserved, only a release or refund signed by one of
-the chain's `releasers` ends that deposit; the depositor gets back any amount above `sourceAmount`
-and cannot reclaim the rest. List it only for a sender that pays through Quote API awards, and keep
-that wallet's balance to what it pays.
+the chain's `releasers` ends that deposit. On EVM and Tron, Permit2 pulls only `sourceAmount`; on
+Solana, release returns anything above it to the depositor. The depositor cannot reclaim
+`sourceAmount` itself. List it only for a sender that pays through Quote API awards, and keep that
+wallet's balance to what it pays. Adding it changes `allowPermit2DepositTypedData`, so a sub-org
+that already has the sender set applies it with `--update`.
 
 `eth.eip_712.primary_type` carries more weight than it looks: it is what shuts out Permit2's
 `PermitSingle` / `PermitBatch` allowance modes and a bare `PermitTransferFrom`, each of which would

@@ -78,7 +78,8 @@ senderExtras:
   # Quote API awards: the reserver is the quote request's `quote_selector`, usually the payer's own
   # account (the gateway refuses its own selector there). A sender that pays through awards lists
   # its own account here too, per chain, or the award's permit is denied. That lets this key
-  # complete a deposit alone; see "What the sender set does NOT bind" in PROVISIONING.md.
+  # complete a deposit alone; see "What the sender set does NOT bind" in PROVISIONING.md. Adding it
+  # to a sub-org that already has the sender set changes the Permit2 rule: apply with `--update`.
   #
   # Both roles are PER CHAIN. The quote selector is keyed per chain in the deployment
   # (`quote_selector_<chain>_private_key`), so the Tron values are different accounts from the
