@@ -228,7 +228,7 @@ func TestChainLookupFoldsCase(t *testing.T) {
 
 func TestAllowed(t *testing.T) {
 	r := mustLoad(t)
-	// The list keeps the registry's mixed case chain ids; payment-gw looks chains up lower case.
+	// The list keeps the registry's mixed case chain ids; callers look chains up lower case.
 	l, err := ParseEnvList("eip155:4217=v5,v4;solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp=v4;tron:mainnet=v4")
 	if err != nil {
 		t.Fatal(err)

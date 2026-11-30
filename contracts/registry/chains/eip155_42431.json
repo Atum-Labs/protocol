@@ -18,7 +18,7 @@
         "eip712Version": "3"
       },
       "unrecordedFulfillmentProxies": {
-        "0x3f2F4Fa9EA195028f534851ddFd26994e4e3700c": "testnet proxy deployed before #217, replaced by the preview proxy 0xd1254EF0f2bc75AD577FE48fC5CC9c3ec13B0144; trusted until the last payment created on it finishes (contracts/README.md)"
+        "0x3f2F4Fa9EA195028f534851ddFd26994e4e3700c": "testnet proxy replaced by the preview proxy 0xd1254EF0f2bc75AD577FE48fC5CC9c3ec13B0144; trusted until the last payment created on it finishes (contracts/README.md)"
       }
     },
     {
