@@ -1448,8 +1448,8 @@ export function buildTransferHookRemainingAccounts(
  *
  * WHY THIS IS NOT OPTIONAL. Solana's default is 200k compute units per instruction, and a v4
  * deposit no longer fits inside it once the transaction also carries token/ATA setup: that setup
- * consumes ~42k, leaving the escrow ~203k, and it exceeds that. CORE-2120 grew `DepositInfo`
- * 249 -> 313 bytes, eroding what margin remained.
+ * consumes ~42k, leaving the escrow ~203k, and it exceeds that. Adding `destination_hash` grew
+ * `DepositInfo` 249 -> 313 bytes, eroding what margin remained.
  *
  * WHY IT PRESENTS AS FLAKINESS. Whether a given run tips over depends on incidental work — most of
  * all whether an ATA has to be created — so the same test can pass and fail across runs with no

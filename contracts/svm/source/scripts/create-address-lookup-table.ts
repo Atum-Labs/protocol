@@ -154,7 +154,7 @@ const MODEL_COMPUTE_UNIT_LIMIT = 400_000;
 // out would understate the size — the dangerous direction. ~12 bytes.
 const MODEL_COMPUTE_UNIT_PRICE = 1_000;
 // The deposit signature is modelled in its longest accepted form and the reserve one bare, the
-// form payment-gw's selector key signs. Both are built by the escrow-encoding signed-text builder.
+// form the gateway's selector key signs. Both are built by the escrow-encoding signed-text builder.
 // A payer that signs its own reserve (awardQuote with no selectorSigner) may send it in any accepted
 // form, so the report also measures the worst case, a v0 reserve.
 const MODEL_RESERVE_SIGNATURE_FORM: EscrowMessageForm = "bare";
