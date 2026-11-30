@@ -221,8 +221,8 @@ func TestVerifyVP_ExplicitReservedType_IsChecked(t *testing.T) {
 }
 
 // With neither ReservedVCTypes nor RequiredVCTypes set there is no reserved
-// set, and every credential walks every check, as before the option
-// existed: the expired third-party credential refuses the presentation.
+// set, and every credential walks every check: the expired third-party
+// credential refuses the presentation.
 func TestVerifyVP_NoReservedSet_ChecksEveryVC(t *testing.T) {
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)

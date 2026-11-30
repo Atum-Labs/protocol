@@ -966,7 +966,8 @@ var passThroughVPFixtures = []struct{ file, holder string }{
 // required (so reserved) and issuer trust strict on the pinned issuer,
 // every pass-through fixture, Go-signed and TS-signed, verifies; the
 // third-party credential comes back byte-identical in PassThroughClaims.
-// With no reserved set the same envelope is refused, as before the option.
+// With no reserved set the same envelope is refused: every credential walks
+// every check.
 // The TS conformance suite asserts the same verdicts.
 func TestConformance_VPPassThroughThirdPartyCredential(t *testing.T) {
 	for _, f := range passThroughVPFixtures {

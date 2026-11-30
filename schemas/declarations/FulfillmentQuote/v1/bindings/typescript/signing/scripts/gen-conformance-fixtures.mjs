@@ -12,12 +12,15 @@
 //     - secp256k1-ts-vp-null-issuance-date.json  (negative: verifyVP must refuse)
 //     - ed25519-ts-vp-null-issuance-date.json    (negative: verifyVP must refuse)
 //     - {secp256k1,ed25519}-ts-vp-pass-through.json (a third-party VC a reserved set passes through)
-//     - secp256k1-ts-vp-reserved-{iri,compact,compact-no-context,undefined}.json
-//       (a reserved type in another spelling, or a type nothing defines: checked)
+//     - secp256k1-ts-vp-reserved-{iri,compact,compact-no-context,undefined,empty,nested-undefined}.json
+//       (a reserved type in another spelling, a type nothing defines, no type,
+//       or a nested type nothing defines: checked)
 //     - secp256k1-ts-vp-partner-context.json (a partner credential under its own
 //       context, which passes through when the verifier is given that context)
 //     - secp256k1-ts-vp-partner-alias.json (a partner context term standing for
 //       the reserved type's IRI: checked)
+//     - secp256k1-ts-vp-partner-type-alias.json (a partner context aliasing @type,
+//       with the reserved type's IRI in the aliased member: checked)
 //
 //   VC-proof side:
 //     - secp256k1-ts-vc-proof.json

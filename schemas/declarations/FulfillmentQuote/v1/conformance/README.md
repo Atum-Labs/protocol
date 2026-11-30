@@ -62,7 +62,7 @@ check; its type is an absolute IRI, so both JSON-LD libraries expand it the same
 way. With the pinned credential's type required (and so reserved) and issuer
 trust strict on the pinned issuer, both verifiers accept every fixture and return
 the third-party credential, unchecked, in their pass-through claims. With no
-reserved set both refuse it, as before reserved types existed. The ed25519 pair
+reserved set both refuse it: every credential walks every check. The ed25519 pair
 is byte-identical like the others.
 
 | File | Cryptosuite | Signed by |

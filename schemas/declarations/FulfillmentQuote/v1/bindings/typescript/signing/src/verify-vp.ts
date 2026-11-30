@@ -129,7 +129,7 @@ export interface VerifyVPOptions {
   // them, or one of requiredVCTypes, walks every per-VC check:
   // subject-holder binding, date window, issuer trust and, when
   // verifyVCProofs is supplied, its own proof. A VC claiming a reserved
-  // type from an issuer outside the trust list is refused as before.
+  // type from an issuer outside the trust list is therefore refused.
   //
   // Any other VC is the counterparties' to judge: the presentation carries
   // it to the parties who decide whom they trust as an issuer. It is passed
@@ -143,15 +143,17 @@ export interface VerifyVPOptions {
   // passThroughClaims returns it changed.
   //
   // The reserved set is reservedVCTypes together with requiredVCTypes.
-  // Undefined or empty, it is requiredVCTypes alone; when both are empty
-  // every VC walks every check, as before. Mirror of Go
+  // Undefined or empty, it is requiredVCTypes alone. With no reserved set,
+  // every VC walks every check. Mirror of Go
   // VerifyVPOptions.ReservedVCTypes.
   //
-  // Types are matched on what they mean, not on how they are spelled: a VC
-  // whose type is a reserved name, a JSON-LD spelling of the IRI a reserved
-  // name stands for (the full IRI, a compact `prefix:` form, a context term
-  // aliasing it), or a type that can't be resolved to an absolute IRI at
-  // all, is reserved and checked. See reserved-types.ts.
+  // Types are matched on what they mean, wherever the credential writes
+  // them: every JSON-LD spelling of a reserved type is matched (the full
+  // IRI, a compact `prefix:` form, a context term aliasing the IRI or
+  // @type), and so is the IRI a supplied context gives a reserved name. A VC
+  // with a type that doesn't resolve to an absolute IRI, on it or on a node
+  // nested in it, or with a type its `type` member doesn't declare, is
+  // checked too, as is one Go wouldn't decode. See reserved-types.ts.
   reservedVCTypes?: string[];
   // Cap on envelope.verifiableCredential length. Schema enforces
   // minItems: 1 but no maxItems; an attacker submitting a 10k-VC bid
@@ -647,11 +649,9 @@ async function applyVCPolicies(
     // attestedClaims or the coverage gate. A VC declaring any reserved
     // type, in any spelling, or a type that can't be resolved, is checked
     // (see reserved-types.ts), so one claiming a reserved type from an
-    // untrusted issuer is still refused. A pass-through VC's issuer is
-    // never resolved: resolving an arbitrary issuer's DID would let any
-    // presenter make the verifier fetch a host of its choosing. A null
-    // matcher means no reserved set: every VC is checked. Mirror of the Go
-    // canonical.
+    // untrusted issuer is still refused. A passed-through VC's issuer is
+    // never resolved. A null matcher means no reserved set: every VC is
+    // checked. Mirror of the Go canonical.
     if (matcher && !(await matcher.reserved(vcs[i]))) {
       passThrough.push(vc);
       continue;
