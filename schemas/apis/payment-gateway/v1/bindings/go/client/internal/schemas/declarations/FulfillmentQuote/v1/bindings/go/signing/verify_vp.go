@@ -661,7 +661,7 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader)
+	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader, suppliedContextURLs(opts))
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
@@ -749,7 +749,7 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader)
+	matcher := newReservedTypeMatcher(reservedVCTypes(opts), envelopeJSON, loader, suppliedContextURLs(opts))
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
@@ -1003,6 +1003,15 @@ func reservedVCTypes(opts VerifyVPOptions) []string {
 		}
 	}
 	return reserved
+}
+
+// suppliedContextURLs are the URLs of the caller's ExtraCredentialContexts.
+func suppliedContextURLs(opts VerifyVPOptions) []string {
+	urls := make([]string, 0, len(opts.ExtraCredentialContexts))
+	for url := range opts.ExtraCredentialContexts {
+		urls = append(urls, url)
+	}
+	return urls
 }
 
 // verifyLoader is the per-call document loader for verification: fqLoader

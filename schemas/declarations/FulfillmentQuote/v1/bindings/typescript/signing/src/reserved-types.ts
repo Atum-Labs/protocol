@@ -1,31 +1,40 @@
-// Reserved credential types are matched on what a credential's `type`
-// MEANS, not on how it is spelled. Mirror of the Go canonical's
+// Reserved credential types are matched on what a credential's types MEAN,
+// not on how they are spelled. Mirror of the Go canonical's
 // reservedTypeMatcher (reserved_types.go); both verifiers must classify
 // every credential the same way.
 //
 // JSON-LD gives one type many spellings: the known-to-atum context maps
 // `KnownToAtumVerifiableCredential` to `kta:KnownToAtumVerifiableCredential`,
-// so the full IRI, the compact `kta:` form and any context term aliasing
-// that IRI are the same credential type to every JSON-LD reader. Matching
-// the raw strings alone would let any of those spellings skip the issuer
-// check.
+// so the full IRI, the compact `kta:` form, a context term aliasing that IRI
+// and a context term aliasing `@type` itself all give a credential the same
+// type to every JSON-LD reader. Every spelling of a reserved type is matched.
 //
-// A credential is RESERVED, and so walks every per-VC check, when any of
-// these holds:
+// The matcher reads the whole credential, expanded with JSON-LD exactly as it
+// sits in the presentation (the presentation's @context, then the
+// credential's own, with the per-call loader), and classifies it on the types
+// expansion gives it, wherever they were written. A credential is RESERVED,
+// and so walks every per-VC check, when any of these holds:
 //
+//   - it isn't a credential Go would decode (see the gate in reserved());
+//   - its `type` is empty;
 //   - one of its `type` strings is a reserved name, or ends in one after its
 //     last '#', '/' or ':' (the lexical net);
-//   - one of its types, expanded with JSON-LD exactly as it sits in the
-//     presentation (the presentation's @context, then the credential's own),
-//     is an IRI a reserved name expands to under Atum's bundled credential
-//     contexts, so a term in a supplied context that aliases a reserved IRI
-//     is caught;
-//   - its types cannot be resolved: expansion fails, a type expands to
-//     something that is not an absolute IRI, or the expanded count differs
-//     from the declared count.
+//   - the credential can't be expanded, or expansion doesn't give back the
+//     one credential node it must;
+//   - the expanded credential has a different number of types than its
+//     `type` member declares, so a member other than `type` adds a type;
+//   - one of its expanded types is an IRI a reserved name stands for, under
+//     Atum's bundled credential contexts or under a context the caller
+//     supplies;
+//   - any type in it isn't an absolute IRI: an undefined short name on the
+//     credential itself, or on a node nested in it (its subject, its status,
+//     its proof, anything else). jsonld.js and json-gold canonicalize such a
+//     type differently.
 //
-// Everything else is passed through. Expansion uses the per-call loader and
-// never the network.
+// Everything else is passed through. Contexts are named by URL only: the
+// canonicalization admission check refuses a presentation whose @context, or
+// any credential's, is an inline object, before the matcher runs. Expansion
+// never fetches a context.
 
 import jsonld from "jsonld";
 import type { JsonLdDocument } from "jsonld";
@@ -53,10 +62,12 @@ const RESERVED_TYPE_CONTEXTS: string[][] = [
   [W3C_VC_V1_CONTEXT_URL, SENDER_COMPLIANCE_V1_CONTEXT_URL],
 ];
 
+// An IRI with a scheme. A blank node identifier ("_:") is not one: a scheme
+// starts with a letter.
 const ABSOLUTE_IRI = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 export function isAbsoluteIRI(s: string): boolean {
-  return !s.startsWith("_:") && ABSOLUTE_IRI.test(s);
+  return ABSOLUTE_IRI.test(s);
 }
 
 // typeLocalName is what follows a type's last '#', '/' or ':'.
@@ -109,6 +120,40 @@ function nestedCredentialNode(out: unknown[]): Record<string, unknown> | null {
   return elem;
 }
 
+// nestedTypesResolve reports whether every node object in v, at any depth and
+// v itself included, carries only absolute-IRI types. A value object (a literal, with
+// @value) is skipped: its datatype can only come from a term definition,
+// which JSON-LD requires to name an absolute IRI or @json. Mirror of the Go
+// canonical's nestedTypesResolve.
+export function nestedTypesResolve(v: unknown): boolean {
+  if (Array.isArray(v)) return v.every(nestedTypesResolve);
+  if (!isPlainObject(v)) return true;
+  if ("@value" in v) return true;
+  for (const [k, e] of Object.entries(v)) {
+    if (k === "@type") {
+      const types = expandedTypeStrings({ "@type": e });
+      if (!types || !types.every(isAbsoluteIRI)) return false;
+      continue;
+    }
+    if (!nestedTypesResolve(e)) return false;
+  }
+  return true;
+}
+
+// nameIRIs returns the absolute IRIs a type name expands to under ctx, with
+// loader; nothing when expansion fails. Mirror of the Go canonical's
+// nameIRIs.
+async function nameIRIs(name: string, ctx: string[], loader: JsonldLoader): Promise<string[]> {
+  let out: unknown[];
+  try {
+    out = await expandForTypes({ "@context": ctx, "@type": [name] }, loader);
+  } catch {
+    return [];
+  }
+  if (out.length !== 1 || !isPlainObject(out[0])) return [];
+  return (expandedTypeStrings(out[0]) ?? []).filter(isAbsoluteIRI);
+}
+
 const reservedTypeIRICache = new Map<string, string[]>();
 
 // reservedTypeIRIs returns the absolute IRIs a reserved name expands to
@@ -123,16 +168,7 @@ async function reservedTypeIRIs(name: string): Promise<string[]> {
   add(name);
   const loader = fqLoader.toJsonldLoader();
   for (const ctx of RESERVED_TYPE_CONTEXTS) {
-    let out: unknown[];
-    try {
-      out = await expandForTypes({ "@context": ctx, "@type": [name] }, loader);
-    } catch {
-      continue;
-    }
-    if (out.length !== 1 || !isPlainObject(out[0])) continue;
-    const types = expandedTypeStrings(out[0]);
-    if (!types) continue;
-    types.forEach(add);
+    (await nameIRIs(name, ctx, loader)).forEach(add);
   }
   reservedTypeIRICache.set(name, iris);
   return iris;
@@ -144,17 +180,24 @@ export interface ReservedTypeMatcher {
 
 // newReservedTypeMatcher returns null when there is no reserved set, which
 // checks every credential. presentationContext is the presentation's
-// @context (undefined when it has none).
+// @context (undefined when it has none). suppliedContexts are the URLs of the
+// caller's extraCredentialContexts: each reserved name is expanded under each
+// of them too, so a reserved name only a supplied context defines is matched
+// by its IRI as well.
 export async function newReservedTypeMatcher(
   reservedNames: string[],
   presentationContext: unknown,
-  loader: JsonldLoader
+  loader: JsonldLoader,
+  suppliedContexts: string[] = []
 ): Promise<ReservedTypeMatcher | null> {
   if (reservedNames.length === 0) return null;
   const names = new Set(reservedNames);
   const iris = new Set<string>();
   for (const name of reservedNames) {
     for (const iri of await reservedTypeIRIs(name)) iris.add(iri);
+    for (const url of suppliedContexts) {
+      for (const iri of await nameIRIs(name, [W3C_VC_V1_CONTEXT_URL, url], loader)) iris.add(iri);
+    }
   }
   const lexical = (t: string) => names.has(t) || names.has(typeLocalName(t));
 
@@ -167,11 +210,10 @@ export async function newReservedTypeMatcher(
       const types = vc.type;
       if (!Array.isArray(types) || !types.every((t) => typeof t === "string")) return true;
       const declared = types as string[];
+      if (declared.length === 0) return true;
       if (declared.some(lexical)) return true;
 
-      const probe: Record<string, unknown> = { type: declared };
-      if ("@context" in vc) probe["@context"] = vc["@context"];
-      const doc: Record<string, unknown> = { verifiableCredential: [probe] };
+      const doc: Record<string, unknown> = { verifiableCredential: [vc] };
       if (presentationContext !== undefined) doc["@context"] = presentationContext;
       let out: unknown[];
       try {
@@ -183,7 +225,8 @@ export async function newReservedTypeMatcher(
       if (!node) return true;
       const expanded = expandedTypeStrings(node);
       if (!expanded || expanded.length !== declared.length) return true;
-      return expanded.some((iri) => !isAbsoluteIRI(iri) || iris.has(iri));
+      if (expanded.some((iri) => iris.has(iri))) return true;
+      return !nestedTypesResolve(node);
     },
   };
 }

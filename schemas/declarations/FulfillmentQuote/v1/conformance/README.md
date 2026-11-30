@@ -76,13 +76,15 @@ is byte-identical like the others.
 
 The pinned credential followed by a credential from an issuer on no trust list
 (`did:web:impersonator.example`), about the holder and valid by date, whose type
-is the reserved type in another JSON-LD spelling, or a short name no context
-defines. A verifier must check it, not pass it through: with Known-to-Atum
-required and issuer trust strict on the pinned issuer both verifiers refuse it on
-its issuer, and trusting that issuer too makes it verify with both credentials
-checked. A short name no context defines canonicalizes differently in json-gold
-and jsonld.js, so the other language's `undefined` fixture is refused on its
-holder signature instead; it is refused either way.
+is the reserved type in another JSON-LD spelling, a short name no context
+defines, or nothing at all, or whose status entry has a type no context defines.
+A verifier must check it, not pass it through: with Known-to-Atum required and
+issuer trust strict on the pinned issuer both verifiers refuse it on its issuer,
+and trusting that issuer too makes it verify with both credentials checked. A
+type no context defines, on the credential or nested in it, canonicalizes
+differently in json-gold and jsonld.js, so the other language's `undefined` and
+`nested-undefined` fixtures are refused on their holder signature instead; they
+are refused either way.
 
 | File | The second credential's type | Signed by |
 |---|---|---|
@@ -90,6 +92,8 @@ holder signature instead; it is refused either way.
 | `secp256k1-{go,ts}-vp-reserved-compact.json` | `kta:KnownToAtumVerifiableCredential`, with the known-to-atum context | Go, TS |
 | `secp256k1-{go,ts}-vp-reserved-compact-no-context.json` | `kta:KnownToAtumVerifiableCredential`, without it | Go, TS |
 | `secp256k1-{go,ts}-vp-reserved-undefined.json` | `PartnerAttestationCredential`, which no loaded context defines | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-empty.json` | none: `type` is an empty array | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-nested-undefined.json` | an absolute IRI, with a `credentialStatus` entry typed `StatusList2021Entry`, which no loaded context defines | Go, TS |
 
 ## Partner-context FulfillmentQuoteEnvelope fixtures
 
@@ -97,14 +101,17 @@ The pinned credential followed by a credential under a partner's own JSON-LD
 context, which a verifier reads only when its caller supplies that context
 (`ExtraCredentialContexts` in Go, `extraCredentialContexts` in TypeScript). The
 context documents are `partner-credentials-v1-context.jsonld`
-(`https://partner.example/credentials/v1`) and
-`partner-membership-v1-context.jsonld` (`https://partner.example/membership/v1`),
-read by both generators and both conformance suites.
+(`https://partner.example/credentials/v1`),
+`partner-membership-v1-context.jsonld` (`https://partner.example/membership/v1`)
+and `partner-type-alias-v1-context.jsonld`
+(`https://partner.example/type-alias/v1`, which maps the term `vctype` to
+`@type`), read by both generators and both conformance suites.
 
 | File | The second credential | Both verifiers |
 |---|---|---|
 | `secp256k1-{go,ts}-vp-partner-context.json` | a `PartnerAttestationCredential` from an unlisted issuer, expired, about another account | pass it through, byte-identical, with the context supplied; refuse the presentation without it |
 | `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: it is reserved |
+| `secp256k1-{go,ts}-vp-partner-type-alias.json` | a credential whose `type` declares only `VerifiableCredential` and whose `vctype` holds the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: JSON-LD gives it the Known-to-Atum type, so it is reserved |
 
 ## Which credentials can ride along
 
@@ -113,11 +120,19 @@ only when all of these hold:
 
 - **Its type isn't reserved in any spelling.** No type is a reserved name or ends
   in one after its last `#`, `/` or `:`, and none expands to the IRI a reserved
-  name stands for.
-- **Every type resolves to an absolute IRI.** It is written out as one, or it is a
+  name stands for, under Atum's bundled contexts or a context the verifier's
+  caller supplies.
+- **Its `type` names every type it has, and isn't empty.** The verifier reads the
+  whole credential with JSON-LD, so a member a context maps to `@type` gives it a
+  type too; a credential with more types than its `type` member declares is
+  checked.
+- **Every type in it resolves to an absolute IRI.** That is the credential's own
+  types and the type of every node nested in it: its subject, its status entry,
+  its proof and anything else. Each is written out as an absolute IRI, or is a
   term a context the verifier knows defines. A short name no context defines is
   checked like a reserved type, and it doesn't verify across the two languages
-  either.
+  either. A proof's type resolves through the cryptosuite context the
+  presentation names, so a credential whose proof uses another suite is checked.
 - **Every `@context` it names is one the verifier knows.** That is a bundled
   context (W3C credentials v1, known-to-atum v1 and v2, kyc v1, sender-compliance
   v1) or one the verifier's caller supplies as content it holds and pins. The

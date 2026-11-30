@@ -313,16 +313,19 @@ describe("conformance: an unreserved third-party credential is passed through", 
 // Mirror of the Go canonical's TestConformance_VPReservedTypeSpellingsAreChecked.
 // Each fixture carries the pinned Known-to-Atum credential followed by a
 // credential from an issuer on no trust list whose type is the reserved type
-// in another JSON-LD spelling, or a short name no context defines. With
+// in another JSON-LD spelling, a short name no context defines, no type at
+// all, or whose nested status entry has a type no context defines. With
 // Known-to-Atum required and issuer trust strict on the pinned issuer it is
 // refused on that credential's issuer; trusting that issuer too makes it
 // verify with both credentials checked, so it was checked, not passed
-// through. A short name no context defines canonicalizes differently in
-// jsonld.js and json-gold, so the Go-signed "undefined" fixture never
-// verifies here: its holder signature fails. It is refused either way.
+// through. A type no context defines, on the credential or nested in it,
+// canonicalizes differently in jsonld.js and json-gold, so the Go-signed
+// "undefined" and "nested-undefined" fixtures never verify here: their holder
+// signature fails. They are refused either way.
 describe("conformance: a reserved type in another spelling is checked", () => {
   const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
-  for (const spelling of ["iri", "compact", "compact-no-context", "undefined"]) {
+  const crossLanguageDivergent = new Set(["undefined", "nested-undefined"]);
+  for (const spelling of ["iri", "compact", "compact-no-context", "undefined", "empty", "nested-undefined"]) {
     for (const signer of ["go", "ts"]) {
       const file = `secp256k1-${signer}-vp-reserved-${spelling}.json`;
       it(`${file}: checked, never passed through`, async () => {
@@ -331,7 +334,7 @@ describe("conformance: a reserved type in another spelling is checked", () => {
           ...vpHappyOpts(holder),
           requiredVCTypes: ["KnownToAtumVerifiableCredential"],
         };
-        if (spelling === "undefined" && signer === "go") {
+        if (crossLanguageDivergent.has(spelling) && signer === "go") {
           await expect(
             verifyVP(text, { ...base, isIssuerTrusted: () => ({ allowed: true, enforced: true }) })
           ).rejects.toThrow(/signer|holder|signature/i);
@@ -378,6 +381,28 @@ describe("conformance: partner credentials under their own contexts", () => {
         extraCredentialContexts: contexts("https://partner.example/membership/v1", "partner-membership-v1-context.jsonld"),
       };
       await expectCheckedNotPassedThrough(text, base);
+    });
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPSuppliedTypeAliasIsChecked.
+// A partner context that aliases @type lets a credential declare only
+// VerifiableCredential in `type` and the Known-to-Atum type's IRI in another
+// member; JSON-LD gives it that type, so it is reserved and checked.
+describe("conformance: a type written through a supplied alias of @type is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-type-alias.json`;
+    it(`${file}: checked, never passed through`, async () => {
+      await expectCheckedNotPassedThrough(readFixture(file).toString("utf-8"), {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        extraCredentialContexts: {
+          "https://partner.example/type-alias/v1": JSON.parse(
+            readFixture("partner-type-alias-v1-context.jsonld").toString("utf-8")
+          ),
+        },
+      });
     });
   }
 });

@@ -18,6 +18,8 @@ import { KNOWN_TO_ATUM_V1_CONTEXT_URL, W3C_VC_V1_CONTEXT_URL } from "@atum-labs/
 import { signVCProofSecp256k1 } from "./sign-vc.js";
 import { signVP } from "./sign-vp.js";
 import type { IssuerKeyResolver, VerificationMethodSet } from "./verify-vc.js";
+import { fqLoader } from "./canonicalize.js";
+import { nestedTypesResolve, newReservedTypeMatcher } from "./reserved-types.js";
 import { verifyVP, type VPResult, type VerifyVPOptions } from "./verify-vp.js";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
@@ -438,3 +440,126 @@ describe("verifyVP: partner credentials under their own contexts", () => {
   });
 });
 
+
+// Mirror of the Go canonical's matcher-branch tests: each credential below
+// is checked because of exactly one rule, and a control shows the same
+// credential without that one feature passes through.
+describe("verifyVP: every type a credential carries is matched", () => {
+  const PARTNER_TYPE_ALIAS_CONTEXT_URL = "https://partner.example/type-alias/v1";
+  const PARTNER_TYPE_ALIAS_CONTEXT = readContext("partner-type-alias-v1-context.jsonld");
+  const pinnedOnly = (holder: string, extra: Partial<VerifyVPOptions> = {}) =>
+    strictOpts(holder, { isIssuerTrusted: (d: string) => ({ allowed: d === TRUSTED_ISSUER, enforced: true }), ...extra });
+
+  it("checks a credential a member other than `type` gives another type, and passes it through without that member", async () => {
+    const { wallet, holder } = newHolder();
+    const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+    const contexts = { [PARTNER_TYPE_ALIAS_CONTEXT_URL]: PARTNER_TYPE_ALIAS_CONTEXT };
+    const build = (addType: boolean) => ({
+      ...spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, PARTNER_TYPE_ALIAS_CONTEXT_URL], [
+        "VerifiableCredential",
+        THIRD_PARTY_TYPE,
+      ]),
+      ...(addType ? { vctype: "https://example.org/credentials#AnotherPartnerCredential" } : {}),
+    });
+
+    const added = await signWithContexts(wallet, holder, [kta, build(true)], contexts);
+    await expectCheckedNotPassedThrough(added, strictOpts(holder, { extraCredentialContexts: contexts }));
+
+    const plain = await signWithContexts(wallet, holder, [kta, build(false)], contexts);
+    expectPassedThrough(plain, await verifyVP(plain, pinnedOnly(holder, { extraCredentialContexts: contexts })));
+  });
+
+  it("checks a credential typed with the IRI only a supplied context gives a reserved name", async () => {
+    const reservedIRI = "https://partner.example/vocabulary#PAC";
+    const { wallet, holder } = newHolder();
+    const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+    const typed = spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL], [
+      "VerifiableCredential",
+      reservedIRI,
+    ]);
+    const signed = await signPresentation(wallet, holder, [kta, typed]);
+    const vocabulary = {
+      "https://partner.example/vocabulary/v1": {
+        "@context": { "@version": 1.1, PartnerAttestationCredential: reservedIRI },
+      },
+    };
+    await expectCheckedNotPassedThrough(
+      signed,
+      strictOpts(holder, { reservedVCTypes: ["PartnerAttestationCredential"], extraCredentialContexts: vocabulary })
+    );
+    expectPassedThrough(
+      signed,
+      await verifyVP(signed, pinnedOnly(holder, { reservedVCTypes: ["PartnerAttestationCredential"] }))
+    );
+  });
+
+  const nested: [string, (vc: Record<string, unknown>) => void][] = [
+    ["the subject's type", (vc) => ((vc.credentialSubject as Record<string, unknown>).type = "Merchant")],
+    [
+      "the status entry's type",
+      (vc) => (vc.credentialStatus = { id: "https://example.org/status/1#0", type: "StatusList2021Entry" }),
+    ],
+    ["the proof's type", (vc) => ((vc.proof as Record<string, unknown>).type = "DataIntegrityProof")],
+  ];
+  for (const [name, mutate] of nested) {
+    it(`checks a credential whose nested ${name} no context defines, and passes it through without it`, async () => {
+      const { wallet, holder } = newHolder();
+      const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+      const build = (withNested: boolean) => {
+        const vc = spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL], [
+          "VerifiableCredential",
+          THIRD_PARTY_TYPE,
+        ]);
+        if (withNested) mutate(vc);
+        return vc;
+      };
+      await expectCheckedNotPassedThrough(await signPresentation(wallet, holder, [kta, build(true)]), strictOpts(holder));
+      const plain = await signPresentation(wallet, holder, [kta, build(false)]);
+      expectPassedThrough(plain, await verifyVP(plain, pinnedOnly(holder)));
+    });
+  }
+});
+
+// A credential the matcher can't read under the presentation's context is
+// reserved. verifyVP canonicalizes the presentation with the same loader
+// before the matcher runs, so neither case reaches the matcher through it;
+// the matcher is called directly. Mirror of Go
+// TestReservedTypeMatcher_UnreadableCredential_IsReserved.
+describe("newReservedTypeMatcher: an unreadable credential", () => {
+  const vc = (context: string[]) => ({
+    "@context": context,
+    id: "urn:uuid:6c8e0a2b-4d6f-4a8c-9e0a-2b4d6f8a0c1e",
+    type: ["VerifiableCredential", THIRD_PARTY_TYPE],
+    issuer: THIRD_PARTY_ISSUER,
+    issuanceDate: "2026-01-01T00:00:00Z",
+    credentialSubject: { id: "did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000002" },
+  });
+  const loader = fqLoader.toJsonldLoader();
+
+  it("is reserved when it names a context the loader doesn't hold, or expansion drops it", async () => {
+    let m = await newReservedTypeMatcher([KTA], [W3C_VC_V1_CONTEXT_URL], loader);
+    expect(await m!.reserved(vc([W3C_VC_V1_CONTEXT_URL]))).toBe(false);
+    expect(await m!.reserved(vc([W3C_VC_V1_CONTEXT_URL, "https://unknown.example/credentials/v1"]))).toBe(true);
+    m = await newReservedTypeMatcher([KTA], [], loader);
+    expect(await m!.reserved(vc([W3C_VC_V1_CONTEXT_URL]))).toBe(true);
+  });
+});
+
+// Mirror of Go TestNestedTypesResolve.
+describe("nestedTypesResolve", () => {
+  const abs = "https://example.org/credentials#Thing";
+  const cases: [string, unknown, boolean][] = [
+    [
+      "absolute types at every depth",
+      { "@type": [abs], p: [{ "@type": [abs], "@graph": [{ "@type": [abs] }] }] },
+      true,
+    ],
+    ["a relative type on the node itself", { "@type": ["Thing"] }, false],
+    ["a relative type nested in a graph", { p: [{ "@graph": [{ "@type": ["Thing"] }] }] }, false],
+    ["a literal's datatype is skipped", { p: [{ "@value": "x", "@type": "@json" }] }, true],
+    ["a type that isn't a list", { "@type": abs }, false],
+  ];
+  for (const [name, v, want] of cases) {
+    it(name, () => expect(nestedTypesResolve(v)).toBe(want));
+  }
+});

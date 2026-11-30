@@ -11,39 +11,43 @@ import (
 	"github.com/piprate/json-gold/ld"
 )
 
-// Reserved credential types are matched on what a credential's `type`
-// MEANS, not on how it is spelled. JSON-LD gives one type many spellings:
+// Reserved credential types are matched on what a credential's types
+// MEAN, not on how they are spelled. JSON-LD gives one type many spellings:
 // the known-to-atum context maps `KnownToAtumVerifiableCredential` to
 // `kta:KnownToAtumVerifiableCredential`, so the full IRI
 // `https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential`,
-// the compact `kta:` form and any context term aliasing that IRI are the
-// same credential type to every JSON-LD reader. Matching the raw strings
-// alone would let any of those spellings skip the issuer check.
+// the compact `kta:` form, a context term aliasing that IRI and a context
+// term aliasing `@type` itself all give a credential the same type to every
+// JSON-LD reader. Every spelling of a reserved type is matched.
 //
-// A credential is RESERVED, and so walks every per-VC check, when any of
-// these holds:
+// The matcher reads the whole credential, expanded with JSON-LD exactly as it
+// sits in the presentation (the presentation's @context, then the
+// credential's own, with the per-call loader), and classifies it on the
+// types expansion gives it, wherever they were written. A credential is
+// RESERVED, and so walks every per-VC check, when any of these holds:
 //
-//   - one of its `type` strings is a reserved name, or ends in one after
-//     its last '#', '/' or ':' (the lexical net: an unknown prefix such as
+//   - its `type` is empty;
+//   - one of its `type` strings is a reserved name, or ends in one after its
+//     last '#', '/' or ':' (the lexical net: an unknown prefix such as
 //     `kta:KnownToAtumVerifiableCredential` without the known-to-atum
 //     context still counts);
-//   - one of its types, expanded with JSON-LD exactly as it sits in the
-//     presentation (the presentation's @context, then the credential's
-//     own), is an IRI a reserved name expands to under Atum's bundled
-//     credential contexts, so a term in a supplied context that aliases a
-//     reserved IRI is caught;
-//   - its types cannot be resolved: expansion fails (an unknown context, a
-//     redefinition of one of Atum's protected terms), a type expands to
-//     something that is not an absolute IRI (an undefined short name, a
-//     blank node), or the expanded count differs from the declared count.
-//     A type nothing defines is not passed through on the assumption that
-//     it is harmless: it is checked.
+//   - the credential can't be expanded, or expansion doesn't give back the
+//     one credential node it must;
+//   - the expanded credential has a different number of types than its
+//     `type` member declares, so a member other than `type` adds a type;
+//   - one of its expanded types is an IRI a reserved name stands for, under
+//     Atum's bundled credential contexts or under a context the caller
+//     supplies;
+//   - any type in it isn't an absolute IRI: an undefined short name on the
+//     credential itself, or on a node nested in it (its subject, its status,
+//     its proof, anything else). json-gold and jsonld.js canonicalize such a
+//     type differently.
 //
-// Everything else is passed through. Expansion uses the per-call loader
-// (bundled contexts plus the caller's ExtraEnvelopeContexts and
-// ExtraCredentialContexts) and never the network. Mirror of the TypeScript
-// verifier's reserved-type matching; both must classify every credential
-// the same way.
+// Everything else is passed through. Contexts are named by URL only: the
+// canonicalization admission check refuses a presentation whose @context, or
+// any credential's, is an inline object, before the matcher runs. Expansion
+// never fetches a context. Mirror of the TypeScript verifier's reserved-type
+// matching; both must classify every credential the same way.
 type reservedTypeMatcher struct {
 	names        map[string]bool
 	iris         map[string]bool
@@ -55,7 +59,10 @@ type reservedTypeMatcher struct {
 // newReservedTypeMatcher returns nil when there is no reserved set, which
 // checks every credential. envelopeJSON supplies the presentation's
 // @context, under which every embedded credential is expanded.
-func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *lddataintegrity.DocumentLoader) *reservedTypeMatcher {
+// suppliedContexts are the URLs of the caller's ExtraCredentialContexts:
+// each reserved name is expanded under each of them too, so a reserved name
+// only a supplied context defines is matched by its IRI as well.
+func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *lddataintegrity.DocumentLoader, suppliedContexts []string) *reservedTypeMatcher {
 	if len(reserved) == 0 {
 		return nil
 	}
@@ -68,6 +75,11 @@ func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *ldda
 		m.names[name] = true
 		for _, iri := range reservedTypeIRIs(name) {
 			m.iris[iri] = true
+		}
+		for _, url := range suppliedContexts {
+			for _, iri := range nameIRIs(name, []any{lddataintegrity.W3CVCV1ContextURL, url}, loader) {
+				m.iris[iri] = true
+			}
 		}
 	}
 	var envelope map[string]json.RawMessage
@@ -82,53 +94,49 @@ func newReservedTypeMatcher(reserved []string, envelopeJSON []byte, loader *ldda
 	return m
 }
 
-// reserved reports whether a credential with these declared types (and
-// this wire JSON, for its own @context) must walk every per-VC check.
+// reserved reports whether a credential with these declared types and this
+// wire JSON must walk every per-VC check.
 func (m *reservedTypeMatcher) reserved(types []string, rawVC json.RawMessage) bool {
+	if len(types) == 0 {
+		return true
+	}
 	for _, t := range types {
 		if m.lexical(t) {
 			return true
 		}
 	}
-	expanded, ok := m.expandTypes(types, rawVC)
-	if !ok || len(expanded) != len(types) {
+	node, ok := m.expandCredential(rawVC)
+	if !ok {
+		return true
+	}
+	// A malformed @type gives no types, which the count refuses.
+	expanded, _ := expandedTypeStrings(node)
+	if len(expanded) != len(types) {
 		return true
 	}
 	for _, iri := range expanded {
-		if !isAbsoluteIRI(iri) || m.iris[iri] {
+		if m.iris[iri] {
 			return true
 		}
 	}
-	return false
+	return !nestedTypesResolve(node)
 }
 
 func (m *reservedTypeMatcher) lexical(t string) bool {
 	return m.names[t] || m.names[typeLocalName(t)]
 }
 
-// expandTypes expands the credential's types with JSON-LD, nesting the
-// credential under the presentation's verifiableCredential member exactly
-// as it is signed, so the presentation's context applies and then the
-// credential's own. ok is false when expansion fails or the result isn't
-// the single nested node it must be.
-func (m *reservedTypeMatcher) expandTypes(types []string, rawVC json.RawMessage) ([]string, bool) {
-	typesAny := make([]any, len(types))
-	for i, t := range types {
-		typesAny[i] = t
-	}
-	probe := map[string]any{"type": typesAny}
-	var vcMembers map[string]json.RawMessage
-	if err := json.Unmarshal(rawVC, &vcMembers); err != nil {
+// expandCredential expands the whole credential with JSON-LD, nested under
+// the presentation's verifiableCredential member exactly as it is signed, so
+// the presentation's context applies and then the credential's own. ok is
+// false when expansion fails or the result isn't the single nested node it
+// must be.
+func (m *reservedTypeMatcher) expandCredential(rawVC json.RawMessage) (map[string]any, bool) {
+	var vc any
+	if err := json.Unmarshal(rawVC, &vc); err != nil {
 		return nil, false
 	}
-	if raw, ok := vcMembers["@context"]; ok {
-		var ctx any
-		if err := json.Unmarshal(raw, &ctx); err != nil {
-			return nil, false
-		}
-		probe["@context"] = ctx
-	}
-	doc := map[string]any{"verifiableCredential": []any{probe}}
+	doc := map[string]any{"verifiableCredential": []any{vc}}
 	if m.hasVPContext {
 		doc["@context"] = m.vpContext
 	}
@@ -136,16 +144,12 @@ func (m *reservedTypeMatcher) expandTypes(types []string, rawVC json.RawMessage)
 	if err != nil {
 		return nil, false
 	}
-	node, ok := nestedCredentialNode(out)
-	if !ok {
-		return nil, false
-	}
-	return expandedTypeStrings(node)
+	return nestedCredentialNode(out)
 }
 
 // nestedCredentialNode digs the one credential node out of the expanded
-// probe: the top node's single property, holding one value that is either
-// the node itself or a @graph holding it.
+// presentation: the top node's single property, holding one value that is
+// either the node itself or a @graph holding it.
 func nestedCredentialNode(out []any) (map[string]any, bool) {
 	if len(out) != 1 {
 		return nil, false
@@ -206,6 +210,44 @@ func expandedTypeStrings(node map[string]any) ([]string, bool) {
 	return types, true
 }
 
+// nestedTypesResolve reports whether every node object in v, at any depth and
+// v itself included, carries only absolute-IRI types. A value object (a literal, with
+// @value) is skipped: its datatype can only come from a term definition,
+// which JSON-LD requires to name an absolute IRI or @json, since a document
+// can't carry an @type member of its own past the admission check.
+func nestedTypesResolve(v any) bool {
+	switch t := v.(type) {
+	case []any:
+		for _, e := range t {
+			if !nestedTypesResolve(e) {
+				return false
+			}
+		}
+	case map[string]any:
+		if _, isValue := t["@value"]; isValue {
+			return true
+		}
+		for k, e := range t {
+			if k == "@type" {
+				types, ok := expandedTypeStrings(map[string]any{"@type": e})
+				if !ok {
+					return false
+				}
+				for _, typ := range types {
+					if !isAbsoluteIRI(typ) {
+						return false
+					}
+				}
+				continue
+			}
+			if !nestedTypesResolve(e) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func expandForTypes(doc map[string]any, loader *lddataintegrity.DocumentLoader) ([]any, error) {
 	opts := ld.NewJsonLdOptions("")
 	opts.DocumentLoader = loader
@@ -214,11 +256,11 @@ func expandForTypes(doc map[string]any, loader *lddataintegrity.DocumentLoader) 
 }
 
 // absoluteIRI matches an IRI with a scheme. A blank node identifier ("_:")
-// is not one.
+// is not one: a scheme starts with a letter.
 var absoluteIRI = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*:`)
 
 func isAbsoluteIRI(s string) bool {
-	return !strings.HasPrefix(s, "_:") && absoluteIRI.MatchString(s)
+	return absoluteIRI.MatchString(s)
 }
 
 // typeLocalName is what follows a type's last '#', '/' or ':'.
@@ -261,22 +303,34 @@ func reservedTypeIRIs(name string) []string {
 	}
 	add(name)
 	for _, ctx := range reservedTypeContexts {
-		out, err := expandForTypes(map[string]any{"@context": ctx, "@type": []any{name}}, fqLoader)
-		if err != nil || len(out) != 1 {
-			continue
-		}
-		node, ok := out[0].(map[string]any)
-		if !ok {
-			continue
-		}
-		types, ok := expandedTypeStrings(node)
-		if !ok {
-			continue
-		}
-		for _, t := range types {
-			add(t)
+		for _, iri := range nameIRIs(name, ctx, fqLoader) {
+			add(iri)
 		}
 	}
 	reservedTypeIRICache.Store(name, iris)
+	return iris
+}
+
+// nameIRIs returns the absolute IRIs a type name expands to under ctx, with
+// loader; nothing when expansion fails.
+func nameIRIs(name string, ctx []any, loader *lddataintegrity.DocumentLoader) []string {
+	out, err := expandForTypes(map[string]any{"@context": ctx, "@type": []any{name}}, loader)
+	if err != nil || len(out) != 1 {
+		return nil
+	}
+	node, ok := out[0].(map[string]any)
+	if !ok {
+		return nil
+	}
+	types, ok := expandedTypeStrings(node)
+	if !ok {
+		return nil
+	}
+	var iris []string
+	for _, t := range types {
+		if isAbsoluteIRI(t) {
+			iris = append(iris, t)
+		}
+	}
 	return iris
 }

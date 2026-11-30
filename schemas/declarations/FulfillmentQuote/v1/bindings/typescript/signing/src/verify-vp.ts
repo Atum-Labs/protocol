@@ -631,7 +631,8 @@ async function applyVCPolicies(
   const matcher = await newReservedTypeMatcher(
     reservedVCTypes(options),
     "@context" in doc ? doc["@context"] : undefined,
-    verifyLoader(options).toJsonldLoader()
+    verifyLoader(options).toJsonldLoader(),
+    Object.keys(options.extraCredentialContexts ?? {})
   );
   let matchedRequired = !options.requiredVCTypes || options.requiredVCTypes.length === 0;
   const accepted: unknown[] = [];

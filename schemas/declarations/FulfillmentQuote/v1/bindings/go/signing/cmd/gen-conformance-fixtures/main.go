@@ -11,12 +11,15 @@
 //	  - secp256k1-go-vp-null-issuance-date.json  (negative: VerifyVP must refuse)
 //	  - ed25519-go-vp-null-issuance-date.json    (negative: VerifyVP must refuse)
 //	  - {secp256k1,ed25519}-go-vp-pass-through.json (a third-party VC a reserved set passes through)
-//	  - secp256k1-go-vp-reserved-{iri,compact,compact-no-context,undefined}.json
-//	    (a reserved type in another spelling, or a type nothing defines: checked)
+//	  - secp256k1-go-vp-reserved-{iri,compact,compact-no-context,undefined,empty,nested-undefined}.json
+//	    (a reserved type in another spelling, a type nothing defines, no type,
+//	    or a nested type nothing defines: checked)
 //	  - secp256k1-go-vp-partner-context.json (a partner credential under its own
 //	    context, which passes through when the verifier is given that context)
 //	  - secp256k1-go-vp-partner-alias.json (a partner context term standing for the
 //	    reserved type's IRI: checked)
+//	  - secp256k1-go-vp-partner-type-alias.json (a partner context aliasing @type,
+//	    with the reserved type's IRI in the aliased member: checked)
 //
 //	VC-proof side:
 //	  - secp256k1-go-vc-proof.json
@@ -134,7 +137,7 @@ func main() {
 	}
 	for _, sp := range reservedSpellings {
 		if err := genSecp256k1VP(outDir, "secp256k1-go-vp-reserved-"+sp.name+".json", pinnedVCIssuanceDate,
-			vpExtras{vcs: spelledVCs(sp.context, sp.types)}); err != nil {
+			vpExtras{vcs: spelledVCs(sp.context, sp.types, sp.extra)}); err != nil {
 			die("secp256k1 VP, reserved spelling %s: %v", sp.name, err)
 		}
 	}
@@ -830,24 +833,33 @@ func thirdPartyVCs(cryptosuite string) func(string) ([]json.RawMessage, error) {
 
 // reservedSpellings are the reserved-type spelling fixtures: the pinned
 // Known-to-Atum credential followed by a credential from an issuer on no
-// trust list whose type is the reserved type in another JSON-LD spelling,
-// or a short name no context defines. Its subject is the holder and its
+// trust list whose type is the reserved type in another JSON-LD spelling, a
+// short name no context defines, no type at all, or whose nested status
+// entry has a type no context defines. Its subject is the holder and its
 // dates are valid, so only the issuer check can refuse it, and it must be
-// checked rather than passed through. MUST exactly mirror the TS
-// generator's RESERVED_SPELLINGS.
+// checked rather than passed through. extra holds members added to the
+// credential. MUST exactly mirror the TS generator's RESERVED_SPELLINGS.
 var reservedSpellings = []struct {
 	name    string
 	context []any
 	types   []any
+	extra   map[string]any
 }{
 	{"iri", []any{ldverification.W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v1"},
-		[]any{"VerifiableCredential", "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential"}},
+		[]any{"VerifiableCredential", "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential"}, nil},
 	{"compact", []any{ldverification.W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v1"},
-		[]any{"VerifiableCredential", "kta:KnownToAtumVerifiableCredential"}},
+		[]any{"VerifiableCredential", "kta:KnownToAtumVerifiableCredential"}, nil},
 	{"compact-no-context", []any{ldverification.W3CVCV1ContextURL},
-		[]any{"VerifiableCredential", "kta:KnownToAtumVerifiableCredential"}},
+		[]any{"VerifiableCredential", "kta:KnownToAtumVerifiableCredential"}, nil},
 	{"undefined", []any{ldverification.W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v1"},
-		[]any{"VerifiableCredential", "PartnerAttestationCredential"}},
+		[]any{"VerifiableCredential", "PartnerAttestationCredential"}, nil},
+	{"empty", []any{ldverification.W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v1"},
+		[]any{}, nil},
+	// Every type the credential declares resolves; its status entry's type
+	// is a short name no context defines.
+	{"nested-undefined", []any{ldverification.W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v1"},
+		[]any{"VerifiableCredential", pinnedThirdPartyType},
+		map[string]any{"credentialStatus": map[string]any{"id": "https://example.org/status/1#0", "type": "StatusList2021Entry"}}},
 }
 
 const (
@@ -855,10 +867,11 @@ const (
 	pinnedSpelledVCIssuer = "did:web:impersonator.example"
 )
 
-// spelledVCs adds the spelled credential to a reserved-spelling fixture.
-func spelledVCs(context, types []any) func(string) ([]json.RawMessage, error) {
+// spelledVCs adds the spelled credential, with the extra members, to a
+// reserved-spelling fixture.
+func spelledVCs(context, types []any, extra map[string]any) func(string) ([]json.RawMessage, error) {
 	return func(holder string) ([]json.RawMessage, error) {
-		spelled, err := json.Marshal(map[string]any{
+		vc := map[string]any{
 			"@context":     context,
 			"id":           pinnedSpelledVCID,
 			"type":         types,
@@ -874,7 +887,11 @@ func spelledVCs(context, types []any) func(string) ([]json.RawMessage, error) {
 				"verificationMethod": pinnedSpelledVCIssuer + "#key-1",
 				"proofPurpose":       "assertionMethod",
 			},
-		})
+		}
+		for k, v := range extra {
+			vc[k] = v
+		}
+		spelled, err := json.Marshal(vc)
 		if err != nil {
 			return nil, fmt.Errorf("marshal spelled VC: %w", err)
 		}
@@ -892,6 +909,8 @@ const (
 	partnerContextFile           = "partner-credentials-v1-context.jsonld"
 	partnerMembershipContextURL  = "https://partner.example/membership/v1"
 	partnerMembershipContextFile = "partner-membership-v1-context.jsonld"
+	partnerTypeAliasContextURL   = "https://partner.example/type-alias/v1"
+	partnerTypeAliasContextFile  = "partner-type-alias-v1-context.jsonld"
 )
 
 // partnerAttestationVC is a partner credential under its own context, from
@@ -938,12 +957,35 @@ func partnerMembershipVC(holder string) map[string]any {
 	}
 }
 
+// partnerTypeAliasVC declares only VerifiableCredential in `type`, and the
+// Known-to-Atum type's IRI in a member the partner type-alias context maps to
+// @type. From an issuer on no trust list, about the holder and valid by date:
+// only the issuer check can refuse it.
+func partnerTypeAliasVC(holder string) map[string]any {
+	return map[string]any{
+		"@context":          []any{ldverification.W3CVCV1ContextURL, partnerTypeAliasContextURL},
+		"id":                "urn:uuid:4e6a8c0b-2d4f-4b6a-8c0e-1f3a5c7e9b2d",
+		"type":              []any{"VerifiableCredential"},
+		"vctype":            "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential",
+		"issuer":            pinnedSpelledVCIssuer,
+		"issuanceDate":      pinnedVCIssuanceDate,
+		"credentialSubject": map[string]any{"id": holder},
+		"proof": map[string]any{
+			"type":               ldverification.ProofTypeSecp256k1Recovery2020,
+			"created":            pinnedVCIssuanceDate,
+			"verificationMethod": pinnedSpelledVCIssuer + "#key-1",
+			"proofPurpose":       "assertionMethod",
+		},
+	}
+}
+
 // partnerFixtures are the partner-context fixtures, each written as
 // secp256k1-go-vp-<name>.json. MUST exactly mirror the TS generator's
 // PARTNER_FIXTURES.
 var partnerFixtures = []partnerFixture{
 	{"partner-context", partnerContextURL, partnerContextFile, partnerAttestationVC},
 	{"partner-alias", partnerMembershipContextURL, partnerMembershipContextFile, partnerMembershipVC},
+	{"partner-type-alias", partnerTypeAliasContextURL, partnerTypeAliasContextFile, partnerTypeAliasVC},
 }
 
 type partnerFixture struct {

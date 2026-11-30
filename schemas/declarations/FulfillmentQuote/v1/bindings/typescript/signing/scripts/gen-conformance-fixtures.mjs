@@ -138,7 +138,7 @@ async function main() {
   });
   for (const sp of RESERVED_SPELLINGS) {
     await genSecp256k1VP(`secp256k1-ts-vp-reserved-${sp.name}.json`, PINNED_VC_ISSUANCE_DATE, {
-      extraVCs: (holder) => [spelledVC(sp.context, sp.types, holder)],
+      extraVCs: (holder) => [spelledVC(sp.context, sp.types, holder, sp.extra)],
     });
   }
   for (const pf of PARTNER_FIXTURES) {
@@ -477,11 +477,12 @@ function pinnedThirdPartyVC(cryptosuite) {
 
 // RESERVED_SPELLINGS are the reserved-type spelling fixtures: the pinned
 // Known-to-Atum credential followed by a credential from an issuer on no
-// trust list whose type is the reserved type in another JSON-LD spelling, or
-// a short name no context defines. Its subject is the holder and its dates
-// are valid, so only the issuer check can refuse it, and it must be checked
-// rather than passed through. MUST exactly mirror the Go generator's
-// reservedSpellings.
+// trust list whose type is the reserved type in another JSON-LD spelling, a
+// short name no context defines, no type at all, or whose nested status entry
+// has a type no context defines. Its subject is the holder and its dates are
+// valid, so only the issuer check can refuse it, and it must be checked
+// rather than passed through. extra holds members added to the credential.
+// MUST exactly mirror the Go generator's reservedSpellings.
 const RESERVED_SPELLINGS = [
   {
     name: "iri",
@@ -503,14 +504,24 @@ const RESERVED_SPELLINGS = [
     context: [W3C_VC_V1_CONTEXT, KNOWN_TO_ATUM_V1_CONTEXT],
     types: ["VerifiableCredential", "PartnerAttestationCredential"],
   },
+  { name: "empty", context: [W3C_VC_V1_CONTEXT, KNOWN_TO_ATUM_V1_CONTEXT], types: [] },
+  // Every type the credential declares resolves; its status entry's type is a
+  // short name no context defines.
+  {
+    name: "nested-undefined",
+    context: [W3C_VC_V1_CONTEXT, KNOWN_TO_ATUM_V1_CONTEXT],
+    types: ["VerifiableCredential", "https://example.org/credentials#PartnerAttestationCredential"],
+    extra: { credentialStatus: { id: "https://example.org/status/1#0", type: "StatusList2021Entry" } },
+  },
 ];
 const PINNED_SPELLED_VC_ID = "urn:uuid:3c6b9e1a-7d2f-4b8e-9a1c-2e4f6a8b0c1d";
 const PINNED_SPELLED_VC_ISSUER = "did:web:impersonator.example";
 
-// spelledVC is the spelled credential of a reserved-spelling fixture. MUST
-// mirror the Go generator's spelledVCs.
-function spelledVC(context, types, holder) {
+// spelledVC is the spelled credential of a reserved-spelling fixture, with
+// the extra members. MUST mirror the Go generator's spelledVCs.
+function spelledVC(context, types, holder, extra = {}) {
   return {
+    ...extra,
     "@context": context,
     id: PINNED_SPELLED_VC_ID,
     type: types,
@@ -535,6 +546,8 @@ const PARTNER_CONTEXT_URL = "https://partner.example/credentials/v1";
 const PARTNER_CONTEXT_FILE = "partner-credentials-v1-context.jsonld";
 const PARTNER_MEMBERSHIP_CONTEXT_URL = "https://partner.example/membership/v1";
 const PARTNER_MEMBERSHIP_CONTEXT_FILE = "partner-membership-v1-context.jsonld";
+const PARTNER_TYPE_ALIAS_CONTEXT_URL = "https://partner.example/type-alias/v1";
+const PARTNER_TYPE_ALIAS_CONTEXT_FILE = "partner-type-alias-v1-context.jsonld";
 
 // A partner credential under its own context, from an issuer on no trust
 // list, expired before the conformance clock and about another account: a
@@ -580,6 +593,28 @@ function partnerMembershipVC(holder) {
   };
 }
 
+// Declares only VerifiableCredential in `type`, and the Known-to-Atum type's
+// IRI in a member the partner type-alias context maps to @type. From an issuer
+// on no trust list, about the holder and valid by date: only the issuer check
+// can refuse it.
+function partnerTypeAliasVC(holder) {
+  return {
+    "@context": [W3C_VC_V1_CONTEXT, PARTNER_TYPE_ALIAS_CONTEXT_URL],
+    id: "urn:uuid:4e6a8c0b-2d4f-4b6a-8c0e-1f3a5c7e9b2d",
+    type: ["VerifiableCredential"],
+    vctype: "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential",
+    issuer: PINNED_SPELLED_VC_ISSUER,
+    issuanceDate: PINNED_VC_ISSUANCE_DATE,
+    credentialSubject: { id: holder },
+    proof: {
+      type: "EcdsaSecp256k1RecoverySignature2020",
+      created: PINNED_VC_ISSUANCE_DATE,
+      verificationMethod: `${PINNED_SPELLED_VC_ISSUER}#key-1`,
+      proofPurpose: "assertionMethod",
+    },
+  };
+}
+
 // PARTNER_FIXTURES are the partner-context fixtures, each written as
 // secp256k1-ts-vp-<name>.json. MUST exactly mirror the Go generator's
 // partnerFixtures.
@@ -590,6 +625,12 @@ const PARTNER_FIXTURES = [
     contextUrl: PARTNER_MEMBERSHIP_CONTEXT_URL,
     contextFile: PARTNER_MEMBERSHIP_CONTEXT_FILE,
     build: partnerMembershipVC,
+  },
+  {
+    name: "partner-type-alias",
+    contextUrl: PARTNER_TYPE_ALIAS_CONTEXT_URL,
+    contextFile: PARTNER_TYPE_ALIAS_CONTEXT_FILE,
+    build: partnerTypeAliasVC,
   },
 ];
 

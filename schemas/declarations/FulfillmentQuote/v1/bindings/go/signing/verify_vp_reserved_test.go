@@ -558,3 +558,189 @@ func TestVerifyVP_ExtraCredentialContexts_CannotReplaceAContext(t *testing.T) {
 		t.Fatalf("the same presentation without the bad option must verify: %v", err)
 	}
 }
+
+// impostorVCForTest is a credential from impostorIssuer about subject, valid
+// by date, with mutate applied to its JSON object. Its proof is a stub:
+// these tests don't wire VC-proof verification.
+func impostorVCForTest(t *testing.T, subject string, types []string, mutate func(map[string]any)) json.RawMessage {
+	t.Helper()
+	vc := buildFixtureVC(impostorIssuer, mustTimeNoT("2026-01-01T00:00:00Z"), nil, types, subject, ProofTypeSecp256k1Recovery2020)
+	if mutate != nil {
+		mutate(vc)
+	}
+	raw, err := json.Marshal(vc)
+	if err != nil {
+		t.Fatalf("marshal VC: %v", err)
+	}
+	return raw
+}
+
+const partnerTypeAliasContextURL = "https://partner.example/type-alias/v1"
+
+// A type written in a member other than `type` makes the credential
+// reserved even when it is no reserved type: the partner type-alias context
+// maps `vctype` to @type, so the credential has one more type than its
+// `type` declares. The same credential without that member passes through.
+func TestVerifyVP_TypeAddedByAnotherMember_IsChecked(t *testing.T) {
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
+	contexts := partnerContexts(t, partnerTypeAliasContextURL, "partner-type-alias-v1-context.jsonld")
+
+	build := func(addType bool) json.RawMessage {
+		return impostorVCForTest(t, holderDID, []string{"VerifiableCredential", thirdPartyType}, func(vc map[string]any) {
+			vc["@context"] = []any{lddataintegrity.W3CVCV1ContextURL, partnerTypeAliasContextURL}
+			if addType {
+				vc["vctype"] = "https://example.org/credentials#AnotherPartnerCredential"
+			}
+		})
+	}
+	opts := happyOpts(holderDID)
+	opts.ExtraCredentialContexts = contexts
+
+	added := signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, build(true)}, contexts)
+	assertCheckedNotPassedThrough(t, added, opts, reservedTrustedIssuer)
+
+	plain := signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, build(false)}, contexts)
+	opts.IsIssuerTrusted = strictTrust(reservedTrustedIssuer)
+	res, err := VerifyVP(plain, opts)
+	if err != nil {
+		t.Fatalf("VerifyVP without the added type: %v", err)
+	}
+	assertPassedThrough(t, plain, res)
+}
+
+// A reserved name that only a supplied context defines is matched by the IRI
+// that context gives it too. With PartnerAttestationCredential reserved and a
+// supplied context mapping it to an IRI whose last segment is another name, a
+// credential typed with that IRI is checked; without that context supplied
+// nothing ties the IRI to the reserved name and the credential passes through.
+func TestVerifyVP_ReservedNameOnlyASuppliedContextDefines_IsChecked(t *testing.T) {
+	const (
+		vocabularyURL = "https://partner.example/vocabulary/v1"
+		reservedIRI   = "https://partner.example/vocabulary#PAC"
+	)
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+	trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
+	typed := impostorVCForTest(t, holderDID, []string{"VerifiableCredential", reservedIRI}, nil)
+	envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, typed})
+
+	opts := happyOpts(holderDID)
+	opts.ReservedVCTypes = []string{"PartnerAttestationCredential"}
+	opts.ExtraCredentialContexts = map[string]any{vocabularyURL: map[string]any{"@context": map[string]any{
+		"@version":                     1.1,
+		"PartnerAttestationCredential": reservedIRI,
+	}}}
+	assertCheckedNotPassedThrough(t, envelope, opts, reservedTrustedIssuer)
+
+	opts.ExtraCredentialContexts = nil
+	opts.IsIssuerTrusted = strictTrust(reservedTrustedIssuer)
+	res, err := VerifyVP(envelope, opts)
+	if err != nil {
+		t.Fatalf("VerifyVP without the supplied context: %v", err)
+	}
+	assertPassedThrough(t, envelope, res)
+}
+
+// A type no context defines on a node nested in the credential makes it
+// reserved, wherever the node sits: json-gold and jsonld.js canonicalize such
+// a type differently. Every type the credential itself declares resolves, and
+// the same credential without the nested type passes through.
+func TestVerifyVP_NestedUndefinedType_IsChecked(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(vc map[string]any)
+	}{
+		{"the subject's type", func(vc map[string]any) { vc["credentialSubject"].(map[string]any)["type"] = "Merchant" }},
+		{"the status entry's type", func(vc map[string]any) {
+			vc["credentialStatus"] = map[string]any{"id": "https://example.org/status/1#0", "type": "StatusList2021Entry"}
+		}},
+		{"the proof's type", func(vc map[string]any) { vc["proof"].(map[string]any)["type"] = "DataIntegrityProof" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			holderPriv := newSecpKey(t)
+			holderDID := holderDIDForKey(holderPriv)
+			issuerPriv := newSecpKey(t)
+			trusted := mintTrustedVCForSubject(t, issuerPriv, reservedTrustedIssuer, holderDID)
+
+			nested := impostorVCForTest(t, holderDID, []string{"VerifiableCredential", thirdPartyType}, c.mutate)
+			envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, nested})
+			assertCheckedNotPassedThrough(t, envelope, happyOpts(holderDID), reservedTrustedIssuer)
+
+			plain := impostorVCForTest(t, holderDID, []string{"VerifiableCredential", thirdPartyType}, nil)
+			envelope = signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trusted, plain})
+			opts := happyOpts(holderDID)
+			opts.IsIssuerTrusted = strictTrust(reservedTrustedIssuer)
+			res, err := VerifyVP(envelope, opts)
+			if err != nil {
+				t.Fatalf("VerifyVP without the nested type: %v", err)
+			}
+			assertPassedThrough(t, envelope, res)
+		})
+	}
+}
+
+// A credential the matcher can't read under the presentation's context is
+// reserved: one naming a context the loader doesn't hold, and one under a
+// presentation context that doesn't define verifiableCredential, so
+// expansion drops it. VerifyVP canonicalizes the presentation with the same
+// loader before the matcher runs, so neither reaches the matcher through it;
+// the matcher is called directly. A readable control passes through.
+func TestReservedTypeMatcher_UnreadableCredential_IsReserved(t *testing.T) {
+	const w3c = "https://www.w3.org/2018/credentials/v1"
+	vc := func(ctx []any) json.RawMessage {
+		raw, err := json.Marshal(map[string]any{
+			"@context":          ctx,
+			"id":                "urn:uuid:6c8e0a2b-4d6f-4a8c-9e0a-2b4d6f8a0c1e",
+			"type":              []any{"VerifiableCredential", thirdPartyType},
+			"issuer":            thirdPartyIssuer,
+			"issuanceDate":      "2026-01-01T00:00:00Z",
+			"credentialSubject": map[string]any{"id": "did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000002"},
+		})
+		if err != nil {
+			t.Fatalf("marshal VC: %v", err)
+		}
+		return raw
+	}
+	types := []string{"VerifiableCredential", thirdPartyType}
+	reserved := []string{"KnownToAtumVerifiableCredential"}
+	presentation := []byte(`{"@context":["` + w3c + `"]}`)
+
+	m := newReservedTypeMatcher(reserved, presentation, fqLoader, nil)
+	if m.reserved(types, vc([]any{w3c})) {
+		t.Fatal("control: a readable third-party credential is reserved")
+	}
+	if !m.reserved(types, vc([]any{w3c, "https://unknown.example/credentials/v1"})) {
+		t.Fatal("a credential naming a context the loader doesn't hold is not reserved")
+	}
+	m = newReservedTypeMatcher(reserved, []byte(`{"@context":[]}`), fqLoader, nil)
+	if !m.reserved(types, vc([]any{w3c})) {
+		t.Fatal("a credential expansion drops is not reserved")
+	}
+}
+
+// nestedTypesResolve reads every node object's types, at any depth, and only
+// node objects': a literal's datatype is skipped, and a type that isn't a
+// list of strings, which expanded JSON-LD never gives a node, is refused.
+func TestNestedTypesResolve(t *testing.T) {
+	const abs = "https://example.org/credentials#Thing"
+	for name, c := range map[string]struct {
+		v    any
+		want bool
+	}{
+		"absolute types at every depth": {map[string]any{"@type": []any{abs},
+			"p": []any{map[string]any{"@type": []any{abs}, "@graph": []any{map[string]any{"@type": []any{abs}}}}}}, true},
+		"a relative type on the node itself": {map[string]any{"@type": []any{"Thing"}}, false},
+		"a relative type nested in a graph":  {map[string]any{"p": []any{map[string]any{"@graph": []any{map[string]any{"@type": []any{"Thing"}}}}}}, false},
+		"a literal's datatype is skipped":    {map[string]any{"p": []any{map[string]any{"@value": "x", "@type": "@json"}}}, true},
+		"a type that isn't a list":           {map[string]any{"@type": abs}, false},
+	} {
+		if got := nestedTypesResolve(c.v); got != c.want {
+			t.Errorf("%s: nestedTypesResolve = %v, want %v", name, got, c.want)
+		}
+	}
+}

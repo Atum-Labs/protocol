@@ -1011,9 +1011,16 @@ func TestConformance_Ed25519PassThroughVPFixturesAreByteIdentical(t *testing.T) 
 
 // reservedSpellingVPFixtures carry the pinned Known-to-Atum credential
 // followed by a credential from an issuer on no trust list whose type is the
-// reserved type in another JSON-LD spelling, or a short name no context
-// defines. Its subject is the holder and its dates are valid.
-var reservedSpellingVPFixtures = []string{"iri", "compact", "compact-no-context", "undefined"}
+// reserved type in another JSON-LD spelling, a short name no context defines,
+// no type at all, or whose nested status entry has a type no context defines.
+// Its subject is the holder and its dates are valid.
+var reservedSpellingVPFixtures = []string{"iri", "compact", "compact-no-context", "undefined", "empty", "nested-undefined"}
+
+// crossLanguageDivergentSpellings are the reserved-spelling fixtures with a
+// type no context defines. json-gold and jsonld.js canonicalize such a type
+// differently, so the other language's fixture never verifies: its holder
+// signature fails.
+var crossLanguageDivergentSpellings = map[string]bool{"undefined": true, "nested-undefined": true}
 
 // TestConformance_VPReservedTypeSpellingsAreChecked: with Known-to-Atum
 // required and issuer trust strict on the pinned issuer, every
@@ -1022,10 +1029,11 @@ var reservedSpellingVPFixtures = []string{"iri", "compact", "compact-no-context"
 // with both credentials checked. So the spelled credential was checked, not
 // passed through. The TS conformance suite asserts the same verdicts.
 //
-// A short name no context defines canonicalizes differently in json-gold
-// and jsonld.js, so the other language's "undefined" fixture never verifies
-// here: its holder signature fails. It is refused either way and never
-// passed through, which is what this asserts for that one.
+// A type no context defines, on the credential or nested in it,
+// canonicalizes differently in json-gold and jsonld.js, so the other
+// language's "undefined" and "nested-undefined" fixtures never verify here:
+// their holder signature fails. They are refused either way and never passed
+// through, which is what this asserts for those.
 func TestConformance_VPReservedTypeSpellingsAreChecked(t *testing.T) {
 	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
 	for _, spelling := range reservedSpellingVPFixtures {
@@ -1035,7 +1043,7 @@ func TestConformance_VPReservedTypeSpellingsAreChecked(t *testing.T) {
 				signed := readFixture(t, file)
 				opts := vpHappyOpts(t, holder)
 				opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
-				if spelling == "undefined" && signer == "ts" {
+				if crossLanguageDivergentSpellings[spelling] && signer == "ts" {
 					opts.IsIssuerTrusted = func(string) (bool, bool) { return true, true }
 					if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
 						t.Fatalf("VerifyVP(%s): want the cross-language holder-signature refusal, got %v", file, err)
@@ -1091,6 +1099,26 @@ func TestConformance_VPPartnerContextCredentialPassesThrough(t *testing.T) {
 			if _, err := VerifyVP(signed, opts); err == nil {
 				t.Fatalf("VerifyVP(%s) accepted the partner credential without its context", file)
 			}
+		})
+	}
+}
+
+// TestConformance_VPSuppliedTypeAliasIsChecked: a partner context that
+// aliases @type lets a credential declare only VerifiableCredential in
+// `type` and the Known-to-Atum type's IRI in another member. JSON-LD gives it
+// that type, so it is reserved: with that context supplied it is refused on
+// its unlisted issuer, and trusting that issuer too makes it verify with both
+// credentials checked.
+func TestConformance_VPSuppliedTypeAliasIsChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	contexts := partnerContexts(t, "https://partner.example/type-alias/v1", "partner-type-alias-v1-context.jsonld")
+	for _, signer := range []string{"go", "ts"} {
+		file := "secp256k1-" + signer + "-vp-partner-type-alias.json"
+		t.Run(file, func(t *testing.T) {
+			opts := vpHappyOpts(t, holder)
+			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+			opts.ExtraCredentialContexts = contexts
+			assertCheckedNotPassedThrough(t, readFixture(t, file), opts, pinnedConformanceIssuer)
 		})
 	}
 }
