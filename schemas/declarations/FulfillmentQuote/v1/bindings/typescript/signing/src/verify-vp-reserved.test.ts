@@ -23,7 +23,7 @@ import { signVCProofSecp256k1 } from "./sign-vc.js";
 import { signVP } from "./sign-vp.js";
 import type { IssuerKeyResolver, VerificationMethodSet } from "./verify-vc.js";
 import { fqLoader } from "./canonicalize.js";
-import { nestedTypesResolve, newReservedTypeMatcher } from "./reserved-types.js";
+import { newReservedTypeMatcher, typesAllowPassThrough } from "./reserved-types.js";
 import { verifyVP, type VPResult, type VerifyVPOptions } from "./verify-vp.js";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
@@ -579,9 +579,10 @@ describe("newReservedTypeMatcher: an unreadable credential", () => {
   });
 });
 
-// Mirror of Go TestNestedTypesResolve.
-describe("nestedTypesResolve", () => {
+// Mirror of Go TestTypesAllowPassThrough.
+describe("typesAllowPassThrough", () => {
   const abs = "https://example.org/credentials#Thing";
+  const reserved = new Set([KTA_TYPE_IRI]);
   const cases: [string, unknown, boolean][] = [
     [
       "absolute types at every depth",
@@ -590,11 +591,13 @@ describe("nestedTypesResolve", () => {
     ],
     ["a relative type on the node itself", { "@type": ["Thing"] }, false],
     ["a relative type nested in a graph", { p: [{ "@graph": [{ "@type": ["Thing"] }] }] }, false],
+    ["a reserved type on the node itself", { "@type": [abs, KTA_TYPE_IRI] }, false],
+    ["a reserved type on a nested node", { p: [{ "@id": "urn:x", "@type": [KTA_TYPE_IRI] }] }, false],
     ["a literal's datatype is skipped", { p: [{ "@value": "x", "@type": "@json" }] }, true],
     ["a type that isn't a list", { "@type": abs }, false],
   ];
   for (const [name, v, want] of cases) {
-    it(name, () => expect(nestedTypesResolve(v)).toBe(want));
+    it(name, () => expect(typesAllowPassThrough(v, reserved)).toBe(want));
   }
 });
 

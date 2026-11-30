@@ -1104,6 +1104,32 @@ func TestConformance_VPPartnerContextCredentialPassesThrough(t *testing.T) {
 	}
 }
 
+// TestConformance_VPMergedNodeTypeIsChecked: a credential whose declared
+// types are all unreserved, but whose subject or issuer object names the
+// credential's own id with the Known-to-Atum type. JSON-LD merges nodes that
+// share an @id, so the credential has that type, and it is checked: its holder
+// signature verifies in both languages, and it is then refused at
+// verifiableCredential[1], on its subject (which isn't the holder) or its
+// issuer (the credential's id, on no trust list). It never passes through.
+func TestConformance_VPMergedNodeTypeIsChecked(t *testing.T) {
+	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+	for _, name := range []string{"subject-merge", "issuer-merge"} {
+		for _, signer := range []string{"go", "ts"} {
+			file := "secp256k1-" + signer + "-vp-reserved-" + name + ".json"
+			t.Run(file, func(t *testing.T) {
+				opts := vpHappyOpts(t, holder)
+				opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
+				opts.IsIssuerTrusted = strictTrust(pinnedConformanceIssuer)
+				res, err := VerifyVP(readFixture(t, file), opts)
+				if err == nil || errors.Is(err, ErrVPSignerHolderMismatch) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+					t.Fatalf("VerifyVP(%s): want a refusal of the checked verifiableCredential[1], got %v (%d passed through)",
+						file, err, len(res.PassThroughClaims))
+				}
+			})
+		}
+	}
+}
+
 // TestConformance_VPSuppliedTypeAliasIsChecked: a partner context that
 // aliases @type lets a credential declare only VerifiableCredential in
 // `type` and the Known-to-Atum type's IRI in another member. JSON-LD gives it

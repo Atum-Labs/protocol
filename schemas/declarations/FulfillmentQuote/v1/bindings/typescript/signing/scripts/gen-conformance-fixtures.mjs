@@ -15,6 +15,9 @@
 //     - secp256k1-ts-vp-reserved-{iri,compact,compact-no-context,undefined,empty,nested-undefined}.json
 //       (a reserved type in another spelling, a type nothing defines, no type,
 //       or a nested type nothing defines: checked)
+//     - secp256k1-ts-vp-reserved-{subject,issuer}-merge.json (a subject or
+//       issuer object naming the credential's own id with the reserved type:
+//       checked)
 //     - secp256k1-ts-vp-partner-context.json (a partner credential under its own
 //       context, which passes through when the verifier is given that context)
 //     - secp256k1-ts-vp-partner-alias.json (a partner context term standing for
@@ -482,10 +485,12 @@ function pinnedThirdPartyVC(cryptosuite) {
 // Known-to-Atum credential followed by a credential from an issuer on no
 // trust list whose type is the reserved type in another JSON-LD spelling, a
 // short name no context defines, no type at all, or whose nested status entry
-// has a type no context defines. Its subject is the holder and its dates are
-// valid, so only the issuer check can refuse it, and it must be checked
-// rather than passed through. extra holds members added to the credential.
-// MUST exactly mirror the Go generator's reservedSpellings.
+// has a type no context defines; or whose subject or issuer object names the
+// credential's own id with the reserved type. Its dates are valid and, but for
+// the subject-merge fixture, its subject is the holder. It must be checked
+// rather than passed through. extra holds members set on the credential,
+// replacing any the base shape has. MUST exactly mirror the Go generator's
+// reservedSpellings.
 const RESERVED_SPELLINGS = [
   {
     name: "iri",
@@ -516,15 +521,29 @@ const RESERVED_SPELLINGS = [
     types: ["VerifiableCredential", "https://example.org/credentials#PartnerAttestationCredential"],
     extra: { credentialStatus: { id: "https://example.org/status/1#0", type: "StatusList2021Entry" } },
   },
+  // Every type the credential declares resolves and none is reserved; a
+  // nested node naming the credential's own id carries the Known-to-Atum type,
+  // which JSON-LD merges into the credential.
+  {
+    name: "subject-merge",
+    context: [W3C_VC_V1_CONTEXT, KNOWN_TO_ATUM_V1_CONTEXT],
+    types: ["VerifiableCredential", "https://example.org/credentials#PartnerAttestationCredential"],
+    extra: { credentialSubject: { id: "urn:uuid:3c6b9e1a-7d2f-4b8e-9a1c-2e4f6a8b0c1d", type: "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential" } },
+  },
+  {
+    name: "issuer-merge",
+    context: [W3C_VC_V1_CONTEXT, KNOWN_TO_ATUM_V1_CONTEXT],
+    types: ["VerifiableCredential", "https://example.org/credentials#PartnerAttestationCredential"],
+    extra: { issuer: { id: "urn:uuid:3c6b9e1a-7d2f-4b8e-9a1c-2e4f6a8b0c1d", type: "https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential" } },
+  },
 ];
 const PINNED_SPELLED_VC_ID = "urn:uuid:3c6b9e1a-7d2f-4b8e-9a1c-2e4f6a8b0c1d";
 const PINNED_SPELLED_VC_ISSUER = "did:web:impersonator.example";
 
 // spelledVC is the spelled credential of a reserved-spelling fixture, with
-// the extra members. MUST mirror the Go generator's spelledVCs.
+// the extra members set last. MUST mirror the Go generator's spelledVCs.
 function spelledVC(context, types, holder, extra = {}) {
   return {
-    ...extra,
     "@context": context,
     id: PINNED_SPELLED_VC_ID,
     type: types,
@@ -537,6 +556,7 @@ function spelledVC(context, types, holder, extra = {}) {
       verificationMethod: `${PINNED_SPELLED_VC_ISSUER}#key-1`,
       proofPurpose: "assertionMethod",
     },
+    ...extra,
   };
 }
 

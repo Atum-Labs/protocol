@@ -80,7 +80,12 @@ is the reserved type in another JSON-LD spelling, a short name no context
 defines, or nothing at all, or whose status entry has a type no context defines.
 A verifier must check it, not pass it through: with Known-to-Atum required and
 issuer trust strict on the pinned issuer both verifiers refuse it on its issuer,
-and trusting that issuer too makes it verify with both credentials checked. A
+and trusting that issuer too makes it verify with both credentials checked. The
+two merge fixtures declare only unreserved types, and give a subject or an
+issuer object the credential's own id and the Known-to-Atum type; JSON-LD merges
+nodes that share an @id, so the credential has that type. Both verifiers check
+it and refuse it at `verifiableCredential[1]`, on its subject (the credential's
+id, not the holder) or its issuer (the credential's id, on no trust list). A
 type no context defines, on the credential or nested in it, canonicalizes
 differently in json-gold and jsonld.js, so the other language's `undefined` and
 `nested-undefined` fixtures are refused on their holder signature instead; they
@@ -94,6 +99,8 @@ are refused either way.
 | `secp256k1-{go,ts}-vp-reserved-undefined.json` | `PartnerAttestationCredential`, which no loaded context defines | Go, TS |
 | `secp256k1-{go,ts}-vp-reserved-empty.json` | none: `type` is an empty array | Go, TS |
 | `secp256k1-{go,ts}-vp-reserved-nested-undefined.json` | an absolute IRI, with a `credentialStatus` entry typed `StatusList2021Entry`, which no loaded context defines | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-subject-merge.json` | an absolute IRI, with a `credentialSubject` whose `id` is the credential's own and whose type is the Known-to-Atum type's IRI | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-issuer-merge.json` | an absolute IRI, with an `issuer` object whose `id` is the credential's own and whose type is the Known-to-Atum type's IRI | Go, TS |
 
 ## Partner-context FulfillmentQuoteEnvelope fixtures
 
@@ -121,7 +128,9 @@ only when all of these hold:
 - **Its type isn't reserved in any spelling.** No type is a reserved name or ends
   in one after its last `#`, `/` or `:`, and none expands to the IRI a reserved
   name stands for, under Atum's bundled contexts or a context the verifier's
-  caller supplies.
+  caller supplies. No node in it carries such an IRI either: JSON-LD merges
+  every node that shares an @id, so a subject or issuer object naming the
+  credential's own id gives the credential its types.
 - **Its `type` names every type it has, and isn't empty.** The verifier reads the
   whole credential with JSON-LD, so a member a context maps to `@type` gives it a
   type too; a credential with more types than its `type` member declares is

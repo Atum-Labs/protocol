@@ -35,9 +35,12 @@ import (
 //     one credential node it must;
 //   - the expanded credential has a different number of types than its
 //     `type` member declares, so a member other than `type` adds a type;
-//   - one of its expanded types is an IRI a reserved name stands for, under
-//     Atum's bundled credential contexts or under a context the caller
-//     supplies;
+//   - any node in it carries a type that is an IRI a reserved name stands
+//     for, under Atum's bundled credential contexts or under a context the
+//     caller supplies: the credential itself, or any node nested in it, its
+//     subject and an issuer object included. JSON-LD merges every node that
+//     shares an @id, so a nested node naming the credential's own id gives
+//     the credential its types;
 //   - any type in it isn't an absolute IRI: an undefined short name on the
 //     credential itself, or on a node nested in it (its subject, its status,
 //     its proof, anything else). json-gold and jsonld.js canonicalize such a
@@ -114,12 +117,7 @@ func (m *reservedTypeMatcher) reserved(types []string, rawVC json.RawMessage) bo
 	if len(expanded) != len(types) {
 		return true
 	}
-	for _, iri := range expanded {
-		if m.iris[iri] {
-			return true
-		}
-	}
-	return !nestedTypesResolve(node)
+	return !typesAllowPassThrough(node, m.iris)
 }
 
 func (m *reservedTypeMatcher) lexical(t string) bool {
@@ -210,16 +208,17 @@ func expandedTypeStrings(node map[string]any) ([]string, bool) {
 	return types, true
 }
 
-// nestedTypesResolve reports whether every node object in v, at any depth and
-// v itself included, carries only absolute-IRI types. A value object (a literal, with
-// @value) is skipped: its datatype can only come from a term definition,
-// which JSON-LD requires to name an absolute IRI or @json, since a document
-// can't carry an @type member of its own past the admission check.
-func nestedTypesResolve(v any) bool {
+// typesAllowPassThrough reports whether every node object in v, at any depth
+// and v itself included, carries only absolute-IRI types, none of them in
+// reserved. A value object (a literal, with @value) is skipped: its datatype
+// can only come from a term definition, which JSON-LD requires to name an
+// absolute IRI or @json, since a document can't carry an @type member of its
+// own past the admission check.
+func typesAllowPassThrough(v any, reserved map[string]bool) bool {
 	switch t := v.(type) {
 	case []any:
 		for _, e := range t {
-			if !nestedTypesResolve(e) {
+			if !typesAllowPassThrough(e, reserved) {
 				return false
 			}
 		}
@@ -234,13 +233,13 @@ func nestedTypesResolve(v any) bool {
 					return false
 				}
 				for _, typ := range types {
-					if !isAbsoluteIRI(typ) {
+					if !isAbsoluteIRI(typ) || reserved[typ] {
 						return false
 					}
 				}
 				continue
 			}
-			if !nestedTypesResolve(e) {
+			if !typesAllowPassThrough(e, reserved) {
 				return false
 			}
 		}

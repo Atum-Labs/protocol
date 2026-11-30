@@ -385,6 +385,30 @@ describe("conformance: partner credentials under their own contexts", () => {
   }
 });
 
+// Mirror of the Go canonical's TestConformance_VPMergedNodeTypeIsChecked. A
+// credential whose declared types are all unreserved, but whose subject or
+// issuer object names the credential's own id with the Known-to-Atum type:
+// JSON-LD merges nodes sharing an @id, so the credential has that type and is
+// checked, refused at verifiableCredential[1] once its holder signature
+// verifies. It never passes through.
+describe("conformance: a type a nested node merges into the credential is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const name of ["subject-merge", "issuer-merge"]) {
+    for (const signer of ["go", "ts"]) {
+      const file = `secp256k1-${signer}-vp-reserved-${name}.json`;
+      it(`${file}: checked, never passed through`, async () => {
+        await expect(
+          verifyVP(readFixture(file).toString("utf-8"), {
+            ...vpHappyOpts(holder),
+            requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+            isIssuerTrusted: pinnedOnly,
+          })
+        ).rejects.toThrow(/verifiableCredential\[1\]/);
+      });
+    }
+  }
+});
+
 // Mirror of the Go canonical's TestConformance_VPSuppliedTypeAliasIsChecked.
 // A partner context that aliases @type lets a credential declare only
 // VerifiableCredential in `type` and the Known-to-Atum type's IRI in another

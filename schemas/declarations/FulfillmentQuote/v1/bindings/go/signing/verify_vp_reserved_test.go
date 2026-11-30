@@ -787,11 +787,13 @@ func TestVerifyVP_InlinePresentationContext_Refused(t *testing.T) {
 	}
 }
 
-// nestedTypesResolve reads every node object's types, at any depth, and only
-// node objects': a literal's datatype is skipped, and a type that isn't a
-// list of strings, which expanded JSON-LD never gives a node, is refused.
-func TestNestedTypesResolve(t *testing.T) {
+// typesAllowPassThrough reads every node object's types, at any depth, and
+// only node objects': a literal's datatype is skipped, and a type that isn't a
+// list of strings, which expanded JSON-LD never gives a node, is refused. A
+// reserved IRI on any node refuses, as an undefined type does.
+func TestTypesAllowPassThrough(t *testing.T) {
 	const abs = "https://example.org/credentials#Thing"
+	reserved := map[string]bool{knownToAtumTypeIRI: true}
 	for name, c := range map[string]struct {
 		v    any
 		want bool
@@ -800,11 +802,13 @@ func TestNestedTypesResolve(t *testing.T) {
 			"p": []any{map[string]any{"@type": []any{abs}, "@graph": []any{map[string]any{"@type": []any{abs}}}}}}, true},
 		"a relative type on the node itself": {map[string]any{"@type": []any{"Thing"}}, false},
 		"a relative type nested in a graph":  {map[string]any{"p": []any{map[string]any{"@graph": []any{map[string]any{"@type": []any{"Thing"}}}}}}, false},
+		"a reserved type on the node itself": {map[string]any{"@type": []any{abs, knownToAtumTypeIRI}}, false},
+		"a reserved type on a nested node":   {map[string]any{"p": []any{map[string]any{"@id": "urn:x", "@type": []any{knownToAtumTypeIRI}}}}, false},
 		"a literal's datatype is skipped":    {map[string]any{"p": []any{map[string]any{"@value": "x", "@type": "@json"}}}, true},
 		"a type that isn't a list":           {map[string]any{"@type": abs}, false},
 	} {
-		if got := nestedTypesResolve(c.v); got != c.want {
-			t.Errorf("%s: nestedTypesResolve = %v, want %v", name, got, c.want)
+		if got := typesAllowPassThrough(c.v, reserved); got != c.want {
+			t.Errorf("%s: typesAllowPassThrough = %v, want %v", name, got, c.want)
 		}
 	}
 }

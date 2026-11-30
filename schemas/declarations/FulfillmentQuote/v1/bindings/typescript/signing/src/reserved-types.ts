@@ -23,9 +23,12 @@
 //     one credential node it must;
 //   - the expanded credential has a different number of types than its
 //     `type` member declares, so a member other than `type` adds a type;
-//   - one of its expanded types is an IRI a reserved name stands for, under
-//     Atum's bundled credential contexts or under a context the caller
-//     supplies;
+//   - any node in it carries a type that is an IRI a reserved name stands
+//     for, under Atum's bundled credential contexts or under a context the
+//     caller supplies: the credential itself, or any node nested in it, its
+//     subject and an issuer object included. JSON-LD merges every node that
+//     shares an @id, so a nested node naming the credential's own id gives
+//     the credential its types;
 //   - any type in it isn't an absolute IRI: an undefined short name on the
 //     credential itself, or on a node nested in it (its subject, its status,
 //     its proof, anything else). jsonld.js and json-gold canonicalize such a
@@ -120,22 +123,22 @@ function nestedCredentialNode(out: unknown[]): Record<string, unknown> | null {
   return elem;
 }
 
-// nestedTypesResolve reports whether every node object in v, at any depth and
-// v itself included, carries only absolute-IRI types. A value object (a literal, with
-// @value) is skipped: its datatype can only come from a term definition,
-// which JSON-LD requires to name an absolute IRI or @json. Mirror of the Go
-// canonical's nestedTypesResolve.
-export function nestedTypesResolve(v: unknown): boolean {
-  if (Array.isArray(v)) return v.every(nestedTypesResolve);
+// typesAllowPassThrough reports whether every node object in v, at any depth
+// and v itself included, carries only absolute-IRI types, none of them in
+// reserved. A value object (a literal, with @value) is skipped: its datatype
+// can only come from a term definition, which JSON-LD requires to name an
+// absolute IRI or @json. Mirror of the Go canonical's typesAllowPassThrough.
+export function typesAllowPassThrough(v: unknown, reserved: ReadonlySet<string>): boolean {
+  if (Array.isArray(v)) return v.every((e) => typesAllowPassThrough(e, reserved));
   if (!isPlainObject(v)) return true;
   if ("@value" in v) return true;
   for (const [k, e] of Object.entries(v)) {
     if (k === "@type") {
       const types = expandedTypeStrings({ "@type": e });
-      if (!types || !types.every(isAbsoluteIRI)) return false;
+      if (!types || !types.every((t) => isAbsoluteIRI(t) && !reserved.has(t))) return false;
       continue;
     }
-    if (!nestedTypesResolve(e)) return false;
+    if (!typesAllowPassThrough(e, reserved)) return false;
   }
   return true;
 }
@@ -274,8 +277,7 @@ export async function newReservedTypeMatcher(
       if (!node) return true;
       const expanded = expandedTypeStrings(node);
       if (!expanded || expanded.length !== declared.length) return true;
-      if (expanded.some((iri) => iris.has(iri))) return true;
-      return !nestedTypesResolve(node);
+      return !typesAllowPassThrough(node, iris);
     },
   };
 }
