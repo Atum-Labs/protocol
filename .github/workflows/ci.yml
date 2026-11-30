@@ -330,6 +330,18 @@ jobs:
       # before it fails downstream.
       - name: Verify schemas/declarations runs standalone for a consumer
         run: ./tooling/verify-standalone-declarations.sh
+      # The workspace tests mppx-atum-escrow on the top of its mppx peer range; this reruns its
+      # suite on the bottom, so code that needs a newer mppx fails here. viem is 2.57.15, as in a
+      # project on mppx 0.8: from 2.57.16 viem's optional `mppx >=0.17.0` peer makes npm refuse
+      # mppx 0.8. The edited manifest and lockfile are restored for the formatting check.
+      - name: Test mppx-atum-escrow on the lowest supported mppx
+        working-directory: schemas/apis/payment-gateway/v1/bindings/typescript/mppx-atum-escrow
+        run: |
+          min=$(node -p "require('./package.json').peerDependencies.mppx.match(/^>=\s*(\S+)/)[1]")
+          pnpm add -D "mppx@$min" viem@2.57.15
+          test "$(node -p "require('./node_modules/mppx/package.json').version")" = "$min"
+          pnpm test
+          git checkout -- package.json "$GITHUB_WORKSPACE/pnpm-lock.yaml"
       # Formatting runs LAST, even though it is the cheapest check in the lane.
       #
       # GitHub Actions stops a job at the first failing step, so putting it first meant a
