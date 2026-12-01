@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment gateway client verifies Ed25519 proofs over the raw signing input or the `atum ld-proof v1` text, and knows the optional `ChainDefaults.escrows` list. Solana payments made through this package still sign the raw hash, as every v4 escrow requires.
+- Supports `mppx` up to 0.21.2 (peer range `>=0.8.12 <0.21.3`), so `npm install` in a new project resolves without pinning `viem`. Projects on `mppx` 0.8.x keep working unchanged.
 - The bundled Solana escrow encoding keeps a frozen copy of the v4 escrow IDL and names the raw 32 byte hash signing scheme its v4 deposits use. What is signed and sent is unchanged.
 - The bundled payment gateway client's signing library changed how it verifies a presentation. This package does not verify presentations, so its payments are unchanged.
 - The bundled signing-policy library moves to zod 4, matching this package's existing `zod` peer (`^4.4.3`, unchanged). The API and payment behavior do not change.

@@ -11,13 +11,9 @@ tweetnacl, zod, and mppx)`,
   consumer: {
     moduleFormat: 'esm',
     typeCheckLabel: 'nodenext, exports map',
-    // The shipped .d.ts keeps imports to the mppx/zod peers (they stay external),
-    // so a consumer type-check needs them installed alongside the package. ethers
-    // (a real dependency of the tarball) is installed transitively from the tgz.
-    // viem is mppx's unbounded peer (>=2.54.0); from 2.57.16 viem declares an
-    // optional peer on mppx >=0.17.0, which no mppx 0.8.x satisfies, so npm
-    // refuses the tree. The bound matches the one the README tells consumers to use.
-    extraInstalls: ['mppx@^0.8.12', 'zod@^4.4.3', 'viem@>=2.54.0 <2.57.16'],
+    // Empty on purpose: npm resolves the mppx/zod peers from the tarball alone, as in a
+    // new integrator's project, so a peer range npm cannot resolve fails here.
+    extraInstalls: [],
     // nodenext so the ESM `exports` map (root + ./client + ./server) is exercised
     // for real rather than resolved the CJS way.
     tsconfig: {
