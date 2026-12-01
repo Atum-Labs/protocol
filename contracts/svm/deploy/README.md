@@ -296,8 +296,8 @@ instructions verify readable text (`escrow-text-v1`) instead of the raw 32 byte 
 a **new program id beside v4**. The v4 programs stay deployed and keep serving every v4 deposit, so
 nothing is drained, paused or upgraded in place. Clients and services pick raw or text per escrow
 from the registry. v4 stays every chain's default through all of these steps. The only cutover is
-per wallet and mint, in step 10, and only for a wallet that moves to v5. Extending the lookup table
-(step 4) and listing v5 (step 11) change nothing for a v4 payment. Run per cluster, devnet first.
+per wallet and mint, in step 11, and only for a wallet that moves to v5. Extending the lookup table
+(step 4) and listing v5 (step 10) change nothing for a v4 payment. Run per cluster, devnet first.
 
 1. **Escrow only deploy.** Run Steps 1 to 6a for the escrow alone: `PROGRAMS=escrow ./deploy.sh`
    with `ESCROW_ID` set to the v5 escrow id (the preflight refuses one that differs from
@@ -325,7 +325,7 @@ per wallet and mint, in step 10, and only for a wallet that moves to v5. Extendi
    sender sub-org config. Then run `apply-policies --dry-run`, `apply-policies --update` and
    `test-policies` for each (`key-management/providers/turnkey/typescript/scripts/PROVISIONING.md`).
    Without the settler entry the settler can't sign a v5 transaction. Without the sender entry
-   step 10 is denied.
+   step 11 is denied.
 7. **Record and register.** Record the escrow id and the reused v4 proxy in a
    `../deployments-v5.json`, listing **only the clusters where v5 is deployed and initialized**:
    the registry generator trusts every chain in the file, and `published.txt` keeps a row for
@@ -338,18 +338,18 @@ per wallet and mint, in step 10, and only for a wallet that moves to v5. Extendi
    `programs.escrow` for the cluster, and in veri-fill's trusted Solana escrows. Deploy both and
    confirm each serves v5 (the settler logs both escrows at boot, veri-fill's chain check passes)
    before the next step. Until then every v5 payment is declined.
-10. **Delegates, a cutover per wallet and mint.** A token account holds one SPL delegate, and
+10. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
+    (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
+    the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
+    separate change.
+11. **Delegates, a cutover per wallet and mint.** A token account holds one SPL delegate, and
     `create_delegate` points it at the calling program's `escrow_delegate` PDA. So creating a
     wallet's v5 `EscrowDelegate` for a mint moves that wallet and mint off v4: every later v4
     deposit from it fails the settler's pre-flight after the award, and a later v4
     `revoke_delegate` breaks v5 the same way. Run
     `key-management/providers/turnkey/typescript/scripts/svm/create-delegate.ts <v5 escrow id> <mint> <capacity>`
-    for a wallet only once it has no open v4 payment for that mint and names the v5 escrow on every
-    payment from then on.
-11. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
-    (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
-    the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
-    separate change.
+    for a wallet only after the gateway lists v5 (step 10) and the wallet has no open v4 payment
+    for that mint. From then on it names the v5 escrow on every payment for that mint.
 12. **Upgrade authority.** The deploy keeps v5's upgrade authority on the deployer. Move it to the
     cluster's Squads vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>`).
     On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e, it
