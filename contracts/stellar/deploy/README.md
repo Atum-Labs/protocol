@@ -25,7 +25,7 @@ Tooling for deploying the Stellar contracts. Source: `contracts/stellar/source/s
 
 ## Still blocked
 
-1. **The testnet deployment is a pre-audit build.** It was built with `soroban-sdk =30.0.0-rc.1` and an
+1. **The testnet deployment predates the audit fixes.** It was built with `soroban-sdk =30.0.0-rc.1` and an
    `escrow.wasm` that reproduces only on an x86_64 Linux build host (see "Reproducible build"), and the deployer
    key holds every role with a one-second admin delay. Mainnet moves to Protocol 30 only after its upgrade vote.
 2. **Stellar CLI v30.0.1 is released** (2026-11-03). The CI lane and the testnet deployment used a build from
@@ -34,7 +34,7 @@ Tooling for deploying the Stellar contracts. Source: `contracts/stellar/source/s
    code. The only difference in either wasm is the embedded `cliver` string (38 of its 47 bytes differ), so the hashes differ
    (escrow `1e5e9060e081caf63010589e5cfaf098f9a46a56825dab1c9dbc05afc770dfca`, proxy
    `94f7c233858ea668eab4d2af19a8a191fa65180b77d045d35a19d4ac816c4e53`). The bump is not applied (protocol#356 is
-   on hold), so the reference hashes and the deployed bytes stay equal through the audit.
+   on hold), so the reference hashes and the deployed bytes stay equal until the redeploy.
 3. **`soroban-sdk =30.0.0-rc.1` is a release candidate**, and the audited commit and the fix commit in
    Cyfrin's report both use it. If stable 30.0.0 is published, the change from rc.1 to stable needs its own review. The wasm records the SDK
    version, so moving to stable changes the hashes: rebuild and redeploy (new `--salt-tag`) after.
@@ -194,7 +194,7 @@ contract is deployed with `stellar contract asset deploy`): the escrow refuses a
 `--network mainnet` fails before any key is read or any socket opened unless **all** hold:
 `--i-know-this-is-mainnet`; `--environment staging-mainnet|production-mainnet`; and that environment is listed
 in the shell's `ATUM_STELLAR_MAINNET_ALLOWLIST` (comma-separated). The smoke script refuses mainnet outright.
-Do not deploy to mainnet from this tooling before the P30 mainnet upgrade and an audit of the release build.
+Do not deploy to mainnet from this tooling before the P30 mainnet upgrade and a check that the release build matches the audited fix commit.
 
 Mainnet is also refused, for `deploy`, when any of these holds (checked in `src/networks.ts`):
 
