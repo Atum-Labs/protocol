@@ -1975,8 +1975,14 @@ type SettlementResult struct {
 	// SettlementResult/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers
 	// MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
 	SettlementResultJson string `protobuf:"bytes,10,opt,name=settlement_result_json,json=settlementResultJson,proto3" json:"settlement_result_json,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
+	// payment (a veri-fill FulfillmentVerdict, JSON, sent verbatim). Empty on every other report and
+	// when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
+	// not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
+	// the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+	FulfillmentVerdictJson string `protobuf:"bytes,11,opt,name=fulfillment_verdict_json,json=fulfillmentVerdictJson,proto3" json:"fulfillment_verdict_json,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *SettlementResult) Reset() {
@@ -2075,6 +2081,13 @@ func (x *SettlementResult) GetBlockNumber() uint64 {
 func (x *SettlementResult) GetSettlementResultJson() string {
 	if x != nil {
 		return x.SettlementResultJson
+	}
+	return ""
+}
+
+func (x *SettlementResult) GetFulfillmentVerdictJson() string {
+	if x != nil {
+		return x.FulfillmentVerdictJson
 	}
 	return ""
 }
@@ -2379,7 +2392,7 @@ const file_settler_proto_rawDesc = "" +
 	"created_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"g\n" +
 	"\x13SubscriptionUpdated\x12P\n" +
-	"\rconfiguration\x18\x01 \x01(\v2*.atum.settler.v1.SubscriptionConfigurationR\rconfiguration\"\xcd\x03\n" +
+	"\rconfiguration\x18\x01 \x01(\v2*.atum.settler.v1.SubscriptionConfigurationR\rconfiguration\"\x87\x04\n" +
 	"\x10SettlementResult\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12(\n" +
@@ -2393,7 +2406,8 @@ const file_settler_proto_rawDesc = "" +
 	"\fpresentation\x18\b \x01(\tR\fpresentation\x12&\n" +
 	"\fblock_number\x18\t \x01(\x04H\x00R\vblockNumber\x88\x01\x01\x124\n" +
 	"\x16settlement_result_json\x18\n" +
-	" \x01(\tR\x14settlementResultJsonB\x0f\n" +
+	" \x01(\tR\x14settlementResultJson\x128\n" +
+	"\x18fulfillment_verdict_json\x18\v \x01(\tR\x16fulfillmentVerdictJsonB\x0f\n" +
 	"\r_block_number\"\xb6\x01\n" +
 	"\x15FulfillmentAuthorized\x12\x1d\n" +
 	"\n" +
