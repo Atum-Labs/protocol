@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled Solana escrow encoding keeps a frozen copy of the v4 escrow IDL and names the raw 32 byte hash signing scheme its v4 deposits use. What is signed and sent is unchanged.
 - The bundled signing library changed how it verifies a presentation. This package builds envelopes and does not verify them, so what it produces is unchanged.
 - The `zod` dependency moves from 3 to 4 (`^4.6.6`). The client API does not change. Code that imports `zod` without declaring it in its own `package.json` should add it.
 - A payment request envelope (an envelope whose `type` declares `PaymentRequestEnvelope`) is no longer accepted with a holder signature in the settler identity EIP-712 form (`SettlerProof`). That form signs a settler's own envelopes, and no originator produces an envelope in it; settler envelopes keep it. Nothing in this package signs a payment request envelope in that form, so envelopes it builds verify as before.
