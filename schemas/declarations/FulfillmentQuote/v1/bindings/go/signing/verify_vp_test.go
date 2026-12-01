@@ -704,6 +704,15 @@ func TestVerifyVP_RejectsExpiredVC(t *testing.T) {
 	}
 }
 
+// Absolute IRIs, so each type resolves under any context: a short name no
+// loaded context defines is checked whatever the reserved set holds, and
+// these tests need ReservedVCTypes to be what keeps the extra VC checked.
+const (
+	unrelatedExpiredType = "https://example.org/credentials#UnrelatedExpired"
+	unrelatedType        = "https://example.org/credentials#Unrelated"
+	knownToAtumVCType    = "https://example.org/credentials#KnownToAtumVC"
+)
+
 // TestVerifyVP_MixedValidVCs_RejectsWhenAnySingleVCInvalid pins the
 // VALIDITY-tier all-must-pass contract flagged in review.
 // Asymmetry IS the design:
@@ -735,7 +744,7 @@ func TestVerifyVP_MixedValidVCs_RejectsWhenAnySingleVCInvalid(t *testing.T) {
 		"did:web:atumlabs.xyz",
 		mustTimeNoT("2026-01-01T00:00:00Z"),
 		&expired,
-		[]string{"VerifiableCredential", "UnrelatedExpired"},
+		[]string{"VerifiableCredential", unrelatedExpiredType},
 		holder,
 		ProofTypeSecp256k1Recovery2020,
 	)
@@ -744,7 +753,12 @@ func TestVerifyVP_MixedValidVCs_RejectsWhenAnySingleVCInvalid(t *testing.T) {
 		ExtraVCs: []map[string]any{extraExpired},
 	})
 
-	_, err := VerifyVP(envelope, happyOpts(holder))
+	// The extra VC's type is reserved, so it walks the VALIDITY tier. An
+	// unreserved one is passed through unchecked instead (see
+	// TestVerifyVP_UnreservedVC_PassedThroughUnchecked).
+	opts := happyOpts(holder)
+	opts.ReservedVCTypes = []string{unrelatedExpiredType}
+	_, err := VerifyVP(envelope, opts)
 	if err == nil {
 		t.Fatal("VerifyVP accepted a mixed-validity envelope — VALIDITY tier should reject when any single VC fails")
 	}
@@ -843,7 +857,7 @@ func TestVerifyVP_NullIssuanceDateOnSecondVC_Refused(t *testing.T) {
 		"did:web:atumlabs.xyz",
 		mustTimeNoT("2026-01-01T00:00:00Z"),
 		nil,
-		[]string{"VerifiableCredential", "Unrelated"},
+		[]string{"VerifiableCredential", unrelatedType},
 		holder,
 		ProofTypeSecp256k1Recovery2020,
 	)
@@ -852,7 +866,10 @@ func TestVerifyVP_NullIssuanceDateOnSecondVC_Refused(t *testing.T) {
 		ExtraVCs: []map[string]any{extra},
 	})
 
-	_, err := VerifyVP(envelope, happyOpts(holder))
+	// Reserved, so the second VC is checked rather than passed through.
+	opts := happyOpts(holder)
+	opts.ReservedVCTypes = []string{unrelatedType}
+	_, err := VerifyVP(envelope, opts)
 	if err == nil {
 		t.Fatal("VerifyVP accepted an envelope whose second VC has a null issuanceDate")
 	}
@@ -1298,7 +1315,7 @@ func TestVerifyVP_RejectsSubjectHolderMismatch_MultiVC_OneMatchesOneDoesnt(t *te
 		"did:web:atumlabs.xyz",
 		mustTime(t, "2026-01-01T00:00:00Z"),
 		nil,
-		[]string{"VerifiableCredential", "KnownToAtumVC"},
+		[]string{"VerifiableCredential", knownToAtumVCType},
 		"did:pkh:eip155:1:0xdeadbeef00000000000000000000000000000001",
 		ProofTypeSecp256k1Recovery2020,
 	)
@@ -1306,7 +1323,11 @@ func TestVerifyVP_RejectsSubjectHolderMismatch_MultiVC_OneMatchesOneDoesnt(t *te
 		ExtraVCs: []map[string]any{extraVC},
 	})
 
-	_, err := VerifyVP(envelope, happyOpts(holder))
+	// Reserved, so the second VC's subject is bound to the holder rather
+	// than the VC being passed through.
+	opts := happyOpts(holder)
+	opts.ReservedVCTypes = []string{knownToAtumVCType}
+	_, err := VerifyVP(envelope, opts)
 	if err == nil {
 		t.Fatal("VerifyVP accepted a multi-VC envelope with one mismatched subject")
 	}

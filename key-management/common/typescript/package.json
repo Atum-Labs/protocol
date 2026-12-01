@@ -15,7 +15,7 @@
     "prepublishOnly": "tsc"
   },
   "dependencies": {
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@solana/web3.js": "^1.91.0",

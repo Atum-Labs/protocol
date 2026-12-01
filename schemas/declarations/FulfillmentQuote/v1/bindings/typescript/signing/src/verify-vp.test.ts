@@ -519,12 +519,13 @@ describe("verifyVP: rejection paths", () => {
   // control signs the same two credentials with a valid date on the second,
   // so the refusal is the second credential's null.
   describe("checks the issuanceDate of every credential", () => {
+    const UNRELATED_TYPE = "https://example.org/credentials#Unrelated";
     async function signWithSecond(issuanceDate: string | null) {
       const wallet = Wallet.createRandom();
       const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
       const second = fixtureVC(holder, {
         id: "urn:uuid:vc-second",
-        type: ["VerifiableCredential", "Unrelated"],
+        type: ["VerifiableCredential", UNRELATED_TYPE],
       }) as unknown as Record<string, unknown>;
       second.issuanceDate = issuanceDate;
       const signed = await signVP(
@@ -541,16 +542,22 @@ describe("verifyVP: rejection paths", () => {
       return { signed: signed as unknown as Record<string, unknown>, holder };
     }
 
+    // The second credential's type is reserved, so it walks every check;
+    // an unreserved one is passed through unchecked instead. The type is an
+    // absolute IRI: a short name no loaded context defines would be checked
+    // whatever reservedVCTypes holds.
+    const reservedSecond = (holder: string) => ({ ...happyOpts(holder), reservedVCTypes: [UNRELATED_TYPE] });
+
     it("rejects a null issuanceDate on the second credential", async () => {
       const { signed, holder } = await signWithSecond(null);
-      await expect(verifyVP(signed, happyOpts(holder))).rejects.toThrow(
+      await expect(verifyVP(signed, reservedSecond(holder))).rejects.toThrow(
         /missing or non-string field "issuanceDate"/
       );
     });
 
     it("verifies the same envelope with a valid issuanceDate on the second credential (control)", async () => {
       const { signed, holder } = await signWithSecond("2026-01-01T00:00:00Z");
-      const result = await verifyVP(signed, happyOpts(holder));
+      const result = await verifyVP(signed, reservedSecond(holder));
       expect(result.attestedClaims).toHaveLength(2);
     });
   });
@@ -858,7 +865,10 @@ describe("verifyVP: alternate issuer + multi-VC shapes", () => {
       created: FIXTURE_CREATED,
     });
     const res = await verifyVP(signed as unknown as Record<string, unknown>, happyOpts(holder));
-    expect(res.attestedClaims).toHaveLength(2);
+    // The generic credential declares no reserved type, so it is passed
+    // through rather than attested.
+    expect(res.attestedClaims).toHaveLength(1);
+    expect(res.passThroughClaims).toHaveLength(1);
   });
 });
 

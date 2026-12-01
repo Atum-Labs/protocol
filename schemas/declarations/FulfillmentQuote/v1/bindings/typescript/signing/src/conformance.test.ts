@@ -238,6 +238,199 @@ describe("conformance: VP with a null credential issuanceDate is refused", () =>
   });
 });
 
+// The issuer of the pinned Known-to-Atum credential every VP fixture carries,
+// and the issuer on no trust list of the fixtures' checked credentials.
+const PINNED_ISSUER = "did:web:atumlabs.xyz";
+const IMPOSTOR = "did:web:impersonator.example";
+const pinnedOnly = (d: string) => ({ allowed: d === PINNED_ISSUER, enforced: true });
+
+// expectCheckedNotPassedThrough asserts the fixture's verifiableCredential[1]
+// is checked, not passed through: with only PINNED_ISSUER trusted it is
+// refused on its issuer, and trusting IMPOSTOR too makes the same fixture
+// verify with both credentials checked. Mirror of Go
+// assertCheckedNotPassedThrough.
+async function expectCheckedNotPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  await expect(verifyVP(text, { ...opts, isIssuerTrusted: pinnedOnly })).rejects.toThrow(
+    /verifiableCredential\[1\] issuer .* not in trust anchors/
+  );
+  const res = await verifyVP(text, {
+    ...opts,
+    isIssuerTrusted: (d: string) => ({ allowed: d === PINNED_ISSUER || d === IMPOSTOR, enforced: true }),
+  });
+  expect(res.attestedClaims).toHaveLength(2);
+  expect(res.passThroughClaims).toHaveLength(0);
+}
+
+// expectPassedThrough asserts the fixture verifies with verifiableCredential[0]
+// attested and verifiableCredential[1] passed through. Mirror of Go
+// assertPassedThrough.
+async function expectPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  const vcs = (JSON.parse(text) as { verifiableCredential: Record<string, unknown>[] }).verifiableCredential;
+  expect(vcs).toHaveLength(2);
+  const res = await verifyVP(text, opts);
+  expect(res.attestedClaims).toEqual([vcs[0]]);
+  expect(res.passThroughClaims).toEqual([vcs[1]]);
+}
+
+// Mirror of the Go canonical's TestConformance_VPPassThroughThirdPartyCredential.
+// Each fixture carries the pinned Known-to-Atum credential followed by a
+// third-party credential from an unlisted issuer that fails every per-VC
+// check. With Known-to-Atum required (so reserved) and issuer trust strict on
+// the pinned issuer, every fixture verifies and the third-party credential
+// comes back in passThroughClaims; with no reserved set it is refused.
+describe("conformance: an unreserved third-party credential is passed through", () => {
+  const holderSecp = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const holderEd =
+    "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS";
+  const fixtures: ReadonlyArray<readonly [string, string]> = [
+    ["secp256k1-go-vp-pass-through.json", holderSecp],
+    ["secp256k1-ts-vp-pass-through.json", holderSecp],
+    ["ed25519-go-vp-pass-through.json", holderEd],
+    ["ed25519-ts-vp-pass-through.json", holderEd],
+  ];
+
+  for (const [file, holder] of fixtures) {
+    it(`${file}: verifies, with the third-party credential passed through`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const opts: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        isIssuerTrusted: pinnedOnly,
+      };
+      await expectPassedThrough(text, opts);
+
+      await expect(verifyVP(text, { ...opts, requiredVCTypes: undefined })).rejects.toThrow();
+    });
+  }
+
+  it("ed25519-go-vp-pass-through.json === ed25519-ts-vp-pass-through.json", () => {
+    const goSigned = readFixture("ed25519-go-vp-pass-through.json");
+    const tsSigned = readFixture("ed25519-ts-vp-pass-through.json");
+    expect(goSigned.equals(tsSigned)).toBe(true);
+  });
+});
+
+// Mirror of the Go canonical's TestConformance_VPReservedTypeSpellingsAreChecked.
+// Each fixture carries the pinned Known-to-Atum credential followed by a
+// credential from an issuer on no trust list whose type is the reserved type
+// in another JSON-LD spelling, a short name no context defines, no type at
+// all, or whose nested status entry has a type no context defines. With
+// Known-to-Atum required and issuer trust strict on the pinned issuer it is
+// refused on that credential's issuer; trusting that issuer too makes it
+// verify with both credentials checked, so it was checked, not passed
+// through. A type no context defines, on the credential or nested in it,
+// canonicalizes differently in jsonld.js and json-gold, so the Go-signed
+// "undefined" and "nested-undefined" fixtures never verify here: their holder
+// signature fails. They are refused either way.
+describe("conformance: a reserved type in another spelling is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const crossLanguageDivergent = new Set(["undefined", "nested-undefined"]);
+  for (const spelling of ["iri", "compact", "compact-no-context", "undefined", "empty", "nested-undefined"]) {
+    for (const signer of ["go", "ts"]) {
+      const file = `secp256k1-${signer}-vp-reserved-${spelling}.json`;
+      it(`${file}: checked, never passed through`, async () => {
+        const text = readFixture(file).toString("utf-8");
+        const base: VerifyVPOptions = {
+          ...vpHappyOpts(holder),
+          requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        };
+        if (crossLanguageDivergent.has(spelling) && signer === "go") {
+          await expect(
+            verifyVP(text, { ...base, isIssuerTrusted: () => ({ allowed: true, enforced: true }) })
+          ).rejects.toThrow(/signer|holder|signature/i);
+          return;
+        }
+        await expectCheckedNotPassedThrough(text, base);
+      });
+    }
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPPartnerContextCredentialPassesThrough
+// and TestConformance_VPSuppliedContextAliasIsChecked. A partner credential
+// under its own context passes through when the verifier is given that
+// context, and the presentation is refused without it; a partner context term
+// standing for the reserved type's IRI makes the credential reserved.
+describe("conformance: partner credentials under their own contexts", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const contexts = (url: string, file: string): Record<string, unknown> => ({
+    [url]: JSON.parse(readFixture(file).toString("utf-8")),
+  });
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-context.json`;
+    it(`${file}: passes the partner credential through with its context, refused without it`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const opts: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        isIssuerTrusted: pinnedOnly,
+        extraCredentialContexts: contexts("https://partner.example/credentials/v1", "partner-credentials-v1-context.jsonld"),
+      };
+      await expectPassedThrough(text, opts);
+      await expect(verifyVP(text, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
+    });
+  }
+
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-alias.json`;
+    it(`${file}: a supplied term for the reserved type's IRI is checked`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const base: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        extraCredentialContexts: contexts("https://partner.example/membership/v1", "partner-membership-v1-context.jsonld"),
+      };
+      await expectCheckedNotPassedThrough(text, base);
+    });
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPMergedNodeTypeIsChecked. A
+// credential whose declared types are all unreserved, but whose subject or
+// issuer object names the credential's own id with the Known-to-Atum type:
+// JSON-LD merges nodes sharing an @id, so the credential has that type and is
+// checked, refused at verifiableCredential[1] once its holder signature
+// verifies. It never passes through.
+describe("conformance: a type a nested node merges into the credential is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const name of ["subject-merge", "issuer-merge"]) {
+    for (const signer of ["go", "ts"]) {
+      const file = `secp256k1-${signer}-vp-reserved-${name}.json`;
+      it(`${file}: checked, never passed through`, async () => {
+        await expect(
+          verifyVP(readFixture(file).toString("utf-8"), {
+            ...vpHappyOpts(holder),
+            requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+            isIssuerTrusted: pinnedOnly,
+          })
+        ).rejects.toThrow(/verifiableCredential\[1\]/);
+      });
+    }
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPSuppliedTypeAliasIsChecked.
+// A partner context that aliases @type lets a credential declare only
+// VerifiableCredential in `type` and the Known-to-Atum type's IRI in another
+// member; JSON-LD gives it that type, so it is reserved and checked.
+describe("conformance: a type written through a supplied alias of @type is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-type-alias.json`;
+    it(`${file}: checked, never passed through`, async () => {
+      await expectCheckedNotPassedThrough(readFixture(file).toString("utf-8"), {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        extraCredentialContexts: {
+          "https://partner.example/type-alias/v1": JSON.parse(
+            readFixture("partner-type-alias-v1-context.jsonld").toString("utf-8")
+          ),
+        },
+      });
+    });
+  }
+});
+
 // PRE-side conformance — the declarationType-set path. The
 // fixtures are PaymentRequestEnvelopes (type
 // ["VerifiablePresentation","PaymentRequestEnvelope"], signed under the PRE

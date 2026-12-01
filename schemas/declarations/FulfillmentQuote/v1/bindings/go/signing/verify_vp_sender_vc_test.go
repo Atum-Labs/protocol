@@ -17,6 +17,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -552,4 +553,157 @@ func TestVerifyVP_HolderIssuedVC_DualTypeSmuggling_Rejected(t *testing.T) {
 		opts.Context = context.Background()
 		assertRejected(t, opts)
 	})
+}
+
+// A holder-issued type spelled any way other than exactly as listed gets no
+// carve-out: with a reserved set it is reserved, so it walks the standard
+// policy path. A SenderComplianceCredential typed as its full IRI is refused
+// on the subject-holder binding whether the holder or another key issued it,
+// where the listed short name takes the carve-out (see
+// TestVerifyVP_HolderIssuedSenderVC_HappyPath_StrictModes).
+func TestVerifyVP_HolderIssuedTypeInAnotherSpelling_IsChecked(t *testing.T) {
+	const senderComplianceIRI = "https://schemas.atum.xyz/credentials/sender-compliance/v1#SenderComplianceCredential"
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+	const issuerDID = "did:web:atumlabs.test"
+	senderPriv := newSecpKey(t)
+	senderDID := holderDIDForKey(senderPriv)
+	trustedVC := mintTrustedVCForSubject(t, issuerPriv, issuerDID, holderDID)
+	resolver := &mockResolver{issuerDID: issuerDID, vmSet: issuerVMSet(t, issuerPriv, issuerDID)}
+
+	otherPriv := newSecpKey(t)
+	for name, signer := range map[string]*ecdsa.PrivateKey{"issued by the holder": holderPriv, "issued by another key": otherPriv} {
+		t.Run(name, func(t *testing.T) {
+			senderVC := mintSenderVCForTest(t, signer, senderVCParams{
+				IssuerDID:  holderDIDForKey(signer),
+				SubjectDID: senderDID,
+				VCTypes:    []any{"VerifiableCredential", senderComplianceIRI},
+			})
+			envelope := signSenderVPForTest(t, holderPriv, holderDID, []json.RawMessage{trustedVC, senderVC})
+			res, err := VerifyVP(envelope, senderHappyOpts(holderDID, issuerDID, resolver))
+			if !errors.Is(err, ErrVPSubjectHolderMismatch) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+				t.Fatalf("want ErrVPSubjectHolderMismatch on verifiableCredential[1] (standard path), got %v with %d passed through",
+					err, len(res.PassThroughClaims))
+			}
+		})
+	}
+}
+
+// A credential that takes the holder-issued carve-out by its declared types
+// must have no other type once JSON-LD expands it, or it is refused in every
+// mode, as a declared extra type is. Each case below is a self-signed
+// SenderComplianceCredential declaring only VerifiableCredential and
+// SenderComplianceCredential: a supplied context aliasing @type writes the
+// Known-to-Atum type in another member, a node sharing the credential's id
+// carries it, or another node in the credential does; or a node sharing the
+// credential's id carries a type that is neither reserved nor holder-issued,
+// which JSON-LD gives the credential too. Each is refused with
+// ErrVPVCIssuerNotHolder whether issuer trust is enforced (strict), observed
+// without being enforced (the library contract a caller's permissive and
+// audit modes share), or not consulted at all (disabled). VC-proof
+// verification is off, so only the policy pass decides. The same credential
+// without the extra member takes the carve-out in every mode.
+func TestVerifyVP_HolderIssuedVCWithAnotherExpandedType_RefusedInAllModes(t *testing.T) {
+	const credentialID = "urn:uuid:vc-holder-issued-sender"
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+	const issuerDID = "did:web:atumlabs.test"
+	senderDID := holderDIDForKey(newSecpKey(t))
+	trustedVC := mintTrustedVCForSubject(t, issuerPriv, issuerDID, holderDID)
+	aliasContexts := partnerContexts(t, partnerTypeAliasContextURL, "partner-type-alias-v1-context.jsonld")
+
+	senderVC := func(contexts []any, extra map[string]any) json.RawMessage {
+		vc := map[string]any{
+			"@context":          contexts,
+			"id":                credentialID,
+			"type":              []any{"VerifiableCredential", senderComplianceVCTypeForTest},
+			"issuer":            holderDID,
+			"issuanceDate":      "2026-01-01T00:00:00Z",
+			"expirationDate":    "2027-01-01T00:00:00Z",
+			"credentialSubject": map[string]any{"id": senderDID, "complianceStatus": "approved"},
+			"proof": map[string]any{
+				"type":               ProofTypeSecp256k1Recovery2020,
+				"created":            "2026-01-01T00:00:00Z",
+				"verificationMethod": holderDID + "#blockchainAccountId",
+				"proofPurpose":       "assertionMethod",
+				"jws":                "stub-signature-of:" + credentialID,
+			},
+		}
+		for k, v := range extra {
+			vc[k] = v
+		}
+		raw, err := json.Marshal(vc)
+		if err != nil {
+			t.Fatalf("marshal sender VC: %v", err)
+		}
+		return raw
+	}
+	modes := map[string]IsIssuerTrustedFunc{
+		"strict":                    strictTrust(issuerDID),
+		"permissive or audit":       func(d string) (bool, bool) { return d == issuerDID, false },
+		"disabled (no trust check)": nil,
+	}
+	verify := func(t *testing.T, vc json.RawMessage, contexts map[string]any, trust IsIssuerTrustedFunc) (VPResult, error) {
+		t.Helper()
+		envelope := signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{trustedVC, vc}, contexts)
+		opts := happyOpts(holderDID)
+		opts.HolderIssuedVCTypes = []string{senderComplianceVCTypeForTest}
+		opts.IsIssuerTrusted = trust
+		opts.ExtraCredentialContexts = contexts
+		return VerifyVP(envelope, opts)
+	}
+
+	scContexts := []any{w3cVCV1ContextURL, lddataintegrity.SenderComplianceV1ContextURL}
+	for name, c := range map[string]struct {
+		contexts []any
+		extra    map[string]any
+		supplied map[string]any
+	}{
+		"a supplied alias of @type": {append(slices.Clone(scContexts), partnerTypeAliasContextURL),
+			map[string]any{"vctype": knownToAtumTypeIRI}, aliasContexts},
+		"a node sharing the credential's id": {scContexts,
+			map[string]any{"evidence": map[string]any{"id": credentialID, "type": knownToAtumTypeIRI}}, nil},
+		"another node in the credential": {scContexts,
+			map[string]any{"evidence": map[string]any{"id": "urn:uuid:evidence-1", "type": knownToAtumTypeIRI}}, nil},
+		"a node sharing the credential's id with an unreserved type": {scContexts,
+			map[string]any{"evidence": map[string]any{"id": credentialID, "type": thirdPartyType}}, nil},
+	} {
+		for mode, trust := range modes {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				res, err := verify(t, senderVC(c.contexts, c.extra), c.supplied, trust)
+				if !errors.Is(err, ErrVPVCIssuerNotHolder) || !strings.Contains(err.Error(), "verifiableCredential[1]") {
+					t.Fatalf("want ErrVPVCIssuerNotHolder on verifiableCredential[1], got %v with %d attested", err, len(res.AttestedClaims))
+				}
+				res, err = verify(t, senderVC(c.contexts, nil), c.supplied, trust)
+				if err != nil || len(res.AttestedClaims) != 2 {
+					t.Fatalf("control without the extra member: got %v with %d attested, want the carve-out to admit it", err, len(res.AttestedClaims))
+				}
+			})
+		}
+	}
+}
+
+// holderIssuedTypesOnly reports false for a credential it can't read, so it
+// is refused, and refuses a type that isn't a list of strings,
+// which expanded JSON-LD never gives a node. VerifyVP canonicalizes the
+// presentation with the same loader first, so neither reaches it through
+// VerifyVP; both are called directly beside a readable control.
+func TestHolderIssuedTypesOnly_UnreadableOrMalformed(t *testing.T) {
+	allowed := holderIssuedIRIs([]string{senderComplianceVCTypeForTest})
+	vc := []byte(`{"@context":["` + w3cVCV1ContextURL + `","` + lddataintegrity.SenderComplianceV1ContextURL + `"],` +
+		`"id":"urn:uuid:vc-1","type":["VerifiableCredential","SenderComplianceCredential"],"issuer":"did:pkh:eip155:1:0xabc",` +
+		`"credentialSubject":{"id":"did:pkh:eip155:1:0xdef"}}`)
+	readable := newCredentialReader([]byte(`{"@context":["`+w3cVCV1ContextURL+`"]}`), fqLoader)
+	if !readable.holderIssuedTypesOnly(vc, allowed, nil) {
+		t.Fatal("control: a readable holder-issued credential is refused")
+	}
+	unreadable := newCredentialReader([]byte(`{"@context":[]}`), fqLoader)
+	if unreadable.holderIssuedTypesOnly(vc, allowed, nil) {
+		t.Fatal("a credential expansion drops takes the carve-out")
+	}
+	if typesConfined(map[string]any{"@type": "https://www.w3.org/2018/credentials#VerifiableCredential"}, true, "", allowed, nil) {
+		t.Fatal("a type that isn't a list passes")
+	}
 }

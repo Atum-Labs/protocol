@@ -1,13 +1,22 @@
 // Package-level SECURITY NOTE (VerifyVP):
 //
 // VerifyVP cryptographically verifies the OUTER VP holder signature,
-// applies POLICY checks on each embedded VerifiableCredential (date
+// applies POLICY checks on each CHECKED VerifiableCredential (date
 // window, issuer-in-trust-anchors, required VC types, the
 // subject-holder binding), AND — when the caller
 // supplies a `VerifyVCProofs` resolver — cryptographically
-// verifies each VC's own `proof.jws` against the issuer's published
-// `verificationMethod` key, resolved via the `did:web` document at
-// `https://<issuer-host>/.well-known/did.json`.
+// verifies each checked VC's own `proof.jws` against the issuer's
+// published `verificationMethod` key, resolved via the `did:web` document
+// at `https://<issuer-host>/.well-known/did.json`.
+//
+// Which VCs are checked: every VC when there is no reserved set; with one
+// (ReservedVCTypes together with RequiredVCTypes), every VC declaring a
+// reserved type in any spelling, or a type that can't be resolved. Any
+// other VC is passed through untouched for the counterparties to judge:
+// none of the gates below applies to it, its issuer is never resolved, and
+// it is returned in VPResult.PassThroughClaims, never in AttestedClaims.
+// The holder signature covers it only in the terms a loaded context
+// defines.
 //
 // Residual threat-model that operators MUST understand:
 //
@@ -79,10 +88,10 @@ const defaultMaxVerifiableCredentials = 16
 const expectedVPProofPurpose = "authentication"
 
 // IsIssuerTrustedFunc is the trust-anchor probe VerifyVP calls for each
-// embedded VC's issuer DID. Returns (allowed, enforced) — VerifyVP rejects
-// the VC when allowed=false AND enforced=true (strict mode); other
-// combinations are pass-through (mirroring the trusted-issuers
-// registry's IsTrusted probe).
+// checked VC's issuer DID; a passed-through VC's issuer is never probed.
+// Returns (allowed, enforced) — VerifyVP rejects the VC when allowed=false
+// AND enforced=true (strict mode); other combinations are pass-through
+// (mirroring the trusted-issuers registry's IsTrusted probe).
 //
 // Function-callback shape — not a typed service field — so
 // ld-verification stays decoupled from the trusted-issuers registry.
@@ -155,6 +164,41 @@ type VerifyVPOptions struct {
 	// check — the verifier still runs date + issuer checks.
 	RequiredVCTypes []string
 
+	// ReservedVCTypes lists the credential types only trusted issuers may
+	// issue. A VC that declares one of them, or one of RequiredVCTypes,
+	// walks every per-VC check: subject-holder binding, date window,
+	// issuer trust (IsIssuerTrusted) and, when VerifyVCProofs is wired,
+	// its own proof against its issuer's published key. A VC claiming a
+	// reserved type from an issuer outside the trust list is therefore
+	// refused.
+	//
+	// Any other VC is the counterparties' to judge, not the verifier's: a
+	// presentation carries it to the parties who decide whom they trust as
+	// an issuer. Such a VC is passed through untouched. It gets no
+	// issuer-trust check, no issuer resolution or proof verification, no
+	// subject-holder binding and no date-window check. It is returned
+	// byte-identical in VPResult.PassThroughClaims, never in
+	// AttestedClaims, and it never satisfies RequiredVCTypes. The holder's
+	// signature over the presentation still covers it, but only the terms a
+	// loaded context defines: canonicalization drops a member no context
+	// defines, so such a member (a subject field the credential's contexts
+	// don't name, say) can change after signing without breaking the
+	// signature, and PassThroughClaims returns the changed bytes.
+	//
+	// The reserved set is ReservedVCTypes together with RequiredVCTypes, so
+	// a type the caller requires is always verified. Unset, it is
+	// RequiredVCTypes alone. With no reserved set, every VC walks every
+	// check. HolderIssuedVCTypes keeps its own carve-out either way.
+	//
+	// Types are matched on what they mean, wherever the credential writes
+	// them: every JSON-LD spelling of a reserved type is matched (the full
+	// IRI, a compact `prefix:` form, a context term aliasing the IRI or
+	// @type), and so is the IRI a supplied context gives a reserved name. A
+	// VC with a type that doesn't resolve to an absolute IRI, on it or on a
+	// node nested in it, or with a type its `type` member doesn't declare, is
+	// checked too. See reservedTypeMatcher.
+	ReservedVCTypes []string
+
 	// HolderIssuedVCTypes lists VC types the verifier accepts as
 	// HOLDER-ISSUED: credentials the VP's holder mints under its own
 	// did:pkh key about a THIRD PARTY (e.g. the originator's
@@ -178,6 +222,16 @@ type VerifyVPOptions struct {
 	// of a resolver-published key (see VerifyVCProof / VerifyVCProofOptions
 	// .HolderDID). Empty disables the carve-out — every VC follows the
 	// standard policy path.
+	//
+	// Only a VC that declares one of these types exactly as written gets
+	// the carve-out. When there is a reserved set (see ReservedVCTypes),
+	// every other spelling of one of them (its full IRI, a compact form, a
+	// context term aliasing it) is reserved: such a VC walks the standard
+	// policy path and needs a trusted issuer, whoever issued it. A VC that
+	// takes the carve-out is refused in every mode (ErrVPVCIssuerNotHolder)
+	// when it declares any type but VerifiableCredential and these, when
+	// JSON-LD gives it one, on it or on a node sharing its id, or when any
+	// node in it carries a reserved type.
 	HolderIssuedVCTypes []string
 
 	// MaxVerifiableCredentials caps the envelope's VC array size. The
@@ -192,19 +246,21 @@ type VerifyVPOptions struct {
 	// envelope schema's `verifiableCredential.maxItems`.
 	MaxVerifiableCredentials int
 
-	// IsIssuerTrusted gates each VC by its declared issuer DID. Nil
+	// IsIssuerTrusted gates each checked VC by its declared issuer DID; a
+	// passed-through VC is never probed (see ReservedVCTypes). Nil
 	// disables the check (matches trustedissuers.ModeDisabled at the
 	// caller). When non-nil, the callback's enforced=true return rejects
 	// the VC; enforced=false is a permissive/audit pass-through.
 	IsIssuerTrusted IsIssuerTrustedFunc
 
 	// VerifyVCProofs, when non-nil, runs cryptographic VC-proof
-	// verification on every embedded VC via VerifyVCProof. Each VC's
-	// proof block is verified against the issuer's published key
-	// resolved through this IssuerKeyResolver — the load-bearing
-	// VC-signature gate. Nil opts the check out (matches the
-	// earlier contract + the disabled-mode pass-through at the
-	// caller, mirroring how IsIssuerTrusted treats nil).
+	// verification on every checked VC via VerifyVCProof; a
+	// passed-through VC's issuer is never resolved (see ReservedVCTypes).
+	// Each checked VC's proof block is verified against the issuer's
+	// published key resolved through this IssuerKeyResolver — the
+	// load-bearing VC-signature gate. Nil opts the check out (matches the
+	// earlier contract + the disabled-mode pass-through at the caller,
+	// mirroring how IsIssuerTrusted treats nil).
 	//
 	// Errors from VerifyVCProof are returned verbatim — they wrap the
 	// per-reason sentinels (ErrVPVCSignatureInvalid /
@@ -254,8 +310,29 @@ type VerifyVPOptions struct {
 	// block still canonicalizes under the FQE context URL (PRE's proof
 	// block carries no @context, so vpProofContext falls back to the FQE
 	// URL — byte-identical term definitions, see the two context.jsonld
-	// files).
+	// files). A key that equals a bundled context URL is refused before
+	// anything is verified, so an envelope context can never replace one of
+	// Atum's.
 	ExtraEnvelopeContexts map[string]any
+
+	// ExtraCredentialContexts supplies the JSON-LD contexts of credentials
+	// that are not Atum's, so a presentation can carry them to the
+	// counterparties: context URL → parsed context document (json.Unmarshal
+	// of the .jsonld file). The loader never fetches a context, so a
+	// credential whose @context names a URL that is neither bundled nor
+	// supplied here makes the whole presentation fail canonicalization. The
+	// caller supplies each document as content it holds and pins (for
+	// example a reviewed file in its repository), never as a URL to fetch.
+	//
+	// Overlaid on the per-call loader together with ExtraEnvelopeContexts,
+	// for the holder signature and for reserved-type matching. A key that
+	// equals a bundled context URL or an ExtraEnvelopeContexts key is
+	// refused before anything is verified, so a supplied context can never
+	// replace one of Atum's. A supplied context can't redefine a protected
+	// term of Atum's contexts either (expansion fails, and the credential
+	// is checked), and a term it defines that stands for a reserved type's
+	// IRI makes the credential reserved (see ReservedVCTypes).
+	ExtraCredentialContexts map[string]any
 
 	// AcceptPaymentRequestEnvelopeTypedProof also accepts a secp256k1 holder
 	// proof in the typed form a payer's wallet signs: a signature over the
@@ -277,9 +354,9 @@ type VerifyVPOptions struct {
 // derivation code.
 //
 // When `VerifyVPOptions.VerifyVCProofs` is supplied,
-// cryptographic verification of each embedded VC's own proof block is
-// performed inline; the threat-model framing is in the top-of-file
-// SECURITY NOTE.
+// cryptographic verification of each checked VC's own proof block is
+// performed inline; passed-through VCs are not verified at all. The
+// threat-model framing is in the top-of-file SECURITY NOTE.
 type VPResult struct {
 	// Holder is the bare did:pkh URI parsed from envelope.holder, with
 	// any fragment stripped.
@@ -315,6 +392,18 @@ type VPResult struct {
 	// NOT include (the VC-signature gate closes the VC-signature gap).
 	AttestedClaims []json.RawMessage
 
+	// PassThroughClaims holds the verbatim wire JSON of each VC the
+	// verifier passed through unchecked because it declares none of the
+	// reserved types (see VerifyVPOptions.ReservedVCTypes), in envelope
+	// order. Nothing about these VCs was verified beyond the holder's
+	// signature over the presentation, and that signature covers only the
+	// terms a loaded context defines: a member no context defines is not
+	// signed and may have changed since. They are for the counterparties,
+	// who decide whom they trust as an issuer and verify the credential's
+	// own proof themselves. Nil when there is no reserved set or every VC
+	// declares a reserved type.
+	PassThroughClaims []json.RawMessage
+
 	// IssuerTrustObservations records each VC whose issuer DID was
 	// outside the trust allow-list AND whose IsIssuerTrusted callback
 	// returned enforced=false (the audit / permissive postures at the
@@ -339,8 +428,9 @@ type VPResult struct {
 // the perimeter without re-deriving them from the attested-claims slice.
 type IssuerTrustObservation struct {
 	// VCIndex is the position of the VC within envelope.verifiableCredential
-	// that produced this observation. 0-based; matches the index in
-	// AttestedClaims for the same VC.
+	// that produced this observation. 0-based. It matches the index in
+	// AttestedClaims for the same VC only when no VC was passed through
+	// (see VerifyVPOptions.ReservedVCTypes).
 	VCIndex int
 	// IssuerDID is the bare DID string extracted from the VC's `issuer`
 	// field (string or {id: ...} object form per W3C VC spec).
@@ -387,6 +477,9 @@ func VerifyVP(envelopeJSON []byte, opts VerifyVPOptions) (result VPResult, err e
 	}
 	if opts.ExpectedHolder == "" {
 		return VPResult{}, fmt.Errorf("VerifyVPOptions.ExpectedHolder is required: %w", ErrMalformedProof)
+	}
+	if err := checkExtraContexts(opts); err != nil {
+		return VPResult{}, err
 	}
 
 	// Refused before any typed read. encoding/json matches a member name to a
@@ -515,6 +608,7 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	if err != nil {
 		return VPResult{}, err
 	}
+	loader := verifyLoader(opts)
 
 	// VP-mode requires (a) keeping the verifiableCredential
 	// array in the canonical doc (it IS the signed payload), and (b)
@@ -533,10 +627,11 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 			Context:            vpProofContext(rawProof, secp256k1Recovery2020V2CtxURL),
 		},
 		KeepVerifiableCredential: true,
-		// Overlay any caller-supplied envelope context (PRE)
-		// onto fqLoader for this canonicalization only — see
-		// VerifyVPOptions.ExtraEnvelopeContexts.
-		Loader: loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts),
+		// The per-call loader: fqLoader with the caller's
+		// ExtraEnvelopeContexts and ExtraCredentialContexts overlaid (see
+		// verifyLoader). The reserved-type matcher reads the credentials
+		// with the same loader.
+		Loader: loader,
 	})
 	if err != nil {
 		return VPResult{}, err
@@ -579,7 +674,9 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	attested, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, &issuerTrustObservations)
+	reader := newCredentialReader(envelopeJSON, loader)
+	matcher := newReservedTypeMatcher(matcherNames(opts), reader, suppliedContextURLs(opts))
+	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, reader, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
 	}
@@ -591,6 +688,7 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 		DIDNetwork:              didNetwork(envelope.Holder),
 		Created:                 created,
 		AttestedClaims:          attested,
+		PassThroughClaims:       passThrough,
 		IssuerTrustObservations: issuerTrustObservations,
 	}, nil
 }
@@ -629,6 +727,7 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 	if err != nil {
 		return VPResult{}, err
 	}
+	loader := verifyLoader(opts)
 
 	hash, err := HashQuote(doc, HashQuoteOptions{
 		Cryptosuite: ProofTypeEd25519Signature2020,
@@ -642,10 +741,11 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 			Context:            vpProofContext(rawProof, ed25519Signature2020V1CtxURL),
 		},
 		KeepVerifiableCredential: true,
-		// Overlay any caller-supplied envelope context (PRE)
-		// onto fqLoader for this canonicalization only — see
-		// VerifyVPOptions.ExtraEnvelopeContexts.
-		Loader: loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts),
+		// The per-call loader: fqLoader with the caller's
+		// ExtraEnvelopeContexts and ExtraCredentialContexts overlaid (see
+		// verifyLoader). The reserved-type matcher reads the credentials
+		// with the same loader.
+		Loader: loader,
 	})
 	if err != nil {
 		return VPResult{}, err
@@ -664,7 +764,9 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
-	attested, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, &issuerTrustObservations)
+	reader := newCredentialReader(envelopeJSON, loader)
+	matcher := newReservedTypeMatcher(matcherNames(opts), reader, suppliedContextURLs(opts))
+	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, reader, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
 	}
@@ -676,6 +778,7 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 		DIDNetwork:              didNetwork(envelope.Holder),
 		Created:                 created,
 		AttestedClaims:          attested,
+		PassThroughClaims:       passThrough,
 		IssuerTrustObservations: issuerTrustObservations,
 	}, nil
 }
@@ -695,67 +798,92 @@ func vpProofContext(rawProof map[string]any, suiteCtxURL string) any {
 }
 
 // verifyVCPolicies applies the per-VC checks: date window, trust
-// anchors, and RequiredVCTypes. Returns
-// the raw wire JSON of each VC that passed all checks (NOT a re-marshal
-// — see rawVCs param doc) and a non-nil error when no VC satisfies a
-// non-empty RequiredVCTypes (the bid was supposed to carry a credential
-// of a particular type and didn't).
+// anchors, and RequiredVCTypes. Returns the raw wire JSON of each VC that
+// passed all checks, the raw wire JSON of each VC it passed through
+// unchecked (both NOT re-marshals — see rawVCs param doc), and a non-nil
+// error when a checked VC fails or no VC satisfies a non-empty
+// RequiredVCTypes (the bid was supposed to carry a credential of a
+// particular type and didn't).
 //
 // rawVCs MUST be the verbatim wire JSON of each VC, parallel-indexed to
-// vcs. The verifier returns these bytes to callers via AttestedClaims;
-// a re-marshal would re-order map keys non-deterministically and break
-// "the attested bytes match the wire bytes" — a contract callers can
-// rely on for audit logging or signature-chain anchoring downstream.
+// vcs. The verifier returns these bytes to callers via AttestedClaims and
+// PassThroughClaims; a re-marshal would re-order map keys
+// non-deterministically and break "the returned bytes match the wire
+// bytes" — a contract callers can rely on for audit logging,
+// signature-chain anchoring, or forwarding downstream.
 //
-// TWO-TIER POLICY MODEL:
+// RESERVED AND PASS-THROUGH VCs:
+//
+// The reserved set is VerifyVPOptions.ReservedVCTypes together with
+// RequiredVCTypes (see reservedVCTypes). When it is non-empty, a VC that
+// declares none of its types, and isn't holder-issued, is passed through:
+// it is the counterparties' to judge, so it gets no check here at all and
+// is returned in PassThroughClaims. Every other VC is checked as below.
+// When the reserved set is empty, every VC is checked.
+//
+// TWO-TIER POLICY MODEL (for the checked VCs):
 //
 // The asymmetry between the date-window / issuer-trust checks (which
 // reject the whole envelope on any single-VC failure) and the
 // required-type check (which passes when at least one VC matches) is
 // intentional and load-bearing. They answer different questions:
 //
-//   - per-VC VALIDITY tier (date window, issuer trust): every VC the
-//     producer chose to include in the envelope MUST be individually
+//   - per-VC VALIDITY tier (date window, issuer trust): every checked VC
+//     the producer chose to include in the envelope MUST be individually
 //     valid. Including a VC is a producer's explicit assertion of
 //     intent to present it — the verifier doesn't get to drop VCs it
-//     finds inconvenient. The legitimate-bid-with-an-expired-unrelated-
-//     VC scenario is a producer bug, not a verifier asymmetry.
+//     finds inconvenient.
 //
 //   - per-policy POLICY tier (required-type): the verifier's operator
 //     declares "at least one VC of type X must be present." That's a
-//     coverage check, not a per-VC predicate.
+//     coverage check, not a per-VC predicate, and only a checked VC can
+//     satisfy it.
 //
-// AttestedClaims returns every VC that was examined (i.e. the full
-// input set when all VALIDITY checks pass), NOT just the required-type
-// matches. Callers that need the required-type-matching subset filter
-// downstream — the contract here is "the set of VCs this verifier
-// examined and accepted as valid."
+// AttestedClaims returns every checked VC once all VALIDITY checks pass,
+// NOT just the required-type matches. Callers that
+// need the required-type-matching subset filter downstream — the contract
+// here is "the set of VCs this verifier examined and accepted as valid."
+// Pass-through VCs are never in it, so claim extraction over
+// AttestedClaims never reads a credential nothing verified.
 //
-// SCOPE NOTE: this does NOT verify each VC's own cryptographic proof
-// block. The MVP threat model accepts trusted-issuer-DID string match
-// as the gate; cryptographic VC verification runs in a separate pass
-// (see VerifyVCProof).
+// SCOPE NOTE: the first pass does NOT verify each VC's own cryptographic
+// proof block. When VerifyVCProofs is wired, a second pass verifies every
+// checked VC's proof (see VerifyVCProof); pass-through VCs are never
+// resolved or verified.
 //
 // `observations` is an append-only accumulator the caller owns; it
-// receives an entry for each VC whose IsIssuerTrusted callback returned
-// allowed=false AND enforced=false (audit / permissive at the caller).
-// The accumulator is populated even when verifyVCPolicies succeeds, so
-// VerifyVP can surface the signal via VPResult.IssuerTrustObservations
-// on a passing envelope.
-func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, opts VerifyVPOptions, observations *[]IssuerTrustObservation) ([]json.RawMessage, error) {
+// receives an entry for each checked VC whose IsIssuerTrusted callback
+// returned allowed=false AND enforced=false (audit / permissive at the
+// caller). The accumulator is populated even when verifyVCPolicies
+// succeeds, so VerifyVP can surface the signal via
+// VPResult.IssuerTrustObservations on a passing envelope.
+func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, opts VerifyVPOptions, matcher *reservedTypeMatcher, reader *credentialReader, observations *[]IssuerTrustObservation) ([]json.RawMessage, []json.RawMessage, error) {
 	if len(vcs) == 0 {
 		// envelope schema enforces minItems: 1, so this is defense in
 		// depth — keeps the rejection path local rather than relying on
 		// the upstream unmarshal having caught it.
-		return nil, fmt.Errorf("envelope.verifiableCredential is empty: %w", ErrMalformedQuote)
+		return nil, nil, fmt.Errorf("envelope.verifiableCredential is empty: %w", ErrMalformedQuote)
 	}
 	if len(rawVCs) != len(vcs) {
 		// Sentinel: VerifyVP MUST pass the parallel raw slice. This is
 		// a programmer error, not a malformed-input error.
-		return nil, fmt.Errorf("internal: rawVCs len %d does not match typed VCs len %d", len(rawVCs), len(vcs))
+		return nil, nil, fmt.Errorf("internal: rawVCs len %d does not match typed VCs len %d", len(rawVCs), len(vcs))
 	}
 
 	attested := make([]json.RawMessage, 0, len(vcs))
+	var passThrough []json.RawMessage
+	// holderAllowed are the IRIs a holder-issued VC's types may expand to;
+	// reservedIRIs those of the reserved set, nil when there is none.
+	var holderAllowed, reservedIRIs map[string]bool
+	if len(opts.HolderIssuedVCTypes) > 0 {
+		holderAllowed = holderIssuedIRIs(opts.HolderIssuedVCTypes)
+	}
+	if matcher != nil {
+		reservedIRIs = matcher.iris
+	}
+	// checked[i] reports whether vcs[i] walked the policy checks; the
+	// proof pass below runs only over those.
+	checked := make([]bool, len(vcs))
 	matchedRequiredType := len(opts.RequiredVCTypes) == 0
 
 	// Two-pass loop so issuer-trust observations from earlier VCs
@@ -765,23 +893,43 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 	// error, observations slice never reaches the caller. The caller's
 	// audit-mode counterfactual dashboard silently undercounts.
 	//
-	// Pass 1: every VC's date-window + issuer-trust observation, plus
-	// the required-type tally. Errors short-circuit here because a
+	// Pass 1: every checked VC's date-window + issuer-trust observation,
+	// plus the required-type tally. Errors short-circuit here because a
 	// failing date-window means the VC is structurally invalid; no
 	// useful observations to accumulate beyond that point.
 	//
-	// Pass 2: every VC's cryptographic proof check. Runs only when
-	// VerifyVCProofs is wired. Errors short-circuit; the observations
-	// from pass 1 stay populated.
+	// Pass 2: every checked VC's cryptographic proof check. Runs only
+	// when VerifyVCProofs is wired. Errors short-circuit; the
+	// observations from pass 1 stay populated.
 	for i, vc := range vcs {
 		// Holder-issued carve-out. A VC whose type intersects
 		// HolderIssuedVCTypes swaps the subject-holder binding + issuer-
 		// trust gates for the (strictly harder) issuer==holder gate — see
 		// VerifyVPOptions.HolderIssuedVCTypes for the trust model. The
-		// carve-out is type-driven so a holder-issued VC masquerading
-		// under a non-carved type (e.g. a self-signed KYCCredential)
-		// still walks the standard policy path and gets rejected there.
+		// carve-out matches a type exactly as written. A holder-issued VC
+		// under a type it doesn't list (a self-signed KYCCredential, say)
+		// gets no carve-out: it walks the standard policy path and is
+		// refused there when its type is reserved, or is passed through
+		// below when it isn't, like any other unreserved VC. Any other
+		// spelling of a listed type is reserved whenever there is a
+		// reserved set (see matcherNames), so it is checked too. A VC that
+		// takes the carve-out must have no other type, declared or given by
+		// JSON-LD, or it is refused in every mode (see below).
 		holderIssued := vcTypeIntersects(vc, opts.HolderIssuedVCTypes)
+
+		// Pass-through. A VC that declares no reserved type, and isn't
+		// holder-issued, is for the counterparties to judge: no check
+		// here, and it never reaches AttestedClaims or the coverage gate.
+		// A VC declaring any reserved type, in any spelling, or a type that
+		// can't be resolved, is checked (see reservedTypeMatcher), so one
+		// claiming a reserved type from an untrusted issuer is still
+		// refused. A nil matcher means no reserved set: every VC is checked.
+		if !holderIssued && matcher != nil && !matcher.reserved(vc.Type, rawVCs[i]) {
+			// Preserve verbatim wire bytes — see the rawVCs param doc.
+			passThrough = append(passThrough, rawVCs[i])
+			continue
+		}
+		checked[i] = true
 
 		if holderIssued {
 			// Issuer MUST be the holder — forgery-shaped violation,
@@ -792,7 +940,18 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 			// skipped issuer-trust gate and self-satisfy RequiredVCTypes /
 			// the KYC-status read.
 			if err := checkHolderIssuedVC(vc, opts.ExpectedHolder, opts.HolderIssuedVCTypes); err != nil {
-				return nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+				return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+			}
+			// The same confinement on what JSON-LD gives the VC, also in
+			// ALL modes: every type on the credential node, and on any node
+			// sharing its id (which JSON-LD merges into it), is
+			// VerifiableCredential or a carved type, and no node in it
+			// carries a reserved type. A context term aliasing @type, or a
+			// nested node naming the credential's id, adds a type the
+			// decoded `type` member doesn't show.
+			if !reader.holderIssuedTypesOnly(rawVCs[i], holderAllowed, reservedIRIs) {
+				return nil, nil, fmt.Errorf("verifiableCredential[%d]: holder-issued VC has a type beyond VerifiableCredential + %v once expanded, or a node carrying a reserved type: %w",
+					i, opts.HolderIssuedVCTypes, ErrVPVCIssuerNotHolder)
 			}
 		} else {
 			// Subject-holder is the cheapest check (single did:pkh segment
@@ -801,11 +960,11 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 			// fires first to keep the rejection reason informative under
 			// multi-violation attacks.
 			if err := checkVCSubjectMatchesHolder(vc, opts.ExpectedHolder); err != nil {
-				return nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+				return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
 			}
 		}
 		if err := checkVCDateWindow(vc, opts.Now); err != nil {
-			return nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+			return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
 		}
 		if !holderIssued {
 			// Issuer trust is a did:web trust-anchor concept; the holder-
@@ -814,18 +973,18 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 			// gate above already ran in all modes.
 			observation, err := checkVCIssuerTrust(vc, opts.IsIssuerTrusted)
 			if err != nil {
-				return nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+				return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
 			}
 			if observation != nil {
 				observation.VCIndex = i
 				*observations = append(*observations, *observation)
 			}
 			// RequiredVCTypes is a COVERAGE gate: "a TRUSTED-issuer VC of
-			// type X is present." Only non-holder-issued VCs can satisfy it
-			// — a holder-issued (did:pkh self-attested) VC skips the
-			// issuer-trust gate, so counting it here would let an operator
-			// who lists a carved type in required_vc_types self-satisfy the
-			// coverage gate with a self-signed credential.
+			// type X is present." Only non-holder-issued checked VCs can
+			// satisfy it — a holder-issued (did:pkh self-attested) VC skips
+			// the issuer-trust gate, so counting it here would let an
+			// operator who lists a carved type in required_vc_types
+			// self-satisfy the coverage gate with a self-signed credential.
 			if !matchedRequiredType && vcSatisfiesRequiredTypes(vc, opts.RequiredVCTypes) {
 				matchedRequiredType = true
 			}
@@ -841,6 +1000,10 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 			ctx = context.Background()
 		}
 		for i, vc := range vcs {
+			if !checked[i] {
+				// A passed-through VC's issuer is never resolved.
+				continue
+			}
 			// Pass the raw wire bytes alongside
 			// the typed VC. extractVCProof reads the wire form so a
 			// binding-vs-wire shape drift (e.g. the typed
@@ -855,15 +1018,101 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 				Context:   ctx,
 				HolderDID: opts.ExpectedHolder,
 			}); err != nil {
-				return nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
+				return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
 			}
 		}
 	}
 
 	if !matchedRequiredType {
-		return nil, fmt.Errorf("no VC declared all RequiredVCTypes %v: %w", opts.RequiredVCTypes, ErrVPMissingRequiredVCType)
+		return nil, nil, fmt.Errorf("no VC declared all RequiredVCTypes %v: %w", opts.RequiredVCTypes, ErrVPMissingRequiredVCType)
 	}
-	return attested, nil
+	return attested, passThrough, nil
+}
+
+// reservedVCTypes is the set of credential types only trusted issuers may
+// issue: ReservedVCTypes together with RequiredVCTypes, so a required type
+// is always verified. Empty when both are, which checks every VC.
+func reservedVCTypes(opts VerifyVPOptions) []string {
+	if len(opts.ReservedVCTypes) == 0 {
+		return opts.RequiredVCTypes
+	}
+	reserved := slices.Clone(opts.ReservedVCTypes)
+	for _, t := range opts.RequiredVCTypes {
+		if !slices.Contains(reserved, t) {
+			reserved = append(reserved, t)
+		}
+	}
+	return reserved
+}
+
+// matcherNames are the names the reserved-type matcher matches: the reserved
+// set and, when there is one, HolderIssuedVCTypes. A VC that declares a
+// holder-issued type exactly as written takes the holder-issued path before
+// the matcher is asked; one that spells a holder-issued type any other way
+// (its full IRI, say) is reserved, so it walks the standard policy path and
+// needs a trusted issuer. Nil when there is no reserved set, which checks
+// every VC.
+func matcherNames(opts VerifyVPOptions) []string {
+	reserved := reservedVCTypes(opts)
+	if len(reserved) == 0 {
+		return nil
+	}
+	names := slices.Clone(reserved)
+	for _, t := range opts.HolderIssuedVCTypes {
+		if !slices.Contains(names, t) {
+			names = append(names, t)
+		}
+	}
+	return names
+}
+
+// suppliedContextURLs are the URLs of the caller's ExtraCredentialContexts.
+func suppliedContextURLs(opts VerifyVPOptions) []string {
+	urls := make([]string, 0, len(opts.ExtraCredentialContexts))
+	for url := range opts.ExtraCredentialContexts {
+		urls = append(urls, url)
+	}
+	return urls
+}
+
+// verifyLoader is the per-call document loader for verification: fqLoader
+// overlaid with the caller's ExtraEnvelopeContexts and
+// ExtraCredentialContexts. The reserved-type matcher expands credential
+// types with the same loader the holder signature is canonicalized with,
+// so both read a credential's terms the same way.
+func verifyLoader(opts VerifyVPOptions) *lddataintegrity.DocumentLoader {
+	if len(opts.ExtraCredentialContexts) == 0 {
+		return loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts)
+	}
+	merged := make(map[string]any, len(opts.ExtraEnvelopeContexts)+len(opts.ExtraCredentialContexts))
+	for url, ctx := range opts.ExtraEnvelopeContexts {
+		merged[url] = ctx
+	}
+	for url, ctx := range opts.ExtraCredentialContexts {
+		merged[url] = ctx
+	}
+	return loaderWithExtraEnvelopeContexts(merged)
+}
+
+// checkExtraContexts refuses a supplied context, in ExtraEnvelopeContexts or
+// ExtraCredentialContexts, whose URL is a bundled context, and an
+// ExtraCredentialContexts key that is also an ExtraEnvelopeContexts key: a
+// caller may add a vocabulary, never replace one of Atum's.
+func checkExtraContexts(opts VerifyVPOptions) error {
+	for url := range opts.ExtraEnvelopeContexts {
+		if _, err := fqLoader.LoadDocument(url); err == nil {
+			return fmt.Errorf("VerifyVPOptions.ExtraEnvelopeContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)
+		}
+	}
+	for url := range opts.ExtraCredentialContexts {
+		if _, err := fqLoader.LoadDocument(url); err == nil {
+			return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)
+		}
+		if _, ok := opts.ExtraEnvelopeContexts[url]; ok {
+			return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %q is also an ExtraEnvelopeContexts key: %w", url, ErrMalformedProof)
+		}
+	}
+	return nil
 }
 
 func checkVCDateWindow(vc fqe.VerifiableCredential, now time.Time) error {
@@ -1023,10 +1272,7 @@ func checkHolderIssuedVC(vc fqe.VerifiableCredential, holderDID string, carvedTy
 	// carved types; anything else is rejected in ALL modes. A holder that
 	// wants to assert a trust-gated claim must obtain a real Atum-issued
 	// (did:web) credential, which walks the standard trusted-issuer path.
-	for _, t := range vc.Type {
-		if t == "VerifiableCredential" || slices.Contains(carvedTypes, t) {
-			continue
-		}
+	if t, ok := declaresOnlyCarvedTypes(vc, carvedTypes); !ok {
 		return fmt.Errorf("holder-issued VC declares non-carved type %q (only VerifiableCredential + %v allowed for a did:pkh self-issued VC): %w",
 			t, carvedTypes, ErrVPVCIssuerNotHolder)
 	}
@@ -1040,6 +1286,17 @@ func checkHolderIssuedVC(vc fqe.VerifiableCredential, holderDID string, carvedTy
 			subjectID, ErrMalformedQuote)
 	}
 	return nil
+}
+
+// declaresOnlyCarvedTypes reports whether vc declares no type but
+// VerifiableCredential and carvedTypes, and otherwise the first one it does.
+func declaresOnlyCarvedTypes(vc fqe.VerifiableCredential, carvedTypes []string) (string, bool) {
+	for _, t := range vc.Type {
+		if t != "VerifiableCredential" && !slices.Contains(carvedTypes, t) {
+			return t, false
+		}
+	}
+	return "", true
 }
 
 // vcIssuerDID extracts the issuer DID from a VC. The W3C VC spec allows

@@ -109,6 +109,10 @@ export function intentIdOf(challenge: {
 
 /* ─────────────────────────────── Wire schemas ─────────────────────────────── */
 
+// Annotated so the published types name a schema type every zod in the `zod` peer range has:
+// `z.int()` alone is typed with one that zod adds in 4.5.
+const positiveVersion = (): z.ZodMiniNumber<number> => z.int().check(z.gte(1));
+
 /**
  * Schema for the `charge` challenge request — the method-specific data a merchant
  * publishes in an MPP `402` challenge. It describes what the merchant receives and the
@@ -169,9 +173,9 @@ export const ChargeRequestSchema = z.object({
      */
     depositRequestHashVersions: z.optional(
       // A tuple with a rest element: at least one version, typed as the x402 binding types it.
-      z.tuple([z.int().check(z.gte(1))], z.int().check(z.gte(1))).check(
+      z.tuple([positiveVersion()], positiveVersion()).check(
         z.refine((versions) => new Set(versions).size === versions.length, {
-          message: 'depositRequestHashVersions must not repeat a version',
+          error: 'depositRequestHashVersions must not repeat a version',
         }),
       ),
     ),

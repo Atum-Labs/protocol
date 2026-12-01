@@ -114,23 +114,57 @@ describe('AtumEscrowServerScheme', () => {
     // Both are positive ints, so the shape passes — only the relationship is wrong. Left
     // unchecked, the merchant boots and every payment fails (client build + facilitator both
     // require now < quote_deadline < fulfillment_deadline).
-    expect(
+    const err = thrownBy(
       () =>
         new AtumEscrowServerScheme({
           ...config,
           quoteDeadlineSeconds: 300,
           fulfillmentDeadlineSeconds: 20,
         }),
-    ).toThrow(/invalid atum-escrow server config.*(quote|fulfillment|deadline)/i);
+    );
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toBe(
+      'invalid atum-escrow server config: Validation error: quoteDeadlineSeconds must be strictly less than fulfillmentDeadlineSeconds at "quoteDeadlineSeconds"',
+    );
     // Equal is also invalid (must be strictly less).
-    expect(
+    const equal = thrownBy(
       () =>
         new AtumEscrowServerScheme({
           ...config,
           quoteDeadlineSeconds: 60,
           fulfillmentDeadlineSeconds: 60,
         }),
-    ).toThrow(/invalid atum-escrow server config/);
+    );
+    expect(expectConfigError(equal, 'INVALID_CONFIG').message).toBe(
+      expectConfigError(err, 'INVALID_CONFIG').message,
+    );
+  });
+
+  it('names the field of a malformed value in the INVALID_CONFIG message', () => {
+    const err = thrownBy(
+      () => new AtumEscrowServerScheme({ ...config, fulfillmentVerifierEndpoint: 'not a url' }),
+    );
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toMatch(
+      /^invalid atum-escrow server config: Validation error: .+ at "fulfillmentVerifierEndpoint"$/,
+    );
+  });
+
+  it('publishes the verifier endpoint without surrounding whitespace or embedded tabs and newlines', async () => {
+    const padded = new AtumEscrowServerScheme({
+      ...config,
+      fulfillmentVerifierEndpoint: ' https://verifier.exa\tmple/v1\n',
+    });
+    const { requirement } = await buildRequirement(padded, {
+      scheme: 'atum-escrow',
+      network: SOURCE_NETWORK,
+      asset: config.sources[SOURCE_NETWORK].asset,
+      amount: '10300000',
+      payTo: '',
+      maxTimeoutSeconds: 60,
+      extra: {},
+    });
+    expect(
+      (requirement.extra as { atum: Record<string, unknown> }).atum.fulfillmentVerifierEndpoint,
+    ).toBe('https://verifier.example/v1');
   });
 });
 
@@ -522,8 +556,9 @@ describe('AtumEscrowServerScheme (Solana source)', () => {
         },
       },
     } as AtumEscrowServerConfig;
-    expect(() => new AtumEscrowServerScheme(noSvm)).toThrow(
-      /invalid atum-escrow server config.*(svm|solana|signature)/i,
+    const err = thrownBy(() => new AtumEscrowServerScheme(noSvm));
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toBe(
+      `invalid atum-escrow server config: Validation error: Solana source ${SOLANA_NETWORK} requires svmSignatureClusterId and svmSignatureDomainVersion at "sources.${SOLANA_NETWORK}"`,
     );
   });
 
@@ -719,9 +754,9 @@ describe('AtumEscrowServerScheme — token metadata validation', () => {
 
     it('refuses a day and a second, naming the field', () => {
       const err = thrownBy(() => new AtumEscrowServerScheme(stellarConfig(86_401)));
-      const configError = expectConfigError(err, 'INVALID_CONFIG');
-      expect(configError.message).toContain('fulfillmentDeadlineSeconds');
-      expect(configError.message).toContain('Stellar source stellar:testnet');
+      expect(expectConfigError(err, 'INVALID_CONFIG').message).toBe(
+        'invalid atum-escrow server config: Validation error: fulfillmentDeadlineSeconds must be at most 86400 (a day) for Stellar source stellar:testnet: the escrow refuses a deposit whose deadline is further than a day from its issue time at "fulfillmentDeadlineSeconds"',
+      );
     });
 
     it('does not bound the budget of a source that is not Stellar', () => {
@@ -1687,18 +1722,33 @@ describe('AtumEscrowServerScheme depositRequestHashVersions', () => {
     );
   });
 
-  it.each([[[]], [[0]], [[1, 1]], [[1.5]]])(
-    'refuses %j at construction',
-    (depositRequestHashVersions) => {
-      const bad = {
-        ...config,
-        sources: {
-          [SOURCE_NETWORK]: { ...config.sources[SOURCE_NETWORK], depositRequestHashVersions },
-        },
-      } as AtumEscrowServerConfig;
-      expect(() => new AtumEscrowServerScheme(bad)).toThrow(/invalid atum-escrow server config/);
-    },
-  );
+  it.each([[[]], [[0]], [[1.5]]])('refuses %j at construction', (depositRequestHashVersions) => {
+    const bad = {
+      ...config,
+      sources: {
+        [SOURCE_NETWORK]: { ...config.sources[SOURCE_NETWORK], depositRequestHashVersions },
+      },
+    } as AtumEscrowServerConfig;
+    expect(() => new AtumEscrowServerScheme(bad)).toThrow(/invalid atum-escrow server config/);
+  });
+
+  it('refuses a repeated version at construction, naming the source', () => {
+    const err = thrownBy(
+      () =>
+        new AtumEscrowServerScheme({
+          ...config,
+          sources: {
+            [SOURCE_NETWORK]: {
+              ...config.sources[SOURCE_NETWORK],
+              depositRequestHashVersions: [1, 1],
+            },
+          },
+        }),
+    );
+    expect(expectConfigError(err, 'INVALID_CONFIG').message).toBe(
+      `invalid atum-escrow server config: Validation error: depositRequestHashVersions must not repeat a version at "sources.${SOURCE_NETWORK}.depositRequestHashVersions"`,
+    );
+  });
 });
 
 describe('server entry point — DEFAULT_PEG_GROUPS', () => {
