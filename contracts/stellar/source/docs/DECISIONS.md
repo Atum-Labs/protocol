@@ -276,8 +276,8 @@ embedded spec is not shaken. Build release artefacts with the CLI.
 The contracts use `soroban-sdk` 30, the SDK for Protocol 30, to match the network they run on. The network does not
 require it: Stellar's Bell upgrade guide (updated 2026-10-23) says existing contracts keep working unchanged and does not
 say new contracts must be built on SDK 30. The SDK upgrade it makes mandatory is for client and off-chain code that
-decodes ledgers. The workspace pins `=30.0.0-rc.1`, a release candidate (30.0.0 stable is not released); the audit
-freezes on it. If stable is published before the fix re-review, the change from rc.1 to stable is reviewed then. The
+decodes ledgers. The workspace pins `=30.0.0-rc.1`, a release candidate (30.0.0 stable is not released); the audited
+commit and the fix commit in Cyfrin's report both use it. If stable is published, the change from rc.1 to stable needs its own review. The
 comment above the pin in `source/Cargo.toml` still says the pin "MUST move to stable 30.0.0 before an audited build";
 that comment is superseded by this paragraph, and the manifest is left unchanged so it stays as it was at the audit pin.
 Because the wasm records the SDK and CLI versions in its metadata, moving either changes the wasm hash even when the

@@ -35,8 +35,8 @@ Tooling for deploying the Stellar contracts. Source: `contracts/stellar/source/s
    (escrow `1e5e9060e081caf63010589e5cfaf098f9a46a56825dab1c9dbc05afc770dfca`, proxy
    `94f7c233858ea668eab4d2af19a8a191fa65180b77d045d35a19d4ac816c4e53`). The bump is not applied (protocol#356 is
    on hold), so the reference hashes and the deployed bytes stay equal through the audit.
-3. **`soroban-sdk =30.0.0-rc.1` is a release candidate**, and the audit freezes on it. If stable 30.0.0 is
-   published before the fix re-review, the change from rc.1 to stable is reviewed then. The wasm records the SDK
+3. **`soroban-sdk =30.0.0-rc.1` is a release candidate**, and the audited commit and the fix commit in
+   Cyfrin's report both use it. If stable 30.0.0 is published, the change from rc.1 to stable needs its own review. The wasm records the SDK
    version, so moving to stable changes the hashes: rebuild and redeploy (new `--salt-tag`) after.
 
 The scripts never build: pass the compiled wasm (`--escrow-wasm`, `--proxy-wasm`).
