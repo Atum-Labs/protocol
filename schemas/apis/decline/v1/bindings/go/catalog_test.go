@@ -274,12 +274,17 @@ func TestAwardWindowTooShortNamesTheHoldAndAsksForALaterFulfillmentDeadline(t *t
 	}
 }
 
-// Each token transfer restriction gets its own public code with the retry advice its fix needs: a
-// paused asset clears when the issuer resumes, a restricted destination needs a changed request.
-func TestTokenRestrictionReasonsProjectToTheirOwnCodes(t *testing.T) {
-	for _, tc := range []struct{ code, retry, slug, advice string }{
-		{"ASSET_PAUSED", "RETRY_AFTER_DELAY", "#asset-paused", "once the issuer resumes"},
-		{"DESTINATION_ACCOUNT_RESTRICTED", "NOT_RETRYABLE_FIX_REQUEST", "#destination-account-restricted", "destination account that can receive"},
+// Each newer reason gets its own public code with the retry advice its fix needs: a paused asset
+// clears when the issuer resumes, a restricted destination and a source amount below the escrow
+// fee minimum need a changed request.
+func TestNewerReasonsProjectToTheirOwnCodes(t *testing.T) {
+	for _, tc := range []struct {
+		code, retry, slug string
+		advice            []string
+	}{
+		{"ASSET_PAUSED", "RETRY_AFTER_DELAY", "#asset-paused", []string{"once the issuer resumes"}},
+		{"DESTINATION_ACCOUNT_RESTRICTED", "NOT_RETRYABLE_FIX_REQUEST", "#destination-account-restricted", []string{"destination account that can receive"}},
+		{"SOURCE_AMOUNT_BELOW_FEE_MINIMUM", "NOT_RETRYABLE_FIX_REQUEST", "#source-amount-below-fee-minimum", []string{"escrow fee", "max_source_amount", "min_source_amount"}},
 	} {
 		got := ReasonFor(tc.code)
 		if got.Code != tc.code {
@@ -292,28 +297,10 @@ func TestTokenRestrictionReasonsProjectToTheirOwnCodes(t *testing.T) {
 			t.Errorf("%s: DocsUrl = %q, want a link ending in %s", tc.code, got.DocsUrl, tc.slug)
 		}
 		// The payer only sees this message, so it says what to do next.
-		if !strings.Contains(got.Message, tc.advice) {
-			t.Errorf("%s: Message = %q, want it to advise %q", tc.code, got.Message, tc.advice)
-		}
-	}
-}
-
-// The fee minimum decline asks for a changed request and points the payer at the
-// min_source_amount carried on its decline_summary entry.
-func TestSourceAmountBelowFeeMinimumNamesTheMinimum(t *testing.T) {
-	got := ReasonFor("SOURCE_AMOUNT_BELOW_FEE_MINIMUM")
-	if got.Code != "SOURCE_AMOUNT_BELOW_FEE_MINIMUM" {
-		t.Errorf("Code = %q, want its own public code", got.Code)
-	}
-	if got.RetryClassification != "NOT_RETRYABLE_FIX_REQUEST" {
-		t.Errorf("RetryClassification = %q, want NOT_RETRYABLE_FIX_REQUEST", got.RetryClassification)
-	}
-	if !strings.HasSuffix(got.DocsUrl, "#source-amount-below-fee-minimum") {
-		t.Errorf("DocsUrl = %q, want a link ending in #source-amount-below-fee-minimum", got.DocsUrl)
-	}
-	for _, want := range []string{"escrow fee", "max_source_amount", "min_source_amount"} {
-		if !strings.Contains(got.Message, want) {
-			t.Errorf("Message = %q, want it to mention %q", got.Message, want)
+		for _, want := range tc.advice {
+			if !strings.Contains(got.Message, want) {
+				t.Errorf("%s: Message = %q, want it to advise %q", tc.code, got.Message, want)
+			}
 		}
 	}
 }

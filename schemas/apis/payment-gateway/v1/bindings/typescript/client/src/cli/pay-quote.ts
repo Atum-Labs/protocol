@@ -420,7 +420,13 @@ export async function offerQuotes(
     }
     const declined = ('decline_summary' in response ? response.decline_summary : undefined) ?? [];
     const reasons = declined.length
-      ? ` Declined: ${declined.map((d) => `${d.reason} (${d.count})`).join(', ')}.`
+      ? ` Declined: ${declined
+          .map((d) =>
+            d.min_source_amount
+              ? `${d.reason} (${d.count}, needs at least ${d.min_source_amount} source units)`
+              : `${d.reason} (${d.count})`,
+          )
+          .join(', ')}.`
       : '';
     const cap = quoteRequest.max_source_amount ? ', or raise --max-source-amount' : '';
     terminal.write(`No quotes for ${quoteRequestId}.${reasons} Try again${cap}.`);

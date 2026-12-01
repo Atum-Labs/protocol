@@ -91,28 +91,21 @@ test('AWARD_WINDOW_TOO_SHORT names the hold and asks for a later fulfillment_dea
   assert.notStrictEqual(pub.message, reasonFor('DEADLINE_TOO_SHORT').message);
 });
 
-test('token transfer restrictions project to their own codes and retry advice', () => {
-  // A paused asset clears when the issuer resumes; a restricted destination needs a changed request.
+test('newer reasons project to their own codes and retry advice', () => {
+  // A paused asset clears when the issuer resumes, a restricted destination and a source amount
+  // below the escrow fee minimum need a changed request.
   for (const [code, retry, slug, advice] of [
-    ['ASSET_PAUSED', 'RETRY_AFTER_DELAY', '#asset-paused', 'once the issuer resumes'],
-    ['DESTINATION_ACCOUNT_RESTRICTED', 'NOT_RETRYABLE_FIX_REQUEST', '#destination-account-restricted', 'destination account that can receive'],
+    ['ASSET_PAUSED', 'RETRY_AFTER_DELAY', '#asset-paused', ['once the issuer resumes']],
+    ['DESTINATION_ACCOUNT_RESTRICTED', 'NOT_RETRYABLE_FIX_REQUEST', '#destination-account-restricted', ['destination account that can receive']],
+    ['SOURCE_AMOUNT_BELOW_FEE_MINIMUM', 'NOT_RETRYABLE_FIX_REQUEST', '#source-amount-below-fee-minimum', ['escrow fee', 'max_source_amount', 'min_source_amount']],
   ]) {
     const pub = reasonFor(code);
     assert.strictEqual(pub.code, code);
     assert.strictEqual(pub.retry_classification, retry);
     assert.ok(pub.docs_url.endsWith(slug), `${code} docs_url ${pub.docs_url} does not end in ${slug}`);
     // The payer only sees this message, so it says what to do next.
-    assert.ok(pub.message.includes(advice), `${code} message does not advise ${advice}: ${pub.message}`);
-  }
-});
-
-test('SOURCE_AMOUNT_BELOW_FEE_MINIMUM asks for a changed request and names min_source_amount', () => {
-  const pub = reasonFor('SOURCE_AMOUNT_BELOW_FEE_MINIMUM');
-  assert.strictEqual(pub.code, 'SOURCE_AMOUNT_BELOW_FEE_MINIMUM');
-  assert.strictEqual(pub.retry_classification, 'NOT_RETRYABLE_FIX_REQUEST');
-  assert.ok(pub.docs_url.endsWith('#source-amount-below-fee-minimum'), pub.docs_url);
-  // The payer only sees this message, so it names the fields to change and read.
-  for (const want of ['escrow fee', 'max_source_amount', 'min_source_amount']) {
-    assert.ok(pub.message.includes(want), `message does not mention ${want}: ${pub.message}`);
+    for (const want of advice) {
+      assert.ok(pub.message.includes(want), `${code} message does not advise ${want}: ${pub.message}`);
+    }
   }
 });

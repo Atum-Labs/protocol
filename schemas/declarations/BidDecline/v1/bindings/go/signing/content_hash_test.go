@@ -86,22 +86,33 @@ func TestComputeBidDeclineHash_WireContextDoesNotMatter(t *testing.T) {
 	}
 }
 
+// The schema admits 1 to 78 digits, so both edges must hash.
+func TestComputeBidDeclineHash_AcceptsMinSourceAmountBounds(t *testing.T) {
+	for _, v := range []string{"1", strings.Repeat("9", 78)} {
+		doc := baseDoc()
+		doc["min_source_amount"] = v
+		if _, err := hashOf(t, doc); err != nil {
+			t.Errorf("min_source_amount %q: %v", v, err)
+		}
+	}
+}
+
 func TestComputeBidDeclineHash_RejectsMalformed(t *testing.T) {
 	cases := map[string]func(map[string]any){
-		"unknown key":                    func(d map[string]any) { d["reason"] = "DECLINE_REASON_DEADLINE_TOO_SHORT" },
-		"proof block":                    func(d map[string]any) { d["proof"] = map[string]any{"type": "x"} },
-		"missing field":                  func(d map[string]any) { delete(d, "message") },
-		"omitted optional field":         func(d map[string]any) { delete(d, "quote_request_id") },
-		"prefixed reason_code":           func(d map[string]any) { d["reason_code"] = "decline_reason_internal" },
-		"empty reason_code":              func(d map[string]any) { d["reason_code"] = "" },
-		"null field":                     func(d map[string]any) { d["message"] = nil },
-		"non-UTC issued_at":              func(d map[string]any) { d["issued_at"] = "2026-10-13T12:00:00+00:00" },
-		"context without declaration":    func(d map[string]any) { d["@context"] = []any{"https://example.com/other"} },
-		"zero min_source_amount":         func(d map[string]any) { d["min_source_amount"] = "0" },
-		"leading zero min_source_amount": func(d map[string]any) { d["min_source_amount"] = "010" },
-		"empty min_source_amount":        func(d map[string]any) { d["min_source_amount"] = "" },
-		"numeric min_source_amount":      func(d map[string]any) { d["min_source_amount"] = 10001 },
-		"79 digit min_source_amount":     func(d map[string]any) { d["min_source_amount"] = "1" + strings.Repeat("0", 78) },
+		"unknown key":                       func(d map[string]any) { d["reason"] = "DECLINE_REASON_DEADLINE_TOO_SHORT" },
+		"proof block":                       func(d map[string]any) { d["proof"] = map[string]any{"type": "x"} },
+		"missing field":                     func(d map[string]any) { delete(d, "message") },
+		"missing required quote_request_id": func(d map[string]any) { delete(d, "quote_request_id") },
+		"prefixed reason_code":              func(d map[string]any) { d["reason_code"] = "decline_reason_internal" },
+		"empty reason_code":                 func(d map[string]any) { d["reason_code"] = "" },
+		"null field":                        func(d map[string]any) { d["message"] = nil },
+		"non-UTC issued_at":                 func(d map[string]any) { d["issued_at"] = "2026-10-13T12:00:00+00:00" },
+		"context without declaration":       func(d map[string]any) { d["@context"] = []any{"https://example.com/other"} },
+		"zero min_source_amount":            func(d map[string]any) { d["min_source_amount"] = "0" },
+		"leading zero min_source_amount":    func(d map[string]any) { d["min_source_amount"] = "010" },
+		"empty min_source_amount":           func(d map[string]any) { d["min_source_amount"] = "" },
+		"numeric min_source_amount":         func(d map[string]any) { d["min_source_amount"] = 10001 },
+		"79 digit min_source_amount":        func(d map[string]any) { d["min_source_amount"] = "1" + strings.Repeat("0", 78) },
 	}
 	for name, mutate := range cases {
 		doc := baseDoc()
