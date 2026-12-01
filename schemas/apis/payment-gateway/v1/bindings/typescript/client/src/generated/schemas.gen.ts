@@ -2325,8 +2325,9 @@ published, so a reader never follows a link to the site root.
             description: `Lowest minimum source amount reported by settlers that declined for this reason, in the
 source asset's smallest unit as a decimal string. Present only for
 SOURCE_AMOUNT_BELOW_FEE_MINIMUM when at least one of those settlers reported a minimum.
-Raise the payment amount, or max_source_amount when it caps the quote, so the quoted
-source amount reaches it.
+Raise the payment amount, or max_source_amount when it caps the quote, until the quoted
+source amount is at least this amount. Settlers may still decline at that amount for
+other reasons.
 `,
             example: '10001'
         }

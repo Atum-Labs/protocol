@@ -139,7 +139,7 @@ const catalogJSON = `{
     },
     "SOURCE_AMOUNT_BELOW_FEE_MINIMUM": {
       "public_code": "SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
-      "public_message": "The quoted source amount could not cover the escrow fee. Raise the payment amount, or max_source_amount when it caps the quote, so the quoted source amount reaches the min_source_amount on this decline_summary entry.",
+      "public_message": "The quoted source amount could not cover the escrow fee. Raise the payment amount, or max_source_amount when it caps the quote, until the quoted source amount is at least the min_source_amount on the decline_summary entry when it carries one. Settlers may still decline at that amount for other reasons.",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "docs_slug": "source-amount-below-fee-minimum"
     }
