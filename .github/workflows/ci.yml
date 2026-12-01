@@ -106,6 +106,10 @@ jobs:
               - 'schemas/declarations/BidDecline/**'
               - 'schemas/apis/settler-gateway/v1/session-stream/settler.proto'
               - 'schemas/apis/decline/v1/catalog.json'
+              # The error catalog and its README are oracles for Go tests in error/v1/bindings/go
+              # (the factual-guarantee table is read by a test), and neither is a .go file.
+              - 'schemas/apis/error/v1/catalog.json'
+              - 'schemas/apis/error/v1/README.md'
               # The contract registry's chain files, and the deployments files its tests check them
               # against, are JSON, so a registry-only or deployments-only PR would skip its tests.
               - 'contracts/registry/**'

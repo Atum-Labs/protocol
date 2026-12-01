@@ -49,6 +49,14 @@ export const catalog = {
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": false
     },
+    "DESTINATION_LIQUIDITY_REFUSED": {
+      "public_code": "QUOTE_NOT_HONORED",
+      "public_message": "The settlement provider declined this payment before making any deposit because it could no longer pay it out, so no funds were moved for it.",
+      "http_status": 422,
+      "docs_slug": "quote-not-honored",
+      "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
+      "request_id_reusable": false
+    },
     "QUOTE_DEADLINE_EXPIRED": {
       "public_code": "NO_QUOTES_RECEIVED",
       "public_message": "No settlement quotes were received within the auction window. This request_id is spent, so a new attempt needs a new one.",

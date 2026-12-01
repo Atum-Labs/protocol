@@ -124,6 +124,27 @@ or with the error that actually applies. Returning `SERVICE_PAUSED` for such a
 request would tell the caller that nothing happened when something did, which is
 the one mistake this code exists to prevent.
 
+### A settlement provider that declines an award
+
+`QUOTE_NOT_HONORED` means the settlement provider chosen for the payment
+reported that it declined the payment before making any deposit, because it
+could no longer pay it out. The payment is spent: a quote award starts again
+from a new quote request, and a payment from a new `request_id`.
+
+It is not listed among the guarantees above, because it rests on the provider's
+own report: Atum does not read the chain to confirm it. The gateway forwards it
+only when its own records agree, that is when the report is a deposit-phase
+error naming no transaction and no deposit has been reported or confirmed for
+the payment. Any other report of the same code is answered as
+`SETTLEMENT_FAILED`. Those records are themselves built from settlement
+providers' reports.
+
+The deposit authorization the payer signed for the payment stays valid until
+the payment's fulfillment deadline. A deposit made with it after the decline
+cannot be delivered, since the payment has failed, but nothing refunds it on its
+own: Atum learns of a deposit only from a provider's report. A payer who sees
+one should contact support with the `payment_id`.
+
 ### Limit refusals
 
 A payment refused for a dollar limit names the limit, so a caller can tell it from any
