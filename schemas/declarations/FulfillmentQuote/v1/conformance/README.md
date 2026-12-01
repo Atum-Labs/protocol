@@ -53,6 +53,118 @@ byte-identical like the others.
 | `ed25519-go-vp-null-issuance-date.json` | `Ed25519Signature2020` | Go (`SignVPEd25519`) |
 | `ed25519-ts-vp-null-issuance-date.json` | `Ed25519Signature2020` | TS (`signVPEd25519`) |
 
+## Pass-through FulfillmentQuoteEnvelope fixtures
+
+The envelopes above with a second, third-party credential after the pinned one.
+Its issuer is on no trust list and resolves nowhere, it expired before the
+conformance clock, and its subject is another account, so it fails every per-VC
+check; its type is an absolute IRI, so both JSON-LD libraries expand it the same
+way. With the pinned credential's type required (and so reserved) and issuer
+trust strict on the pinned issuer, both verifiers accept every fixture and return
+the third-party credential, unchecked, in their pass-through claims. With no
+reserved set both refuse it: every credential walks every check. The ed25519 pair
+is byte-identical like the others.
+
+| File | Cryptosuite | Signed by |
+|---|---|---|
+| `secp256k1-go-vp-pass-through.json` | `EcdsaSecp256k1RecoverySignature2020` | Go (`SignVP`) |
+| `secp256k1-ts-vp-pass-through.json` | `EcdsaSecp256k1RecoverySignature2020` | TS (`signVP`) |
+| `ed25519-go-vp-pass-through.json` | `Ed25519Signature2020` | Go (`SignVPEd25519`) |
+| `ed25519-ts-vp-pass-through.json` | `Ed25519Signature2020` | TS (`signVPEd25519`) |
+
+## Reserved-spelling FulfillmentQuoteEnvelope fixtures
+
+The pinned credential followed by a credential from an issuer on no trust list
+(`did:web:impersonator.example`), about the holder and valid by date, whose type
+is the reserved type in another JSON-LD spelling, a short name no context
+defines, or nothing at all, or whose status entry has a type no context defines.
+A verifier must check it, not pass it through: with Known-to-Atum required and
+issuer trust strict on the pinned issuer both verifiers refuse it on its issuer,
+and trusting that issuer too makes it verify with both credentials checked. The
+two merge fixtures declare only unreserved types, and give a subject or an
+issuer object the credential's own id and the Known-to-Atum type; JSON-LD merges
+nodes that share an @id, so the credential has that type. Both verifiers check
+it and refuse it at `verifiableCredential[1]`, on its subject (the credential's
+id, not the holder) or its issuer (the credential's id, on no trust list). A
+type no context defines, on the credential or nested in it, canonicalizes
+differently in json-gold and jsonld.js, so the other language's `undefined` and
+`nested-undefined` fixtures are refused on their holder signature instead; they
+are refused either way.
+
+| File | The second credential's type | Signed by |
+|---|---|---|
+| `secp256k1-{go,ts}-vp-reserved-iri.json` | the full IRI, `https://schemas.atum.xyz/credentials/known-to-atum/v1#KnownToAtumVerifiableCredential` | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-compact.json` | `kta:KnownToAtumVerifiableCredential`, with the known-to-atum context | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-compact-no-context.json` | `kta:KnownToAtumVerifiableCredential`, without it | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-undefined.json` | `PartnerAttestationCredential`, which no loaded context defines | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-empty.json` | none: `type` is an empty array | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-nested-undefined.json` | an absolute IRI, with a `credentialStatus` entry typed `StatusList2021Entry`, which no loaded context defines | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-subject-merge.json` | an absolute IRI, with a `credentialSubject` whose `id` is the credential's own and whose type is the Known-to-Atum type's IRI | Go, TS |
+| `secp256k1-{go,ts}-vp-reserved-issuer-merge.json` | an absolute IRI, with an `issuer` object whose `id` is the credential's own and whose type is the Known-to-Atum type's IRI | Go, TS |
+
+## Partner-context FulfillmentQuoteEnvelope fixtures
+
+The pinned credential followed by a credential under a partner's own JSON-LD
+context, which a verifier reads only when its caller supplies that context
+(`ExtraCredentialContexts` in Go, `extraCredentialContexts` in TypeScript). The
+context documents are `partner-credentials-v1-context.jsonld`
+(`https://partner.example/credentials/v1`),
+`partner-membership-v1-context.jsonld` (`https://partner.example/membership/v1`)
+and `partner-type-alias-v1-context.jsonld`
+(`https://partner.example/type-alias/v1`, which maps the term `vctype` to
+`@type`), read by both generators and both conformance suites.
+
+| File | The second credential | Both verifiers |
+|---|---|---|
+| `secp256k1-{go,ts}-vp-partner-context.json` | a `PartnerAttestationCredential` from an unlisted issuer, expired, about another account | pass it through, byte-identical, with the context supplied; refuse the presentation without it |
+| `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: it is reserved |
+| `secp256k1-{go,ts}-vp-partner-type-alias.json` | a credential whose `type` declares only `VerifiableCredential` and whose `vctype` holds the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: JSON-LD gives it the Known-to-Atum type, so it is reserved |
+
+## Which credentials can ride along
+
+A verifier with a reserved set passes a credential through to the counterparties
+only when all of these hold:
+
+- **Its type isn't reserved in any spelling.** No type is a reserved name or ends
+  in one after its last `#`, `/` or `:`, and none expands to the IRI a reserved
+  name stands for, under Atum's bundled contexts or a context the verifier's
+  caller supplies. No node in it carries such an IRI either: JSON-LD merges
+  every node that shares an @id, so a subject or issuer object naming the
+  credential's own id gives the credential its types.
+- **Its `type` names every type it has, and isn't empty.** The verifier reads the
+  whole credential with JSON-LD, so a member a context maps to `@type` gives it a
+  type too; a credential with more types than its `type` member declares is
+  checked.
+- **Every type in it resolves to an absolute IRI.** That is the credential's own
+  types and the type of every node nested in it: its subject, its status entry,
+  its proof and anything else. Each is written out as an absolute IRI, or is a
+  term a context the verifier knows defines. A short name no context defines is
+  checked like a reserved type, and it doesn't verify across the two languages
+  either. A proof's type resolves through the cryptosuite context the
+  presentation names, so a credential whose proof uses another suite is checked.
+- **Every `@context` it names is one the verifier knows.** That is a bundled
+  context (W3C credentials v1, known-to-atum v1 and v2, kyc v1, sender-compliance
+  v1) or one the verifier's caller supplies as content it holds and pins. The
+  loader never fetches a context: any other URL makes the whole presentation fail
+  canonicalization. Contexts are named by URL only; an inline context object is
+  refused. A supplied context can't replace a bundled one, and can't redefine one
+  of Atum's protected terms.
+- **It is a credential Go decodes.** A JSON object with `@context` (a list of
+  URLs), `id` (a string), `type` (a list of strings), `issuer`, `issuanceDate` (an
+  RFC 3339 date-time), `credentialSubject` and `proof` (objects), and, when
+  present, an RFC 3339 `expirationDate` and an object `credentialStatus`. A date
+  is read as Go's decoder reads it, which also takes a comma before the fraction
+  of a second. Null is
+  accepted for any of these but `type`, as Go's decoder accepts it; a credential
+  whose `type` is null has no types and is checked. Go refuses the whole
+  presentation over any other credential, so TypeScript checks it instead of
+  passing it through.
+
+Passing through means nothing about the credential was verified beyond the
+holder's signature over the presentation, and that signature covers only the
+terms a loaded context defines: a member no context defines can change after
+signing without breaking it.
+
 ## PaymentRequestEnvelope fixtures
 
 The same VP signer/verifier, exercised through the **envelope-context-overlay
