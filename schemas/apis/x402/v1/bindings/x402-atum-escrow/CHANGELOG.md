@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admits.
 
 ### Changed
+- The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The client refuses a Solana escrow that signs text (`svm_message` `escrow-text-v1` in the trust
   source's `escrows`) with `UNSUPPORTED_ESCROW_SCHEME` before signing, since x402 signs only the
   32-byte hash and such an escrow refuses it on chain. `TrustedRoles` gains `svmMessageScheme`.
