@@ -4,9 +4,11 @@ Where a choice has a credible alternative, the alternative is recorded so the ca
 
 ## External audit
 
-Cyfrin completed its security audit of the Stellar escrow on November 23, 2026. See the
-[public audit summary](../audits/2026-11-23-cyfrin-atum-stellar-escrow-v2.0.pdf) and the
-[full report](../audits/2026-11-23-cyfrin-atum-stellar-escrow-v2.0-full.pdf).
+Cyfrin completed its security audit of the Stellar escrow in November 2026 and reissued its report on December 1, 2026
+with commit hashes from this repository. The audited commit is `453c599d`; the fix commit is `8b6c1790`, the first commit
+of this repository's current history. See the
+[public audit summary](../audits/2026-12-01-cyfrin-atum-stellar-escrow-v2.0.pdf) and the
+[full report](../audits/2026-12-01-cyfrin-atum-stellar-escrow-v2.0-full.pdf).
 
 ## Escrow
 
