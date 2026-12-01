@@ -2171,8 +2171,10 @@ type BidDeclined struct {
 	// source of truth for the reason set. Readers prefer this: a reason the reader has not
 	// heard of arrives as a legible string rather than an unmapped enum number.
 	ReasonCode string `protobuf:"bytes,6,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
-	// BidDecline/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers MUST
-	// read acted-on fields from it and every declared scalar above except the reason enum MUST equal it; reason_code carries the declared reason.
+	// BidDecline/v1 declaration JSON that `presentation` attests. A settler may send it with an empty
+	// `presentation` when it cannot sign, so its fields are the settler's unverified claim; empty when no
+	// declaration is sent. When set, consumers MUST read acted-on fields from it and every declared scalar
+	// above except the reason enum MUST equal it; reason_code carries the declared reason.
 	BidDeclineJson string `protobuf:"bytes,7,opt,name=bid_decline_json,json=bidDeclineJson,proto3" json:"bid_decline_json,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
