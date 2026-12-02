@@ -9,10 +9,10 @@ live in [`Atum-Labs/examples`](https://github.com/Atum-Labs/examples) under MIT.
 
 ## Atum-authored exceptions
 
-On-chain contract sources stay MIT. That matches the SPDX headers on the
-Solidity and the grant in force when v1–v4 were deployed and verified. The next
-major contract version is the clean boundary if those sources should move to
-Apache-2.0.
+On-chain contract sources stay MIT. That matches their SPDX headers, the
+`license` field in the Rust crates' `Cargo.toml`, and the grant in force when
+v1–v4 were deployed and verified. The next major contract version is the clean
+boundary if those sources should move to Apache-2.0.
 
 | Path | License |
 | --- | --- |
