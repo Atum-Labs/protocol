@@ -341,6 +341,26 @@ describe('AtumEscrowClientScheme — a trust error from another copy of the pack
       label: 'a plain Error carrying a valid code but not the trust error name',
       make: () => Object.assign(new Error('not a trust error'), { code: 'CHAIN_NOT_TRUSTED' }),
     },
+    // Codes that a lookup on a plain object would find on Object.prototype: membership in the known
+    // vocabulary must be an own-entry check, not "the key resolves to something".
+    {
+      label: "the trust error name with code 'constructor'",
+      make: () => new ForeignTrustError('constructor', SOURCE),
+    },
+    {
+      label: "the trust error name with code 'toString'",
+      make: () => new ForeignTrustError('toString', SOURCE),
+    },
+    {
+      label: "the trust error name with code '__proto__'",
+      make: () => new ForeignTrustError('__proto__', SOURCE),
+    },
+    {
+      // An array of one string stringifies to that string, so a check that coerces the code
+      // before comparing would accept it.
+      label: 'the trust error name with an array holding a known code',
+      make: () => new ForeignTrustError(['CHAIN_NOT_TRUSTED'], SOURCE),
+    },
   ];
 
   it.each(unrecognised)(
@@ -501,6 +521,16 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
     },
     { label: 'a token with an empty address', mutate: withToken((t) => ({ ...t, address: '' })) },
     { label: 'a token with a numeric address', mutate: withToken((t) => ({ ...t, address: 42 })) },
+    {
+      // Iterable and holding well-formed tokens, but not the array the roles promise.
+      label: 'tokens a Set of well-formed tokens',
+      mutate: (r) => ({ ...r, tokens: new Set(r.tokens as ReadonlyArray<unknown>) }),
+    },
+    {
+      // A function carries properties like an object but is not a token record.
+      label: 'a token entry that is a function carrying every token field',
+      mutate: withToken((t) => Object.assign(() => undefined, t)),
+    },
     // Unusable `decimals` on an otherwise well-formed token is not listed here: that token is
     // refused as an untrusted asset rather than the whole answer as unavailable, which the
     // client's cap tests already pin.
@@ -534,6 +564,41 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
 
       expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
       expect(err.network).toBe(DEST);
+      expect(sign).not.toHaveBeenCalled();
+    },
+  );
+
+  // A role of only whitespace names no address, so it is as blank as ''. The first two rows sit on
+  // a chain whose checks never compare that role, so only the shape check can refuse them.
+  it.each([
+    {
+      label: 'source fulfillmentProxy a tab',
+      network: SOURCE,
+      role: 'fulfillmentProxy',
+      value: '\t',
+    },
+    {
+      label: 'destination escrowContract a space',
+      network: DEST,
+      role: 'escrowContract',
+      value: ' ',
+    },
+    {
+      label: 'source escrowContract a space and newline',
+      network: SOURCE,
+      role: 'escrowContract',
+      value: ' \n',
+    },
+  ])(
+    'refuses TRUST_SOURCE_UNAVAILABLE when the answer has $label, without signing',
+    async ({ network, role, value }) => {
+      const { result, sign } = attemptEvm(
+        answeringFor(evmTable, network, (r) => ({ ...r, [role]: value })),
+      );
+      const err = await trustFailure(result);
+
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+      expect(err.network).toBe(network);
       expect(sign).not.toHaveBeenCalled();
     },
   );

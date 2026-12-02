@@ -815,6 +815,7 @@ describe('atumGatewayTrust — gateway URL normalisation', () => {
     ['a leading space', ' https://gw.example'],
     ['a trailing slash then a space', 'https://gw.example/ '],
     ['a trailing slash then a newline', 'https://gw.example/\n'],
+    ['control characters at both ends', '\u0001https://gw.example/\u001f'],
   ])(
     'removes outer whitespace before trailing slashes from a gateway with %s',
     async (_label, configured) => {
@@ -838,17 +839,19 @@ describe('atumGatewayTrust — gateway URL normalisation', () => {
     expect(urls).toEqual(['/proxy/atum/v1/defaults?chain_id=eip155%3A8453']);
   });
 
-  it('removes long runs of outer whitespace in linear time', async () => {
-    // A backtracking trim pattern rescans a whitespace run from every offset when the run is
-    // followed by something it cannot match, which is quadratic at this size; the explicit
-    // per-test timeout catches that, since the default would not.
+  it('keeps a long interior whitespace run and completes in linear time', async () => {
+    // Only outer whitespace is removed, so an interior run reaches the request unchanged. A
+    // backtracking trailing-trim pattern tries the run from every offset and fails at the final
+    // character each time, which is quadratic and takes seconds at this size; a run at either end
+    // is matched in one pass and would not show it. The explicit per-test timeout catches the
+    // quadratic case, since the default would not.
     const { fetch, urls } = recordingFetch();
-    const gateway = `${' '.repeat(100_000)}x${' '.repeat(100_000)}`;
+    const gateway = `x${' '.repeat(100_000)}x`;
     const err = await trustFailure(
       atumGatewayTrust({ gateways: [gateway], fetch, now: fixedNow })(BASE),
     );
     expect(err.code).toBe('CHAIN_NOT_TRUSTED');
-    expect(urls).toEqual(['x/v1/defaults?chain_id=eip155%3A8453']);
+    expect(urls).toEqual([`${gateway}/v1/defaults?chain_id=eip155%3A8453`]);
   }, 500);
 });
 
@@ -857,7 +860,7 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
   // URL parsing strips) and then its trailing slashes are removed has no origin, so every lookup
   // would request a bare relative path. That is a misconfiguration, refused when the resolver is
   // built rather than surfacing later as an unexplained per-payment failure.
-  function expectRefusedAtConstruction(gateways: readonly string[]): void {
+  function expectRefusedAtConstruction(gateways: readonly string[]): string {
     const { fetch, spy } = fakeFetch(() => json(baseDefaults));
     let thrown: unknown;
     try {
@@ -870,6 +873,7 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
     expect(message.startsWith('atum-escrow: ')).toBe(true);
     expect(message).toMatch(/gateway/i);
     expect(spy).not.toHaveBeenCalled();
+    return message;
   }
 
   it.each([
@@ -884,6 +888,9 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
     ['a slash then a space', ['/ ']],
     ['a slash wrapped in a tab and a newline', ['\t/\n']],
     ['a whitespace-and-slash entry among valid gateways', ['https://gw.example', ' /']],
+    ['a control character then a slash', ['\u0001/']],
+    ['a lone unit separator', ['\u001f']],
+    ['a lone NUL', ['\u0000']],
   ])('refuses %s synchronously, before any lookup', (_label, gateways) => {
     expectRefusedAtConstruction(gateways);
   });
@@ -898,6 +905,40 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
     ['a number', [42]],
   ])('refuses %s as a gateway entry synchronously, before any lookup', (_label, gateways) => {
     expectRefusedAtConstruction(gateways as unknown as string[]);
+  });
+
+  // A hole reads as undefined but is skipped by forEach, map, filter and every, so a validator
+  // built on those passes over it while an indexed loop later requests "undefined/v1/defaults".
+  // Each array is built inside the test so the table cannot densify it on the way in.
+  it.each([
+    // eslint-disable-next-line no-sparse-arrays -- the hole is the input under test
+    ['a sparse literal with a leading hole', (): string[] => [, 'https://gw.example'] as string[]],
+    [
+      'an array assigned past its end',
+      (): string[] => {
+        const g: string[] = [];
+        g[1] = 'https://gw.example';
+        return g;
+      },
+    ],
+    ['an array of one hole', (): string[] => new Array<string>(1)],
+  ])('refuses %s synchronously, before any lookup', (_label, build) => {
+    const gateways = build();
+    expect(0 in gateways).toBe(false);
+    expectRefusedAtConstruction(gateways);
+  });
+
+  // The option is typed as an array, but an untyped caller can pass a bare string or another
+  // iterable. A string would be walked character by character into one-letter gateways, and a
+  // Set has no index access, so neither is coerced: both are refused as a misconfiguration. The
+  // string has no '/' or whitespace, so no one-letter piece is empty and only the not-an-array
+  // refusal, which names the array, can fire.
+  it.each([
+    ['a bare string', 'gw.example'],
+    ['a Set', new Set(['https://gw.example'])],
+  ])('refuses gateways given as %s synchronously, before any lookup', (_label, gateways) => {
+    const message = expectRefusedAtConstruction(gateways as unknown as string[]);
+    expect(message).toMatch(/array/i);
   });
 
   it('accepts a valid gateway list at construction', () => {

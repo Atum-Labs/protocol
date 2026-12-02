@@ -178,7 +178,15 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
   // path '/v1/defaults', which a browser resolves against the page's own origin; refusing it here
   // reports the misconfiguration once instead of on every payment. Other malformed URLs are left to
   // fetch to reject.
-  const gateways = (options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS).map((g: unknown) => {
+  const configured: unknown = options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS;
+  // Array.from would also accept any iterable, and would split a single URL string into one entry
+  // per character, so anything other than an array is refused first.
+  if (!Array.isArray(configured)) {
+    throw new Error('atum-escrow: trust gateways must be an array of URLs');
+  }
+  // Array.from rather than map: map skips a sparse array's holes and keeps them, so a hole would
+  // pass the check below and later be requested as "undefined/v1/defaults".
+  const gateways = Array.from(configured, (g: unknown) => {
     if (typeof g !== 'string') {
       throw new Error('atum-escrow: a trust gateway URL must be a string');
     }
@@ -310,10 +318,9 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
   };
 }
 
-// The gateway without the leading and trailing whitespace and control characters URL parsing
-// drops (U+0000 to U+0020), then without trailing slashes. A scan rather than /\/+$/: a
-// backtracking regex rescans a slash run from every offset before failing at `$`, which is
-// quadratic in the run's length.
+// The gateway without leading and trailing whitespace and control characters (U+0000 to U+0020),
+// then without trailing slashes. A scan rather than /\/+$/: a backtracking regex rescans a slash
+// run from every offset before failing at `$`, which is quadratic in the run's length.
 function trimGateway(url: string): string {
   let start = 0;
   let end = url.length;
@@ -414,8 +421,9 @@ export function readTrustedRoles(value: unknown): TrustedRoles | undefined {
   };
 }
 
+// Whitespace alone is as blank as '': no address or symbol is made of it.
 function nonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value !== '';
+  return typeof value === 'string' && value.trim() !== '';
 }
 
 /**

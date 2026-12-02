@@ -50,21 +50,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The client keeps the code of a refusal raised by another Atum package's copy of
-  `AtumEscrowTrustError`, so a resolver such as `@atum-labs/mppx-atum-escrow`'s `atumGatewayTrust()`
-  passed as `trust` reports `CHAIN_NOT_TRUSTED` (or any other refusal) as itself instead of as the
-  retryable `TRUST_SOURCE_UNAVAILABLE`. The error carries the network the client looked up and the
-  original as `cause`.
+  `AtumEscrowTrustError`, so a resolver from another Atum package passed as `trust` reports
+  `CHAIN_NOT_TRUSTED` (or any other refusal) as itself instead of as the retryable
+  `TRUST_SOURCE_UNAVAILABLE`. The error carries the network the client looked up and the original
+  as `cause`. To have the client refuse a Solana escrow that signs text
+  (`UNSUPPORTED_ESCROW_SCHEME`), use a resolver that reports `svmMessageScheme`, such as
+  `atumGatewayTrust()`.
 - The client checks a custom `TrustResolver`'s answer before using it, for the source and the
   destination chain alike. An answer that is not a roles object (`undefined`, an array, …), a role
-  that is not a non-empty string, a `tokens` member that is not an array, a token that is not an
-  object or whose `symbol` or `address` is not a non-empty string, or an `svmMessageScheme` that is
-  set but not a string is refused with `TRUST_SOURCE_UNAVAILABLE` before anything is signed. Previously a missing destination answer could be checked against the
-  source chain's roles, and a malformed role was not always refused. `tokens: []` is still
-  valid, and a token listed with unusable decimals is still refused as `UNTRUSTED_ASSET`.
-- `atumGatewayTrust` throws when it is built with a gateway that is not a string, or that is empty
-  once its surrounding whitespace and trailing slashes are removed (`''`, `'/'`, `' '`), instead of
-  making every lookup request the relative path `/v1/defaults`. Surrounding whitespace is no longer
-  sent as part of a gateway URL. `gateways: []` still trusts no chain.
+  that is missing, blank (whitespace included) or not a string, a `tokens` member that is not an
+  array, a token that is not an object or whose `symbol` or `address` is blank or not a string, or
+  an `svmMessageScheme` that is set but not a string is refused with `TRUST_SOURCE_UNAVAILABLE`
+  before anything is signed; retrying will not change the outcome. Previously a missing destination answer could be checked against the
+  source chain's roles, and a malformed role was not always refused. `tokens: []` is still valid, and a
+  token the payment uses whose decimals are unusable is still refused as `UNTRUSTED_ASSET`.
+- `atumGatewayTrust` throws when it is built with `gateways` that is not an array, or with an entry
+  that is not a string (a hole in a sparse array included) or that is empty once its surrounding
+  whitespace and trailing slashes are removed (`''`, `'/'`, `' '`), instead of making every lookup
+  request the relative path `/v1/defaults`. Surrounding whitespace is no longer sent as part of a
+  gateway URL. `gateways: []` still trusts no chain.
 
 ## [0.6.0] - 2026-11-03
 

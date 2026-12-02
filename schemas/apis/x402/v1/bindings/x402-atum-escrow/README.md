@@ -339,11 +339,15 @@ in one group are not priced against each other at all.
 | `ASSETS_NOT_COMPARABLE`       | the two tokens are not the same money                                 |
 | `MARKUP_EXCEEDED`             | `amount` is above the bound; `expected` is the largest amount allowed |
 | `CHAIN_NOT_TRUSTED`           | the trust source serves nothing on the chain                          |
-| `TRUST_SOURCE_UNAVAILABLE`    | the trust source could not answer; the payment may be retried         |
+| `TRUST_SOURCE_UNAVAILABLE`    | the trust source failed or answered malformed roles; see below        |
 | `UNSUPPORTED_ESCROW_SCHEME`   | the Solana escrow signs text (`escrow-text-v1`), which x402 can't sign |
 
 For the `UNTRUSTED_*` codes and `MARKUP_EXCEEDED`, `field`, `expected` (the trusted value or
 bound) and `actual` (what the 402 asked for) say exactly what failed.
+
+`TRUST_SOURCE_UNAVAILABLE` means the trust source could not answer, and the payment may be
+retried, or that a custom `TrustResolver` answered with something other than well-formed roles,
+which retrying will not fix.
 
 **For facilitator operators.** The gateway adapter you pass as `submitter` must return the
 gateway's `payment_id`, `status` and `transactions`; the payout the settle response carries is read
