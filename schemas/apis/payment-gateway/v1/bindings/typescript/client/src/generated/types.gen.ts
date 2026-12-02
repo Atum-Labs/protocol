@@ -1130,9 +1130,11 @@ export type PreparePaymentResponse = {
      * since a signature over it as a personal message is refused, and writes it as `0x` and
      * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
      * compact signature. A smart contract account that is already deployed on the source
-     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest; an
-     * account with no code there yet cannot sign this permit. Put each signature in its
-     * `signature`, then submit the request to `submit_endpoint`.
+     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest. An
+     * account with an EIP-7702 delegation on the source chain has code there too, so it puts
+     * what its delegate's `isValidSignature` accepts for the digest. An account with no code
+     * there yet cannot sign this permit. Put each signature in its `signature`, then submit
+     * the request to `submit_endpoint`.
      *
      */
     payment_request: PaymentRequest;
