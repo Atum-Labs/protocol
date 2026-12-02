@@ -2,10 +2,11 @@
 
 /**
  * Reads and displays the onchain ProtocolConfig state for both
- * Escrow and FulfillmentProxy programs.
+ * Escrow and FulfillmentProxy programs. With --mint it also shows that mint's
+ * escrow MintFeeConfig: its fees and, on a v5 escrow, the pinned permanent delegate.
  *
  * Usage:
- *   npx ts-node scripts/read-state.ts [--rpc <url>]
+ *   npx ts-node scripts/read-state.ts [--rpc <url>] [--mint <mint>]
  *
  * Defaults to SOLANA_RPC_URL env var, then https://api.testnet.solana.com
  */
@@ -15,7 +16,8 @@ import { fileURLToPath } from "node:url";
 
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { getPermanentDelegate, unpackMint } from "@solana/spl-token";
 import {
   fetchProtocolConfig,
   formatNullablePubkey,
@@ -26,22 +28,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 
-function parseArgs(): { rpcUrl: string } {
+function parseArgs(): { rpcUrl: string; mint: PublicKey | null } {
   const args = process.argv.slice(2);
   let rpcUrl = process.env.SOLANA_RPC_URL ?? "https://api.testnet.solana.com";
+  let mint: PublicKey | null = null;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--rpc" && args[i + 1]) {
       rpcUrl = args[i + 1]!;
       i++;
+    } else if (args[i] === "--mint" && args[i + 1]) {
+      mint = new PublicKey(args[i + 1]!);
+      i++;
     }
   }
 
-  return { rpcUrl };
+  return { rpcUrl, mint };
 }
 
 async function main(): Promise<void> {
-  const { rpcUrl } = parseArgs();
+  const { rpcUrl, mint } = parseArgs();
   const connection = new Connection(rpcUrl, "confirmed");
 
   // Anchor needs a wallet even for reads — use a dummy
@@ -99,6 +105,51 @@ async function main(): Promise<void> {
     );
   } catch (e: unknown) {
     console.log(`  ERROR: ${e instanceof Error ? e.message : e}`);
+  }
+
+  if (mint) {
+    // The deployed program's IDL, so the account layout matches what is live.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const liveIdl = escrowInfo.onchainIdl as any;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const liveAccounts = new Program(liveIdl, escrowProvider).account as any;
+    const [mintFeeConfig] = PublicKey.findProgramAddressSync(
+      [Buffer.from("mint_fee_config"), mint.toBuffer()],
+      escrowInfo.programId
+    );
+    console.log(
+      `MintFeeConfig:  ${mintFeeConfig.toBase58()} (mint ${mint.toBase58()})`
+    );
+    try {
+      const config = await liveAccounts.mintFeeConfig.fetchNullable(
+        mintFeeConfig,
+        "finalized"
+      );
+      if (config === null) {
+        console.log("  not allowlisted");
+      } else {
+        console.log(
+          `  fee_percentage_6:       ${config.feePercentage6.toString()}`
+        );
+        console.log(`  min_fee_6:              ${config.minFee6.toString()}`);
+        console.log(`  max_fee_6:              ${config.maxFee6.toString()}`);
+        if (config.permanentDelegate) {
+          const pinned: PublicKey = config.permanentDelegate;
+          const mintInfo = await connection.getAccountInfo(mint, "finalized");
+          if (!mintInfo) throw new Error(`Mint ${mint.toBase58()} not found`);
+          const live =
+            getPermanentDelegate(unpackMint(mint, mintInfo, mintInfo.owner))
+              ?.delegate ?? PublicKey.default;
+          const show = (key: PublicKey) =>
+            key.equals(PublicKey.default) ? "(none)" : key.toBase58();
+          console.log(`  permanent_delegate:     ${show(pinned)}`);
+          console.log(`  live_delegate:          ${show(live)}`);
+          console.log(`  delegate_matches_pin:   ${live.equals(pinned)}`);
+        }
+      }
+    } catch (e: unknown) {
+      console.log(`  ERROR: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   // --- Fulfillment Proxy ---

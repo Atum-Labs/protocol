@@ -1517,10 +1517,12 @@ npx ts-node scripts/configure-token.ts \
 
 Add `--permanent-delegate <reviewed key>` for a Token-2022 mint with a permanent delegate.
 
-Verify the fee config landed:
+Verify the fee config landed, read only:
 
 ```bash
-npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" | grep -A6 -i 'mint\|fee'
+npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" --mint "$MINT"
+# expect the fees above, and on a v5 escrow permanent_delegate = the reviewed key
+# (or (none)) with delegate_matches_pin = true
 ```
 
 Safe to re-run: it skips `allowMint` when the mint is already allowlisted, re-pins the permanent
