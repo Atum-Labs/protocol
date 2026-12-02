@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - To offer several tokens on one chain, replace the source's `asset`, `symbol` and `decimals` with
   `assets: [{ asset, symbol, decimals }, …]` and give each route one accept per token, priced
   `atumEscrowPrice(config, { sourceAsset })`.
+- Downgrading to 0.6.0: that version ignores `atumEscrowPrice`'s options, so a route priced
+  `atumEscrowPrice(config, { fulfillmentAmount })` would be sold at the configured default without
+  any error, and it refuses `assets` and raw `{ asset, amount }` prices. Remove per-route prices and
+  `assets` first, and make each change only once purchases at the old terms are past the longest
+  `fulfillmentDeadlineSeconds`.
 
 ## [0.6.0] - 2026-11-03
 

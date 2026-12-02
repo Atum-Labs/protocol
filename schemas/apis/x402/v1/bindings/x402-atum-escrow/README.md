@@ -140,7 +140,9 @@ explicit network list as the third argument to pin it.
 ### Per-route prices and several tokens per source
 
 Built and tested against `@x402/core` 2.17.0: register the scheme on an `x402ResourceServer` from
-that version, which hands `parsePrice`'s result to `enhancePaymentRequirements` unchanged.
+that version. It passes the `extra` of `parsePrice`'s result on to `enhancePaymentRequirements`,
+which is how the scheme learns what a route was priced at; a server that does not is refused on
+the route's first request.
 
 One registration serves every price. A route's price is what you receive for it, in atomic units
 of the destination token:
@@ -161,8 +163,14 @@ token's units.
 Keep each page's price stable. x402 prices the route again when the paid request arrives and
 accepts the payment only if the rebuilt 402 matches the one the payer was shown, so a price that
 moved in between refuses the payment. Every attempt at one purchase — the same
-`paymentIdentifier` on the same page — must also see the same token and price: the gateway refuses
-a re-attempt whose terms changed (see [Reusing a key for different terms](#reusing-a-key-for-different-terms)).
+`paymentIdentifier` on the same page — must also choose the same option, with the same token, price
+and cap: the gateway refuses a re-attempt whose terms changed (see
+[Reusing a key for different terms](#reusing-a-key-for-different-terms)). So keep each route's
+accepts in a stable order (a payer's default choice is the first it accepts), have payers choose an
+option deterministically for a purchase, and do not change a page's price, `markupBps` or tokens
+while purchases on it may still be settling: wait until the longest `fulfillmentDeadlineSeconds`
+has passed since the last 402 at the old terms. A re-attempt of a purchase made before the change
+can neither match the new 402 nor carry the old terms.
 If `price` is a function, compute the amount from your own data for the page, never from the
 request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
 (0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
@@ -198,7 +206,8 @@ const accepts = ['0x…baseUSDC', '0x…baseUSDT'].map((sourceAsset) => ({
 A route that names no token on a source listing several is refused rather than defaulted to the
 first, so the order of the list never decides what payers are charged in. Each option of a route is
 priced when the 402 is built, and one that fails to price (a token whose cap cannot cover the
-amount, a token the network does not list) fails the whole route, not only that option. A price that names a
+amount, a token the network does not list) fails the whole route, not only that option — including
+when the route is priced again for a paid request in a token that does price. A price that names a
 token belongs to that token's network: reused on a network that does not list the token, it is
 refused there. List only tokens your payers' trust source lists for that chain, with the same
 symbol and decimals; a payer refuses a token it cannot price.
@@ -705,11 +714,13 @@ a **402**. That single flag covers three situations that call for three differen
 | `settlement_pending`, `state` is `refund_available` | Not delivered; the deposit is still in escrow                                                | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier: a late delivery can still complete it |
 | `settlement_failed`                                 | Terminal failure, or `refunded`: not delivered and the funds were returned                   | **Start a new purchase under a NEW identifier** — this one can never settle                                                                                                              |
 | `payment_expired`                                   | Refused before relay; nothing charged                                                        | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                              |
-| _a gateway code_                                    | Refused; nothing charged                                                                     | Fix the request and pay the same purchase again                                                                                                                                          |
+| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** under this identifier with different terms      | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms) |
+| _any other gateway code_                            | Refused; nothing charged                                                                     | Fix the request and pay the same purchase again                                                                                                                                          |
 
 Three of the four settlement outcomes carry the payment id, so a merchant can reconcile without
-parsing a message — the refusal is the one exception, because nothing was charged and there is no
-payment to name:
+parsing a message. A refusal carries none: for every gateway code but `IDEMPOTENCY_TERMS_MISMATCH`
+nothing was charged and there is no payment to name, and for that one the payment exists but the
+refusal does not name it:
 
 ```jsonc
 {
@@ -776,8 +787,9 @@ arrives as a refusal carrying the gateway's code:
 
 The gateway answers this only when a payment **already exists** under the key, so something may be
 in flight: do not mint a new key for this purchase, which would pay twice. Re-attempt with the terms
-the first attempt used (the same source token and price on the same page), or reconcile the
-existing payment through its `statusUrl`. Use a distinct key only for a genuinely different
+the first attempt used (the same option, with the same source token, price and cap, on the same
+page), or reconcile the existing payment through the `statusUrl` an earlier attempt returned, if
+one did. Use a distinct key only for a genuinely different
 purchase. Deadlines are deliberately **not** part of
 the comparison: every retry re-signs with fresh deadlines, so including them would make the
 mismatch fire on every legitimate retry.
