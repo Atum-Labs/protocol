@@ -1456,7 +1456,8 @@ different precision.
             description: `The steps left, in order. \`sign_sender_auth\`: the sender signs the entries of
 \`payment_request.sender_auth.signed_messages\`, as \`payment_request\` describes.
 \`submit\`: send the signed request to \`submit_endpoint\` before its \`quote_deadline\`
-(see \`quote_deadline_seconds\`).
+(see \`quote_deadline_seconds\`). Steps may be added: a client that meets a step it
+does not know must not submit the request.
 `,
             items: {
                 '$ref': '#/components/schemas/PrepareNextStep'
@@ -1480,7 +1481,8 @@ export const $PrepareNextStep = {
     type: 'string',
     description: `A step left to submit a prepared request. \`sign_sender_auth\`: the sender signs the
 entries of \`sender_auth.signed_messages\`. \`submit\`: send the signed request to the
-submit endpoint.
+submit endpoint. More steps may be added; a client that meets a step it does not know
+must not submit the request.
 `,
     enum: ['sign_sender_auth', 'submit'],
     'x-enum-varnames': ['PrepareNextStepSignSenderAuth', 'PrepareNextStepSubmit']

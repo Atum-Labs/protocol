@@ -1316,7 +1316,8 @@ type PaymentTransactions struct {
 
 // PrepareNextStep A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
 // entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
-// submit endpoint.
+// submit endpoint. More steps may be added; a client that meets a step it does not know
+// must not submit the request.
 type PrepareNextStep string
 
 // PreparePaymentRequest Human-readable payment request parameters for generating an unsigned PaymentRequest.
@@ -1393,7 +1394,8 @@ type PreparePaymentResponse struct {
 	// NextSteps The steps left, in order. `sign_sender_auth`: the sender signs the entries of
 	// `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
 	// `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
-	// (see `quote_deadline_seconds`).
+	// (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
+	// does not know must not submit the request.
 	NextSteps []PrepareNextStep `json:"next_steps"`
 
 	// PaymentRequest Structured payment request with sender authorization and optional W3C Verifiable Credentials
