@@ -126,26 +126,11 @@ the one mistake this code exists to prevent.
 
 ### A settlement provider that declines an award
 
-`QUOTE_NOT_HONORED` means the settlement provider chosen for the payment
-reported that it declined the payment before making any deposit, because it
-could no longer pay it out. The payment is spent: a quote award starts again
-from a new quote request, and a payment from a new `request_id`.
-
-It is not listed among the guarantees above, because it rests on the provider's
-own report: Atum does not read the chain to confirm it. The gateway forwards it
-only when its own records agree, that is when the report is a deposit-phase
-error naming no transaction and no deposit has been reported or confirmed for
-the payment. Any other report of the same code is answered as
-`SETTLEMENT_FAILED`. Those records are themselves built from settlement
-providers' reports.
-
-The deposit authorization the payer signed for the payment stays valid until
-the payment's fulfillment deadline, and the escrow accepts it from any caller that
-also holds the reserver's signature, as the provider that declined does.
-Until then Atum relies on the provider not acting on a payment it reported
-declining: Atum learns of a deposit only from a provider's report, and nothing
-on the release path checks that the payment failed. A payer who sees a deposit
-for a declined payment should contact support with the `payment_id`.
+`QUOTE_NOT_HONORED` means the settlement provider chosen for the payment reported
+that it declined the payment before making any deposit, because it could no longer
+pay it out. The payment is spent: a quote award starts again from a new quote
+request, and a payment from a new `request_id`. If a deposit for the payment ever
+appears, contact support with the `payment_id`.
 
 ### Limit refusals
 

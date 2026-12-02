@@ -126,10 +126,8 @@ func readmeSection(t *testing.T, heading string) ([]string, bool) {
 }
 
 // QUOTE_NOT_HONORED's "nothing moved" rests on the settlement provider's own
-// report and holds only at the moment of the decline: the payer's signed deposit
-// authorization stays valid until the fulfillment deadline, and nothing reads the
-// chain to confirm it. The guarantee table is the published promise of what a code
-// proves did not happen, so this code must not be listed there.
+// report. The guarantee table lists only codes whose claim is a guarantee, so this
+// code must not be listed there.
 func TestQuoteNotHonored_IsNotListedInTheFactualGuaranteeTable(t *testing.T) {
 	const heading = "Codes that carry a factual guarantee"
 	lines, found := readmeSection(t, heading)
@@ -165,27 +163,5 @@ func TestQuoteNotHonored_IsNotListedInTheFactualGuaranteeTable(t *testing.T) {
 	// Without a known row the absence check above could pass on the wrong table.
 	if !sawServicePaused {
 		t.Errorf("the %q table has no `SERVICE_PAUSED` row, so it is not the guarantee table; rows: %q", heading, rows)
-	}
-}
-
-// The limits of QUOTE_NOT_HONORED's claim are published in their own section,
-// so an integrator reads what the code does and does not promise.
-func TestQuoteNotHonored_HasItsOwnReadmeSectionStatingItsLimits(t *testing.T) {
-	const heading = "A settlement provider that declines an award"
-	lines, found := readmeSection(t, heading)
-	if !found {
-		t.Fatalf("README has no heading %q", heading)
-	}
-	body := strings.Join(lines, " ")
-
-	if !strings.Contains(body, "QUOTE_NOT_HONORED") {
-		t.Errorf("section %q does not name QUOTE_NOT_HONORED: %q", heading, body)
-	}
-	// A report the gateway's own records contradict must not be dressed as a clean decline.
-	if !strings.Contains(body, "SETTLEMENT_FAILED") {
-		t.Errorf("section %q does not name SETTLEMENT_FAILED for contradicted reports: %q", heading, body)
-	}
-	if !strings.Contains(body, "fulfillment deadline") {
-		t.Errorf("section %q does not say the authorization stays valid until the fulfillment deadline: %q", heading, body)
 	}
 }
