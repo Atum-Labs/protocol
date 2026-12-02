@@ -4,7 +4,7 @@ import nacl from "tweetnacl";
 import bs58 from "bs58";
 
 import { signPaymentRequest } from "./sign.js";
-import { signPaymentRequestEd25519 } from "./sign-ed25519.js";
+import { signPaymentRequestEd25519, signPaymentRequestEd25519WithSigner } from "./sign-ed25519.js";
 import { verifyPaymentRequest } from "./verify.js";
 
 const PINNED_CREATED = "2026-04-01T00:00:00.000Z";
@@ -144,6 +144,72 @@ describe("signPaymentRequestEd25519 → verifyPaymentRequest roundtrip", () => {
     expect(res.ed25519PublicKey).not.toBeNull();
     expect(bs58.encode(res.ed25519PublicKey as Uint8Array)).toBe(pubBase58);
     expect(res.didNetwork).toBe("devnet");
+  });
+
+  it("signs through a signer byte for byte as with the secret key", async () => {
+    const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
+    const pubBase58 = bs58.encode(kp.publicKey);
+    const opts = {
+      verificationMethod: `did:pkh:solana:devnet:${pubBase58}#blockchainAccountId`,
+      created: PINNED_CREATED,
+    };
+    const withKey = await signPaymentRequestEd25519(ed25519Doc(pubBase58) as never, kp.secretKey, opts);
+    const withSigner = await signPaymentRequestEd25519WithSigner(
+      ed25519Doc(pubBase58) as never,
+      { signMessage: async (message) => nacl.sign.detached(message, kp.secretKey) },
+      opts
+    );
+    expect(withSigner).toEqual(withKey);
+  });
+
+  it("hands the signer the text form with textProof", async () => {
+    const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(4));
+    const pubBase58 = bs58.encode(kp.publicKey);
+    const seen: Uint8Array[] = [];
+    const signed = await signPaymentRequestEd25519WithSigner(
+      ed25519Doc(pubBase58) as never,
+      {
+        signMessage: (message) => {
+          seen.push(message);
+          return nacl.sign.detached(message, kp.secretKey);
+        },
+      },
+      { verificationMethod: `did:pkh:solana:devnet:${pubBase58}#blockchainAccountId`, textProof: true }
+    );
+    expect(new TextDecoder().decode(seen[0])).toMatch(/^atum ld-proof v1 /);
+    await expect(verifyPaymentRequest(JSON.stringify(signed))).resolves.toBeDefined();
+  });
+
+  // A KMS or wallet signer often returns a Node Buffer, which may be a view into a shared pool.
+  it.each<[string, (signature: Uint8Array) => Uint8Array]>([
+    ["a Buffer from hex", (sig) => Buffer.from(Buffer.from(sig).toString("hex"), "hex")],
+    ["a view into a larger buffer", (sig) => {
+      const pool = new Uint8Array(200);
+      pool.set(sig, 7);
+      return pool.subarray(7, 71);
+    }],
+  ])("accepts a signature returned as %s", async (_label, wrap) => {
+    const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(5));
+    const pubBase58 = bs58.encode(kp.publicKey);
+    const signed = await signPaymentRequestEd25519WithSigner(
+      ed25519Doc(pubBase58) as never,
+      { signMessage: (message) => wrap(nacl.sign.detached(message, kp.secretKey)) },
+      { verificationMethod: `did:pkh:solana:devnet:${pubBase58}#blockchainAccountId` }
+    );
+    const res = await verifyPaymentRequest(JSON.stringify(signed));
+    expect(bs58.encode(res.ed25519PublicKey as Uint8Array)).toBe(pubBase58);
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ["a signer without signMessage", {}, /must implement signMessage/],
+    ["a signer that returns other than 64 bytes", { signMessage: () => new Uint8Array(65) }, /64-byte ed25519 signature/],
+    ["a signer that returns a plain array", { signMessage: () => Array(64).fill(0) }, /got object/],
+  ])("signPaymentRequestEd25519WithSigner refuses %s", async (_label, signer, message) => {
+    await expect(
+      signPaymentRequestEd25519WithSigner(ed25519Doc("x") as never, signer as never, {
+        verificationMethod: "did:pkh:solana:devnet:x#blockchainAccountId",
+      })
+    ).rejects.toThrow(message);
   });
 
   it("rejects a tampered proofValue", async () => {

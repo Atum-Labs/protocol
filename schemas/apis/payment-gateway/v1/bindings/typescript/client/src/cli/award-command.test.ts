@@ -12,6 +12,7 @@ import type { Terminal } from './terminal';
 import { scriptedChoose } from '../test-support/terminal';
 import { computeAwardHash } from '@atum-labs/award-hash';
 import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
+import { computePaymentId as computeTronPaymentId } from '@atum-labs/tvm-escrow-encoding';
 import { didForAccount } from '../signing';
 import {
   credentialFor,
@@ -447,6 +448,91 @@ describe('award-quote --credential', () => {
     expect(lines.join('\n')).toContain(message);
     expect(keysRead).toBe(0);
     expect(gateway.requests).toHaveLength(preparing);
+  });
+
+  it('a Tron source presents the credential as its own account', async () => {
+    const tronAccount = tronBase58(depositor.address);
+    const tronHolder = didForAccount('tron:shasta', tronAccount);
+    const tron = (hex: string) => tronBase58('0x' + hex.repeat(20));
+    await start({
+      'GET /v1/defaults': (req) => ({
+        body: {
+          chain_id: req.query.chain_id,
+          quote_selector: tron('33'),
+          escrow_contract: tron('11'),
+          fulfillment_proxy: tron('22'),
+          fulfillment_verifier: { account: tron('44'), endpoint: 'https://verifier.example' },
+        },
+      }),
+    });
+    const body = await client.prepareQuoteRequest({
+      depositor: tronAccount,
+      fulfillmentAmount: '98000',
+      sourceAsset: 'tron:shasta/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
+      destinationAccount: RECEIVER,
+      destinationAsset: DEST_ASSET,
+      maxSourceAmount: '100000',
+      requestId: 'award-command-tron',
+    });
+    const quote = await signedQuoteFor(body, { sourceAmount: '99000' });
+    listed = { quotes: [quote] };
+
+    const code = await award([quote.quote_id], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(tronHolder)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_PENDING);
+    const [sent] = gateway.received('POST', '/v1/payments/awards') as Array<{
+      body: {
+        presentation: unknown;
+        sender_auth: { signed_messages: { signature: string; message_prehash: string }[] };
+      };
+    }>;
+    const deposit = sent.body.sender_auth.signed_messages[0];
+    const nonce = (JSON.parse(deposit.message_prehash) as { message: { nonce: string } }).message
+      .nonce;
+    await expect(
+      verifyAwardPresentation(sent.body.presentation, {
+        holder: tronHolder,
+        challenge: computeAwardHash(
+          computeTronPaymentId(tronAccount, deposit.signature, nonce),
+          quote.quote_id,
+          (quote.fulfillment_quote as { settler_address: string }).settler_address,
+        ),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a Stellar source before a key is read', async () => {
+    await start();
+    const stellar = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
+    const body = {
+      ...(await quoteRequest()),
+      source: {
+        asset_identifier:
+          'stellar:testnet/sep41:CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+        account: stellar,
+      },
+      quote_selector: stellar,
+    } as CreateQuoteRequest;
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential is not available for a stellar source');
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
   });
 
   it('refuses a credential it cannot present before the award is signed or sent', async () => {

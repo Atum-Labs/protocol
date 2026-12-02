@@ -34,6 +34,7 @@ import {
   buildEnvelopeForAccount,
   computeRequestHash,
   ed25519SignerFromSecretKey,
+  verificationMethodForAccount,
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
@@ -136,6 +137,18 @@ export async function buildEd25519IdentityEnvelope() {
   );
 
   return envelope;
+}
+
+// --- The document proof, ed25519 holder ------------------------------------------
+export async function signEd25519Declaration() {
+  const signed = await signDeclaration(request, ed25519SignerFromSecretKey(keypair.secretKey), {
+    verificationMethod: verificationMethodForAccount(
+      'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      keypair.publicKey.toBase58(),
+    ),
+  });
+
+  return signed;
 }
 
 // --- Session tokens ---------------------------------------------------------------

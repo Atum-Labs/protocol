@@ -35,6 +35,7 @@ import type { AwardOriginator, AwardOriginatorOptions } from './signing';
 import { startFakeGateway, type FakeGateway, type Responder } from './test-support/fake-gateway';
 import { quoteFor as settlerQuote, tronBase58 } from './test-support/quotes';
 import {
+  atumIdCredentialFor,
   credentialFor,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
@@ -729,6 +730,24 @@ describe('awardQuote with an originator', () => {
     ).rejects.toThrow();
   });
 
+  it('a Solana holder presents a credential as Atum ID issues it, with a secp256k1 proof', async () => {
+    const chain = CHAINS.find((c) => c.name === 'solana')!;
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const quoteRequest = await quoteRequestFor(chain);
+    const { paymentId, request } = await client.awardQuote(
+      awardParams(chain, quoteRequest, {
+        originator: originatorFor(chain, { holderVCs: [atumIdCredentialFor(holder)] }),
+      }),
+    );
+
+    await expect(
+      verifyAwardPresentation(request.presentation, {
+        holder,
+        challenge: computeAwardHash(paymentId, QUOTE_ID, chain.settler),
+      }),
+    ).resolves.toBeDefined();
+  });
+
   it('a payment envelope cannot pass as an award presentation', async () => {
     const chain = CHAINS[0];
     const holder = didForAccount(chain.chainId, chain.depositor);
@@ -846,6 +865,11 @@ describe('awardQuote with an originator', () => {
       'a null credential',
       { holderVCs: [null] },
       'every credential in holderVCs must be a JSON object',
+    ],
+    [
+      'more credentials than the envelope schema allows',
+      { holderVCs: Array.from({ length: 17 }, () => ({})) },
+      'the envelope schema allows at most 16',
     ],
     [
       'an ed25519 signer for an EVM holder',

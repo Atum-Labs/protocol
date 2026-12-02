@@ -204,6 +204,9 @@ const PAYMENT_REQUEST_ENVELOPE: EnvelopeDeclaration = {
   context: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
 };
 
+// The PaymentRequestEnvelope and BidAwardEnvelope schemas' verifiableCredential maxItems.
+const MAX_HOLDER_VCS = 16;
+
 /**
  * Checks every holder input but the challenge, and returns whether the signer is ed25519.
  * `label` names the caller in the errors.
@@ -217,6 +220,12 @@ export function assertHolderOptions(
     throw new Error(
       `${label}: holderVCs must contain at least one credential; the envelope schema ` +
         'requires one and the verifier rejects an empty bag',
+    );
+  }
+  if (holderVCs.length > MAX_HOLDER_VCS) {
+    throw new Error(
+      `${label}: holderVCs holds ${holderVCs.length} credentials; the envelope schema allows at ` +
+        `most ${MAX_HOLDER_VCS}`,
     );
   }
   if (holderVCs.some((vc) => typeof vc !== 'object' || vc === null || Array.isArray(vc))) {
@@ -271,7 +280,7 @@ export async function signHolderEnvelope(
   });
 }
 
-function isEd25519Signer(signer: unknown): signer is Ed25519EnvelopeSigner {
+export function isEd25519Signer(signer: unknown): signer is Ed25519EnvelopeSigner {
   if (typeof signer !== 'object' || signer === null) return false;
   const candidate = signer as Partial<Ed25519EnvelopeSigner>;
   return candidate.keyType === 'ed25519' && typeof candidate.signMessage === 'function';
@@ -284,8 +293,8 @@ const SECP256K1_NAMESPACES = new Set(['eip155', 'tron']);
  * Refuses a signer whose key type the holder's chain does not use: the verifier would refuse the
  * envelope, so it fails here before anything is signed.
  */
-function assertSignerFitsHolder(label: string, ed25519: boolean, holder: string): void {
-  const namespace = /^did:pkh:([^:]+):/.exec(holder)?.[1];
+export function assertSignerFitsHolder(label: string, ed25519: boolean, holder: string): void {
+  const namespace = /^did:pkh:([^:]+):/i.exec(holder)?.[1]?.toLowerCase();
   if (namespace === undefined) return;
   if (ed25519 && SECP256K1_NAMESPACES.has(namespace)) {
     throw new Error(

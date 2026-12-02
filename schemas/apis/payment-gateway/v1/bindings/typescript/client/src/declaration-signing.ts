@@ -13,7 +13,14 @@
 // declared here in terms of this package's own generated types, and the upstream module is
 // loaded for its behaviour only.
 
+import bs58 from 'bs58';
+import { Address } from '@atum-labs/stellar-escrow-encoding';
 import type { PaymentRequest } from './generated/types.gen';
+import {
+  assertSignerFitsHolder,
+  isEd25519Signer,
+  type Ed25519EnvelopeSigner,
+} from './envelope-signing';
 
 // Loaded through require rather than a static import so no type edge to the upstream package
 // is created; see the note above. tsup bundles the call because @atum-labs/* is noExternal, so
@@ -26,8 +33,14 @@ const ldSigning: any = require('@atum-labs/payment-request-ld-signing');
 
 /** Options for {@link signDeclaration}. */
 export interface SignDeclarationOptions {
-  /** EVM chain id used in the verificationMethod DID. Defaults to 1. */
+  /** EVM chain id used in a secp256k1 signer's verificationMethod DID. Defaults to 1. */
   chainId?: number;
+  /**
+   * An ed25519 signer's verification method, as `verificationMethodForAccount` returns it for a
+   * Solana or Stellar account. Required with an ed25519 signer, whose key cannot be recovered from
+   * its signature; a secp256k1 signer's comes from its address, so it is refused there.
+   */
+  verificationMethod?: string;
   /**
    * Override for proof.created, as an ISO-8601 UTC string. Defaults to now.
    *
@@ -132,6 +145,49 @@ export interface DeclarationSigner {
 export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
   ldSigning.signerFromEthersWallet;
 
+// An ed25519 verificationMethod the document verifiers resolve to a key, spelled so that every
+// character is covered by the proof: a value that is not a well-formed IRI drops out of the
+// canonical form, and the signer's network could then be rewritten after signing. Case is folded
+// in ASCII only (no `u` flag), as the Go verifier folds it.
+const CAIP2_REFERENCE = /^[-_a-zA-Z0-9]{1,32}$/;
+const FRAGMENT = /^[A-Za-z0-9._~-]*$/;
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
+
+function isEd25519Account(namespace: 'solana' | 'stellar', account: string): boolean {
+  if (namespace === 'solana') {
+    return BASE58.test(account) && bs58.decode(account).length === 32;
+  }
+  if (!/^G[A-Z2-7]{55}$/.test(account)) return false;
+  try {
+    Address.fromStrkey(account);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The `<namespace>:<reference>` chain a well-formed ed25519 verificationMethod names. */
+function ed25519VerificationMethodChain(verificationMethod: string): string | undefined {
+  const hash = verificationMethod.indexOf('#');
+  if (hash !== -1 && !FRAGMENT.test(verificationMethod.slice(hash + 1))) return undefined;
+  const did = hash === -1 ? verificationMethod : verificationMethod.slice(0, hash);
+  const parts = did.split(':');
+  if (parts.length !== 5 || !/^did$/i.test(parts[0]) || !/^pkh$/i.test(parts[1])) return undefined;
+  const namespace = /^solana$/i.test(parts[2])
+    ? 'solana'
+    : /^stellar$/i.test(parts[2])
+      ? 'stellar'
+      : undefined;
+  if (
+    namespace === undefined ||
+    !CAIP2_REFERENCE.test(parts[3]) ||
+    !isEd25519Account(namespace, parts[4])
+  ) {
+    return undefined;
+  }
+  return `${namespace}:${parts[3]}`;
+}
+
 /**
  * Signs a PaymentRequest document, returning a copy with `@context` and `proof` attached.
  *
@@ -143,17 +199,62 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
  * not define, so a field this package's types do not model travels inside the signed document
  * without being covered by the proof. Making a new field tamper-evident means adding it to the
  * context, not just to the payload.
-
+ *
+ * A Solana or Stellar holder signs with an ed25519 signer (`ed25519SignerFromSecretKey`, or any
+ * `Ed25519EnvelopeSigner`) and passes `verificationMethod`; the same signer then signs the
+ * identity envelope, whose holder must be this document's signer.
  */
 export async function signDeclaration(
   request: PaymentRequest,
-  signer: DeclarationSigner,
+  signer: DeclarationSigner | Ed25519EnvelopeSigner,
   options: SignDeclarationOptions = {},
 ): Promise<SignedDeclaration> {
+  const { verificationMethod, ...rest } = options;
+  if (isEd25519Signer(signer)) {
+    if (!verificationMethod) {
+      throw new Error(
+        'signDeclaration: an ed25519 signer needs verificationMethod, e.g. ' +
+          'verificationMethodForAccount(chainId, account)',
+      );
+    }
+    assertSignerFitsHolder('signDeclaration', true, verificationMethod.split('#')[0]);
+    const chain = ed25519VerificationMethodChain(verificationMethod);
+    if (chain === undefined) {
+      throw new Error(
+        'signDeclaration: an ed25519 verificationMethod is a Solana or Stellar did:pkh, as ' +
+          'verificationMethodForAccount returns it',
+      );
+    }
+    if (rest.chainId !== undefined) {
+      throw new Error(
+        'signDeclaration: chainId is for a secp256k1 signer; an ed25519 signer is named by ' +
+          'verificationMethod',
+      );
+    }
+    // The gateway reads the document's signer on the request's source chain, compared as the
+    // verifiers compare chains: case-insensitively.
+    const source = request.source?.asset_identifier?.split('/')[0];
+    if (source !== undefined && source.toLowerCase() !== chain.toLowerCase()) {
+      throw new Error(
+        `signDeclaration: verificationMethod names ${chain}, but the request's source chain is ` +
+          source,
+      );
+    }
+    return ldSigning.signPaymentRequestEd25519WithSigner(request, signer, {
+      verificationMethod,
+      created: rest.created,
+    }) as Promise<SignedDeclaration>;
+  }
+  if (verificationMethod !== undefined) {
+    throw new Error(
+      "signDeclaration: verificationMethod is for an ed25519 signer; a secp256k1 signer's " +
+        'comes from its address',
+    );
+  }
   return ldSigning.signPaymentRequestWithSigner(
     request,
     signer,
-    options,
+    rest,
   ) as Promise<SignedDeclaration>;
 }
 

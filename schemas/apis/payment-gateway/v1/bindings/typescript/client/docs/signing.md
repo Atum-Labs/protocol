@@ -241,8 +241,25 @@ const envelope = await buildEnvelopeForAccount(
 );
 ```
 
+The gateway checks that the envelope's holder signed the request it carries, so the same ed25519
+signer signs the request too. `signDeclaration` takes it with the holder's `verificationMethod`,
+since an ed25519 key cannot be recovered from its signature:
+
+```ts
+import { signDeclaration, verificationMethodForAccount } from '@atumlabs/payment-gateway-client/signing';
+
+const signed = await signDeclaration(authorized, ed25519SignerFromSecretKey(keypair.secretKey), {
+  verificationMethod: verificationMethodForAccount(
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    keypair.publicKey.toBase58(),
+  ),
+});
+```
+
 An ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder,
-is refused before anything is signed.
+is refused before anything is signed, as are more than 16 credentials, the most the envelope
+schema allows. Whether the signer holds the key its holder or `verificationMethod` names is
+checked by the verifier, not here.
 
 Three things the verifier enforces, so they are not optional:
 

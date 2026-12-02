@@ -34,8 +34,7 @@ const holder = didForAccount(CHAIN_ID, account);
 const signer = signerFromEthersWallet(wallet);
 
 // A KnownToAtum credential shaped the way the verifier expects. Its proof is structural: the VP
-// path does not verify embedded VC signatures unless the caller opts in, but the block must
-// exist and its type must match the OUTER cryptosuite or URDNA2015 cannot resolve the alias.
+// path does not verify embedded VC signatures unless the caller opts in, but the block must exist.
 function credential() {
   return {
     '@context': [
@@ -92,6 +91,22 @@ function verifyOptions(overrides: Record<string, unknown> = {}) {
 }
 
 describe('buildEnvelope — positive', () => {
+  it('accepts the 16 credentials the envelope schema allows', async () => {
+    // Distinct ids and proofs: identical credentials are refused as indistinguishable.
+    const holderVCs = Array.from({ length: 16 }, (_, i) => {
+      const vc = credential();
+      const n = String(i).padStart(2, '0');
+      return {
+        ...vc,
+        id: `urn:uuid:1f1c1b3a-0000-4000-8000-0000000000${n}`,
+        proof: { ...vc.proof, created: `2026-04-01T00:00:${n}.000Z` },
+      };
+    });
+    const envelope = await buildEnvelope(options({ holderVCs }));
+    expect(envelope.verifiableCredential).toHaveLength(16);
+    await expect(verifyVP(envelope, verifyOptions())).resolves.toBeDefined();
+  });
+
   it('produces a holder-signed presentation', async () => {
     const envelope = await buildEnvelope(options());
 
@@ -153,19 +168,45 @@ describe('buildEnvelope — positive', () => {
 
 describe('buildEnvelope — adversarial', () => {
   it.each([
-    ['no credentials', { holderVCs: [] }, /at least one credential/],
-    ['credentials not an array', { holderVCs: null }, /at least one credential/],
-    ['no signer', { signer: null }, /must implement signDigest/],
-    ['a key where a signer belongs', { signer: PRIVATE_KEY }, /must implement signDigest/],
+    [
+      'no credentials',
+      { holderVCs: [] },
+      /^buildEnvelope: holderVCs must contain at least one credential/,
+    ],
+    [
+      'credentials not an array',
+      { holderVCs: null },
+      /^buildEnvelope: holderVCs must contain at least one credential/,
+    ],
+    ['no signer', { signer: null }, /^buildEnvelope: signer must implement signDigest/],
+    [
+      'a key where a signer belongs',
+      { signer: PRIVATE_KEY },
+      /^buildEnvelope: signer must implement signDigest/,
+    ],
     [
       'an ed25519 signer without signMessage',
       { signer: { keyType: 'ed25519' } },
-      /must implement signDigest/,
+      /^buildEnvelope: signer must implement signDigest/,
     ],
-    ['no holder', { holder: '' }, /holder is required/],
-    ['no verification method', { verificationMethod: '' }, /verificationMethod is required/],
-    ['no challenge', { challenge: '' }, /challenge is required/],
-    ['no domain', { domain: '' }, /domain is required/],
+    ['no holder', { holder: '' }, /^buildEnvelope: holder is required/],
+    [
+      'no verification method',
+      { verificationMethod: '' },
+      /^buildEnvelope: verificationMethod is required/,
+    ],
+    ['no challenge', { challenge: '' }, /^buildEnvelope: challenge is required/],
+    ['no domain', { domain: '' }, /^buildEnvelope: domain is required/],
+    [
+      'a credential that is not an object',
+      { holderVCs: [null] },
+      /^buildEnvelope: every credential in holderVCs must be a JSON object/,
+    ],
+    [
+      'more credentials than the envelope schema allows',
+      { holderVCs: Array.from({ length: 17 }, credential) },
+      /^buildEnvelope: holderVCs holds 17 credentials; the envelope schema allows at most 16/,
+    ],
   ])('refuses %s', async (_label, override, match) => {
     await expect(buildEnvelope(options(override as Record<string, unknown>))).rejects.toThrow(
       match as RegExp,

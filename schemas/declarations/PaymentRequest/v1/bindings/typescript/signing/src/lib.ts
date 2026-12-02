@@ -9,8 +9,12 @@ export type { TypedDataSigner } from "@atum-labs/ld-data-integrity";
 export { signerFromEthersWallet } from "./signer.js";
 export type { DeclarationSigner, EthersWalletLike } from "./signer.js";
 export type { SignedPaymentRequest, SignOptions } from "./sign.js";
-export { signPaymentRequestEd25519 } from "./sign-ed25519.js";
+export {
+  signPaymentRequestEd25519,
+  signPaymentRequestEd25519WithSigner,
+} from "./sign-ed25519.js";
 export type {
+  PaymentRequestEd25519Signer,
   SignedPaymentRequestEd25519,
   SignEd25519Options,
 } from "./sign-ed25519.js";

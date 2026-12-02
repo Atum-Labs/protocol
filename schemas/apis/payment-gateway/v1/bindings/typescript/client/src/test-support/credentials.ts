@@ -1,6 +1,11 @@
 // Originator credentials for tests, and the award presentation checked with the reference verifier.
 import { BID_AWARD_ENVELOPE_CONTEXT_URL, BID_AWARD_ENVELOPE_TYPE } from '@atum-labs/award-hash';
 import { BID_AWARD_ENVELOPE_CONTEXT } from '../award-envelope-context.generated';
+import {
+  PAYMENT_REQUEST_ENVELOPE_CONTEXT,
+  PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+  PAYMENT_REQUEST_ENVELOPE_TYPE,
+} from '../pre-context.generated';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- the upstream package is loaded the way
    envelope-signing.ts loads it */
@@ -10,7 +15,7 @@ export const ENVELOPE_DOMAIN = 'did:web:devnet.atum.network';
 
 /**
  * A KnownToAtum credential about `holder`. Its proof is structural: the presentation check does
- * not verify the credential's own signature, but its type must be the presentation's cryptosuite.
+ * not verify the credential's own signature, and its type need not match the holder's key.
  */
 export function credentialFor(holder: string, ed25519 = false): Record<string, unknown> {
   return {
@@ -32,21 +37,59 @@ export function credentialFor(holder: string, ed25519 = false): Record<string, u
   };
 }
 
-/** Verifies an award presentation as a BidAwardEnvelope for `holder` and `challenge`. */
-export function verifyAwardPresentation(
+/**
+ * A credential as Atum ID issues it: the Known to Atum v2 context and a secp256k1 issuer proof,
+ * whatever key the holder signs with.
+ */
+export function atumIdCredentialFor(holder: string): Record<string, unknown> {
+  return {
+    ...credentialFor(holder),
+    '@context': [
+      'https://www.w3.org/2018/credentials/v1',
+      'https://schemas.atum.xyz/credentials/known-to-atum/v2',
+    ],
+  };
+}
+
+interface Expected {
+  holder: string;
+  challenge: string;
+  declarationType?: string;
+}
+
+function verifyAs(
   presentation: unknown,
-  expected: { holder: string; challenge: string; declarationType?: string },
+  expected: Expected,
+  declaration: { type: string; contextUrl: string; context: Record<string, unknown> },
 ): Promise<unknown> {
   return verifyVP(presentation, {
     expectedChallenge: expected.challenge,
     expectedDomain: ENVELOPE_DOMAIN,
     expectedHolder: expected.holder,
-    expectedDeclarationType: expected.declarationType ?? BID_AWARD_ENVELOPE_TYPE,
+    expectedDeclarationType: expected.declarationType ?? declaration.type,
     now: new Date(),
     maxProofAgeMs: 5 * 60 * 1000,
     maxFutureSkewMs: 30 * 1000,
     requiredVCTypes: ['KnownToAtumVerifiableCredential'],
-    envelopeContextUrl: BID_AWARD_ENVELOPE_CONTEXT_URL,
-    extraEnvelopeContexts: { [BID_AWARD_ENVELOPE_CONTEXT_URL]: BID_AWARD_ENVELOPE_CONTEXT },
+    envelopeContextUrl: declaration.contextUrl,
+    extraEnvelopeContexts: { [declaration.contextUrl]: declaration.context },
+  });
+}
+
+/** Verifies an award presentation as a BidAwardEnvelope for `holder` and `challenge`. */
+export function verifyAwardPresentation(presentation: unknown, expected: Expected) {
+  return verifyAs(presentation, expected, {
+    type: BID_AWARD_ENVELOPE_TYPE,
+    contextUrl: BID_AWARD_ENVELOPE_CONTEXT_URL,
+    context: BID_AWARD_ENVELOPE_CONTEXT,
+  });
+}
+
+/** Verifies a request's presentation as a PaymentRequestEnvelope for `holder` and `challenge`. */
+export function verifyRequestPresentation(presentation: unknown, expected: Expected) {
+  return verifyAs(presentation, expected, {
+    type: PAYMENT_REQUEST_ENVELOPE_TYPE,
+    contextUrl: PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+    context: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
   });
 }
