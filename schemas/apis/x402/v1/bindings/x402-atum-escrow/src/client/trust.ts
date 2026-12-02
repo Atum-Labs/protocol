@@ -136,10 +136,10 @@ export interface AtumGatewayTrustOptions {
    * used, so two gateways vouching for different roles on one chain would make the outcome depend
    * on which answers first.
    *
-   * Leading and trailing whitespace and control characters, then trailing slashes, are removed. A
-   * value that is not an array, an entry that is not a string, or an entry with nothing left once
-   * trimmed (`''`, `'/'`, `' '`) is refused when the resolver is built. An empty list trusts no
-   * chain.
+   * Leading and trailing ASCII whitespace and control characters (U+0000 to U+0020), then trailing
+   * slashes, are removed. A value that is not an array, an entry that is not a string, or an entry
+   * with nothing left once trimmed (`''`, `'/'`, `' '`) is refused when the resolver is built. An
+   * empty list trusts no chain.
    */
   gateways?: readonly string[];
   /** The `fetch` to use. Defaults to the global one, read at call time. */
@@ -170,8 +170,8 @@ type GatewayAnswer =
  * requests; failures are never cached, so recovery needs no wait.
  *
  * @throws `Error` when `gateways` is not an array, or a configured gateway is not a string or is
- *   empty once its leading and trailing whitespace and control characters and its trailing slashes
- *   are removed.
+ *   empty once its leading and trailing ASCII whitespace and control characters (U+0000 to U+0020)
+ *   and its trailing slashes are removed.
  *
  * @public
  */
@@ -195,7 +195,7 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
     const trimmed = trimGateway(g);
     if (trimmed === '') {
       throw new Error(
-        'atum-escrow: a trust gateway URL is empty once its whitespace and trailing slashes are removed',
+        'atum-escrow: a trust gateway URL is empty once its surrounding whitespace, control characters and trailing slashes are removed',
       );
     }
     return trimmed;

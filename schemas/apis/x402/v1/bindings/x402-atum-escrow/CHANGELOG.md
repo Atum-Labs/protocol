@@ -65,8 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source chain's roles, and a malformed role was not always refused. `tokens: []` is still valid, and a
   token the payment uses whose decimals are unusable is still refused as `UNTRUSTED_ASSET`.
 - `atumGatewayTrust` throws when it is built with `gateways` that is not an array, or with an entry
-  that is not a string (a hole in a sparse array included) or that is empty once its surrounding
-  whitespace and trailing slashes are removed (`''`, `'/'`, `' '`), instead of making every lookup
+  that is not a string (a hole in a sparse array included) or that is empty once its leading and
+  trailing ASCII whitespace and control characters (U+0000 to U+0020) and its trailing slashes are
+  removed (`''`, `'/'`, `' '`), instead of making every lookup
   request the relative path `/v1/defaults`. Surrounding whitespace is no longer sent as part of a
   gateway URL. `gateways: []` still trusts no chain.
 
