@@ -87,9 +87,10 @@ const config: AtumEscrowServerConfig = {
     symbol: 'USDC',
     decimals: 6,
   },
-  // Exact amount you receive, in atomic units of the destination token.
+  // Default amount you receive, in atomic units of the destination token: what
+  // atumEscrowPrice(config) prices a route at. Omit it to have every route name its own.
   fulfillmentAmount: '10000000',
-  // Markup over fulfillmentAmount to derive each source cap, in basis points (300 = 3%).
+  // Markup over the fulfillment to derive each source cap, in basis points (300 = 3%).
   markupBps: 300,
   fulfillmentProxy: '0x…proxy',
   reserver: '0x…reserver',
@@ -126,7 +127,7 @@ const accepts = Object.entries(config.sources).map(([network, source]) => ({
   scheme: 'atum-escrow',
   network,
   payTo: source.escrow, // funds lock in escrow, not with the merchant
-  price: atumEscrowPrice(config), // must restate the config; any other price is refused
+  price: atumEscrowPrice(config), // the default fulfillment; see per-route prices below
   maxTimeoutSeconds: 60,
 }));
 
@@ -135,6 +136,59 @@ app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 
 `registerAtumEscrowScheme` registers under the `eip155:*` wildcard by default; pass an
 explicit network list as the third argument to pin it.
+
+### Per-route prices and several tokens per source
+
+One registration serves every price. A route's price is what you receive for it, in atomic units
+of the destination token:
+
+```ts
+const report = {
+  scheme: 'atum-escrow',
+  network: 'eip155:8453',
+  payTo: '0x…baseEscrow',
+  price: atumEscrowPrice(config, { fulfillmentAmount: '25000000' }), // 25 USDC to you
+  maxTimeoutSeconds: 60,
+};
+```
+
+The scheme turns that amount into the payer's cap: the amount plus `markupBps`, in the source
+token's units. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
+(0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
+prices the route at that larger amount.
+
+A source chain can offer several tokens sharing one escrow:
+
+```ts
+sources: {
+  'eip155:8453': {
+    escrow: '0x…baseEscrow',
+    assets: [
+      { asset: '0x…baseUSDC', symbol: 'USDC', decimals: 6 },
+      { asset: '0x…baseUSDT', symbol: 'USDT', decimals: 6 },
+    ],
+  },
+},
+```
+
+Each 402 option offers exactly one token, so a route on such a source names it, and lists one
+option per token it accepts:
+
+```ts
+const accepts = ['0x…baseUSDC', '0x…baseUSDT'].map((sourceAsset) => ({
+  scheme: 'atum-escrow',
+  network: 'eip155:8453',
+  payTo: '0x…baseEscrow',
+  price: atumEscrowPrice(config, { fulfillmentAmount: '25000000', sourceAsset }),
+  maxTimeoutSeconds: 60,
+}));
+```
+
+A route that names no token on a source listing several is refused rather than defaulted to the
+first, so the order of the list never decides what payers are charged in. A price that names a
+token belongs to that token's network: reused on a network that does not list the token, it is
+refused there. List only tokens your payers' trust source lists for that chain, with the same
+symbol and decimals; a payer refuses a token it cannot price.
 
 Each 402 binds its accepts to the requested page: the scheme adds `extra.atumResource` (method,
 path and parsed query) automatically. Two things decide how precise that page is:
@@ -160,11 +214,12 @@ A config that cannot serve payers throws `AtumEscrowConfigError`, whose `code` s
 
 | `code`                  | When          | Meaning                                                                                    |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------ |
-| `INVALID_CONFIG`        | at startup    | a field is malformed; the message names its path                                           |
+| `INVALID_CONFIG`        | at startup    | a field is malformed (the message names its path), or `atumEscrowPrice` got a malformed option |
 | `ASSETS_NOT_COMPARABLE` | at startup    | a source token is not the same money as the destination token (`network` names the source) |
-| `CAP_BELOW_PRICE`       | at startup    | a source's cap, rounded down to whole units, would be worth less than `fulfillmentAmount`  |
-| `PRICE_CONFLICT`        | first request | a route's `price` is not `atumEscrowPrice(config)`; x402 does not price routes at startup  |
-| `SOURCE_NOT_CONFIGURED` | first request | a route's network has no source in `sources` (`network` names it)                          |
+| `CAP_BELOW_PRICE`       | at startup    | a source token's cap, rounded down to whole units, would be worth less than `fulfillmentAmount` |
+| `CAP_BELOW_PRICE`       | first request | the same, for a route's own amount                                                         |
+| `PRICE_CONFLICT`        | first request | a route's `price` is not a positive atomic amount of the destination token, or names no token on a source listing several; x402 does not price routes at startup |
+| `SOURCE_NOT_CONFIGURED` | first request | a route's network has no source in `sources`, or its price names a token that source does not list (`network` names it) |
 
 Two tokens are the same money when they share a symbol or sit in one peg group. The default groups
 are the payer client's `DEFAULT_PEG_GROUPS` (the US-dollar stablecoins); `pegGroups` in the config
@@ -716,13 +771,14 @@ payment for a purchase that may have gone through.
 
 ## How pricing works
 
-The merchant pins an exact `fulfillmentAmount` (what it receives, in the destination token's
-atomic units) and adds a static markup to derive each source option's cap (`amount`): the
-fulfillment plus markup, converted into the source token's atomic units with both tokens'
-declared decimals and rounded down. A corridor whose rounded cap would be worth less than the
-fulfillment is refused at startup. The payer signs a
+Each route pins an exact fulfillment (what the merchant receives for it, in the destination
+token's atomic units; the config's `fulfillmentAmount` by default) and the scheme adds a static
+markup to derive the cap (`amount`) in the route's source token: the fulfillment plus markup,
+converted into that token's atomic units with both tokens' declared decimals and rounded down. A
+corridor whose rounded cap would be worth less than the fulfillment is refused: at startup for the
+configured default, when the route is priced for a route's own amount. The payer signs a
 `max_source_amount` no greater than that cap; the merchant always receives exactly
-`fulfillmentAmount`, and the headroom covers settlement margin and gas. The payer refuses a cap
+the route's fulfillment, and the headroom covers settlement margin and gas. The payer refuses a cap
 more than `maxMarkupBps` above `fulfillmentAmount` (compared in one unit, and only between tokens
 it treats as the same money), so the markup also bounds what the payer can lose — see
 [Trusted corridors and the spend cap](#trusted-corridors-and-the-spend-cap). A payer may
