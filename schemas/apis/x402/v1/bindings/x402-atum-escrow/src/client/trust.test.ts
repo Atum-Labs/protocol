@@ -754,3 +754,161 @@ describe('atumGatewayTrust — concurrent lookups', () => {
     expect(secondRound).toContain(defaultsUrl(MAINNET_GW, BASE));
   });
 });
+
+describe('atumGatewayTrust — gateway URL normalisation', () => {
+  it('strips only the trailing slash from a gateway with a path prefix', async () => {
+    // Only trailing slashes go: the path prefix is part of the gateway's address, and dropping
+    // or doubling a slash inside it would name a different resource.
+    const { fetch, requests } = fakeFetch(() => json(baseDefaults));
+    await atumGatewayTrust({ gateways: ['https://gw.example/base/'], fetch, now: fixedNow })(BASE);
+    expect(requests.map((r) => r.url)).toEqual([defaultsUrl('https://gw.example/base', BASE)]);
+  });
+
+  it('leaves a long run of non-trailing slashes intact and completes', async () => {
+    // A long slash run followed by another character has nothing trailing to strip. A
+    // backtracking normaliser rescans the run from every offset before concluding so, which is
+    // quadratic and takes seconds at this size; a linear scan takes well under a millisecond.
+    // The explicit per-test timeout is what catches the former, since the default would not.
+    const gateway = `${'/'.repeat(100_000)}x`;
+    // Recorded without URL parsing: the gateway is not an absolute URL, and only the string the
+    // resolver hands to fetch matters here.
+    const urls: string[] = [];
+    const recording = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      urls.push(urlOf(input));
+      return notFound();
+    });
+    const err = await trustFailure(
+      atumGatewayTrust({
+        gateways: [gateway],
+        fetch: recording as unknown as typeof fetch,
+        now: fixedNow,
+      })(BASE),
+    );
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual([defaultsUrl(gateway, BASE)]);
+  }, 500);
+
+  it('trims a long run of trailing slashes', async () => {
+    // Checks only that a long trailing run is removed in full. A backtracking pattern matches an
+    // all-trailing run in one pass, so this cannot tell linear from quadratic; the non-trailing
+    // test above is the one that does.
+    const { fetch, requests } = fakeFetch(() => json(baseDefaults));
+    await atumGatewayTrust({
+      gateways: [`https://gw.example${'/'.repeat(100_000)}`],
+      fetch,
+      now: fixedNow,
+    })(BASE);
+    expect(requests.map((r) => r.url)).toEqual([defaultsUrl('https://gw.example', BASE)]);
+  }, 500);
+
+  /** Records the exact string handed to fetch, without URL parsing, and answers 404. */
+  function recordingFetch() {
+    const urls: string[] = [];
+    const fn = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      urls.push(urlOf(input));
+      return notFound();
+    });
+    return { fetch: fn as unknown as typeof fetch, urls };
+  }
+
+  it.each([
+    ['a leading space', ' https://gw.example'],
+    ['a trailing slash then a space', 'https://gw.example/ '],
+    ['a trailing slash then a newline', 'https://gw.example/\n'],
+  ])(
+    'removes outer whitespace before trailing slashes from a gateway with %s',
+    async (_label, configured) => {
+      // Whitespace left after the slash would shield the slash from trimming, and whitespace
+      // carried into the request is a different string from the one the gateway serves.
+      const { fetch, requests } = fakeFetch(() => json(baseDefaults));
+      await atumGatewayTrust({ gateways: [configured], fetch, now: fixedNow })(BASE);
+      expect(requests.map((r) => r.url)).toEqual([
+        'https://gw.example/v1/defaults?chain_id=eip155%3A8453',
+      ]);
+    },
+  );
+
+  it('accepts a relative path prefix and requests the defaults beneath it', async () => {
+    // A same-origin reverse proxy in a browser is a legitimate deployment: a relative prefix that
+    // is non-empty after trimming is accepted, not mistaken for the empty-gateway misconfiguration.
+    const { fetch, urls } = recordingFetch();
+    const resolve = atumGatewayTrust({ gateways: ['/proxy/atum/'], fetch, now: fixedNow });
+    const err = await trustFailure(resolve(BASE));
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual(['/proxy/atum/v1/defaults?chain_id=eip155%3A8453']);
+  });
+
+  it('removes long runs of outer whitespace in linear time', async () => {
+    // A backtracking trim pattern rescans a whitespace run from every offset when the run is
+    // followed by something it cannot match, which is quadratic at this size; the explicit
+    // per-test timeout catches that, since the default would not.
+    const { fetch, urls } = recordingFetch();
+    const gateway = `${' '.repeat(100_000)}x${' '.repeat(100_000)}`;
+    const err = await trustFailure(
+      atumGatewayTrust({ gateways: [gateway], fetch, now: fixedNow })(BASE),
+    );
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual(['x/v1/defaults?chain_id=eip155%3A8453']);
+  }, 500);
+});
+
+describe('atumGatewayTrust — gateway validation at construction', () => {
+  // A gateway that is empty once its outer whitespace and control characters (U+0000–U+0020, what
+  // URL parsing strips) and then its trailing slashes are removed has no origin, so every lookup
+  // would request a bare relative path. That is a misconfiguration, refused when the resolver is
+  // built rather than surfacing later as an unexplained per-payment failure.
+  function expectRefusedAtConstruction(gateways: readonly string[]): void {
+    const { fetch, spy } = fakeFetch(() => json(baseDefaults));
+    let thrown: unknown;
+    try {
+      atumGatewayTrust({ gateways, fetch, now: fixedNow });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const message = (thrown as Error).message;
+    expect(message.startsWith('atum-escrow: ')).toBe(true);
+    expect(message).toMatch(/gateway/i);
+    expect(spy).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    ['an empty string', ['']],
+    ['a single slash', ['/']],
+    ['only slashes', ['///']],
+    ['an empty entry among valid gateways', ['https://gw.example', '']],
+    ['a single space', [' ']],
+    ['a tab', ['\t']],
+    ['a newline', ['\n']],
+    ['a space then a slash', [' /']],
+    ['a slash then a space', ['/ ']],
+    ['a slash wrapped in a tab and a newline', ['\t/\n']],
+    ['a whitespace-and-slash entry among valid gateways', ['https://gw.example', ' /']],
+  ])('refuses %s synchronously, before any lookup', (_label, gateways) => {
+    expectRefusedAtConstruction(gateways);
+  });
+
+  // The option is typed as strings, but an untyped caller (plain JavaScript, parsed config) can
+  // hand over anything; a non-string has no address to ask, so it is refused the same way rather
+  // than coerced into a URL such as "undefined/v1/defaults".
+  it.each([
+    ['an empty array', [[]]],
+    ['undefined', [undefined]],
+    ['null', [null]],
+    ['a number', [42]],
+  ])('refuses %s as a gateway entry synchronously, before any lookup', (_label, gateways) => {
+    expectRefusedAtConstruction(gateways as unknown as string[]);
+  });
+
+  it('accepts a valid gateway list at construction', () => {
+    const { fetch } = fakeFetch(() => json(baseDefaults));
+    expect(() =>
+      atumGatewayTrust({ gateways: ['https://gw.example/'], fetch, now: fixedNow }),
+    ).not.toThrow();
+  });
+
+  it('accepts the default gateways at construction', () => {
+    const { fetch } = fakeFetch(() => json(baseDefaults));
+    expect(() => atumGatewayTrust({ fetch, now: fixedNow })).not.toThrow();
+  });
+});

@@ -135,6 +135,10 @@ export interface AtumGatewayTrustOptions {
    * Each chain must be served by at most one gateway in the list: the first trusted answer is
    * used, so two gateways vouching for different roles on one chain would make the outcome depend
    * on which answers first.
+   *
+   * Surrounding whitespace and trailing slashes are removed; an entry with nothing left after that
+   * (`''`, `'/'`, `' '`), or one that is not a string, is refused when the resolver is built. An
+   * empty list trusts no chain.
    */
   gateways?: readonly string[];
   /** The `fetch` to use. Defaults to the global one, read at call time. */
@@ -164,12 +168,28 @@ type GatewayAnswer =
  * Trusted answers are cached per chain, and concurrent lookups for a chain share one round of
  * requests; failures are never cached, so recovery needs no wait.
  *
+ * @throws `Error` when a configured gateway is not a string, or is empty once its surrounding
+ *   whitespace and trailing slashes are removed.
+ *
  * @public
  */
 export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustResolver {
-  const gateways = (options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS).map((g) =>
-    g.replace(/\/+$/, ''),
-  );
+  // An entry with nothing left once trimmed ('', '/', ' /') would make every lookup request the bare
+  // path '/v1/defaults', which a browser resolves against the page's own origin; refusing it here
+  // reports the misconfiguration once instead of on every payment. Other malformed URLs are left to
+  // fetch to reject.
+  const gateways = (options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS).map((g: unknown) => {
+    if (typeof g !== 'string') {
+      throw new Error('atum-escrow: a trust gateway URL must be a string');
+    }
+    const trimmed = trimGateway(g);
+    if (trimmed === '') {
+      throw new Error(
+        'atum-escrow: a trust gateway URL is empty once its whitespace and trailing slashes are removed',
+      );
+    }
+    return trimmed;
+  });
   const now = options.now ?? (() => Date.now());
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -288,6 +308,19 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
     inFlight.set(network, promise);
     return promise;
   };
+}
+
+// The gateway without the leading and trailing whitespace and control characters URL parsing
+// drops (U+0000 to U+0020), then without trailing slashes. A scan rather than /\/+$/: a
+// backtracking regex rescans a slash run from every offset before failing at `$`, which is
+// quadratic in the run's length.
+function trimGateway(url: string): string {
+  let start = 0;
+  let end = url.length;
+  while (start < end && url.charCodeAt(start) <= 0x20) start++;
+  while (end > start && url.charCodeAt(end - 1) <= 0x20) end--;
+  while (end > start && url.charCodeAt(end - 1) === 0x2f) end--;
+  return url.slice(start, end);
 }
 
 const TRUST_ERROR_CODES: Record<AtumEscrowTrustErrorCode, true> = {
