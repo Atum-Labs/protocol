@@ -48,6 +48,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
 
+### Fixed
+- The client keeps the code of a refusal raised by another Atum package's copy of
+  `AtumEscrowTrustError`, so a resolver such as `@atum-labs/mppx-atum-escrow`'s `atumGatewayTrust()`
+  passed as `trust` reports `CHAIN_NOT_TRUSTED` (or any other refusal) as itself instead of as the
+  retryable `TRUST_SOURCE_UNAVAILABLE`. The error carries the network the client looked up and the
+  original as `cause`.
+- The client checks a custom `TrustResolver`'s answer before using it, for the source and the
+  destination chain alike. An answer that is not a roles object (`undefined`, an array, …), a role
+  that is not a non-empty string, a `tokens` member that is not an array, a token that is not an
+  object or whose `symbol` or `address` is not a non-empty string, or an `svmMessageScheme` that is
+  set but not a string is refused with `TRUST_SOURCE_UNAVAILABLE` before anything is signed. Previously a missing destination answer could be checked against the
+  source chain's roles, and a malformed role was not always refused. `tokens: []` is still
+  valid, and a token listed with unusable decimals is still refused as `UNTRUSTED_ASSET`.
+
 ## [0.6.0] - 2026-11-03
 
 > **BREAKING: the client, the server and the facilitator must all run 0.6.0.** A payment's

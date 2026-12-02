@@ -30,6 +30,8 @@ import { caipEqual } from '../internal';
 import {
   AtumEscrowTrustError,
   atumGatewayTrust,
+  readTrustRefusal,
+  readTrustedRoles,
   type AtumEscrowTrustErrorCode,
   type TrustResolver,
   type TrustedRoles,
@@ -509,17 +511,72 @@ export class AtumEscrowClientScheme implements SchemeNetworkClient {
   }
 
   private async resolveTrust(network: string): Promise<TrustedRoles> {
+    let answer: unknown;
     try {
-      return await this.trust(network);
+      answer = await this.trust(network);
     } catch (err) {
-      if (err instanceof AtumEscrowTrustError) throw err;
+      if (isOwnTrustError(err)) throw err;
+      // A refusal from another copy of the error class keeps its verdict: relabelling a permanent
+      // refusal such as CHAIN_NOT_TRUSTED as unavailable would present it as retryable.
+      const refusal = readTrustRefusal(err);
+      if (refusal) {
+        throw new AtumEscrowTrustError({
+          code: refusal.code,
+          network,
+          field: refusal.field,
+          expected: refusal.expected,
+          actual: refusal.actual,
+          cause: err,
+          message: refusal.message.startsWith('atum-escrow:')
+            ? refusal.message
+            : `atum-escrow: ${refusal.message}`,
+        });
+      }
       throw new AtumEscrowTrustError({
         code: 'TRUST_SOURCE_UNAVAILABLE',
         network,
         cause: err,
-        message: `atum-escrow: the trust source failed for ${network}: ${err instanceof Error ? err.message : String(err)}`,
+        message: `atum-escrow: the trust source failed for ${network}: ${describeFailure(err)}`,
       });
     }
+    // A custom resolver is not checked at run time: it can answer `undefined` for a chain it has no
+    // entry for, or roles with a field missing, and neither is the same as vouching for nothing. A
+    // getter or iterator on the answer that throws makes it just as unusable.
+    let roles: TrustedRoles | undefined;
+    let readFailure: unknown;
+    try {
+      roles = readTrustedRoles(answer);
+    } catch (err) {
+      readFailure = err;
+    }
+    if (!roles) {
+      throw new AtumEscrowTrustError({
+        code: 'TRUST_SOURCE_UNAVAILABLE',
+        network,
+        ...(readFailure !== undefined ? { cause: readFailure } : {}),
+        message: `atum-escrow: the trust source answered ${network} with something other than well-formed roles`,
+      });
+    }
+    return roles;
+  }
+}
+
+// A rejected value is arbitrary: a proxy's getPrototypeOf trap makes `instanceof` itself throw.
+function isOwnTrustError(err: unknown): boolean {
+  try {
+    return err instanceof AtumEscrowTrustError;
+  } catch {
+    return false;
+  }
+}
+
+// Describing a rejected value must not throw, or it would replace the refusal being built: a
+// null-prototype object has no string form, and a message getter or Symbol.toPrimitive can throw.
+function describeFailure(err: unknown): string {
+  try {
+    return err instanceof Error ? String(err.message) : String(err);
+  } catch {
+    return 'a value that cannot be described';
   }
 }
 

@@ -53,8 +53,9 @@ export interface TrustedRoles {
  * Answers which addresses the payer trusts on a chain, given its CAIP-2 id.
  *
  * Rejects with {@link AtumEscrowTrustError} `CHAIN_NOT_TRUSTED` when it vouches for nothing on the
- * chain, and `TRUST_SOURCE_UNAVAILABLE` when it cannot find out. Any other rejection is reported by
- * the client as `TRUST_SOURCE_UNAVAILABLE`.
+ * chain, and `TRUST_SOURCE_UNAVAILABLE` when it cannot find out. A rejection with another Atum
+ * package's `AtumEscrowTrustError` keeps its code; any other rejection, and an answer that is not
+ * well-formed roles, is reported by the client as `TRUST_SOURCE_UNAVAILABLE`.
  *
  * @public
  */
@@ -287,6 +288,120 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
     inFlight.set(network, promise);
     return promise;
   };
+}
+
+const TRUST_ERROR_CODES: Record<AtumEscrowTrustErrorCode, true> = {
+  UNTRUSTED_ESCROW: true,
+  UNTRUSTED_PAY_TO: true,
+  UNTRUSTED_RESERVER: true,
+  UNTRUSTED_RELEASER: true,
+  UNTRUSTED_FULFILLMENT_PROXY: true,
+  UNTRUSTED_ASSET: true,
+  ASSETS_NOT_COMPARABLE: true,
+  MARKUP_EXCEEDED: true,
+  CHAIN_NOT_TRUSTED: true,
+  TRUST_SOURCE_UNAVAILABLE: true,
+  UNSUPPORTED_ESCROW_SCHEME: true,
+};
+
+/** The fields of a trust refusal read from another copy of {@link AtumEscrowTrustError}. */
+export interface TrustRefusal {
+  code: AtumEscrowTrustErrorCode;
+  message: string;
+  field?: string;
+  expected?: string;
+  actual?: string;
+}
+
+/**
+ * Read a trust refusal raised by any copy of {@link AtumEscrowTrustError}, not only this one. Each
+ * published Atum package bundles its own copy of the class, so a resolver from another package
+ * throws an error `instanceof` does not recognise; the name and a known code identify it instead.
+ * A code without the name is not enough, since any error may carry a `code` property.
+ */
+export function readTrustRefusal(err: unknown): TrustRefusal | undefined {
+  // Reading a rejected value can run its getters or proxy traps. One that throws makes the refusal
+  // unreadable, which is reported like any other failure rather than escaping as its own error.
+  try {
+    if (!(err instanceof Error) || err.name !== 'AtumEscrowTrustError') return undefined;
+    const e = err as Error & Record<string, unknown>;
+    const code = e['code'];
+    if (typeof code !== 'string' || !Object.hasOwn(TRUST_ERROR_CODES, code)) return undefined;
+    const text = (key: string): string | undefined => {
+      const value = e[key];
+      return typeof value === 'string' ? value : undefined;
+    };
+    return {
+      code: code as AtumEscrowTrustErrorCode,
+      message: text('message') ?? `the trust source refused with ${code}`,
+      field: text('field'),
+      expected: text('expected'),
+      actual: text('actual'),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read a resolver's answer as trusted roles, or `undefined` when it is not well formed. A custom
+ * resolver is typed but not checked at run time, and every field of the answer is used somewhere:
+ * a role the client compares on one chain is the same field it ignores on another, and the token
+ * decimals feed the cap arithmetic, so a malformed answer is refused whole rather than in part.
+ */
+export function readTrustedRoles(value: unknown): TrustedRoles | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  // Each field is read once and the result is built from what was checked, so an answer whose
+  // properties are getters cannot pass the check and then return something else.
+  const escrowContract = v['escrowContract'];
+  const quoteSelector = v['quoteSelector'];
+  const fulfillmentVerifierAccount = v['fulfillmentVerifierAccount'];
+  const fulfillmentProxy = v['fulfillmentProxy'];
+  const svmMessageScheme = v['svmMessageScheme'];
+  if (
+    !nonEmptyString(escrowContract) ||
+    !nonEmptyString(quoteSelector) ||
+    !nonEmptyString(fulfillmentVerifierAccount) ||
+    !nonEmptyString(fulfillmentProxy)
+  ) {
+    return undefined;
+  }
+  // Absent and '' both mean the 32-byte hash; any other non-string is malformed, not absent.
+  if (svmMessageScheme !== undefined && typeof svmMessageScheme !== 'string') return undefined;
+  const tokens = readResolverTokens(v['tokens']);
+  if (!tokens) return undefined;
+  return {
+    escrowContract,
+    quoteSelector,
+    fulfillmentVerifierAccount,
+    fulfillmentProxy,
+    tokens,
+    ...(svmMessageScheme !== undefined ? { svmMessageScheme } : {}),
+  };
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+/**
+ * A resolver's token list, copied entry by entry. Decimals are copied as read but not checked
+ * here: a token listed with decimals the cap arithmetic cannot use is refused where it is looked
+ * up, as `UNTRUSTED_ASSET` naming that asset, because the payer's own resolver will answer the
+ * same way on every retry.
+ */
+function readResolverTokens(value: unknown): TrustedToken[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tokens: TrustedToken[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return undefined;
+    const t = entry as Record<string, unknown>;
+    const { symbol, address, decimals } = t;
+    if (!nonEmptyString(symbol) || !nonEmptyString(address)) return undefined;
+    tokens.push({ symbol, address, decimals: decimals as number });
+  }
+  return tokens;
 }
 
 function readRoles(body: unknown, network: string): TrustedRoles | undefined {
