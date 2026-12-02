@@ -226,7 +226,12 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request parameters',
-                501: 'Endpoint not yet implemented'
+                500: `Internal server error. Nothing was prepared and there is nothing to sign.
+`,
+                501: 'Endpoint not yet implemented',
+                503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+delay.
+`
             }
         });
     }
