@@ -15,6 +15,8 @@ import {
   atumEscrowPrice,
   registerAtumEscrowScheme,
   type AtumEscrowServerConfig,
+  type AtumEscrowSourceAsset,
+  type AtumEscrowSourceEscrow,
 } from './index';
 import {
   buildRequirement,
@@ -34,8 +36,17 @@ import { DEFAULT_PEG_GROUPS } from '../peg';
 import { maxSourceAmount } from '../source-cap';
 
 const SOURCE_NETWORK = 'eip155:8453';
+
+/**
+ * A config whose every source names a single token, so a test reads that token's fields straight
+ * off the fixture; still assignable to the config type, which also admits a source listing several.
+ */
+type SingleTokenConfig = Omit<AtumEscrowServerConfig, 'sources'> & {
+  sources: Record<string, AtumEscrowSourceEscrow & AtumEscrowSourceAsset>;
+};
+
 // Narrowed to always carry the default fulfillment, so tests can read it as the corridor's amount.
-const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
+const config: SingleTokenConfig & { fulfillmentAmount: string } = {
   destination: {
     network: 'eip155:42161',
     asset: '0x52e52f345139e57b87d288c9ea794bb3fbe591c3',

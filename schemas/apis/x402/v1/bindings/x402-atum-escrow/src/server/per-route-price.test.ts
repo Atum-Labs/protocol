@@ -30,7 +30,13 @@ import type {
   Price,
   SchemeNetworkServer,
 } from '@x402/core/types';
-import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
+import {
+  AtumEscrowServerScheme,
+  atumEscrowPrice,
+  type AtumEscrowServerConfig,
+  type AtumEscrowSourceAsset,
+  type AtumEscrowSourceEscrow,
+} from './index';
 import {
   expectConfigError,
   httpRequest,
@@ -51,8 +57,16 @@ const DEST_ASSET = '0x52e52f345139e57b87d288c9ea794bb3fbe591c3';
 /** A USDC contract on another chain: a real token address this corridor does not configure. */
 const UNCONFIGURED_TOKEN = '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85';
 
+/**
+ * A config whose every source names a single token, so a test reads that token's fields straight
+ * off the fixture; still assignable to the config type, which also admits a source listing several.
+ */
+type SingleTokenConfig = Omit<AtumEscrowServerConfig, 'sources'> & {
+  sources: Record<string, AtumEscrowSourceEscrow & AtumEscrowSourceAsset>;
+};
+
 // Narrowed to always carry the default fulfillment, so tests can read it as the corridor's amount.
-const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
+const config: SingleTokenConfig & { fulfillmentAmount: string } = {
   destination: {
     network: DEST_NETWORK,
     asset: DEST_ASSET,
@@ -79,7 +93,9 @@ const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
 };
 
 /** `config` with no default price, so every route must name its own fulfillment. */
-function withoutFulfillment(base: AtumEscrowServerConfig): AtumEscrowServerConfig {
+function withoutFulfillment<C extends AtumEscrowServerConfig>(
+  base: C,
+): Omit<C, 'fulfillmentAmount'> {
   const { fulfillmentAmount: _omitted, ...rest } = base;
   return rest;
 }
@@ -90,7 +106,7 @@ const X1 = '5000000';
 const X2 = '25000000';
 
 /** The source cap for fulfillment `x` on `serverConfig`'s source, by the published arithmetic. */
-function capOf(x: string, serverConfig: AtumEscrowServerConfig = config): string {
+function capOf(x: string, serverConfig: SingleTokenConfig = config): string {
   return maxSourceAmount({
     fulfillmentAmount: x,
     markupBps: serverConfig.markupBps,
@@ -611,7 +627,7 @@ describe('enhancePaymentRequirements without a priced route', () => {
  */
 describe('a per-route price whose cap equals the default cap', () => {
   const DEST_ASSET_18 = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d';
-  const fine: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
+  const fine: SingleTokenConfig & { fulfillmentAmount: string } = {
     ...config,
     destination: { ...config.destination, asset: DEST_ASSET_18, decimals: 18 },
     fulfillmentAmount: '10000000000000000000',

@@ -18,7 +18,13 @@ import { x402Client } from '@x402/core/client';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type { Network, PaymentPayload, PaymentRequirements, Price } from '@x402/core/types';
-import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
+import {
+  AtumEscrowServerScheme,
+  atumEscrowPrice,
+  type AtumEscrowServerConfig,
+  type AtumEscrowSourceAsset,
+  type AtumEscrowSourceEscrow,
+} from './index';
 import {
   buildRequirement,
   expectConfigError,
@@ -37,8 +43,16 @@ const DEST_ASSET = '0x52e52f345139e57b87d288c9ea794bb3fbe591c3';
 /** An 18-decimal USDC on the destination chain, for a corridor whose two sides differ in decimals. */
 const DEST_ASSET_18 = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d';
 
+/**
+ * A config whose every source names a single token, so a test reads that token's fields straight
+ * off the fixture; still assignable to the config type, which also admits a source listing several.
+ */
+type SingleTokenConfig = Omit<AtumEscrowServerConfig, 'sources'> & {
+  sources: Record<string, AtumEscrowSourceEscrow & AtumEscrowSourceAsset>;
+};
+
 // Narrowed to always carry the default fulfillment, so tests can read it as the corridor's amount.
-const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
+const config: SingleTokenConfig & { fulfillmentAmount: string } = {
   destination: {
     network: DEST_NETWORK,
     asset: DEST_ASSET,
@@ -68,7 +82,7 @@ const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
  * The same corridor paying out in an 18-decimal destination token: ten whole tokens, so the
  * source cap is the same 10.3 tokens as the 6-decimal corridor, stated in the source's 6 decimals.
  */
-const config18: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
+const config18: SingleTokenConfig & { fulfillmentAmount: string } = {
   ...config,
   destination: { ...config.destination, asset: DEST_ASSET_18, decimals: 18 },
   fulfillmentAmount: '10000000000000000000',
