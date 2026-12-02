@@ -21,6 +21,8 @@ import {
   expectConfigError,
   expressTransport,
   httpRequest,
+  pricedBase,
+  pricedRequirement,
   rejectionOf,
   thrownBy,
   type ExpressLikeRequest,
@@ -29,9 +31,11 @@ import { assertCapWithinBound } from '../client/cap';
 import { AtumEscrowTrustError } from '../client/trust';
 import { DEFAULT_PEG_GROUPS as CLIENT_DEFAULT_PEG_GROUPS } from '../client';
 import { DEFAULT_PEG_GROUPS } from '../peg';
+import { maxSourceAmount } from '../source-cap';
 
 const SOURCE_NETWORK = 'eip155:8453';
-const config: AtumEscrowServerConfig = {
+// Narrowed to always carry the default fulfillment, so tests can read it as the corridor's amount.
+const config: AtumEscrowServerConfig & { fulfillmentAmount: string } = {
   destination: {
     network: 'eip155:42161',
     asset: '0x52e52f345139e57b87d288c9ea794bb3fbe591c3',
@@ -67,15 +71,7 @@ describe('AtumEscrowServerScheme', () => {
   });
 
   it('points payTo at the source escrow and attaches the extra.atum block', async () => {
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset: config.sources[SOURCE_NETWORK].asset,
-      amount: '10300000',
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK);
     const { requirement: enhanced } = await buildRequirement(scheme, base);
 
     expect(enhanced.payTo).toBe(config.sources[SOURCE_NETWORK].escrow);
@@ -153,15 +149,10 @@ describe('AtumEscrowServerScheme', () => {
       ...config,
       fulfillmentVerifierEndpoint: ' https://verifier.exa\tmple/v1\n',
     });
-    const { requirement } = await buildRequirement(padded, {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset: config.sources[SOURCE_NETWORK].asset,
-      amount: '10300000',
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    });
+    const { requirement } = await buildRequirement(
+      padded,
+      await pricedBase(padded, atumEscrowPrice(config), SOURCE_NETWORK),
+    );
     expect(
       (requirement.extra as { atum: Record<string, unknown> }).atum.fulfillmentVerifierEndpoint,
     ).toBe('https://verifier.example/v1');
@@ -174,28 +165,21 @@ describe('AtumEscrowServerScheme', () => {
  * discards an identifier a merchant that tracks the purchase itself has already declared.
  */
 describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
-  const base: PaymentRequirements = {
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: config.sources[SOURCE_NETWORK].asset,
-    amount: '10300000',
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  };
+  /** The default-priced base, built as core builds it for a route. */
+  const base = () => pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK);
   const identifierOf = (extensions: Record<string, unknown>) =>
     (extensions['payment-identifier'] as { info: { required?: boolean; id?: string } }).info;
 
   it('declares the payment-identifier extension as required', async () => {
     // Declaring it is what tells a payer — including one that knows nothing about this scheme —
     // that a payment without an identifier will be refused.
-    const { extensions } = await buildRequirement(scheme, base);
+    const { extensions } = await buildRequirement(scheme, await base());
     expect(identifierOf(extensions).required).toBe(true);
   });
 
   it("publishes the identifier's schema alongside the declaration", async () => {
     // So a payer can validate what it is being asked for without knowing this scheme.
-    const { extensions } = await buildRequirement(scheme, base);
+    const { extensions } = await buildRequirement(scheme, await base());
     const declaration = extensions['payment-identifier'] as { schema?: { properties?: unknown } };
     expect(declaration.schema).toBeDefined();
     expect(
@@ -207,8 +191,8 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
     // Guards against a well-meaning "just generate one" regression. A merchant-invented
     // identifier looks like an idempotency key but is stable only for a payer that reuses one
     // 402, so any payer whose re-attempt re-fetches the 402 gets a second payment.
-    const a = await buildRequirement(scheme, base);
-    const b = await buildRequirement(scheme, base);
+    const a = await buildRequirement(scheme, await base());
+    const b = await buildRequirement(scheme, await base());
     expect(identifierOf(a.extensions).id).toBeUndefined();
     expect(identifierOf(b.extensions).id).toBeUndefined();
   });
@@ -220,7 +204,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
     const declared = {
       'payment-identifier': { info: { required: true, id: 'order_4711_a1b2c3d4' } },
     };
-    const enhanced = await scheme.enhancePaymentRequirements(base);
+    const enhanced = await scheme.enhancePaymentRequirements(await base());
     const paymentRequiredResponse = { x402Version: 2, accepts: [enhanced], extensions: declared };
     await scheme.enrichPaymentRequiredResponse({
       requirements: [enhanced],
@@ -233,7 +217,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
   it('leaves extra.atum as built and adds only the page the payment is bound to', async () => {
     // Core asserts an additive-only mutation policy on `extra` after this hook, so the atum block
     // must come back as the very object enhancePaymentRequirements built, never re-stamped.
-    const enhanced = await scheme.enhancePaymentRequirements(base);
+    const enhanced = await scheme.enhancePaymentRequirements(await base());
     const accepts = await scheme.enrichPaymentRequiredResponse({
       requirements: [enhanced],
       resourceInfo: { url: 'https://example.test/configured' },
@@ -249,7 +233,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
   });
 
   const resourceFor = async (transportContext: unknown) => {
-    const enhanced = await scheme.enhancePaymentRequirements(base);
+    const enhanced = await scheme.enhancePaymentRequirements(await base());
     const accepts = await scheme.enrichPaymentRequiredResponse({
       requirements: [enhanced],
       resourceInfo: { url: 'https://example.test/configured' },
@@ -415,13 +399,15 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
 
   it('refuses a route that sets extra.atumResource itself', async () => {
     const err = await rejectionOf(
-      scheme.enhancePaymentRequirements({ ...base, extra: { atumResource: 'GET /elsewhere' } }),
+      pricedRequirement(scheme, atumEscrowPrice(config), SOURCE_NETWORK, {
+        extra: { atumResource: 'GET /elsewhere' },
+      }),
     );
     expectConfigError(err, 'INVALID_CONFIG', SOURCE_NETWORK);
   });
 
   it('binds to resourceInfo.url when the 402 is not for an HTTP request', async () => {
-    const enhanced = await scheme.enhancePaymentRequirements(base);
+    const enhanced = await scheme.enhancePaymentRequirements(await base());
     const accepts = await scheme.enrichPaymentRequiredResponse({
       requirements: [enhanced],
       resourceInfo: { url: 'mcp://tools/report' },
@@ -431,7 +417,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
   });
 
   it('refuses to publish a 402 it cannot bind to a page', async () => {
-    const enhanced = await scheme.enhancePaymentRequirements(base);
+    const enhanced = await scheme.enhancePaymentRequirements(await base());
     const err = await rejectionOf(
       scheme.enrichPaymentRequiredResponse({
         requirements: [enhanced],
@@ -455,7 +441,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
       extra: { somethingElse: true },
     };
     const accepts = await scheme.enrichPaymentRequiredResponse({
-      requirements: [foreign, await scheme.enhancePaymentRequirements(base)],
+      requirements: [foreign, await scheme.enhancePaymentRequirements(await base())],
       resourceInfo: { url: 'https://example.test/paid' },
       paymentRequiredResponse: { x402Version: 2, accepts: [] },
     } as never);
@@ -466,7 +452,7 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
     // The atum block names a source escrow, so there is nothing to emit without one. Failing
     // here beats serving a 402 whose corridor data is missing.
     const err = await rejectionOf(
-      scheme.enhancePaymentRequirements({ ...base, network: 'eip155:999999' }),
+      scheme.enhancePaymentRequirements({ ...(await base()), network: 'eip155:999999' }),
     );
     const configError = expectConfigError(err, 'SOURCE_NOT_CONFIGURED', 'eip155:999999');
     expect(configError.message).toMatch(/no source option/);
@@ -475,7 +461,9 @@ describe('AtumEscrowServerScheme — declaring the purchase identifier', () => {
   it('preserves a route-level extra instead of replacing it', async () => {
     // The atum block is merged in alongside whatever the merchant set on the route, so replacing
     // `extra` wholesale would discard the route's own fields.
-    const withRouteExtra: PaymentRequirements = { ...base, extra: { routeHint: 'abc' } };
+    const withRouteExtra = await pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK, {
+      extra: { routeHint: 'abc' },
+    });
     const { requirement } = await buildRequirement(scheme, withRouteExtra);
     expect((requirement.extra as Record<string, unknown>).routeHint).toBe('abc');
     expect((requirement.extra as { atum: unknown }).atum).toBeDefined();
@@ -518,15 +506,7 @@ describe('AtumEscrowServerScheme (Solana source)', () => {
 
   it('emits base58 roles and the svm signature-domain fields, and no issue time', async () => {
     const scheme = new AtumEscrowServerScheme(solanaConfig);
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOLANA_NETWORK,
-      asset: solanaConfig.sources[SOLANA_NETWORK].asset,
-      amount: '10300000',
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(scheme, atumEscrowPrice(solanaConfig), SOLANA_NETWORK);
     const { requirement: enhanced } = await buildRequirement(scheme, base);
     const atum = (enhanced.extra as { atum: Record<string, unknown> }).atum;
 
@@ -564,15 +544,7 @@ describe('AtumEscrowServerScheme (Solana source)', () => {
 
   it('does not emit svm fields or issuedAt for an EVM source', async () => {
     const scheme = new AtumEscrowServerScheme(config);
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset: config.sources[SOURCE_NETWORK].asset,
-      amount: '10300000',
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK);
     const { requirement: enhanced } = await buildRequirement(scheme, base);
     const atum = (enhanced.extra as { atum: Record<string, unknown> }).atum;
     expect(atum.svmSignatureClusterId).toBeUndefined();
@@ -979,15 +951,9 @@ describe('AtumEscrowServerScheme — pegGroups shape validation', () => {
  * enlarge the block the resource server must reproduce on rebuild.
  */
 describe('AtumEscrowServerScheme — token metadata stays off the wire', () => {
-  const base: PaymentRequirements = {
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: config.sources[SOURCE_NETWORK].asset,
-    amount: '10300000',
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  };
+  /** `scheme`'s default-priced base, built as core builds it for a route. */
+  const baseFor = (scheme: AtumEscrowServerScheme) =>
+    pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK);
 
   it('prices and builds the same requirement regardless of the token metadata', async () => {
     const plain = new AtumEscrowServerScheme(config);
@@ -1001,8 +967,8 @@ describe('AtumEscrowServerScheme — token metadata stays off the wire', () => {
     expect(plainPrice).toEqual({ asset: config.sources[SOURCE_NETWORK].asset, amount: '10300000' });
     expect(await varied.parsePrice(atumEscrowPrice(config), SOURCE_NETWORK)).toEqual(plainPrice);
 
-    const plainBuilt = await buildRequirement(plain, base);
-    const variedBuilt = await buildRequirement(varied, base);
+    const plainBuilt = await buildRequirement(plain, await baseFor(plain));
+    const variedBuilt = await buildRequirement(varied, await baseFor(varied));
     expect(variedBuilt.requirement).toEqual(plainBuilt.requirement);
     expect(variedBuilt.extensions).toEqual(plainBuilt.extensions);
   });
@@ -1039,14 +1005,15 @@ describe('AtumEscrowServerScheme — token metadata stays off the wire', () => {
         asset: config.sources[SOURCE_NETWORK].asset,
         amount: expectedAmount,
       });
-      // The comparator shares the varied config's destination token and fulfillment.
-      const comparatorPrice = await comparator.parsePrice(
-        atumEscrowPrice(variedConfig),
-        SOURCE_NETWORK,
+      const variedBuilt = await buildRequirement(
+        varied,
+        await pricedBase(varied, atumEscrowPrice(variedConfig), SOURCE_NETWORK),
       );
-
-      const variedBuilt = await buildRequirement(varied, { ...base, ...variedPrice });
-      const comparatorBuilt = await buildRequirement(comparator, { ...base, ...comparatorPrice });
+      // The comparator shares the varied config's destination token and fulfillment.
+      const comparatorBuilt = await buildRequirement(
+        comparator,
+        await pricedBase(comparator, atumEscrowPrice(variedConfig), SOURCE_NETWORK),
+      );
       expect(variedBuilt.requirement, label).toEqual({
         ...comparatorBuilt.requirement,
         amount: expectedAmount,
@@ -1060,7 +1027,7 @@ describe('AtumEscrowServerScheme — token metadata stays off the wire', () => {
 
   it('emits no symbol, decimals or pegGroups anywhere in extra.atum', async () => {
     const scheme = new AtumEscrowServerScheme({ ...config, pegGroups: [['USDC', 'EURC']] });
-    const { requirement } = await buildRequirement(scheme, base);
+    const { requirement } = await buildRequirement(scheme, await baseFor(scheme));
     const atum = (requirement.extra as { atum: Record<string, unknown> }).atum;
 
     for (const key of ['symbol', 'decimals', 'pegGroups']) {
@@ -1506,21 +1473,23 @@ describe("AtumEscrowServerScheme — agreement with the payer's cap bound", () =
 
 /**
  * The route price a merchant writes is not what the payer is charged: the payer funds the source
- * cap, which the scheme derives from the configured fulfillment and markup. A price the scheme
- * silently ignored would let a route read "$0.10" while charging ten dollars, so the only price
- * accepted is the one that restates the corridor — the destination token and fulfillment — and
- * anything else is refused when the requirement is built rather than misleading the merchant.
+ * cap, which the scheme derives from the fulfillment and markup. A price the scheme silently
+ * ignored would let a route read "$0.10" while charging ten dollars, so the only price accepted is
+ * an atomic amount of the destination token — the route's fulfillment — whose `extra`, if any, may
+ * only name the source token; anything else is refused when the requirement is built rather than
+ * misleading the merchant.
  */
-describe('AtumEscrowServerScheme — the route price must restate the corridor', () => {
-  it('atumEscrowPrice names exactly the destination asset and the fulfillment amount', () => {
+describe('AtumEscrowServerScheme — a route price is an atomic amount of the destination token', () => {
+  it('atumEscrowPrice names exactly the destination asset and the configured fulfillment amount', () => {
     const price = atumEscrowPrice(config);
     expect(price).toStrictEqual({
       asset: config.destination.asset,
       amount: config.fulfillmentAmount,
     });
-    // No `extra`: parsePrice refuses any price carrying one. Core never reads a route price's
-    // extra (it merges the scheme's returned extra with the route option's), so an extra here
-    // would otherwise be dropped silently rather than reach the requirement.
+    // No `extra` when no source token is selected: parsePrice accepts an extra only when it names
+    // the source token alone, and refuses any other. Core never reads a route price's extra (it
+    // merges the scheme's returned extra with the route option's), so an extra the scheme did not
+    // consume would otherwise be dropped silently rather than reach the requirement.
     expect(Object.keys(price).sort()).toEqual(['amount', 'asset']);
   });
 
@@ -1578,11 +1547,6 @@ describe('AtumEscrowServerScheme — the route price must restate the corridor',
       'the source asset instead of the destination asset',
       { asset: config.sources[SOURCE_NETWORK].asset, amount: '10000000' },
     ],
-    ['one atom more than the fulfillment', { asset: config.destination.asset, amount: '10000001' }],
-    [
-      'the source cap instead of the fulfillment',
-      { asset: config.destination.asset, amount: '10300000' },
-    ],
     [
       'the fulfillment with a leading zero',
       { asset: config.destination.asset, amount: '010000000' },
@@ -1601,6 +1565,30 @@ describe('AtumEscrowServerScheme — the route price must restate the corridor',
     it(`refuses ${label} as PRICE_CONFLICT naming the network`, async () => {
       const err = await rejectionOf(scheme.parsePrice(price, SOURCE_NETWORK));
       expectConfigError(err, 'PRICE_CONFLICT', SOURCE_NETWORK);
+    });
+  }
+
+  // A destination-token amount other than the configured fulfillment is that route's own
+  // fulfillment, priced at its own cap — including one that happens to equal the default's cap.
+  const perRoute: ReadonlyArray<[label: string, amount: string]> = [
+    ['one atom more than the fulfillment', '10000001'],
+    ['the source cap of the default fulfillment', '10300000'],
+  ];
+
+  for (const [label, amount] of perRoute) {
+    it(`prices ${label} as a per-route fulfillment at its own cap`, async () => {
+      const expected = maxSourceAmount({
+        fulfillmentAmount: amount,
+        markupBps: config.markupBps,
+        sourceDecimals: config.sources[SOURCE_NETWORK].decimals,
+        destinationDecimals: config.destination.decimals,
+      }).toString();
+      const priced = await scheme.parsePrice(
+        { asset: config.destination.asset, amount },
+        SOURCE_NETWORK,
+      );
+      expect(priced.asset).toBe(config.sources[SOURCE_NETWORK].asset);
+      expect(priced.amount).toBe(expected);
     });
   }
 
@@ -1693,18 +1681,15 @@ describe('AtumEscrowServerScheme — the route price must restate the corridor',
 // it, so the merchant publishes it per source, only once configured, and a source without it emits
 // nothing.
 describe('AtumEscrowServerScheme depositRequestHashVersions', () => {
-  const base: PaymentRequirements = {
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: config.sources[SOURCE_NETWORK].asset,
-    amount: '10300000',
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  };
   const atumOf = async (scheme: AtumEscrowServerScheme) =>
-    ((await buildRequirement(scheme, base)).requirement.extra as { atum: Record<string, unknown> })
-      .atum;
+    (
+      (
+        await buildRequirement(
+          scheme,
+          await pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK),
+        )
+      ).requirement.extra as { atum: Record<string, unknown> }
+    ).atum;
 
   it('publishes the versions a source is configured with', async () => {
     const scheme = new AtumEscrowServerScheme({
