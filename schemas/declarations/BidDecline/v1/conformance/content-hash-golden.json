@@ -297,6 +297,35 @@
       "content_hash": "0xe8d3330ca240dc6a3b2b06eb10e314b8463acae123ec7b3628fb4acf2fbea7ff"
     },
     {
+      "name": "reason-SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+      "declaration": {
+        "@context": [
+          "https://schemas.atum.network/declarations/BidDecline/v1/context.jsonld"
+        ],
+        "issued_at": "2026-10-13T12:00:00.000Z",
+        "message": "declined: SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+        "payment_id": "0x1234abcd5678ef901234abcd5678ef901234abcd5678ef901234abcd5678ef90",
+        "quote_request_id": "",
+        "reason_code": "SOURCE_AMOUNT_BELOW_FEE_MINIMUM"
+      },
+      "content_hash": "0x1632ad6ed198c279261aceb82c6746a890b7127ca12e4ec14b3503e957a62d25"
+    },
+    {
+      "name": "reason-SOURCE_AMOUNT_BELOW_FEE_MINIMUM-with-min_source_amount",
+      "declaration": {
+        "@context": [
+          "https://schemas.atum.network/declarations/BidDecline/v1/context.jsonld"
+        ],
+        "issued_at": "2026-10-13T12:00:00.000Z",
+        "message": "escrow fee 10000 covers the quoted source amount 9000, minimum 10001",
+        "min_source_amount": "10001",
+        "payment_id": "0x1234abcd5678ef901234abcd5678ef901234abcd5678ef901234abcd5678ef90",
+        "quote_request_id": "",
+        "reason_code": "SOURCE_AMOUNT_BELOW_FEE_MINIMUM"
+      },
+      "content_hash": "0xeec5581b3c9394bb188ac9e5111cd37524e05b18770172a38610d85fe7692464"
+    },
+    {
       "name": "quote-request-flow",
       "declaration": {
         "@context": [

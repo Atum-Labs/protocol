@@ -345,6 +345,24 @@ describe('paying a quote at a terminal', () => {
     );
   });
 
+  it('names the minimum source amount a fee minimum decline carries', async () => {
+    await start();
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, [], {
+      ...collected([]),
+      decline_summary: [
+        { reason: 'SOURCE_AMOUNT_BELOW_FEE_MINIMUM', count: 1, min_source_amount: '10001' },
+        { reason: 'INSUFFICIENT_LIQUIDITY', count: 2 },
+      ],
+    });
+
+    await expect(run).resolves.toBe(0);
+    expect(written(events)).toBe(
+      'No quotes for qr_test. Declined: SOURCE_AMOUNT_BELOW_FEE_MINIMUM (1, needs at least 10001 source units), INSUFFICIENT_LIQUIDITY (2). Try again, or raise --max-source-amount.',
+    );
+  });
+
   it('says why there are no quotes when the quote request names a reason, and does not say to try again', async () => {
     await start();
     const body = await quoteRequest();
