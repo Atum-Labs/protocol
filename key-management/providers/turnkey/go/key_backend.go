@@ -152,24 +152,19 @@ func (b *KeyBackend) key(keyID, chainID string) (backendKey, error) {
 	return k, nil
 }
 
-// verdictPreimageTags are the first lines of the veri-fill verdict preimages ed25519-raw signs,
-// as rendered by schemas/apis/veri-fill/v1/bindings/go/verdict.go.
-var verdictPreimageTags = []string{"atum-verdict/fulfillment/1\n", "atum-verdict/deposit/1\n"}
+// verdictPreimageTag is the first line of the veri-fill fulfillment verdict preimage, as rendered
+// by schemas/apis/veri-fill/v1/bindings/go/verdict.go. No deposit verdict is signed as ed25519-raw.
+const verdictPreimageTag = "atum-verdict/fulfillment/1\n"
 
 func isVerdictPreimage(message []byte) bool {
-	for _, tag := range verdictPreimageTags {
-		if strings.HasPrefix(string(message), tag) {
-			return true
-		}
-	}
-	return false
+	return strings.HasPrefix(string(message), verdictPreimageTag)
 }
 
 // escrowTextPattern matches a Solana escrow text: label then the base64url (no padding) hash.
 var escrowTextPattern = regexp.MustCompile(`^atum (deposit|reserve|release|refund) v1 [A-Za-z0-9_-]{43}$`)
 
-// Sign signs a 32-byte Solana escrow hash, a Solana escrow text or a verdict preimage as a raw
-// ed25519 payload, sent as HEXADECIMAL either way (ed25519 signs the same bytes). It refuses every secp256k1 key with
+// Sign signs a 32-byte Solana escrow hash, a Solana escrow text or a Solana fulfillment verdict
+// preimage as a raw ed25519 payload, sent as HEXADECIMAL either way (ed25519 signs the same bytes). It refuses every secp256k1 key with
 // ErrDigestSigningRefused: the verifier sub-org denies raw digest signing on secp256k1, and
 // refusing here keeps a wiring bug from reaching Turnkey as a policy denial.
 func (b *KeyBackend) Sign(ctx context.Context, message []byte, keyID string, chainID string) ([]byte, error) {

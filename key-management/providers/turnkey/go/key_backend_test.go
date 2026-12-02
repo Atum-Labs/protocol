@@ -671,6 +671,7 @@ func TestKeyBackend_SolanaRefusesNon32ByteMessage(t *testing.T) {
 		"unknown verdict kind":    []byte("atum-verdict/release/1\n" + strings.Repeat("x", 40)),
 		"tag not at the start":    []byte("x" + "atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
 		"unknown verdict version": []byte("atum-verdict/fulfillment/2\n" + strings.Repeat("x", 40)),
+		"deposit verdict":         []byte("atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := b.Sign(context.Background(), msg, solanaKeyID, "solana:x")
@@ -685,15 +686,13 @@ func TestKeyBackend_SolanaSignsAVerdictPreimage(t *testing.T) {
 	f := newFakeRawPayloadTurnkey(t)
 	b := newTestKeyBackend(t, f)
 
-	for _, tag := range []string{"atum-verdict/fulfillment/1\n", "atum-verdict/deposit/1\n"} {
-		preimage := []byte(tag + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45))
-		require.Greater(t, len(preimage), 300)
-		sig, err := b.Sign(context.Background(), preimage, solanaKeyID, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")
-		require.NoError(t, err)
-		assert.True(t, ed25519.Verify(f.edKey.Public().(ed25519.PublicKey), preimage, sig))
-	}
+	preimage := []byte("atum-verdict/fulfillment/1\n" + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45))
+	require.Greater(t, len(preimage), 300)
+	sig, err := b.Sign(context.Background(), preimage, solanaKeyID, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")
+	require.NoError(t, err)
+	assert.True(t, ed25519.Verify(f.edKey.Public().(ed25519.PublicKey), preimage, sig))
 	reqs := f.recorded()
-	require.Len(t, reqs, 2)
+	require.Len(t, reqs, 1)
 	assert.Equal(t, "HASH_FUNCTION_NOT_APPLICABLE", reqs[0].Parameters.HashFunction)
 }
 
