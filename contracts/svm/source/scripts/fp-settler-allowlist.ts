@@ -3,8 +3,8 @@
 /**
  * FulfillmentProxy: strict_fulfill settler allowlist administration.
  *
- * Wraps the three default_admin-gated instructions (all take the shared SetRoleKey context —
- * programs/fulfillment_proxy/src/instructions/protocol.rs:203) plus a read-only view:
+ * Wraps the three default_admin-gated instructions (all take the shared SetRoleKey context in
+ * programs/fulfillment_proxy/src/instructions/protocol.rs) plus a read-only view:
  *   set_enforce_settler_allowlist(enforced)  <- enforce-on / enforce-off
  *   add_authorized_settler(settler)          <- add
  *   remove_authorized_settler(settler)       <- remove
@@ -16,11 +16,12 @@
  *   - The allowlist ships DORMANT (enforce_settler_allowlist = false), so a fresh redeploy behaves
  *     exactly like the prior program: strict_fulfill stays permissionless. Enforcement is a separate,
  *     deliberate flip, reversible at any time (`enforce-off` is the instant rollback).
- *   - Enforcement is evaluated ahead of every other strict_fulfill guard
- *     (instructions/fulfillment.rs:59). Turning it on while the allowlist is EMPTY — or holds the
- *     wrong keys — rejects EVERY strict_fulfill with UnauthorizedSettler. That is an outage, not a
- *     tightening. `enforce-on` therefore refuses an empty allowlist, and `remove` refuses to empty a
- *     live allowlist, unless --allow-empty-allowlist is passed.
+ *   - Enforcement is evaluated ahead of every other strict_fulfill guard (the
+ *     enforce_settler_allowlist check in strict_fulfill, instructions/fulfillment.rs). Turning it on
+ *     while the allowlist is EMPTY — or holds the wrong keys — rejects EVERY strict_fulfill with
+ *     UnauthorizedSettler. That is an outage, not a tightening. `enforce-on` therefore refuses an
+ *     empty allowlist, and `remove` refuses to empty a live allowlist, unless
+ *     --allow-empty-allowlist is passed.
  *   - The allowlist is capped at MAX_AUTHORIZED_SETTLERS (16) and lives inline in ProtocolConfig.
  *
  * Dry by default: every mutating subcommand only builds and prints the instruction. --send broadcasts.
@@ -61,7 +62,7 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 
 // Mirrors ProtocolConfig::MAX_AUTHORIZED_SETTLERS and ::SIZE
-// (programs/fulfillment_proxy/src/state.rs:41 and :54) so the arithmetic stays comparable to the Rust
+// (programs/fulfillment_proxy/src/state.rs) so the arithmetic stays comparable to the Rust
 // side line for line: 8 discriminator + 32 default_admin + 32 pauser + 1 paused
 // + 4 delay + 33 Option<Pubkey> + 9 Option<i64> + 1 enforce flag + 4 vec len + 32 per settler.
 const MAX_AUTHORIZED_SETTLERS = 16;
@@ -171,9 +172,9 @@ function parseArgs(): Args {
 /**
  * Decide on the account's byte length before letting Anchor decode it.
  *
- * state.rs:6 records that this struct grew ~119 -> 636 bytes to hold the allowlist, with no realloc and no
- * migration instruction, so a config created by an older program physically cannot hold the
- * allowlist. A short account does not reliably fail the decode: a 119-byte ProtocolConfig has been
+ * The ProtocolConfig doc comment in state.rs records that this struct grew ~119 -> 636 bytes to
+ * hold the allowlist, with no realloc and no migration instruction, so a config created by an
+ * older program physically cannot hold the allowlist. A short account does not reliably fail the decode: a 119-byte ProtocolConfig has been
  * observed decoding against the 636-byte IDL as "enforcement off, 0 of 16 settlers" — which is
  * indistinguishable from a healthy dormant deployment, and would make this script report success
  * while the fields it printed were fabricated at the wrong offsets.
@@ -202,7 +203,7 @@ function assertAllowlistCapableLayout(
             ? ""
             : " (or another older one)"
         }: the struct grew ~${PRE_ALLOWLIST_PROTOCOL_CONFIG_SIZE} -> ${PROTOCOL_CONFIG_SIZE} bytes ` +
-        `to hold enforce_settler_allowlist and the pre-sized authorized_settlers vec (state.rs:6).\n` +
+        `to hold enforce_settler_allowlist and the pre-sized authorized_settlers vec (see the ProtocolConfig doc comment in state.rs).\n` +
         `  There is intentionally NO realloc and NO migration instruction, so this account cannot ` +
         `hold an allowlist and nothing in this script can fix that.\n` +
         `  The settler allowlist can only be provisioned on a config created at the full size by a ` +
@@ -364,7 +365,7 @@ function checkMutationPreconditions(
       throw new Error(
         `Refusing to enable enforcement with an EMPTY allowlist.\n` +
           `  The allowlist check runs ahead of every other strict_fulfill guard ` +
-          `(instructions/fulfillment.rs:59), so with no authorized settlers EVERY strict_fulfill ` +
+          `(the enforce_settler_allowlist check in instructions/fulfillment.rs), so with no authorized settlers EVERY strict_fulfill ` +
           `would fail with UnauthorizedSettler. On a live deployment that is an outage, not a ` +
           `tightening.\n` +
           `  Run \`add --settler <pubkey>\` for each settler first, confirm with \`show\`, then ` +
