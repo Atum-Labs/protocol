@@ -276,6 +276,32 @@ describe('a multi-token source at construction', () => {
       'a listed token with an invalid address',
       listed([TOKEN_1, { ...TOKEN_2_6, asset: 'not-an-address' }]),
     ],
+    // A flat field left beside the list is as ambiguous as the full flat form: one of the two
+    // would silently win, so any one of them alone must be refused too.
+    [
+      'an assets list beside a flat asset alone',
+      {
+        asset: TOKEN_2_6.asset,
+        assets: [{ ...TOKEN_1 }],
+        escrow: ESCROW,
+      } as unknown as AtumEscrowSource,
+    ],
+    [
+      'an assets list beside a flat symbol alone',
+      {
+        symbol: TOKEN_2_6.symbol,
+        assets: [{ ...TOKEN_1 }],
+        escrow: ESCROW,
+      } as unknown as AtumEscrowSource,
+    ],
+    [
+      'an assets list beside a flat decimals alone',
+      {
+        decimals: TOKEN_2_6.decimals,
+        assets: [{ ...TOKEN_1 }],
+        escrow: ESCROW,
+      } as unknown as AtumEscrowSource,
+    ],
   ];
   it('has a case-only duplicate whose two spellings really differ', () => {
     // Guards the premise of the case-only duplicate case above.
@@ -531,6 +557,97 @@ for (const [label, serverConfig, second] of VARIANTS) {
       const settled = await server.settlePayment(payload, match);
       expect(settled.success, JSON.stringify(settled)).toBe(true);
     });
+  });
+}
+
+/**
+ * One route may offer every listed token at once: its 402 carries one accept per token, each
+ * priced by its own selector, and the payer picks one. The paid request rebuilds the same list,
+ * so the payment must match, verify and settle against the accept the payer picked, never the
+ * first one listed.
+ */
+for (const [label, serverConfig, second] of VARIANTS) {
+  describe(`one route offering both tokens through the real resource server, with ${label}`, () => {
+    const options = () =>
+      [TOKEN_1.asset, second.asset].map((sourceAsset) => ({
+        scheme: 'atum-escrow',
+        network: SOURCE_NETWORK,
+        payTo: ESCROW,
+        price: atumEscrowPrice(serverConfig, { fulfillmentAmount: X, sourceAsset }),
+        maxTimeoutSeconds: 60,
+      }));
+
+    const advertiseBoth = async (server: x402ResourceServer) =>
+      server.createPaymentRequiredResponse(
+        await server.buildPaymentRequirementsFromOptions(options(), undefined),
+        RESOURCE,
+        undefined,
+        { [PAYMENT_IDENTIFIER]: { info: { required: true, id: PURCHASE_ID } } },
+        HTTP_GET,
+      );
+
+    it('publishes one accept per token, in the listed order, each at its own cap', async () => {
+      const server = await initializedServer(serverConfig);
+      const { accepts } = await advertiseBoth(server);
+      expect(accepts).toHaveLength(2);
+      for (const [i, token] of [TOKEN_1, second].entries()) {
+        const accept = accepts[i]!;
+        expect(accept.scheme, token.asset).toBe('atum-escrow');
+        expect(accept.network, token.asset).toBe(SOURCE_NETWORK);
+        expect(accept.asset, token.asset).toBe(token.asset);
+        expect(accept.amount, token.asset).toBe(capOf(X, token));
+        expect(atumOf(accept).fulfillmentAmount, token.asset).toBe(X);
+        expect((accept.extra as { atumResource?: unknown }).atumResource, token.asset).toBe(
+          'GET /report',
+        );
+      }
+    });
+
+    for (const [name, index, token] of [
+      ['the second token', 1, second],
+      ['the first token', 0, TOKEN_1],
+    ] as const) {
+      it(`carries a payer that picks ${name} through match, verify and settle in that token`, async () => {
+        const server = await initializedServer(serverConfig);
+        const advertised = await advertiseBoth(server);
+        expect(advertised.accepts[index]!.asset).toBe(token.asset);
+
+        const client = new x402Client((_version, requirements) => requirements[index]!).register(
+          SOURCE_NETWORK,
+          new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
+        );
+        const payload = JSON.parse(
+          JSON.stringify(await client.createPaymentPayload(advertised)),
+        ) as PaymentPayload;
+        const signed = (
+          payload.payload as {
+            paymentRequest: {
+              fulfillment_amount: string;
+              max_source_amount: string;
+              source: { asset_identifier: string };
+            };
+          }
+        ).paymentRequest;
+        expect(signed.fulfillment_amount).toBe(X);
+        expect(signed.max_source_amount).toBe(capOf(X, token));
+        expect(signed.source.asset_identifier).toBe(`${SOURCE_NETWORK}/erc20:${token.asset}`);
+
+        // The merchant keeps nothing between requests: the paid request rebuilds the route's 402.
+        const rebuilt = await advertiseBoth(server);
+        const match = server.findMatchingRequirements(
+          rebuilt.accepts,
+          payload,
+        ) as PaymentRequirements;
+        expect(match).toBeDefined();
+        expect(match.asset).toBe(token.asset);
+        expect(match.amount).toBe(capOf(X, token));
+
+        const verified = await server.verifyPayment(payload, match);
+        expect(verified.isValid, JSON.stringify(verified)).toBe(true);
+        const settled = await server.settlePayment(payload, match);
+        expect(settled.success, JSON.stringify(settled)).toBe(true);
+      });
+    }
   });
 }
 

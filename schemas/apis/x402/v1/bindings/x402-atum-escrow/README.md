@@ -139,6 +139,9 @@ explicit network list as the third argument to pin it.
 
 ### Per-route prices and several tokens per source
 
+Built and tested against `@x402/core` 2.17.0: register the scheme on an `x402ResourceServer` from
+that version, which hands `parsePrice`'s result to `enhancePaymentRequirements` unchanged.
+
 One registration serves every price. A route's price is what you receive for it, in atomic units
 of the destination token:
 
@@ -153,7 +156,15 @@ const report = {
 ```
 
 The scheme turns that amount into the payer's cap: the amount plus `markupBps`, in the source
-token's units. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
+token's units.
+
+Keep each page's price stable. x402 prices the route again when the paid request arrives and
+accepts the payment only if the rebuilt 402 matches the one the payer was shown, so a price that
+moved in between refuses the payment. Every attempt at one purchase — the same
+`paymentIdentifier` on the same page — must also see the same token and price: the gateway refuses
+a re-attempt whose terms changed (see [Reusing a key for different terms](#reusing-a-key-for-different-terms)).
+If `price` is a function, compute the amount from your own data for the page, never from the
+request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
 (0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
 prices the route at that larger amount.
 
@@ -185,7 +196,9 @@ const accepts = ['0x…baseUSDC', '0x…baseUSDT'].map((sourceAsset) => ({
 ```
 
 A route that names no token on a source listing several is refused rather than defaulted to the
-first, so the order of the list never decides what payers are charged in. A price that names a
+first, so the order of the list never decides what payers are charged in. Each option of a route is
+priced when the 402 is built, and one that fails to price (a token whose cap cannot cover the
+amount, a token the network does not list) fails the whole route, not only that option. A price that names a
 token belongs to that token's network: reused on a network that does not list the token, it is
 refused there. List only tokens your payers' trust source lists for that chain, with the same
 symbol and decimals; a payer refuses a token it cannot price.
@@ -215,6 +228,7 @@ A config that cannot serve payers throws `AtumEscrowConfigError`, whose `code` s
 | `code`                  | When          | Meaning                                                                                    |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------ |
 | `INVALID_CONFIG`        | at startup    | a field is malformed (the message names its path), or `atumEscrowPrice` got a malformed option |
+| `INVALID_CONFIG`        | first request | a requirement was not built from this scheme's `parsePrice` as `x402ResourceServer` builds it |
 | `ASSETS_NOT_COMPARABLE` | at startup    | a source token is not the same money as the destination token (`network` names the source) |
 | `CAP_BELOW_PRICE`       | at startup    | a source token's cap, rounded down to whole units, would be worth less than `fulfillmentAmount` |
 | `CAP_BELOW_PRICE`       | first request | the same, for a route's own amount                                                         |
@@ -760,8 +774,11 @@ arrives as a refusal carrying the gateway's code:
 { "success": false, "errorReason": "IDEMPOTENCY_TERMS_MISMATCH", "errorMessage": "…" }
 ```
 
-Nothing was charged and nothing is in flight, so this is a request to fix rather than a payment to
-wait on — the fix is always a distinct key per purchase. Deadlines are deliberately **not** part of
+The gateway answers this only when a payment **already exists** under the key, so something may be
+in flight: do not mint a new key for this purchase, which would pay twice. Re-attempt with the terms
+the first attempt used (the same source token and price on the same page), or reconcile the
+existing payment through its `statusUrl`. Use a distinct key only for a genuinely different
+purchase. Deadlines are deliberately **not** part of
 the comparison: every retry re-signs with fresh deadlines, so including them would make the
 mismatch fire on every legitimate retry.
 

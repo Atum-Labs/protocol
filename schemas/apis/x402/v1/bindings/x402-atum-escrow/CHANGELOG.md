@@ -80,6 +80,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
 
+### Fixed
+- The README said an `IDEMPOTENCY_TERMS_MISMATCH` refusal meant nothing was charged and called for
+  a new key. The gateway returns it only when a payment already exists under the key, so a new key
+  pays twice; the README now says to re-attempt with the original terms or reconcile through
+  `statusUrl`.
+
+### Migration
+- Routes priced with `atumEscrowPrice(config)` on single-token sources need no change.
+- TypeScript that reads `fulfillmentAmount` from an `AtumEscrowServerConfig` must handle `undefined`.
+- TypeScript that reads `asset`, `symbol` or `decimals` from an `AtumEscrowSource` must first check
+  it is the single-token form (`source.assets === undefined`); an interface extending
+  `AtumEscrowSource` must become a type alias.
+- Code that calls `enhancePaymentRequirements` itself must build the requirement from this scheme's
+  `parsePrice` result, passing its `extra` through, as `x402ResourceServer` does.
+- To offer several tokens on one chain, replace the source's `asset`, `symbol` and `decimals` with
+  `assets: [{ asset, symbol, decimals }, …]` and give each route one accept per token, priced
+  `atumEscrowPrice(config, { sourceAsset })`.
+
 ## [0.6.0] - 2026-11-03
 
 > **BREAKING: the client, the server and the facilitator must all run 0.6.0.** A payment's
