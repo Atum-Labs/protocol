@@ -6,9 +6,12 @@ use anchor_spl::{
 
 use crate::errors::ErrorCode;
 use crate::events::{Fulfilled, StrictFulfilled};
-use crate::state::{ProtocolConfig, ReplayBucket, StrictFulfillment};
-use crate::utils::{replay::check_replay, transfer};
-use replay::derive_replay_bucket_selector;
+use crate::state::{ProtocolConfig, StrictFulfillment};
+use crate::utils::{replay::check_time_window, transfer};
+
+/// `StrictFulfilled.nonce` for a `strict_fulfill_v2`. The instruction takes no nonce, so the event
+/// reports 0 in that field. The field stays so the event keeps the layout every decoder reads.
+pub const STRICT_FULFILLED_NONCE_UNUSED: u64 = 0;
 
 // The recipient must be credited exactly `amount`, since the event reports it. A Token-2022 transfer
 // fee would otherwise credit less while the event, and verification built on it, say full payment.
@@ -57,10 +60,9 @@ pub fn fulfill<'a>(
     Ok(())
 }
 
-pub fn strict_fulfill<'a>(
-    ctx: Context<'_, '_, 'a, 'a, StrictFulfill<'a>>,
+pub fn strict_fulfill_v2<'a>(
+    ctx: Context<'_, '_, 'a, 'a, StrictFulfillV2<'a>>,
     quote_hash: [u8; 32],
-    nonce: u64,
     issued_at: u64,
     amount: u64,
     deadline: u64,
@@ -109,13 +111,11 @@ pub fn strict_fulfill<'a>(
     let clock = Clock::get()?;
     let now = clock.unix_timestamp.max(0) as u64;
 
-    check_replay(
-        &mut ctx.accounts.replay_bucket,
-        nonce,
-        issued_at,
-        deadline,
-        now,
-    )?;
+    // Only the time rules. Nothing here needs a replay record: the marker above is permanent and
+    // per (quote_hash, settler), the settler signs the transaction, and the runtime refuses a
+    // resent one, so a second payment of the same quote by this settler is already refused at
+    // any nonce. The window is kept so the authorization time bounds are unchanged.
+    check_time_window(issued_at, deadline, now)?;
 
     let to_balance_before = ctx.accounts.to_ata.amount;
     transfer::transfer_checked(
@@ -136,7 +136,7 @@ pub fn strict_fulfill<'a>(
         to: ctx.accounts.to.key(),
         token: ctx.accounts.mint.key(),
         amount,
-        nonce,
+        nonce: STRICT_FULFILLED_NONCE_UNUSED,
         issued_at,
         deadline,
     });
@@ -184,8 +184,8 @@ pub struct Fulfill<'info> {
 }
 
 #[derive(Accounts)]
-#[instruction(quote_hash: [u8; 32], nonce: u64, issued_at: u64, amount: u64, deadline: u64)]
-pub struct StrictFulfill<'info> {
+#[instruction(quote_hash: [u8; 32], issued_at: u64, amount: u64, deadline: u64)]
+pub struct StrictFulfillV2<'info> {
     #[account(
         seeds = [ProtocolConfig::SEED],
         bump,
@@ -197,19 +197,6 @@ pub struct StrictFulfill<'info> {
 
     #[account(mut)]
     pub payer: Signer<'info>,
-
-    #[account(
-        init_if_needed,
-        payer = payer,
-        space = ReplayBucket::LEN,
-        seeds = [
-            b"replay",
-            settler.key().as_ref(),
-            &derive_replay_bucket_selector(nonce),
-        ],
-        bump
-    )]
-    pub replay_bucket: Account<'info, ReplayBucket>,
 
     #[account(
         init_if_needed,

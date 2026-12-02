@@ -1,36 +1,25 @@
 use crate::errors::ErrorCode;
-use crate::state::ReplayBucket;
 use anchor_lang::prelude::*;
 use replay::ReplayError;
 
-pub fn check_replay(
-    bucket: &mut ReplayBucket,
-    nonce: u64,
-    issued_at: u64,
-    deadline: u64,
-    now_sec: u64,
-) -> Result<()> {
-    replay::check_replay(&mut bucket.bitmaps, nonce, issued_at, deadline, now_sec).map_err(|e| {
-        match e {
-            ReplayError::DeadlineExpired => error!(ErrorCode::DeadlineExpired),
-            ReplayError::InconsistentTimestamps => error!(ErrorCode::InconsistentTimestamps),
-            ReplayError::FutureTransaction => error!(ErrorCode::FutureTransaction),
-            ReplayError::ExpiredTransaction => error!(ErrorCode::ExpiredTransaction),
-            ReplayError::DeadlineTooFarInFuture => error!(ErrorCode::DeadlineTooFarInFuture),
-            ReplayError::InvalidSlot => error!(ErrorCode::InvalidSlot),
-            // Deliberately not `DuplicateTransaction`, unlike escrow's mapping of the same
-            // variant, because this program has a fulfilment marker and escrow does not.
-            //
-            // The code is raised two ways and they are not interchangeable. The marker is
-            // keyed on quote_hash and settler; this bucket is keyed on settler and nonce. They
-            // share only the settler, so a nonce already burned by a different quote from the
-            // same settler lands here for a quote that was never fulfilled. Read this
-            // settler's marker account for the quote to tell them apart: set means idempotent
-            // success, absent means a replay-slot collision and the quote should be re-planned
-            // at a fresh nonce.
-            ReplayError::DuplicateTransaction => error!(ErrorCode::AlreadyFulfilled),
-        }
-    })
+/// The authorization time rules the escrow applies, without its replay bitmap: the fulfillment
+/// proxy refuses a repeat with its marker, so it needs only these.
+pub fn check_time_window(issued_at: u64, deadline: u64, now_sec: u64) -> Result<()> {
+    replay::check_time_window(issued_at, deadline, now_sec).map_err(map_error)
+}
+
+fn map_error(e: ReplayError) -> anchor_lang::error::Error {
+    match e {
+        ReplayError::DeadlineExpired => error!(ErrorCode::DeadlineExpired),
+        ReplayError::InconsistentTimestamps => error!(ErrorCode::InconsistentTimestamps),
+        ReplayError::FutureTransaction => error!(ErrorCode::FutureTransaction),
+        ReplayError::ExpiredTransaction => error!(ErrorCode::ExpiredTransaction),
+        ReplayError::DeadlineTooFarInFuture => error!(ErrorCode::DeadlineTooFarInFuture),
+        // The window never raises these two; the arms keep the match exhaustive and the error
+        // codes unchanged, since removing a variant would renumber every code after it.
+        ReplayError::InvalidSlot => error!(ErrorCode::InvalidSlot),
+        ReplayError::DuplicateTransaction => error!(ErrorCode::AlreadyFulfilled),
+    }
 }
 
 #[cfg(test)]

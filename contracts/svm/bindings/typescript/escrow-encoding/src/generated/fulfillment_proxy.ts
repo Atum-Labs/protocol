@@ -705,16 +705,21 @@ export type FulfillmentProxy = {
       ]
     },
     {
-      "name": "strictFulfill",
+      "name": "strictFulfillV2",
+      "docs": [
+        "Strict fulfillment without a replay bucket or a nonce argument. It replaces `strict_fulfill`,",
+        "which is gone, so a call built for the old argument and account layout fails instead of",
+        "being read as this one. A repeat is refused by the per-(quote_hash, settler) marker."
+      ],
       "discriminator": [
-        112,
-        14,
-        62,
-        129,
-        191,
-        171,
-        85,
-        237
+        236,
+        82,
+        93,
+        194,
+        163,
+        143,
+        42,
+        101
       ],
       "accounts": [
         {
@@ -752,10 +757,6 @@ export type FulfillmentProxy = {
           "name": "payer",
           "writable": true,
           "signer": true
-        },
-        {
-          "name": "replayBucket",
-          "writable": true
         },
         {
           "name": "strictFulfillment",
@@ -973,10 +974,6 @@ export type FulfillmentProxy = {
           }
         },
         {
-          "name": "nonce",
-          "type": "u64"
-        },
-        {
           "name": "issuedAt",
           "type": "u64"
         },
@@ -1051,19 +1048,6 @@ export type FulfillmentProxy = {
         179,
         215,
         209
-      ]
-    },
-    {
-      "name": "replayBucket",
-      "discriminator": [
-        131,
-        240,
-        205,
-        44,
-        126,
-        220,
-        195,
-        8
       ]
     },
     {
@@ -1577,37 +1561,6 @@ export type FulfillmentProxy = {
           {
             "name": "defaultAdminDelaySeconds",
             "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "replayBucket",
-      "docs": [
-        "Replay protection bucket for a specific settler."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "bitmaps",
-            "docs": [
-              "Two parity bitmaps; each parity has 256 bits (4x u64 words).",
-              "Word 3 packs control metadata:",
-              "- bit 63: initialization sentinel",
-              "- bits 43..62: 20-bit epoch"
-            ],
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "u64",
-                    4
-                  ]
-                },
-                2
-              ]
-            }
           }
         ]
       }

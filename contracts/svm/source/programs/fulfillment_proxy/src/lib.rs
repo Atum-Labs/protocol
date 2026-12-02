@@ -23,17 +23,17 @@ pub mod fulfillment_proxy {
         instructions::fulfillment::fulfill(ctx, quote_hash, amount)
     }
 
-    pub fn strict_fulfill<'a>(
-        ctx: Context<'_, '_, 'a, 'a, StrictFulfill<'a>>,
+    /// Strict fulfillment without a replay bucket or a nonce argument. It replaces `strict_fulfill`,
+    /// which is gone, so a call built for the old argument and account layout fails instead of
+    /// being read as this one. A repeat is refused by the per-(quote_hash, settler) marker.
+    pub fn strict_fulfill_v2<'a>(
+        ctx: Context<'_, '_, 'a, 'a, StrictFulfillV2<'a>>,
         quote_hash: [u8; 32],
-        nonce: u64,
         issued_at: u64,
         amount: u64,
         deadline: u64,
     ) -> Result<()> {
-        instructions::fulfillment::strict_fulfill(
-            ctx, quote_hash, nonce, issued_at, amount, deadline,
-        )
+        instructions::fulfillment::strict_fulfill_v2(ctx, quote_hash, issued_at, amount, deadline)
     }
 
     // Protocol administration instructions

@@ -172,3 +172,12 @@ hand, not in CI.
   decode them with `svm/bindings/typescript/escrow-encoding/idl-history/pre-v4/`. The IDLs' `address`
   is the crate's `declare_id!`, not a served program id. Take program ids from
   `svm/deployments-v*.json`.
+  `src/generated/fulfillment_proxy.json` describes the proxy with `strict_fulfill_v2`, which
+  mainnet does not serve yet. The proxy that mainnet serves still has `strict_fulfill` with a
+  nonce and a replay bucket. `idl-history/v4/fulfillment_proxy.json` snapshots main's pre-v2
+  IDL. Mainnet predates [#295](https://github.com/Atum-Labs/protocol/pull/295) and uses a
+  12-account `strict_fulfill` list. The snapshot has 13 accounts and is for event checks.
+  Until `strict_fulfill_v2` is deployed, check the served proxy with
+  `check-deployed-events.mjs --program <proxy id> --idl idl-history/v4/fulfillment_proxy.json`;
+  the default run pairs its events with the new instruction and reports them unpaired. The
+  `StrictFulfilled` layout is the same in both.

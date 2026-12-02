@@ -54,8 +54,8 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | Function                              | Signature                                                                                                       | Description                                                          |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `createValidNonce`                    | `(): anchor.BN`                                                                                                 | Generates replay-safe nonce (slot < 235, bucket >= 0x10)             |
-| `createStrictFulfillReplayArgs`       | `(options?: { nonce?: anchor.BN; issuedAt?: anchor.BN; ttlSecs?: number }): StrictFulfillReplayArgs`            | Builds strict replay/timing args (`nonce`, `issuedAt`, `deadline`)   |
-| `createStrictFulfillArgs`             | `(paymentId: Uint8Array \| Buffer, amount: anchor.BN, replayArgs?: StrictFulfillReplayArgs): StrictFulfillArgs` | Builds strict method args in ABI order                               |
+| `createStrictFulfillTimingArgs`       | `(options?: { issuedAt?: anchor.BN; ttlSecs?: number }): StrictFulfillTimingArgs`                                  | Builds strict timing args (`issuedAt`, `deadline`)                   |
+| `createStrictFulfillArgs`             | `(paymentId: Uint8Array \| Buffer, amount: anchor.BN, timingArgs?: StrictFulfillTimingArgs): StrictFulfillArgs`  | Builds strict_fulfill_v2 method args in ABI order                    |
 | `deriveReplayBucketSelectorFromNonce` | `(nonce: anchor.BN \| Uint8Array \| Buffer): Buffer`                                                            | Extracts selector bytes `nonce[4..8]`                                |
 | `createMessage`                       | `(action: string, params: (Buffer \| Uint8Array)[], options?: EscrowMessageOptions): Promise<Buffer>`           | Creates escrow message hash using `ProtocolConfig` domain by default |
 | `depositSigIx` / `reserveSigIx`       | `(signer: Keypair, hash: Buffer \| Uint8Array): TransactionInstruction`                                         | Ed25519 instruction over the escrow text for that label              |
@@ -63,7 +63,6 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | `escrowSignedText`                    | `(label: string, hash: Buffer \| Uint8Array): Buffer`                                                           | `<label> <base64url-nopad(hash)>`                                    |
 | `rawSigIx`                            | `(signer: Keypair, message: Buffer \| Uint8Array): TransactionInstruction`                                      | Ed25519 instruction over the message as given (negative tests)       |
 | `createPaymentId`                     | `(): Buffer`                                                                                                    | Generates random 32-byte payment ID                                  |
-| `deriveFulfillmentReplayBucket`       | `(nonce: anchor.BN \| Uint8Array \| Buffer, settler: PublicKey): [PublicKey, number]`                           | Derives replay bucket PDA for strict fulfillment                     |
 | `ensureProtocolInitialized`           | `(program: Program<Escrow>, provider: AnchorProvider): Promise<PublicKey>`                                      | Initializes escrow protocol config (idempotent)                      |
 | `ensureFulfillmentProxyInitialized`   | `(program: Program<FulfillmentProxy>, provider: AnchorProvider): Promise<PublicKey>`                            | Initializes fulfillment proxy protocol config (idempotent)           |
 | `fetchEscrowProtocolConfig`           | `(protocolConfigAddress?: PublicKey)`                                                                           | Fetches escrow `ProtocolConfig` for client-side domain discovery     |
@@ -163,26 +162,24 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | Group           | Coverage focus                                                                   |
 | --------------- | -------------------------------------------------------------------------------- |
 | `6.1`-`6.4`     | Core fulfill/strict flows, deadline checks, account validation, payer behavior   |
-| `6.5.*`         | Strict replay suite (nonce-based coordinates, temporal guards, event assertions) |
+| `6.5.*`         | Strict fulfillment suite (marker, temporal guards, event assertions)             |
 | `6.6.1`-`6.6.4` | Non-strict compatibility + pause/admin controls                                  |
-| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill`, and refusal of a signing hook account other than the settler |
+| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, and refusal of a signing hook account other than the settler |
 | `6.8.*`         | Token-2022 TransferFee: short credit rejected, zero fee credits exactly          |
 
-#### 6.5 Strict Replay Coverage (Required)
+#### 6.5 Strict Fulfillment Coverage (Required)
 
 | Requirement                      | Expected assertion                                                                                                |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Strict success path              | `strict_fulfill(payment_id, nonce, issued_at, amount, deadline)` succeeds with valid replay args                  |
-| Duplicate same nonce coordinates | Second submission in active window fails with `AlreadyFulfilled`                                                  |
-| Invalid slot rejection           | `nonce & 0xFF >= 235` fails with `InvalidSlot`                                                                    |
+| Strict success path              | `strict_fulfill_v2(payment_id, issued_at, amount, deadline)` succeeds with valid timing args                      |
+| Same quote again                 | Second strict fulfillment of the same quote by the same settler fails with `AlreadyFulfilled`, at any `issued_at` |
+| Distinct quotes                  | Two different quotes from one settler with identical timing args both succeed (no nonce to collide on)            |
 | Future transaction rejection     | `now < issued_at` fails with `FutureTransaction`                                                                  |
 | Expired transaction rejection    | `now > issued_at + 128` fails with `ExpiredTransaction`, `now > deadline` fails with `DeadlineExpired`            |
 | Deadline window rejection        | `deadline < issued_at` fails with `InconsistentTimestamps`, `deadline > issued_at + 128` fails with `DeadlineTooFarInFuture` |
-| Per-settler isolation            | Same nonce coordinates are isolated by `settler` seed                                                             |
-| Per-bucket isolation             | Different `nonce[4..8]` values map to distinct replay PDAs                                                        |
-| Strict event assertion           | `strict_fulfill` emits `StrictFulfilled` with nonce/timing fields                                                 |
+| Per-settler isolation            | A different settler can strict-fulfill the same quote (the marker is per settler)                                 |
+| Strict event assertion           | `strict_fulfill_v2` emits `StrictFulfilled` with `nonce` 0 and the timing fields                                  |
 | Non-strict event compatibility   | `fulfill` emits `Fulfilled` and does not emit `StrictFulfilled`                                                   |
-| Long-window behavior             | Long wait/epoch-boundary variants may remain skipped when localnet timing control is impractical                  |
 
 ### 7. Edge Cases (21 tests)
 

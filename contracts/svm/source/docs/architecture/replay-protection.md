@@ -1,16 +1,20 @@
 # Replay Protection
 
-Bitmap-based replay protection for escrow deposits and fulfillment proxy operations. Uses compact
-nonce-derived coordinates to minimize storage while supporting high throughput.
+Bitmap-based replay protection for escrow deposits. Uses compact nonce-derived coordinates to
+minimize storage while supporting high throughput. The fulfillment proxy's `strict_fulfill_v2` does
+not use a bitmap: a permanent per-(quote, settler) marker refuses a repeat, and only the time
+window below applies to it (see [Fulfillment Proxy](../programs/fulfillment-proxy.md)).
 
 ## Shared Crate: `crates/replay/`
 
-Both programs share the same audited replay algorithm via the `replay` workspace crate. The crate
+The escrow uses the `replay` workspace crate's algorithm, and the fulfillment proxy uses its time
+checks. The crate
 is a pure Rust library (no Anchor dependency) exporting:
 
 | Export                          | Description                                        |
 | ------------------------------- | -------------------------------------------------- |
 | `check_replay(bitmaps, ...)`    | Core atomic check-and-mark algorithm               |
+| `check_time_window(...)`        | The time checks of `check_replay`, with no bitmap  |
 | `is_used(bitmaps, ...)`         | Read-only slot check                               |
 | `ReplayError`                   | Plain Rust error enum (not Anchor `#[error_code]`) |
 | `derive_replay_bucket_selector` | Nonce bytes [4..8] extractor                       |
@@ -19,8 +23,9 @@ is a pure Rust library (no Anchor dependency) exporting:
 | `REPLAY_SLICE_SECS`             | 256                                                |
 | `REPLAY_SLOTS`                  | 235                                                |
 
-Each program wraps `check_replay` with a `map_err` to convert `ReplayError` → its own `ErrorCode`.
-The fulfillment proxy maps `DuplicateTransaction` → `AlreadyFulfilled` for semantic clarity.
+Each program wraps the crate with a `map_err` to convert `ReplayError` → its own `ErrorCode`.
+The fulfillment proxy maps `DuplicateTransaction` → `AlreadyFulfilled` for semantic clarity, though
+its `strict_fulfill_v2` never raises it.
 
 **File paths:**
 
@@ -225,8 +230,8 @@ function deriveReplayBucket(
 
 ## Nonce Management Strategy
 
-Nonces for both `deposit` (escrow) and `strict_fulfill` (fulfillment proxy) are tracked externally
-by an **issuing server**. The on-chain programs do not assign or track nonce sequences — they only
+Nonces for `deposit` (escrow) are tracked externally by an **issuing server**. `strict_fulfill_v2`
+(fulfillment proxy) takes no nonce. The on-chain programs do not assign or track nonce sequences — they only
 validate uniqueness within the replay bitmap.
 
 ### Issuing Server Responsibilities
@@ -237,7 +242,7 @@ validate uniqueness within the replay bitmap.
 | Bucket selection | Encode bucket selector in `nonce[4..8]`; start with minimal buckets               |
 | Capacity scaling | Dynamically open new buckets when throughput demands exceed 235 slots per 256-512s |
 | Cost management  | Fewer buckets = fewer on-chain `ReplayBucket` accounts = lower rent costs         |
-| Actor scoping    | Maintain separate nonce counters per authority (escrow) or settler (proxy)        |
+| Actor scoping    | Maintain separate nonce counters per authority                                    |
 
 ### Bucket Allocation
 
@@ -251,22 +256,6 @@ The issuing server controls cost by constraining which bucket selectors it issue
 When a bucket's slots are exhausted within a window, the server issues nonces for the next bucket.
 Old buckets are automatically reclaimed by the epoch-wipe mechanism after 2 slices (512s).
 
-### Cross-Chain Nonce Linking (Fulfillment Proxy)
-
-When the fulfillment proxy settles cross-chain payments, the source chain may use a different nonce
-format (e.g., `uint256` nonce from Permit2 on EVM). The issuing server bridges these:
-
-| Responsibility             | Implementation                                                             |
-| -------------------------- | -------------------------------------------------------------------------- |
-| Nonce translation          | Map source-chain nonce → Solana u64 nonce (issuing server maintains map)   |
-| Uniqueness guarantee       | Solana nonce must be unique per settler per bucket — server enforces this  |
-| Payment linkage            | `payment_id` (32 bytes) ties the deposit nonce to the fulfillment nonce    |
-| Cross-chain nonce registry | Server maintains `{payment_id → {deposit_nonce, fulfill_nonce, chain_id}}` |
-
-The `payment_id` serves as the canonical cross-chain identifier. Both the deposit (on source chain)
-and the fulfillment (on Solana) reference the same `payment_id`, regardless of the nonce format used
-on each chain.
-
 ## Security Summary
 
 ### Escrow Deposits
@@ -277,24 +266,24 @@ on each chain.
 | Replay after window    | Temporal expiry check    |
 | Cross-authority replay | Authority-scoped buckets |
 
-### Fulfillment Proxy
+### Fulfillment Proxy (`strict_fulfill_v2`)
 
-| Threat                     | Mitigation                           |
-| -------------------------- | ------------------------------------ |
-| Same settler, same slot    | Bitmap bit check                     |
-| Future/stale/off-window tx | Temporal guards + horizon checks     |
-| Different settlers         | Intentionally allowed (redundancy)   |
-| Old parity state reuse     | Epoch diff >= 2 triggers bitmap wipe |
+| Threat                         | Mitigation                                                          |
+| ------------------------------ | ------------------------------------------------------------------- |
+| Same settler, same quote again | Permanent marker `["strict_fulfilled", quote_hash, settler]`        |
+| Resent transaction             | Refused by the runtime; the settler signs                           |
+| Future/stale/off-window tx     | Temporal guards + horizon checks (`check_time_window`)              |
+| Different settlers             | Intentionally allowed (redundancy)                                  |
 
 ## Storage Costs
 
 | Program           | Size     | Notes                              |
 | ----------------- | -------- | ---------------------------------- |
 | Escrow            | 72 bytes | One PDA per authority/bucket combo |
-| Fulfillment Proxy | 72 bytes | One PDA per settler/bucket combo   |
+| Fulfillment Proxy | none     | `strict_fulfill_v2` creates no replay account; buckets from `strict_fulfill` stay on chain, unused |
 
 ## Test Coverage
 
 See `tests/08_replay_protection.ts` for escrow replay coverage, and
-`tests/06_fulfillment_proxy.ts` (`6.5.*`) for strict fulfillment replay, temporal guards,
+`tests/06_fulfillment_proxy.ts` (`6.5.*`) for strict fulfillment marker behavior, temporal guards,
 per-settler isolation, and strict/non-strict event assertions.
