@@ -493,11 +493,40 @@ mod tests {
         check_replay(&mut bitmaps, slot_key, issued_at, deadline, now_sec)
     }
 
-    /// `check_replay` runs `check_time_window` first, so on a fresh bitmap the two agree on every
-    /// time input: the same error when the window refuses, and `Ok` when it admits and the nonce
-    /// is new. This is what keeps the proxy, which calls only the window, on the escrow's rules.
+    /// A frozen copy of the time checks as `check_replay` ran them inline before
+    /// `check_time_window` was extracted. It is the oracle: do not rewrite it to follow a change
+    /// to `check_time_window`, because a test comparing the function with itself cannot fail.
+    fn frozen_inline_time_checks(
+        issued_at: u64,
+        deadline: u64,
+        now_sec: u64,
+    ) -> Result<(), ReplayError> {
+        if now_sec > deadline {
+            return Err(ReplayError::DeadlineExpired);
+        }
+        if deadline < issued_at {
+            return Err(ReplayError::InconsistentTimestamps);
+        }
+        if now_sec < issued_at {
+            return Err(ReplayError::FutureTransaction);
+        }
+        let max_horizon = issued_at
+            .checked_add(REPLAY_HORIZON_SECS)
+            .ok_or(ReplayError::InconsistentTimestamps)?;
+        if now_sec > max_horizon {
+            return Err(ReplayError::ExpiredTransaction);
+        }
+        if deadline > max_horizon {
+            return Err(ReplayError::DeadlineTooFarInFuture);
+        }
+        Ok(())
+    }
+
+    /// `check_time_window` and `check_replay` on a fresh bitmap both match the frozen inline
+    /// checks on every time input, so the proxy, which calls only the window, stays on the rules
+    /// the escrow had.
     #[test]
-    fn time_window_agrees_with_check_replay_on_time_errors() {
+    fn time_window_agrees_with_the_frozen_inline_checks() {
         let issued_values = [0u64, 1, 255, 256, 1_000_000, u64::MAX - 1, u64::MAX];
         let offsets = [0u64, 1, 60, REPLAY_HORIZON_SECS, REPLAY_HORIZON_SECS + 1];
         for &issued in &issued_values {
@@ -506,6 +535,12 @@ mod tests {
                 for &n_off in &offsets {
                     let now = issued.saturating_add(n_off);
                     for now in [now, now.saturating_sub(1), issued.saturating_sub(1)] {
+                        let expected = frozen_inline_time_checks(issued, deadline, now);
+                        assert_eq!(
+                            check_time_window(issued, deadline, now),
+                            expected,
+                            "window: issued={issued} deadline={deadline} now={now}"
+                        );
                         assert_eq!(
                             on_fresh_bitmap(
                                 (issued ^ now) % REPLAY_SLOTS as u64,
@@ -513,12 +548,37 @@ mod tests {
                                 deadline,
                                 now
                             ),
-                            check_time_window(issued, deadline, now),
-                            "issued={issued} deadline={deadline} now={now}"
+                            expected,
+                            "check_replay: issued={issued} deadline={deadline} now={now}"
                         );
                     }
                 }
             }
         }
+    }
+
+    /// The two cases the grid above does not pin by name.
+    #[test]
+    fn time_window_orders_expiry_and_deadline_errors_as_before() {
+        let issued = 1_000_000u64;
+        // Past the horizon with a deadline that is also past it: the age is reported first.
+        let late = issued + REPLAY_HORIZON_SECS + 1;
+        assert_eq!(
+            check_time_window(issued, late, late),
+            Err(ReplayError::ExpiredTransaction)
+        );
+        assert_eq!(
+            frozen_inline_time_checks(issued, late, late),
+            Err(ReplayError::ExpiredTransaction)
+        );
+        // now > deadline and deadline < issued_at: the passed deadline is reported first.
+        assert_eq!(
+            check_time_window(issued, issued - 100, issued - 50),
+            Err(ReplayError::DeadlineExpired)
+        );
+        assert_eq!(
+            frozen_inline_time_checks(issued, issued - 100, issued - 50),
+            Err(ReplayError::DeadlineExpired)
+        );
     }
 }

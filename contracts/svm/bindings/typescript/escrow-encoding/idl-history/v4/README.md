@@ -42,4 +42,5 @@ use the account list from the deployed build.
 
 It is `src/generated/fulfillment_proxy.json` as of the commit before `strict_fulfill_v2`, byte
 for byte. A snapshot, not build output: `sync-idl` does not touch it and it must never be
-refreshed from a current build. Delete it once no served program still uses `strict_fulfill`.
+refreshed from a current build. Keep it while any served proxy still has `strict_fulfill`, including after `strict_fulfill_v2` is
+deployed at a new address; delete it once none does.

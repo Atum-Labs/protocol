@@ -47,15 +47,17 @@ its `strict_fulfill_v2` never raises it.
 | Bits  | Purpose         | Description                                 |
 | ----- | --------------- | ------------------------------------------- |
 | 0-7   | Slot            | `slot = nonce & 0xFF`, must be `< 235`      |
-| 32-63 | Bucket selector | Upper 4 bytes derive the `ReplayBucket` PDA |
+| 32-63 | Bucket selector | Upper 4 bytes derive the escrow's `ReplayBucket` PDA |
 | 8-31  | Free            | Available for client-side semantics         |
 
 ## Bucket Derivation
 
 ```
-Escrow:            [b"replay", authority, nonce[4..8]]
-Fulfillment Proxy: [b"replay", settler,   nonce[4..8]]
+Escrow: [b"replay", authority, nonce[4..8]]
 ```
+
+The fulfillment proxy has no bucket. `strict_fulfill_v2` keeps a permanent per-(quote, settler)
+marker instead; see [Fulfillment Proxy](../programs/fulfillment-proxy.md).
 
 ## Bitmap Structure
 
@@ -200,21 +202,6 @@ const [replayBucket] = PublicKey.findProgramAddressSync(
   ],
   escrowProgramId
 );
-```
-
-### Replay Bucket PDA (Fulfillment Proxy)
-
-```typescript
-function deriveReplayBucket(
-  nonce: anchor.BN,
-  settler: PublicKey
-): [PublicKey, number] {
-  const bucketSelector = nonce.toBuffer("le", 8).slice(4, 8);
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("replay"), settler.toBuffer(), bucketSelector],
-    fulfillmentProxyProgramId
-  );
-}
 ```
 
 ## Client Guidance

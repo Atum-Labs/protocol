@@ -104,8 +104,7 @@ const RULES = {
       reserver: call.args.reserver,
       releaser: call.args.releaser,
       amount: moved(call, 'authority_ata', 'escrow_ata'),
-      // v2 takes no nonce and the event reports 0 in that field.
-      nonce: call.name === 'strict_fulfill_v2' ? 0n : call.args.nonce,
+      nonce: call.args.nonce,
       issued_at: call.args.issued_at,
       deadline: call.args.deadline,
     }),

@@ -196,6 +196,11 @@ prefunding it does not change that: only a program-owned account has data. The l
 be dropped in a later upgrade. The old markers' rent (about 0.46 SOL on mainnet) stays locked, as
 the program has no instruction to close them.
 
+This check covers the address the program runs at. Solana derives both marker addresses from the
+program id, so a proxy deployed at a new address sees empty markers for a quote paid on the old
+proxy and would accept it again. The program cannot close that gap: the settler must pin each
+payment to one proxy and keep its retries on it (CORE-4289).
+
 ### No replay bucket
 
 `strict_fulfill` used to also keep a `ReplayBucket` per settler and nonce. `strict_fulfill_v2` does

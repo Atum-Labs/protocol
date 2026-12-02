@@ -94,6 +94,10 @@ pub fn strict_fulfill_v2<'a>(
     // marker is absent for such a quote even though it paid, so without this check it could pay the
     // quote a second time at a fresh nonce. Prefunding the address does not matter: only a program
     // owned account has data.
+    // Both this marker and the one below are derived under the running program's id. A proxy
+    // deployed at a new address sees neither for a quote paid on another proxy, so this check
+    // closes the gap only for the same address. Keeping a payment on one proxy is the settler's
+    // job (CORE-4289).
     require!(
         ctx.accounts.legacy_strict_fulfillment.data_is_empty(),
         ErrorCode::AlreadyFulfilled
