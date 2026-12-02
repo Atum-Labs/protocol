@@ -26,9 +26,9 @@ const (
 	// issuing a new request_id, or risk paying twice. Only meaningful alongside a
 	// PaymentId, since you cannot reconcile a payment you cannot name.
 	ReconcileThenDecide RetryClassification = "RECONCILE_THEN_DECIDE"
-	// RetryWithNewIdentifier: terminal, and this request_id will never settle, so a
-	// fresh request_id cannot deliver the funds twice. A deposit made for it can only
-	// be refunded, never delivered.
+	// RetryWithNewIdentifier: terminal for this submission, which will not settle under
+	// this request_id, so submitting it under a fresh request_id cannot settle it twice.
+	// It says nothing about another submission that already holds this request_id.
 	RetryWithNewIdentifier RetryClassification = "RETRY_WITH_NEW_IDENTIFIER"
 	// PollForCompletion: the operation is still running. Poll its status rather
 	// than re-sending, and do not submit a new request_id until it is terminal.

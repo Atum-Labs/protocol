@@ -140,10 +140,11 @@ the payment. Any other report of the same code is answered as
 providers' reports.
 
 The deposit authorization the payer signed for the payment stays valid until
-the payment's fulfillment deadline. A deposit made with it after the decline
-cannot be delivered, since the payment has failed, but nothing refunds it on its
-own: Atum learns of a deposit only from a provider's report. A payer who sees
-one should contact support with the `payment_id`.
+the payment's fulfillment deadline, and the escrow accepts it from any caller.
+Until then Atum relies on the provider not acting on a payment it reported
+declining: Atum learns of a deposit only from a provider's report, and nothing
+on the release path checks that the payment failed. A payer who sees a deposit
+for a declined payment should contact support with the `payment_id`.
 
 ### Limit refusals
 

@@ -108,8 +108,8 @@ this payment needs. Fix the paying account, then submit with a new \`request_id\
 re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\` and
 \`idempotent_replay\` \`true\`.
 
-With \`code\` \`QUOTE_NOT_HONORED\`, the settler declined the award before making any
-deposit because it could no longer pay it out, so no funds moved. Submit with a new
+With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
+before making any deposit because it could no longer pay it out. Submit with a new
 \`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 and \`idempotent_replay\` \`true\`.
 `,
@@ -526,8 +526,8 @@ the chosen quote's \`source_amount\`. The quote request stays awarded, so fix th
 account, then open a new quote request; re-sending the same award answers \`200\` with
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
-With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler declined the award before making any
-deposit because it could no longer pay the chosen quote out, so no funds moved. The quote
+With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
+before making any deposit because it could no longer pay the chosen quote out. The quote
 request stays awarded, so open a new quote request; re-sending the same award answers
 \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,

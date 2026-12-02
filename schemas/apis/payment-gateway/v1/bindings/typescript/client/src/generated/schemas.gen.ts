@@ -1219,7 +1219,7 @@ rather than on \`message\`, which is written for a person and may be reworded.
 - \`SERVICE_BUSY\`: no capacity was available to start an auction
 - \`INSUFFICIENT_FUNDS\`: the paying account held too little of the source token to fund the deposit
 - \`MISSING_TOKEN_APPROVAL\`: the paying account had not approved Permit2 for enough of the source token
-- \`QUOTE_NOT_HONORED\`: the settler declined the award before making any deposit, so no funds moved
+- \`QUOTE_NOT_HONORED\`: the settler reported declining the payment before making any deposit
 - \`INTERNAL_ERROR\`: an unexpected error occurred
 
 On a payment, an auction that closes without a usable quote fails it here, under
