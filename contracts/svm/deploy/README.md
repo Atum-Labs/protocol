@@ -336,8 +336,9 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    atum-core (with the matching `go.mod` pseudo versions).
 9. **Consumers before the gateway.** Append the v5 id after v4 in each settler's
    `programs.escrow` for the cluster, and in veri-fill's trusted Solana escrows. Deploy both and
-   confirm each serves v5 (the settler logs both escrows at boot, veri-fill's chain check passes)
-   before the next step. Until then every v5 payment is declined.
+   confirm each serves v5 (the settler's `Solana plugin initialized` boot log lists every
+   configured escrow id in `escrowProgramIds`, veri-fill's chain check passes) before the next
+   step. Until then every v5 payment is declined.
 10. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
     (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
     the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
