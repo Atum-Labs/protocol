@@ -31,6 +31,7 @@ export {
 export {
   buildEnvelope,
   buildEnvelopeForAccount,
+  ed25519SignerFromSecretKey,
   didForAccount,
   verificationMethodForAccount,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
@@ -39,6 +40,8 @@ export {
 export type {
   BuildEnvelopeOptions,
   EnvelopeSigner,
+  Ed25519EnvelopeSigner,
+  HolderSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
 export type {

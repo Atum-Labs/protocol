@@ -33,6 +33,7 @@ import {
   signerFromEthersWallet,
   buildEnvelopeForAccount,
   computeRequestHash,
+  ed25519SignerFromSecretKey,
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
@@ -43,6 +44,7 @@ const wallet = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae7
 const gateway = 'https://payment-gw.production-testnet.atum.xyz';
 declare const request: PaymentRequest;
 declare const knownToAtumCredential: unknown;
+declare const keypair: { publicKey: { toBase58(): string }; secretKey: Uint8Array };
 declare const agreedTokenAddress: string;
 declare const agreedMaxAmount: string;
 
@@ -116,6 +118,22 @@ export async function buildIdentityEnvelope() {
     challenge: await computeRequestHash(request),
     domain: 'did:web:devnet.atum.network',
   });
+
+  return envelope;
+}
+
+// --- The identity envelope, ed25519 holder ---------------------------------------
+export async function buildEd25519IdentityEnvelope() {
+  const envelope = await buildEnvelopeForAccount(
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    keypair.publicKey.toBase58(),
+    {
+      holderVCs: [knownToAtumCredential],
+      signer: ed25519SignerFromSecretKey(keypair.secretKey),
+      challenge: await computeRequestHash(request),
+      domain: 'did:web:devnet.atum.network',
+    },
+  );
 
   return envelope;
 }

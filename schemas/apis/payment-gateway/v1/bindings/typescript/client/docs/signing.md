@@ -221,6 +221,29 @@ const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowe
 });
 ```
 
+A holder whose key is ed25519, a Solana or Stellar account, signs with an ed25519 signer:
+`ed25519SignerFromSecretKey` for a local 64-byte secret key (a Solana `Keypair.secretKey`), or,
+for a key held elsewhere, any object with `keyType: 'ed25519'` and a `signMessage(bytes)` that
+returns the 64-byte signature over the bytes it is given.
+
+```ts
+import { buildEnvelopeForAccount, computeRequestHash, ed25519SignerFromSecretKey } from '@atum-labs/payment-gateway-client/signing';
+
+const envelope = await buildEnvelopeForAccount(
+  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+  keypair.publicKey.toBase58(),
+  {
+    holderVCs: [knownToAtumCredential],
+    signer: ed25519SignerFromSecretKey(keypair.secretKey),
+    challenge: await computeRequestHash(request),
+    domain: envelopeDomainForYourEnvironment,
+  },
+);
+```
+
+An ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder,
+is refused before anything is signed.
+
 Three things the verifier enforces, so they are not optional:
 
 - **At least one credential.** An empty bag is rejected.

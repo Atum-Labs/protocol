@@ -3,7 +3,7 @@ import { Wallet } from "ethers";
 import nacl from "tweetnacl";
 
 import { signVP } from "./sign-vp.js";
-import { signVPEd25519 } from "./sign-vp-ed25519.js";
+import { signVPEd25519, signVPEd25519WithSigner } from "./sign-vp-ed25519.js";
 import { hashQuote, type HashableProofOptions } from "./hash.js";
 import {
   assertDeclarationContextSupplied,
@@ -298,6 +298,30 @@ describe("signVPEd25519: envelope shape and determinism", () => {
     const seed = new Uint8Array(32).fill(7);
     const { opts } = ed25519Fixture();
     await expect(signVPEd25519([fixtureVC()], seed, opts)).rejects.toThrow(/64 bytes/);
+  });
+
+  it("signs through a signer byte for byte as with the secret key", async () => {
+    const { secretKey, opts } = ed25519Fixture();
+    const signer = {
+      signMessage: async (message: Uint8Array) => nacl.sign.detached(message, secretKey),
+    };
+    const withKey = await signVPEd25519([fixtureVC()], secretKey, opts);
+    const withSigner = await signVPEd25519WithSigner([fixtureVC()], signer, opts);
+    expect(withSigner).toEqual(withKey);
+  });
+
+  it("refuses a signer without signMessage", async () => {
+    const { opts } = ed25519Fixture();
+    await expect(
+      signVPEd25519WithSigner([fixtureVC()], {} as never, opts)
+    ).rejects.toThrow(/must implement signMessage/);
+  });
+
+  it("refuses a signer that returns other than 64 bytes", async () => {
+    const { opts } = ed25519Fixture();
+    await expect(
+      signVPEd25519WithSigner([fixtureVC()], { signMessage: () => new Uint8Array(65) }, opts)
+    ).rejects.toThrow(/64-byte ed25519 signature/);
   });
 });
 

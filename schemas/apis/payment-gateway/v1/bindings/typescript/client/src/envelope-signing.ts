@@ -10,6 +10,7 @@
 // overlaid, so a PRE is distinguishable from a FulfillmentQuoteEnvelope by the declaration term bound
 // into the signature rather than by a field a document can simply claim.
 
+import nacl from 'tweetnacl';
 import type { PaymentRequest } from './generated/types.gen';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 
@@ -54,6 +55,38 @@ export interface EnvelopeSigner {
 }
 
 /**
+ * Signs the holder proof with the holder's ed25519 key, as a Solana or Stellar account holds.
+ *
+ * `signMessage` is handed the exact bytes the proof covers and returns the 64-byte ed25519
+ * signature over them. Like {@link EnvelopeSigner}, it is a signer and never a key, so a key in a
+ * KMS, an HSM or a wallet signs without entering this process. `ed25519SignerFromSecretKey`
+ * covers a local key.
+ */
+export interface Ed25519EnvelopeSigner {
+  readonly keyType: 'ed25519';
+  signMessage(message: Uint8Array): Promise<Uint8Array> | Uint8Array;
+}
+
+/** The holder's signer: {@link EnvelopeSigner} for a secp256k1 key, {@link Ed25519EnvelopeSigner} for ed25519. */
+export type HolderSigner = EnvelopeSigner | Ed25519EnvelopeSigner;
+
+/**
+ * An {@link Ed25519EnvelopeSigner} over a local key: the 64-byte ed25519 secret key, as a Solana
+ * `Keypair.secretKey` holds it. A 32-byte seed is refused.
+ */
+export function ed25519SignerFromSecretKey(secretKey: Uint8Array): Ed25519EnvelopeSigner {
+  if (!(secretKey instanceof Uint8Array) || secretKey.length !== 64) {
+    throw new Error(
+      'ed25519SignerFromSecretKey: secretKey must be the 64-byte ed25519 secret key (a Solana ' +
+        'Keypair.secretKey), not a 32-byte seed',
+    );
+  }
+  // Copied, so a caller that later zeroes or reuses its buffer does not change what this signs.
+  const key = Uint8Array.from(secretKey);
+  return { keyType: 'ed25519', signMessage: (message) => nacl.sign.detached(message, key) };
+}
+
+/**
  * A holder-signed PaymentRequestEnvelope.
  *
  * Typed rather than returned as `unknown`: a caller that has to cast cannot be told by the
@@ -92,8 +125,11 @@ export interface BuildEnvelopeOptions {
    */
   holderVCs: unknown[];
 
-  /** Signs the holder proof. See {@link EnvelopeSigner}. */
-  signer: EnvelopeSigner;
+  /**
+   * Signs the holder proof: an {@link EnvelopeSigner} for a secp256k1 holder (EVM, Tron), an
+   * {@link Ed25519EnvelopeSigner} for an ed25519 holder (Solana, Stellar).
+   */
+  signer: HolderSigner;
 
   /** The holder's did:pkh identifier, e.g. `did:pkh:eip155:1:0xabc…`. */
   holder: string;
@@ -151,10 +187,14 @@ export async function buildEnvelope(
         'requires one and the verifier rejects an empty bag',
     );
   }
-  if (!signer || typeof signer.signDigest !== 'function') {
-    throw new Error('buildEnvelope: signer must implement signDigest');
+  const ed25519 = isEd25519Signer(signer);
+  if (!ed25519 && (!signer || typeof (signer as EnvelopeSigner).signDigest !== 'function')) {
+    throw new Error(
+      'buildEnvelope: signer must implement signDigest, or be an ed25519 signer with signMessage',
+    );
   }
   if (!holder) throw new Error('buildEnvelope: holder is required');
+  assertSignerFitsHolder(ed25519, holder);
   if (!verificationMethod) throw new Error('buildEnvelope: verificationMethod is required');
   if (!challenge) {
     throw new Error('buildEnvelope: challenge is required (the request_hash replay binding)');
@@ -163,7 +203,8 @@ export async function buildEnvelope(
     throw new Error('buildEnvelope: domain is required (the environment replay binding)');
   }
 
-  return vpSigning.signVPWithSigner(holderVCs, signer, {
+  const sign = ed25519 ? vpSigning.signVPEd25519WithSigner : vpSigning.signVPWithSigner;
+  return sign(holderVCs, signer, {
     holder,
     verificationMethod,
     challenge,
@@ -186,6 +227,34 @@ export async function buildEnvelope(
       [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: structuredClone(PAYMENT_REQUEST_ENVELOPE_CONTEXT),
     },
   });
+}
+
+function isEd25519Signer(signer: unknown): signer is Ed25519EnvelopeSigner {
+  if (typeof signer !== 'object' || signer === null) return false;
+  const candidate = signer as Partial<Ed25519EnvelopeSigner>;
+  return candidate.keyType === 'ed25519' && typeof candidate.signMessage === 'function';
+}
+
+const ED25519_NAMESPACES = new Set(['solana', 'stellar']);
+const SECP256K1_NAMESPACES = new Set(['eip155', 'tron']);
+
+/**
+ * Refuses a signer whose key type the holder's chain does not use: the verifier would refuse the
+ * envelope, so it fails here before anything is signed.
+ */
+function assertSignerFitsHolder(ed25519: boolean, holder: string): void {
+  const namespace = /^did:pkh:([^:]+):/.exec(holder)?.[1];
+  if (namespace === undefined) return;
+  if (ed25519 && SECP256K1_NAMESPACES.has(namespace)) {
+    throw new Error(
+      `buildEnvelope: holder ${holder} signs with a secp256k1 key, but the signer is ed25519`,
+    );
+  }
+  if (!ed25519 && ED25519_NAMESPACES.has(namespace)) {
+    throw new Error(
+      `buildEnvelope: holder ${holder} signs with an ed25519 key: pass an ed25519 signer`,
+    );
+  }
 }
 
 /**
