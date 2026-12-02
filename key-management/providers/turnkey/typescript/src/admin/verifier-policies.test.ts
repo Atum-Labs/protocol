@@ -80,7 +80,7 @@ describe('buildVerifierPolicies', () => {
     expect(byName('denySignTransaction').condition).toContain('ACTIVITY_TYPE_SIGN_TRANSACTION_V2');
   });
 
-  it('allows the two verdicts on EVM chains only, bound to the Atum Verdict domain and chain id', () => {
+  it('allows the two verdicts on EVM and Tron chains, bound to the Atum Verdict domain and chain id', () => {
     const fulfillment = byName(`allowFulfillmentVerdict (${ARB})`).condition;
     const deposit = byName(`allowDepositVerdict (${ARB})`).condition;
     expect(fulfillment).toContain("activity.params.encoding == 'PAYLOAD_ENCODING_EIP712'");
@@ -91,8 +91,27 @@ describe('buildVerifierPolicies', () => {
     expect(fulfillment).toContain('eth.eip_712.domain.chain_id == 42161');
     expect(fulfillment.replace('FulfillmentVerdict', 'DepositVerdict')).toBe(deposit);
     const names = buildVerifierPolicies(extras, chains).map((p) => p.policyName);
-    expect(names).not.toContain(`allowFulfillmentVerdict (${TRON})`);
-    expect(names).not.toContain(`allowDepositVerdict (${TRON})`);
+    expect(names).not.toContain(`allowFulfillmentVerdict (${SOLANA})`);
+    expect(names).not.toContain(`allowDepositVerdict (${SOLANA})`);
+  });
+
+  it('binds Tron verdicts to the cluster TIP-712 chain id, mainnet and shasta apart', () => {
+    const mainnet = byName(`allowFulfillmentVerdict (${TRON})`).condition;
+    expect(mainnet).toContain("eth.eip_712.primary_type == 'FulfillmentVerdict'");
+    expect(mainnet).toContain("eth.eip_712.domain.name == 'Atum Verdict'");
+    expect(mainnet).toContain('eth.eip_712.domain.chain_id == 728126428');
+    expect(mainnet.replace('FulfillmentVerdict', 'DepositVerdict')).toBe(
+      byName(`allowDepositVerdict (${TRON})`).condition,
+    );
+    const shasta = buildVerifierPolicies(
+      {
+        ...extras,
+        escrows: { ...extras.escrows, Shasta: extras.escrows.Tron! },
+        releasers: { ...extras.releasers, Shasta: extras.releasers.Tron! },
+      },
+      [{ key: 'Shasta', kind: 'tron' as const, chainId: 'tron:shasta' }],
+    ).find((p) => p.policyName === 'allowFulfillmentVerdict (tron:shasta)');
+    expect(shasta?.condition).toContain('eth.eip_712.domain.chain_id == 2494104990');
   });
 
   it('emits no allow that is not a typed-data witness, a verdict or the ed25519 payload', () => {
@@ -101,7 +120,9 @@ describe('buildVerifierPolicies', () => {
       [
         'allowEd25519RawPayload',
         `allowDepositVerdict (${ARB})`,
+        `allowDepositVerdict (${TRON})`,
         `allowFulfillmentVerdict (${ARB})`,
+        `allowFulfillmentVerdict (${TRON})`,
         `allowRefundWitness (${ARB})`,
         `allowRefundWitness (${TRON})`,
         `allowReleaseWitness (${ARB})`,

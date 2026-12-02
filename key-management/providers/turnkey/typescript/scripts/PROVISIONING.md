@@ -566,11 +566,13 @@ a digest that already has the destination hashed into it, so no field-level poli
   `PAYLOAD_ENCODING_EIP712` + `HASH_FUNCTION_NOT_APPLICABLE` and binding
   `eth.eip_712.primary_type`, the `Escrow` / `3` domain, the domain chain id (Tron masked to 32
   bits), `domain.verifying_contract` in `escrows` and `message['releaser']` in `releasers`;
-- per EVM chain, `allowFulfillmentVerdict` and `allowDepositVerdict`: veri-fill's verdicts,
+- per EVM/Tron chain, `allowFulfillmentVerdict` and `allowDepositVerdict`: veri-fill's verdicts,
   `PAYLOAD_ENCODING_EIP712` + `HASH_FUNCTION_NOT_APPLICABLE` under the `Atum Verdict` / `1` domain
-  and the chain id. No witness or Permit2 shares that domain name, so a verdict cannot pass for one;
+  and the chain id (Tron's TIP-712 chain id). No witness or Permit2 shares that domain name, so a
+  verdict cannot pass for one;
 - `allowEd25519RawPayload` (HEXADECIMAL only), scoped with `wallet_account.address` to the
-  verifier's Solana account in `solanaSigners`, emitted only when the sub-org holds a Solana chain;
+  verifier's Solana account in `solanaSigners`, emitted only when the sub-org holds a Solana chain.
+  It covers the release and refund hashes and the Solana verdict preimages;
 - `denyNonTypedDataHashFunctions`, `denyAccountDelegationEncoding`, `denyBatchRawPayloads`,
   `denySignTransaction` (the verifier never signs a transaction) and `denyCredentialChanges`.
 
@@ -598,7 +600,7 @@ power the raw key had. What the set removes is everything else: the verifier's A
 export the keys, and on secp256k1 only typed data named `ReleaseWitness` or `RefundWitness` under an
 allowlisted Escrow v3 domain, or a verdict under the `Atum Verdict` domain, can be signed. A verdict's
 payment, outcome and block are unbound too, so a stolen credential can sign a verdict for any
-payment on a listed EVM chain. Its consumers check the signer, and no contract
+payment on a listed EVM or Tron chain. Its consumers check the signer, and no contract
 trusts the `Atum Verdict` domain. Keep it that way: a contract that accepted it would accept any
 verdict this credential signs. The Solana account is custody only. Its signature is raw
 ed25519 over an opaque digest and the policy language exposes no payload field, so a stolen
