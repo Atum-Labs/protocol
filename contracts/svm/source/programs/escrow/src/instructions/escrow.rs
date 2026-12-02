@@ -777,18 +777,22 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
     let signer_seeds = [&deposit_seeds[..]];
     let deposit_authority_info = ctx.accounts.deposit.to_account_info();
 
-    memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
-    transfer::transfer_checked(
-        ctx.accounts.token_program.to_account_info(),
-        ctx.accounts.escrow_ata.to_account_info(),
-        ctx.accounts.mint.to_account_info(),
-        ctx.accounts.depositor_ata.to_account_info(),
-        deposit_authority_info.clone(),
-        ctx.remaining_accounts,
-        deposit_amount,
-        ctx.accounts.mint.decimals,
-        &signer_seeds,
-    )?;
+    // An account a permanent delegate emptied sends nothing: a 0 transfer would still run a
+    // transfer hook, and a hook that refuses it would leave the deposit open.
+    if deposit_amount > 0 {
+        memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
+        transfer::transfer_checked(
+            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.escrow_ata.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.depositor_ata.to_account_info(),
+            deposit_authority_info.clone(),
+            ctx.remaining_accounts,
+            deposit_amount,
+            ctx.accounts.mint.decimals,
+            &signer_seeds,
+        )?;
+    }
 
     // Close Escrow ATA
     token::close_account(CpiContext::new_with_signer(

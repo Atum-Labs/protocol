@@ -144,7 +144,9 @@ async function main(): Promise<void> {
             key.equals(PublicKey.default) ? "(none)" : key.toBase58();
           console.log(`  permanent_delegate:     ${show(pinned)}`);
           console.log(`  live_delegate:          ${show(live)}`);
-          console.log(`  delegate_matches_pin:   ${live.equals(pinned)}`);
+          // A deposit passes when the live delegate is the pinned one or there is none (cleared).
+          const passes = live.equals(PublicKey.default) || live.equals(pinned);
+          console.log(`  deposit_allowed:        ${passes}`);
         }
       }
     } catch (e: unknown) {

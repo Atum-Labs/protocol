@@ -107,7 +107,7 @@ Refused: every other extension, for example `NonTransferable`, `InterestBearingC
 
 ### Permanent delegate mints
 
-A permanent delegate can transfer or burn from any token account of the mint, the escrow's included, without the escrow's say-so, and `DepositInfo.amount` does not move with it: `release` then fails on an underfunded account and `refund` pays back only what is left. Allowlisting such a mint accepts that power for the key reviewed at allowlist time. The AUSD, GBPA, OUSD, PYUSD and USDG mainnet mints in `programs/escrow/src/utils/fixtures/` all carry the extension.
+A permanent delegate can transfer or burn from any token account of the mint, the escrow's included, without the escrow's say-so, and `DepositInfo.amount` does not move with it: `release` then fails on an underfunded account and `refund` pays back only what is left. An account the delegate emptied refunds with no transfer, so a transfer hook that refuses a 0 transfer cannot keep the deposit open. Allowlisting such a mint accepts that power for the key reviewed at allowlist time. The AUSD, GBPA, OUSD, PYUSD and USDG mainnet mints in `programs/escrow/src/utils/fixtures/` all carry the extension.
 
 The program pins the key:
 

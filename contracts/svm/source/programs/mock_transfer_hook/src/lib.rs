@@ -22,6 +22,8 @@ pub mod mock_transfer_hook {
         let signed = ctx.accounts.to_account_infos().iter().any(|a| a.is_signer)
             || ctx.remaining_accounts.iter().any(|a| a.is_signer);
         require!(!signed, ErrorCode::HookReceivedSigner);
+        // An issuer's hook may refuse a 0 transfer, so this one does: the escrow must never send one.
+        require!(amount > 0, ErrorCode::ZeroAmountTransfer);
 
         Ok(())
     }
@@ -148,4 +150,6 @@ pub enum ErrorCode {
     InvalidExtraAccountMetaListPDA,
     #[msg("The hook received an account with signer privileges")]
     HookReceivedSigner,
+    #[msg("The hook refuses a 0 transfer")]
+    ZeroAmountTransfer,
 }

@@ -1466,4 +1466,144 @@ describe("12 Token-2022 Integration", () => {
       clearedMint.authorityAta
     );
   });
+
+  // 12.16 A permanent delegate seizes from open deposits. An underfunded deposit cannot release and
+  // refunds what is left, another deposit of the mint still releases in full, and an emptied deposit
+  // refunds and closes with no transfer, also on a mint whose hook refuses a 0 transfer.
+  for (const hooked of [false, true]) {
+    it(`12.16 PermanentDelegate seizure, partial then full, ${
+      hooked ? "hooked" : "plain"
+    } mint`, async () => {
+      const authority = provider.wallet.payer as Keypair;
+      const delegate = Keypair.generate();
+      let mint: PublicKey;
+      let authorityAta: PublicKey;
+      let hookAccounts: anchor.web3.AccountMeta[] = [];
+      if (hooked) {
+        const setup = await setupTransferHookMint(
+          escrowProgram,
+          provider,
+          authority,
+          authority,
+          { permanentDelegate: delegate.publicKey }
+        );
+        mint = setup.mint;
+        authorityAta = setup.depositorAta;
+        hookAccounts = buildTransferHookRemainingAccounts(
+          setup.extraAccountMetaList
+        );
+      } else {
+        const setup = await setupToken2022MintAndFund(
+          escrowProgram,
+          provider,
+          authority,
+          { permanentDelegate: delegate.publicKey }
+        );
+        mint = setup.mint;
+        authorityAta = setup.authorityAta;
+      }
+      const mintFeeConfig = getMintFeeConfigAddress(
+        mint,
+        escrowProgram.programId
+      );
+      const open = () =>
+        openDeposit(
+          mint,
+          mintFeeConfig,
+          authorityAta,
+          undefined,
+          TOKEN_2022_PROGRAM_ID,
+          hookAccounts
+        );
+      const seized = (
+        await splGetOrCreateAssociatedTokenAccount(
+          provider.connection,
+          authority,
+          mint,
+          delegate.publicKey,
+          false,
+          undefined,
+          undefined,
+          TOKEN_2022_PROGRAM_ID
+        )
+      ).address;
+      const seize = (d: OpenDeposit, amount: bigint) =>
+        transferCheckedWithTransferHook(
+          provider.connection,
+          authority,
+          d.escrowAta,
+          mint,
+          seized,
+          delegate,
+          amount,
+          MINT_DECIMALS,
+          [],
+          undefined,
+          TOKEN_2022_PROGRAM_ID
+        );
+      const amount = BigInt(DEPOSIT_AMOUNT.toString());
+
+      const partial = await open();
+      const intact = await open();
+      const emptied = await open();
+      const part = amount / 4n;
+      await seize(partial, part);
+      await seize(emptied, amount);
+
+      await reserveDeposit(partial);
+      await expectCode(
+        () => releaseDeposit(partial),
+        "InsufficientEscrowBalance"
+      );
+
+      // Refunded with the reserved quote hash, which is what the deposit now carries.
+      const partialBefore = await balance(partial.depositorAta);
+      const refundMessage = await createMessage("refund", [
+        partial.depositHash,
+        DEFAULT_QUOTE_HASH,
+      ]);
+      await escrowProgram.methods
+        .refund()
+        .accountsPartial({
+          protocolConfig,
+          deposit: partial.deposit,
+          escrowAta: partial.escrowAta,
+          depositor: partial.depositor.publicKey,
+          depositorAta: partial.depositorAta,
+          mint,
+          payer: partial.payer.publicKey,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+        })
+        .remainingAccounts(hookAccounts)
+        .preInstructions([refundSigIx(partial.releaser, refundMessage)])
+        .signers([partial.payer])
+        .rpc();
+      expect((await balance(partial.depositorAta)) - partialBefore).to.equal(
+        amount - part
+      );
+      expect(await provider.connection.getAccountInfo(partial.escrowAta)).to.be
+        .null;
+
+      await reserveDeposit(intact);
+      const fee = BigInt(
+        (
+          await escrowProgram.account.depositInfo.fetch(intact.deposit)
+        ).feeAmount.toString()
+      );
+      await releaseDeposit(intact);
+      expect(
+        await balance(await ata(mint, intact.recipient.publicKey))
+      ).to.equal(amount - fee);
+
+      const emptiedBefore = await balance(emptied.depositorAta);
+      await refundDeposit(emptied);
+      expect(await balance(emptied.depositorAta)).to.equal(emptiedBefore);
+      expect(await provider.connection.getAccountInfo(emptied.escrowAta)).to.be
+        .null;
+      expect(await balance(seized)).to.equal(part + amount);
+    });
+  }
 });

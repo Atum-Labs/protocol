@@ -1523,7 +1523,7 @@ Verify the fee config landed, read only:
 ```bash
 npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" --mint "$MINT"
 # expect the fees above, and on a v5 escrow permanent_delegate = the reviewed key
-# (or (none)) with delegate_matches_pin = true
+# (or (none)) with deposit_allowed = true
 ```
 
 Safe to re-run: it skips `allowMint` when the mint is already allowlisted, re-pins the permanent
