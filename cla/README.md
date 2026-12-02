@@ -7,8 +7,9 @@
 
 The text of each form is the version Atum's counsel provided. Do not edit it. A
 change to either form is a new version: add `individual-v2.md` or
-`corporate-v2.md`, keep v1 as the record of what earlier signers agreed to, and
-update this table.
+`corporate-v2.md`, keep v1 as the record of what earlier signers agreed to,
+update this table, and point the form links in
+[CONTRIBUTING.md](../CONTRIBUTING.md) at the new file.
 
 ## Maintainer setup
 
@@ -18,14 +19,16 @@ in branch protection.
 
 1. Create a secret gist owned by a shared Atum service user account, not an
    individual employee's account. GitHub organizations cannot own gists. The
-   same account signs in to CLA Assistant to link and manage it. Add two files:
+   same account signs in to CLA Assistant to link and manage it, so it needs
+   admin access to this repository (an outside collaborator is enough). Add two
+   files:
    - the CLA text, byte-identical to [individual-v1.md](./individual-v1.md)
    - a file named `metadata` with the content below
 2. Finalize both gist files before linking. Every gist edit, including
-   whitespace, is a new revision and asks every earlier signer to sign again. A
-   gist edit therefore needs a new `individual-vN.md` and a new row in the table
-   above.
-3. In CLA Assistant, link this repository to the gist.
+   whitespace or a change to `metadata` alone, is a new revision and asks every
+   earlier signer to sign again. Change the gist only together with a new form
+   version under the rule above.
+3. In CLA Assistant, link this repository (not the organization) to the gist.
 4. Fill in the allowlist:
    - `*[bot]`
    - the GitHub logins of Atum staff and contractors whose IP assignment to Atum
@@ -76,9 +79,11 @@ these fields for every signature.
 
 ## Signer data
 
-Signer names, addresses and emails are stored by CLA Assistant, and only its
-admins can export them. Signed Corporate CLAs and their Schedule A rosters stay
-in Atum's legal records.
+Signer names, addresses and emails are stored on CLA Assistant's hosted
+service. For a CLA linked to a single repository, anyone with push access to
+that repository can list and export them, so keep push access to this
+repository limited to people who may see that data. Signed Corporate CLAs and
+their Schedule A rosters stay in Atum's legal records.
 
 None of this goes into this repository: no signed forms, rosters, allowlists,
 exports or tokens.
