@@ -300,6 +300,15 @@ describe("signVPEd25519: envelope shape and determinism", () => {
     await expect(signVPEd25519([fixtureVC()], seed, opts)).rejects.toThrow(/64 bytes/);
   });
 
+  it("rejects a secret key whose public half is not its seed's", async () => {
+    const { secretKey, opts } = ed25519Fixture();
+    const other = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey;
+    const mismatched = Uint8Array.from([...secretKey.subarray(0, 32), ...other]);
+    await expect(signVPEd25519([fixtureVC()], mismatched, opts)).rejects.toThrow(
+      /not the public key of its seed/
+    );
+  });
+
   it("signs through a signer byte for byte as with the secret key", async () => {
     const { secretKey, opts } = ed25519Fixture();
     const signer = {

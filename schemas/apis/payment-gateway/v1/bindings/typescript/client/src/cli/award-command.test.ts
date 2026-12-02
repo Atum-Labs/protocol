@@ -352,6 +352,21 @@ describe('award-quote from a script', () => {
     expect(lines).toContain(
       `Retry this same award with: award-quote --from 'my quotes/it'\\''s.json' ${cheap.quote_id}`,
     );
+
+    lines = [];
+    await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: 'my id.json',
+      credentialFile: JSON.stringify(
+        credentialFor(didForAccount('eip155:42161', depositor.address)),
+      ),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+    expect(lines).toContain(
+      `Retry this same award with: award-quote --from ${FILE} ${cheap.quote_id} ` +
+        `--credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+    );
   });
 });
 
@@ -432,6 +447,28 @@ describe('award-quote --credential', () => {
     expect(lines.join('\n')).toContain(message);
     expect(keysRead).toBe(0);
     expect(gateway.requests).toHaveLength(preparing);
+  });
+
+  it('refuses a credential it cannot present before the award is signed or sent', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify({
+        ...credentialFor(HOLDER),
+        '@context': ['https://www.w3.org/2018/credentials/v1', 'https://issuer.example/kyc/v1'],
+      }),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain("the originator's credentials cannot be presented");
+    expect(lines.join('\n')).not.toContain('Retry this same award');
+    expect(awards()).toHaveLength(0);
   });
 
   it('refuses --provider turnkey before a key is read', async () => {

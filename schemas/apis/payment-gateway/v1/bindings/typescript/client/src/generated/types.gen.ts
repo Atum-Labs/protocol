@@ -1885,8 +1885,8 @@ export type AwardRequest = {
      * reports it, and `quote_id` (this body's) and `settler_address` (the quote's) are
      * exactly as sent.
      * `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
-     * it was signed: re-serializing can change the spelling of `proof.created` and break
-     * the signature.
+     * it was signed: parsing it into typed fields and serializing it again can change the
+     * spelling of `proof.created` and break the signature.
      *
      */
     presentation?: {

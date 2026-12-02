@@ -104,11 +104,21 @@ export async function signVPEd25519(
       `Ed25519 secretKey must be 64 bytes (got ${secretKey.length}); pass the full Solana Keypair secret`
     );
   }
+  assertEd25519PublicHalf(secretKey);
   return signVPEd25519WithSigner(
     verifiableCredentials,
     { signMessage: (message) => nacl.sign.detached(message, secretKey) },
     options
   );
+}
+
+// nacl signs with the seed and the stored public half without checking that they belong together,
+// so a mismatched key would sign a proof no verifier accepts.
+export function assertEd25519PublicHalf(secretKey: Uint8Array): void {
+  const derived = nacl.sign.keyPair.fromSeed(secretKey.subarray(0, 32)).publicKey;
+  if (!nacl.verify(derived, secretKey.subarray(32))) {
+    throw new Error("Ed25519 secretKey: its last 32 bytes are not the public key of its seed");
+  }
 }
 
 // signVPEd25519WithSigner is signVPEd25519 with the signature produced by

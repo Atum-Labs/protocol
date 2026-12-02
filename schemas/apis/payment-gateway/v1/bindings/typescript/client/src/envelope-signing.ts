@@ -83,6 +83,11 @@ export function ed25519SignerFromSecretKey(secretKey: Uint8Array): Ed25519Envelo
   }
   // Copied, so a caller that later zeroes or reuses its buffer does not change what this signs.
   const key = Uint8Array.from(secretKey);
+  try {
+    vpSigning.assertEd25519PublicHalf(key);
+  } catch (e) {
+    throw new Error(`ed25519SignerFromSecretKey: ${(e as Error).message}`, { cause: e });
+  }
   return { keyType: 'ed25519', signMessage: (message) => nacl.sign.detached(message, key) };
 }
 
@@ -213,6 +218,9 @@ export function assertHolderOptions(
       `${label}: holderVCs must contain at least one credential; the envelope schema ` +
         'requires one and the verifier rejects an empty bag',
     );
+  }
+  if (holderVCs.some((vc) => typeof vc !== 'object' || vc === null || Array.isArray(vc))) {
+    throw new Error(`${label}: every credential in holderVCs must be a JSON object`);
   }
   const ed25519 = isEd25519Signer(signer);
   if (!ed25519 && (!signer || typeof (signer as EnvelopeSigner).signDigest !== 'function')) {

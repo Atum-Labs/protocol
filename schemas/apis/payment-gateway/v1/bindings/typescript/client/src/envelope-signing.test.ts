@@ -344,6 +344,14 @@ describe('buildEnvelope — ed25519 holder', () => {
     expect(() => ed25519SignerFromSecretKey(new Uint8Array(32).fill(7))).toThrow(/64-byte/);
   });
 
+  it("ed25519SignerFromSecretKey refuses a public half that is not its seed's", () => {
+    const other = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey;
+    const mismatched = Uint8Array.from([...keyPair.secretKey.subarray(0, 32), ...other]);
+    expect(() => ed25519SignerFromSecretKey(mismatched)).toThrow(
+      /^ed25519SignerFromSecretKey: .*not the public key of its seed/,
+    );
+  });
+
   it('ed25519SignerFromSecretKey keeps signing with the key it was given', async () => {
     const secret = Uint8Array.from(keyPair.secretKey);
     const fromCopy = ed25519SignerFromSecretKey(secret);

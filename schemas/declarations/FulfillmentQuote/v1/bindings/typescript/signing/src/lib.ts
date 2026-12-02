@@ -12,7 +12,7 @@ export type { SignedFulfillmentQuoteEnvelope, SignVPOptions } from "./sign-vp.js
 // builder in tests/e2e) can type their VC arrays without reaching into the
 // FulfillmentQuoteEnvelope binding directly.
 export type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
-export { signVPEd25519, signVPEd25519WithSigner } from "./sign-vp-ed25519.js";
+export { assertEd25519PublicHalf, signVPEd25519, signVPEd25519WithSigner } from "./sign-vp-ed25519.js";
 export type {
   VPEd25519MessageSigner,
   SignedFulfillmentQuoteEnvelopeEd25519,

@@ -1593,7 +1593,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * signed; open quote requests with one to bound what an award can charge.
    *
    * With `originator`, the award also carries the originator's identity: a presentation of its
-   * credentials, signed once the deposit is signed and bound to this award.
+   * credentials, signed once the deposit and the reserve are signed and bound to this award.
    *
    * Reuse the same `requestId` to retry an award: the gateway answers with the original payment.
    * After the `award_deadline`, retry with the quote as `getQuoteRequestStatus` lists it: a quote
@@ -1631,7 +1631,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
         'seeds the deposit nonce; reuse it to retry the award',
     );
     const { originator } = params;
-    if (originator !== undefined && typeof originator?.signAwardPresentation !== 'function') {
+    if (
+      originator !== undefined &&
+      (typeof originator?.signAwardPresentation !== 'function' ||
+        typeof originator?.check !== 'function')
+    ) {
       throw new Error(
         'payment-gateway-client: originator must be made with createAwardOriginator from the ' +
           '/signing entry',
@@ -1669,6 +1673,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
             recordReader: params.stellarDelegateRecordReader,
           })
         : undefined,
+      originator?.check(),
     ]);
     // As in preparePaymentRequest: a record the escrow would reject at `deposit` is refused before
     // the payer signs. A supplied epoch, or an epoch-only reader, reads no record to check.
@@ -1741,8 +1746,8 @@ export interface AwardQuoteParams {
   selectorSigner?: SenderSigner;
   /**
    * The originator's identity for this award, made with `createAwardOriginator` from the
-   * `/signing` entry. Once the deposit is signed, it signs a presentation bound to this award,
-   * which the body carries as `presentation`. Omitted, the award carries none.
+   * `/signing` entry. Once the deposit and the reserve are signed, it signs a presentation bound to
+   * this award, which the body carries as `presentation`. Omitted, the award carries none.
    */
   originator?: AwardOriginator;
   /** Hold the connection until the payment reaches a result, as `POST /v1/payments?wait=true`. */

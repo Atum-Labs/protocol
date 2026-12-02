@@ -193,10 +193,12 @@ customer; pass the holder's own credentials. The signer is the one
 `buildEnvelope` takes (see [The identity envelope](signing.md#the-identity-envelope)): a secp256k1
 signer for an EVM or Tron holder, an ed25519 signer such as
 `ed25519SignerFromSecretKey(keypair.secretKey)` for a Solana or Stellar holder.
-`createAwardOriginator` checks its inputs when you call it, so a missing input, or a signer whose
-key type the holder's chain does not use, fails before the deposit is signed; that the signer
-holds the holder's key is checked only by the verifier. The presentation is signed last, with a fresh `proof.created`: to retry an award later,
-call `awardQuote` again rather than re-sending the old body.
+`createAwardOriginator` refuses a missing input, or a signer whose key type the holder's chain does
+not use, when you call it. Before the deposit is signed, `awardQuote` also builds the presentation
+once without signing it, so credentials it cannot carry fail before anything is signed. Whether
+the signer holds the holder's key is checked only by the verifier. The presentation is signed
+last, with a fresh `proof.created`: to retry an award later, call `awardQuote` again rather than
+re-sending the old body.
 
 ## Awarding from the command line
 

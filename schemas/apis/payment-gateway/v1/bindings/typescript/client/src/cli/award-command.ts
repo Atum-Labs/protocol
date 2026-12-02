@@ -332,9 +332,12 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     tokens,
     confirm: terminal.interactive,
     retryCommand:
-      from !== undefined
+      (from !== undefined
         ? `award-quote --from ${shellArg(from)} ${quote.quote_id}`
-        : `award-quote ${quoteRequestId} ${quote.quote_id}`,
+        : `award-quote ${quoteRequestId} ${quote.quote_id}`) +
+      (credential !== undefined
+        ? ` --credential ${shellArg(credential)} --envelope-domain ${shellArg(envelopeDomain!)}`
+        : ''),
   });
   // Declining at the prompt did nothing, which is exit 1 for a command that pays.
   return code ?? EXIT_ERROR;

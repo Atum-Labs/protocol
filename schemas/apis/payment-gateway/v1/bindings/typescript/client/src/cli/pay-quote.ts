@@ -242,6 +242,9 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       params.identity && privateKey !== undefined
         ? cliAwardOriginator(chainId, namespace, depositor, privateKey, params.identity)
         : undefined;
+    // Here rather than only inside awardQuote, so a credential it cannot present is reported as
+    // nothing sent.
+    await originator?.check();
 
     sent = true;
     const result = await client.awardQuote({

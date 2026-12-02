@@ -1,5 +1,4 @@
-// Originator credentials for tests, and the award presentation checked with the verifier the
-// gateway and the settler run.
+// Originator credentials for tests, and the award presentation checked with the reference verifier.
 import { BID_AWARD_ENVELOPE_CONTEXT_URL, BID_AWARD_ENVELOPE_TYPE } from '@atum-labs/award-hash';
 import { BID_AWARD_ENVELOPE_CONTEXT } from '../award-envelope-context.generated';
 
