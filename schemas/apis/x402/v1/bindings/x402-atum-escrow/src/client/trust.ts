@@ -136,9 +136,10 @@ export interface AtumGatewayTrustOptions {
    * used, so two gateways vouching for different roles on one chain would make the outcome depend
    * on which answers first.
    *
-   * Surrounding whitespace and trailing slashes are removed; an entry with nothing left after that
-   * (`''`, `'/'`, `' '`), or one that is not a string, is refused when the resolver is built. An
-   * empty list trusts no chain.
+   * Leading and trailing whitespace and control characters, then trailing slashes, are removed. A
+   * value that is not an array, an entry that is not a string, or an entry with nothing left once
+   * trimmed (`''`, `'/'`, `' '`) is refused when the resolver is built. An empty list trusts no
+   * chain.
    */
   gateways?: readonly string[];
   /** The `fetch` to use. Defaults to the global one, read at call time. */
@@ -168,8 +169,9 @@ type GatewayAnswer =
  * Trusted answers are cached per chain, and concurrent lookups for a chain share one round of
  * requests; failures are never cached, so recovery needs no wait.
  *
- * @throws `Error` when a configured gateway is not a string, or is empty once its surrounding
- *   whitespace and trailing slashes are removed.
+ * @throws `Error` when `gateways` is not an array, or a configured gateway is not a string or is
+ *   empty once its leading and trailing whitespace and control characters and its trailing slashes
+ *   are removed.
  *
  * @public
  */

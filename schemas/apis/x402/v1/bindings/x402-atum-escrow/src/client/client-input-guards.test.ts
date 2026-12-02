@@ -531,6 +531,24 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
       label: 'a token entry that is a function carrying every token field',
       mutate: withToken((t) => Object.assign(() => undefined, t)),
     },
+    // Whitespace names nothing, so it is as blank as ''.
+    { label: 'a token whose symbol is a space', mutate: withToken((t) => ({ ...t, symbol: ' ' })) },
+    {
+      label: 'a token whose address is a tab',
+      mutate: withToken((t) => ({ ...t, address: '\t' })),
+    },
+    {
+      // The real token is kept and still matches, so the payment never looks this one up: only
+      // the shape check can refuse it.
+      label: 'an extra unused token whose symbol and address are whitespace',
+      mutate: (r) => ({
+        ...r,
+        tokens: [
+          ...(r.tokens as ReadonlyArray<unknown>),
+          { symbol: ' ', address: '\t', decimals: 6 },
+        ],
+      }),
+    },
     // Unusable `decimals` on an otherwise well-formed token is not listed here: that token is
     // refused as an untrusted asset rather than the whole answer as unavailable, which the
     // client's cap tests already pin.
@@ -582,6 +600,18 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
       network: DEST,
       role: 'escrowContract',
       value: ' ',
+    },
+    {
+      label: 'destination quoteSelector a space',
+      network: DEST,
+      role: 'quoteSelector',
+      value: ' ',
+    },
+    {
+      label: 'destination fulfillmentVerifierAccount a tab',
+      network: DEST,
+      role: 'fulfillmentVerifierAccount',
+      value: '\t',
     },
     {
       label: 'source escrowContract a space and newline',
