@@ -455,9 +455,10 @@ export type SignedMessage = {
  * Optional identity verification using cryptographic credentials.
  *
  * DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
- * travels alongside a request rather than inside it. That envelope is not part of this
- * HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
- * carrier, and do not build a new integration on it.
+ * travels alongside a request rather than inside it, and binds to it through the
+ * request's content hash (`request_hash` in the prepare response). This contract does
+ * not describe that envelope yet, so there is nothing here to move them to: treat this
+ * as a legacy carrier, and do not build a new integration on it.
  */
 export type VerifiableCredentialAuth = {
     verifiable_credential: VerifiableCredential;
@@ -1136,10 +1137,14 @@ export type PreparePaymentResponse = {
      */
     payment_request: PaymentRequest;
     /**
-     * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. Filling
-     * in the `sender_auth` signatures does not change it, so it is also the hash of the
-     * request you submit when you submit it as returned, with only the signatures filled
-     * in. Writing a value in another form changes it, for example a deadline at a
+     * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
+     * the `challenge` that a holder-signed presentation (an identity envelope) sent with
+     * the request binds to, so a client that builds one does not have to canonicalize the
+     * request itself. Filling in the `sender_auth` signatures, adding the request's own
+     * `proof`, or attaching that presentation does not change it, so it is also the hash
+     * of the request you submit when you submit it as returned with only those added.
+     * Changing any of the payment's terms changes it, such as an amount, an account or the
+     * deadline, and so does writing a value in another form, for example a deadline at a
      * different precision.
      *
      */
