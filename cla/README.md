@@ -5,7 +5,7 @@
 | Individual CLA v1 | [individual-v1.md](./individual-v1.md) | A person contributing for themselves | Online, through CLA Assistant on their first pull request |
 | Corporate CLA v1 | [corporate-v1.md](./corporate-v1.md) | A company whose staff contribute | Offline, returned to legal@atumlabs.xyz and kept in Atum's legal records |
 
-The text of each form is the version Atum's counsel provided. Do not edit it. A
+The text of each form is the approved version. Do not edit it. A
 change to either form is a new version: add `individual-v2.md` or
 `corporate-v2.md`, keep v1 as the record of what earlier signers agreed to,
 update this table, and point the form links in
