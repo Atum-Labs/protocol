@@ -14,7 +14,7 @@ export type RetryClassification =
   | 'RETRY_AFTER_DELAY'
   /** Outcome unknown. Check the payment before a new `request_id` or risk paying twice. */
   | 'RECONCILE_THEN_DECIDE'
-  /** Terminal for this submission; nothing more is attempted for it under this `request_id`, so trying again needs a fresh one. Says nothing about funds. */
+  /** Terminal for this submission; nothing more is attempted for it under this `request_id`, so trying again needs a fresh one. Says nothing about funds, nor about another submission already holding this `request_id`. */
   | 'RETRY_WITH_NEW_IDENTIFIER'
   /** Still running. Poll its status; do not submit a new `request_id` yet. */
   | 'POLL_FOR_COMPLETION'

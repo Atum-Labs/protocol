@@ -140,7 +140,8 @@ the payment. Any other report of the same code is answered as
 providers' reports.
 
 The deposit authorization the payer signed for the payment stays valid until
-the payment's fulfillment deadline, and the escrow accepts it from any caller.
+the payment's fulfillment deadline, and the escrow accepts it from any caller that
+also holds the reserver's signature, as the provider that declined does.
 Until then Atum relies on the provider not acting on a payment it reported
 declining: Atum learns of a deposit only from a provider's report, and nothing
 on the release path checks that the payment failed. A payer who sees a deposit
