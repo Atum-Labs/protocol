@@ -162,15 +162,23 @@ token's units.
 
 Keep each page's price stable. x402 prices the route again when the paid request arrives and
 accepts the payment only if the rebuilt 402 matches the one the payer was shown, so a price that
-moved in between refuses the payment. Every attempt at one purchase — the same
-`paymentIdentifier` on the same page — must also choose the same option, with the same token, price
-and cap: the gateway refuses a re-attempt whose terms changed (see
-[Reusing a key for different terms](#reusing-a-key-for-different-terms)). So keep each route's
-accepts in a stable order (a payer's default choice is the first it accepts), have payers choose an
-option deterministically for a purchase, and do not change a page's price, `markupBps` or tokens
-while purchases on it may still be settling: wait until the longest `fulfillmentDeadlineSeconds`
-has passed since the last 402 at the old terms. A re-attempt of a purchase made before the change
-can neither match the new 402 nor carry the old terms.
+moved in between refuses the payment.
+
+A re-attempt collects an earlier attempt's result only when it is the same purchase on the same
+terms: the same `paymentIdentifier`, page and paying account, and the same option, with the same
+token, price and cap. The gateway refuses one that changed its terms (see
+[Reusing a key for different terms](#reusing-a-key-for-different-terms)), and one from another
+account or chain is a different payment altogether, so it pays again. So:
+
+- keep each route's accepts in a stable order, since a payer's default choice is the first it
+  accepts, and have payers keep their choice of option and account for a purchase across attempts
+  (a policy that filters by balance can switch token after the first deposit);
+- change a page's terms (price, `markupBps`, tokens, destination or anything else its 402
+  publishes) only once every payment made at the old terms has completed or been refunded. A
+  re-attempt made across the change cannot both match the new 402 and carry the old terms, and
+  passing the fulfillment deadline is not enough: an undelivered payment then turns
+  `refund_available`, and its payer still needs to reach it. The `paymentId` and `statusUrl` your
+  own settlement responses returned are how you reconcile such a payment.
 If `price` is a function, compute the amount from your own data for the page, never from the
 request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
 (0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
@@ -714,13 +722,13 @@ a **402**. That single flag covers three situations that call for three differen
 | `settlement_pending`, `state` is `refund_available` | Not delivered; the deposit is still in escrow                                                | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier: a late delivery can still complete it |
 | `settlement_failed`                                 | Terminal failure, or `refunded`: not delivered and the funds were returned                   | **Start a new purchase under a NEW identifier** — this one can never settle                                                                                                              |
 | `payment_expired`                                   | Refused before relay; nothing charged                                                        | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                              |
-| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** under this identifier with different terms      | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms) |
-| _any other gateway code_                            | Refused; nothing charged                                                                     | Fix the request and pay the same purchase again                                                                                                                                          |
+| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** for this purchase on different terms            | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms) |
+| _another gateway code_                              | Refused as sent                                                                              | Fix the request and pay the same purchase again under the **same** identifier. If an earlier attempt may have gone through, reconcile it before ever using a new identifier                  |
 
 Three of the four settlement outcomes carry the payment id, so a merchant can reconcile without
-parsing a message. A refusal carries none: for every gateway code but `IDEMPOTENCY_TERMS_MISMATCH`
-nothing was charged and there is no payment to name, and for that one the payment exists but the
-refusal does not name it:
+parsing a message. A refusal carries none, even where a payment already exists, as it does for
+`IDEMPOTENCY_TERMS_MISMATCH`; re-attempting under the same identifier is what keeps such a payment
+from being paid twice:
 
 ```jsonc
 {
@@ -777,7 +785,7 @@ while reading failed as pending strands the payer in a retry loop that can never
 ### Reusing a key for different terms
 
 The gateway refuses a key that comes back on the same page with different economics — a different
-source, destination, or `fulfillmentAmount` — instead of silently resolving it onto the first
+source, destination, `fulfillmentAmount` or cap — instead of silently resolving it onto the first
 payment. It
 arrives as a refusal carrying the gateway's code:
 
@@ -785,8 +793,8 @@ arrives as a refusal carrying the gateway's code:
 { "success": false, "errorReason": "IDEMPOTENCY_TERMS_MISMATCH", "errorMessage": "…" }
 ```
 
-The gateway answers this only when a payment **already exists** under the key, so something may be
-in flight: do not mint a new key for this purchase, which would pay twice. Re-attempt with the terms
+The gateway answers this when a payment **already exists** for the request, so something may be in
+flight: do not mint a new key for this purchase, which would pay twice. Re-attempt with the terms
 the first attempt used (the same option, with the same source token, price and cap, on the same
 page), or reconcile the existing payment through the `statusUrl` an earlier attempt returned, if
 one did. Use a distinct key only for a genuinely different
