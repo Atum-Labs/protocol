@@ -25,7 +25,7 @@ import {
   signPaymentRequest,
   createSenderSigner,
   type PaymentRequest,
-} from '@atum-labs/payment-gateway-client';
+} from '@atumlabs/payment-gateway-client';
 import {
   signDeclaration,
   verifyDeclaration,
@@ -37,7 +37,7 @@ import {
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
-} from '@atum-labs/payment-gateway-client/signing';
+} from '@atumlabs/payment-gateway-client/signing';
 
 // --- Shared setup ----------------------------------------------------------------
 const wallet = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');

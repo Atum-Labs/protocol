@@ -22,6 +22,7 @@ import {
 } from './pay-quote';
 import { awardOf, shortAccount } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
+import { readCliIdentity } from './award-originator';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -39,6 +40,10 @@ export interface AwardCommandParams extends PayOptions {
   /** The file request-quote printed from a script, holding the body it sent. */
   from?: string;
   requestId?: string;
+  /** A file holding the originator's credential, or an array of them, to present on the award. */
+  credential?: string;
+  /** The environment the presentation is for, e.g. `did:web:devnet.atum.network`. */
+  envelopeDomain?: string;
   readFile?: (path: string) => string;
 }
 
@@ -184,8 +189,18 @@ export async function runAwardQuote(params: AwardCommandParams): Promise<number>
 }
 
 async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
-  const { client, terminal, args, from, readFile: _readFile, ...pay } = params;
+  const {
+    client,
+    terminal,
+    args,
+    from,
+    credential,
+    envelopeDomain,
+    readFile: _readFile,
+    ...pay
+  } = params;
   const now = params.now ?? Date.now;
+  const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
 
   let quoteRequestId: string;
   let quoteRequest: CreateQuoteRequest | undefined;
@@ -308,6 +323,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
 
   const code = await payQuote({
     ...pay,
+    identity,
     client,
     terminal,
     quoteRequestId,

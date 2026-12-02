@@ -179,30 +179,63 @@ export function verificationMethodForAccount(chainId: string, account: string): 
 export async function buildEnvelope(
   options: BuildEnvelopeOptions,
 ): Promise<SignedPaymentRequestEnvelope> {
-  const { holderVCs, signer, holder, verificationMethod, challenge, domain, created } = options;
+  const ed25519 = assertHolderOptions('buildEnvelope', options);
+  if (!options.challenge) {
+    throw new Error('buildEnvelope: challenge is required (the request_hash replay binding)');
+  }
+  return signHolderEnvelope(PAYMENT_REQUEST_ENVELOPE, options, ed25519);
+}
 
+/** The declaration an envelope is signed under: what tells a PRE from a BidAwardEnvelope. */
+export interface EnvelopeDeclaration {
+  type: string;
+  contextUrl: string;
+  context: Record<string, unknown>;
+}
+
+const PAYMENT_REQUEST_ENVELOPE: EnvelopeDeclaration = {
+  type: PAYMENT_REQUEST_ENVELOPE_TYPE,
+  contextUrl: PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+  context: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
+};
+
+/**
+ * Checks every holder input but the challenge, and returns whether the signer is ed25519.
+ * `label` names the caller in the errors.
+ */
+export function assertHolderOptions(
+  label: string,
+  options: Omit<BuildEnvelopeOptions, 'challenge'>,
+): boolean {
+  const { holderVCs, signer, holder, verificationMethod, domain } = options;
   if (!Array.isArray(holderVCs) || holderVCs.length === 0) {
     throw new Error(
-      'buildEnvelope: holderVCs must contain at least one credential; the envelope schema ' +
+      `${label}: holderVCs must contain at least one credential; the envelope schema ` +
         'requires one and the verifier rejects an empty bag',
     );
   }
   const ed25519 = isEd25519Signer(signer);
   if (!ed25519 && (!signer || typeof (signer as EnvelopeSigner).signDigest !== 'function')) {
     throw new Error(
-      'buildEnvelope: signer must implement signDigest, or be an ed25519 signer with signMessage',
+      `${label}: signer must implement signDigest, or be an ed25519 signer with signMessage`,
     );
   }
-  if (!holder) throw new Error('buildEnvelope: holder is required');
-  assertSignerFitsHolder(ed25519, holder);
-  if (!verificationMethod) throw new Error('buildEnvelope: verificationMethod is required');
-  if (!challenge) {
-    throw new Error('buildEnvelope: challenge is required (the request_hash replay binding)');
-  }
+  if (!holder) throw new Error(`${label}: holder is required`);
+  assertSignerFitsHolder(label, ed25519, holder);
+  if (!verificationMethod) throw new Error(`${label}: verificationMethod is required`);
   if (!domain) {
-    throw new Error('buildEnvelope: domain is required (the environment replay binding)');
+    throw new Error(`${label}: domain is required (the environment replay binding)`);
   }
+  return ed25519;
+}
 
+/** Signs the holder proof under `declaration`; the options are checked by the caller. */
+export async function signHolderEnvelope(
+  declaration: EnvelopeDeclaration,
+  options: BuildEnvelopeOptions,
+  ed25519: boolean,
+): Promise<SignedPaymentRequestEnvelope> {
+  const { holderVCs, signer, holder, verificationMethod, challenge, domain, created } = options;
   const sign = ed25519 ? vpSigning.signVPEd25519WithSigner : vpSigning.signVPWithSigner;
   return sign(holderVCs, signer, {
     holder,
@@ -210,12 +243,13 @@ export async function buildEnvelope(
     challenge,
     domain,
     created,
-    // These three are what make the result a PRE rather than a FulfillmentQuoteEnvelope. The
-    // declaration type is bound into the holder signature, and the overlay is what lets the
-    // signer resolve the PRE context offline — it is deliberately absent from the shared
-    // loader, so omitting it fails rather than silently signing under the wrong terms.
-    declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
-    envelopeContextUrl: PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+    // These three are what make the result a PRE or a BidAwardEnvelope rather than a
+    // FulfillmentQuoteEnvelope. The declaration type is bound into the holder signature, and the
+    // overlay is what lets the signer resolve the declaration context offline — it is
+    // deliberately absent from the shared loader, so omitting it fails rather than silently
+    // signing under the wrong terms.
+    declarationType: declaration.type,
+    envelopeContextUrl: declaration.contextUrl,
     extraEnvelopeContexts: {
       // Cloned, not passed by reference. The generated context is module state shared by
       // every call, so handing the live object to the signer means anything that mutates it
@@ -224,7 +258,7 @@ export async function buildEnvelope(
       // the signature differs, so it surfaces as envelopes rejected by a gateway that did
       // not see the mutation. The Go half returns a copy from ParsedContext for the same
       // reason, and a test pins both.
-      [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: structuredClone(PAYMENT_REQUEST_ENVELOPE_CONTEXT),
+      [declaration.contextUrl]: structuredClone(declaration.context),
     },
   });
 }
@@ -242,18 +276,16 @@ const SECP256K1_NAMESPACES = new Set(['eip155', 'tron']);
  * Refuses a signer whose key type the holder's chain does not use: the verifier would refuse the
  * envelope, so it fails here before anything is signed.
  */
-function assertSignerFitsHolder(ed25519: boolean, holder: string): void {
+function assertSignerFitsHolder(label: string, ed25519: boolean, holder: string): void {
   const namespace = /^did:pkh:([^:]+):/.exec(holder)?.[1];
   if (namespace === undefined) return;
   if (ed25519 && SECP256K1_NAMESPACES.has(namespace)) {
     throw new Error(
-      `buildEnvelope: holder ${holder} signs with a secp256k1 key, but the signer is ed25519`,
+      `${label}: holder ${holder} signs with a secp256k1 key, but the signer is ed25519`,
     );
   }
   if (!ed25519 && ED25519_NAMESPACES.has(namespace)) {
-    throw new Error(
-      `buildEnvelope: holder ${holder} signs with an ed25519 key: pass an ed25519 signer`,
-    );
+    throw new Error(`${label}: holder ${holder} signs with an ed25519 key: pass an ed25519 signer`);
   }
 }
 

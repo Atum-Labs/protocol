@@ -80,6 +80,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@atum-labs/award-hash": "workspace:*",
     "@atum-labs/chain-address": "workspace:*",
     "@atum-labs/evm-escrow-encoding": "workspace:*",
     "@atum-labs/km-core": "workspace:*",

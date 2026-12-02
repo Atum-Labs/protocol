@@ -455,9 +455,9 @@ export type SignedMessage = {
  * Optional identity verification using cryptographic credentials.
  *
  * DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
- * travels alongside a request rather than inside it. That envelope is not part of this
- * HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
- * carrier, and do not build a new integration on it.
+ * travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+ * `presentation`. Treat this as a legacy carrier, and do not build a new integration on
+ * it.
  */
 export type VerifiableCredentialAuth = {
     verifiable_credential: VerifiableCredential;
@@ -1875,6 +1875,23 @@ export type AwardRequest = {
      *
      */
     reserve_auth?: ReserveAuth;
+    /**
+     * Optional. The originator's identity for this award: a W3C VerifiablePresentation
+     * holding the originator's own credentials, signed by the holder it names, in the
+     * BidAwardEnvelope form (https://schemas.atum.network/declarations/BidAwardEnvelope/v1/schema.json).
+     * `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
+     * string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
+     * `payment_id` is the id of the deposit in `sender_auth`, as the payment's `payment_id`
+     * reports it, and `quote_id` (this body's) and `settler_address` (the quote's) are
+     * exactly as sent.
+     * `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
+     * it was signed: re-serializing can change the spelling of `proof.created` and break
+     * the signature.
+     *
+     */
+    presentation?: {
+        [key: string]: unknown;
+    };
     originator_auth?: VerifiableCredentialAuth;
 };
 

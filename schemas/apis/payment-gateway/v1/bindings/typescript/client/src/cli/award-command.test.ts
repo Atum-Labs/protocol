@@ -10,6 +10,14 @@ import { EXIT_ERROR, EXIT_PENDING } from './payment-outcome';
 import type { SelectorKey } from './quote-selector';
 import type { Terminal } from './terminal';
 import { scriptedChoose } from '../test-support/terminal';
+import { computeAwardHash } from '@atum-labs/award-hash';
+import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
+import { didForAccount } from '../signing';
+import {
+  credentialFor,
+  ENVELOPE_DOMAIN,
+  verifyAwardPresentation,
+} from '../test-support/credentials';
 
 const depositor = new ethers.Wallet(ethers.id('award-command test depositor'));
 const SOURCE_ASSET = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -103,6 +111,10 @@ function award(
     interactive?: boolean;
     answers?: string[];
     keys?: SelectorKey[];
+    provider?: string;
+    credential?: string;
+    credentialFile?: string;
+    envelopeDomain?: string;
   } = {},
 ) {
   return runAwardQuote({
@@ -110,7 +122,11 @@ function award(
     terminal: terminal(options.interactive ?? false, options.answers, options.keys),
     args,
     from: options.from,
-    readFile: () => options.file ?? '',
+    provider: options.provider,
+    credential: options.credential,
+    envelopeDomain: options.envelopeDomain,
+    readFile: (path) =>
+      path === options.credential ? (options.credentialFile ?? '') : (options.file ?? ''),
     writeOut: () => undefined,
     readPrivateKey: async () => {
       keysRead++;
@@ -336,6 +352,105 @@ describe('award-quote from a script', () => {
     expect(lines).toContain(
       `Retry this same award with: award-quote --from 'my quotes/it'\\''s.json' ${cheap.quote_id}`,
     );
+  });
+});
+
+describe('award-quote --credential', () => {
+  const HOLDER = didForAccount('eip155:42161', depositor.address);
+  const CREDENTIAL = 'credential.json';
+
+  it("sends a presentation of the credential, signed by source.account's key and bound to the award", async () => {
+    await start();
+    const body = await quoteRequest();
+    const quote = await signedQuoteFor(body, { sourceAmount: '99000' });
+    listed = { quotes: [quote] };
+
+    const code = await award([quote.quote_id], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_PENDING);
+    const [sent] = gateway.received('POST', '/v1/payments/awards') as Array<{
+      body: {
+        presentation: unknown;
+        sender_auth: { signed_messages: { signature: string; message_prehash: string }[] };
+      };
+      violation?: string;
+    }>;
+    expect(sent.violation).toBeUndefined();
+    const deposit = sent.body.sender_auth.signed_messages[0];
+    const nonce = (JSON.parse(deposit.message_prehash) as { message: { nonce: string } }).message
+      .nonce;
+    const paymentId = computePaymentIdV2(depositor.address, deposit.signature, nonce);
+    await expect(
+      verifyAwardPresentation(sent.body.presentation, {
+        holder: HOLDER,
+        challenge: computeAwardHash(
+          paymentId,
+          quote.quote_id,
+          (quote.fulfillment_quote as { settler_address: string }).settler_address,
+        ),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it.each<
+    [string, { credential?: string; envelopeDomain?: string; credentialFile?: string }, string]
+  >([
+    [
+      '--credential without --envelope-domain',
+      { credential: CREDENTIAL },
+      '--credential needs --envelope-domain',
+    ],
+    [
+      '--envelope-domain without --credential',
+      { envelopeDomain: ENVELOPE_DOMAIN },
+      '--envelope-domain needs --credential',
+    ],
+    [
+      'a credential file that is not JSON',
+      { credential: CREDENTIAL, credentialFile: 'not json', envelopeDomain: ENVELOPE_DOMAIN },
+      `cannot read ${CREDENTIAL}`,
+    ],
+    [
+      'an empty credential array',
+      { credential: CREDENTIAL, credentialFile: '[]', envelopeDomain: ENVELOPE_DOMAIN },
+      `${CREDENTIAL} must hold a credential, or an array of them`,
+    ],
+  ])('refuses %s before anything is sent', async (_label, flags, message) => {
+    await start();
+    const body = await quoteRequest();
+    const preparing = gateway.requests.length;
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body), ...flags });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(message);
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(preparing);
+  });
+
+  it('refuses --provider turnkey before a key is read', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      provider: 'turnkey',
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential signs the presentation with PRIVATE_KEY');
+    expect(awards()).toHaveLength(0);
   });
 });
 

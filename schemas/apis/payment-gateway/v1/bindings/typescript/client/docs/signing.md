@@ -43,7 +43,7 @@ For a local key, use ethers — a library built to hold keys:
 
 ```ts
 import { Wallet } from 'ethers';
-import { signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const signer = signerFromEthersWallet(new Wallet(process.env.PRIVATE_KEY!));
 ```
@@ -65,11 +65,11 @@ import {
   PaymentGatewayClient,
   signPaymentRequest,     // transfer authorization — lives at the package root
   createSenderSigner,
-} from '@atum-labs/payment-gateway-client';
+} from '@atumlabs/payment-gateway-client';
 import {
   signDeclaration,        // document proof — the signing surface is its own subpath
   signerFromEthersWallet,
-} from '@atum-labs/payment-gateway-client/signing';
+} from '@atumlabs/payment-gateway-client/signing';
 
 const wallet = new Wallet(process.env.PRIVATE_KEY!);
 
@@ -103,7 +103,7 @@ Bind the signed permit to the terms **you** agreed before the request leaves you
 to:
 
 ```ts
-import { verifyPaymentRequest } from '@atum-labs/payment-gateway-client/signing';
+import { verifyPaymentRequest } from '@atumlabs/payment-gateway-client/signing';
 
 // Sign locally, then bind the result to your own terms before submitting.
 const { recoveredAccount } = verifyPaymentRequest(signed, {
@@ -207,7 +207,7 @@ PaymentRequestEnvelope. It takes the same kind of signer as the other surfaces, 
 key works here too.
 
 ```ts
-import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
   holderVCs: [knownToAtumCredential],
@@ -227,7 +227,7 @@ for a key held elsewhere, any object with `keyType: 'ed25519'` and a `signMessag
 returns the 64-byte signature over the bytes it is given.
 
 ```ts
-import { buildEnvelopeForAccount, computeRequestHash, ed25519SignerFromSecretKey } from '@atum-labs/payment-gateway-client/signing';
+import { buildEnvelopeForAccount, computeRequestHash, ed25519SignerFromSecretKey } from '@atumlabs/payment-gateway-client/signing';
 
 const envelope = await buildEnvelopeForAccount(
   'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
@@ -267,7 +267,7 @@ presentation of your credentials that answers it, and exchanges the presentation
 token:
 
 ```ts
-import { requestSessionToken, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { requestSessionToken, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const session = await requestSessionToken({
   authUrl: 'https://auth.production-testnet.atum.xyz',
@@ -293,8 +293,8 @@ For a client that runs longer than a token lives, `createSessionTokenSource` kee
 Pass it to the gateway client as `session`, and every request carries the session:
 
 ```ts
-import { PaymentGatewayClient } from '@atum-labs/payment-gateway-client';
-import { createSessionTokenSource, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
+import { createSessionTokenSource, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const session = createSessionTokenSource({
   authUrl: 'https://auth.production-testnet.atum.xyz',

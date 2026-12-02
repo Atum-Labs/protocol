@@ -44,6 +44,17 @@ export type {
   HolderSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
+// The originator's identity on an award, bound to the award awardQuote signs.
+export {
+  createAwardOriginator,
+  BID_AWARD_ENVELOPE_CONTEXT_URL,
+  BID_AWARD_ENVELOPE_TYPE,
+} from './award-envelope';
+export type {
+  AwardOriginator,
+  AwardOriginatorOptions,
+  SignedBidAwardEnvelope,
+} from './award-envelope';
 export type {
   SignedDeclaration,
   SignDeclarationOptions,

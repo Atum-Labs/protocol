@@ -22,6 +22,7 @@
     "build:esm": "tsc -p tsconfig.json",
     "build:cjs": "tsc -p tsconfig.cjs.json && node scripts/cjs-marker.mjs",
     "build": "npm run build:esm && npm run build:cjs",
+    "prepare": "pnpm run build",
     "test": "vitest run"
   },
   "dependencies": {

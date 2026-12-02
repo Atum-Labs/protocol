@@ -32,6 +32,7 @@ import {
 } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
 import { createQuoteSelector } from './quote-selector';
+import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
 import type { TokenInfos } from './token-amount';
 
 /** How the depositor signs and how long to follow the payment: the same options as send-payment. */
@@ -48,6 +49,8 @@ export interface PayOptions {
   /** Where the payment JSON goes for a script. Defaults to stdout. */
   writeOut?: (line: string) => void;
   now?: () => number;
+  /** The originator's credentials the award presents, signed with the raw key. */
+  identity?: CliIdentity;
 }
 
 export interface PayQuoteParams extends PayOptions {
@@ -196,9 +199,10 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     if (provider !== 'raw' && provider !== 'turnkey') {
       throw new Error(`Unknown --provider '${provider}' (expected 'raw' or 'turnkey')`);
     }
-    const { chainId } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
+    const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
     const depositor = quoteRequest.source.account;
     assertSelfSelected(quoteRequest);
+    if (params.identity) assertCliCanSignIdentity(namespace, provider);
     // Every check that needs no key runs before the person is asked for one.
     const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
     if (problem !== undefined) {
@@ -216,6 +220,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     }
 
     let depositorSigner: SenderSigner;
+    let privateKey: string | undefined;
     if (provider === 'turnkey') {
       depositorSigner = createSenderSigner(chainId, {
         provider: 'turnkey',
@@ -226,12 +231,17 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       // `||` not `??`: an empty PRIVATE_KEY="" should still prompt.
       const readKey =
         params.readPrivateKey ?? (async () => process.env.PRIVATE_KEY || promptPrivateKey());
+      privateKey = await readKey();
       depositorSigner = createSenderSigner(chainId, {
         provider: 'raw',
-        privateKey: await readKey(),
+        privateKey,
         pinnedAddress: depositor,
       });
     }
+    const originator =
+      params.identity && privateKey !== undefined
+        ? cliAwardOriginator(chainId, namespace, depositor, privateKey, params.identity)
+        : undefined;
 
     sent = true;
     const result = await client.awardQuote({
@@ -240,6 +250,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       quoteRequest,
       quote,
       depositorSigner,
+      originator,
       solanaRpcUrl: params.solanaRpcUrl || process.env.SOLANA_RPC_URL,
       now: params.now,
     });

@@ -11,8 +11,13 @@ describe('award request', () => {
       'quote_id',
     ]);
     expect(Object.keys(published.$AwardRequest.properties)).toEqual(
-      expect.arrayContaining(['sender_auth', 'reserve_auth', 'originator_auth']),
+      expect.arrayContaining(['sender_auth', 'reserve_auth', 'presentation', 'originator_auth']),
     );
+  });
+
+  it("carries the originator's presentation as an optional object", () => {
+    expect(published.$AwardRequest.properties.presentation.type).toBe('object');
+    expect(published.$AwardRequest.required).not.toContain('presentation');
   });
 
   it('publishes no client-built award and no award-only response body', () => {
