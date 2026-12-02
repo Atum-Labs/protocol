@@ -1074,6 +1074,7 @@ type PreparePaymentHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *PreparePaymentResponse
 	JSON400      *ErrorResponse
+	JSON413      *ErrorResponse
 	JSON500      *ErrorResponse
 	JSON501      *ErrorResponse
 	JSON503      *ErrorResponse
@@ -1715,6 +1716,13 @@ func ParsePreparePaymentHTTPResponse(rsp *http.Response) (*PreparePaymentHTTPRes
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest ErrorResponse

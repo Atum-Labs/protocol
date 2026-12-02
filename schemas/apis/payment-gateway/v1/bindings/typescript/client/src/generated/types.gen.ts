@@ -2382,6 +2382,12 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
+                 * With `code` `PAYLOAD_TOO_LARGE`, the request body is over the size limit. Nothing was
+                 * prepared.
+                 *
+                 */
+                413: ErrorResponse;
+                /**
                  * Internal server error. Nothing was prepared and there is nothing to sign.
                  *
                  */

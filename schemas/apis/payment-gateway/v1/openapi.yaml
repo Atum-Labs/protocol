@@ -397,6 +397,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: |
+            With `code` `PAYLOAD_TOO_LARGE`, the request body is over the size limit. Nothing was
+            prepared.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: |
             Internal server error. Nothing was prepared and there is nothing to sign.
