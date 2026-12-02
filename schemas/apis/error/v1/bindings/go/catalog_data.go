@@ -53,7 +53,7 @@ const catalogJSON = `{
     },
     "DESTINATION_LIQUIDITY_REFUSED": {
       "public_code": "QUOTE_NOT_HONORED",
-      "public_message": "The settlement provider declined this payment before making any deposit because it could no longer pay it out, so no funds were moved for it.",
+      "public_message": "The settlement provider reported that it declined this payment before making any deposit, because it could no longer pay it out.",
       "http_status": 422,
       "docs_slug": "quote-not-honored",
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",

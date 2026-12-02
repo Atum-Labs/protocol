@@ -1,9 +1,9 @@
 package atumerror
 
 // A settler that refuses an award for lack of destination liquidity does so before
-// signing or broadcasting any deposit. The payer must hear that nothing moved and
-// that a new quote is the way forward, never the "outcome unknown, reconcile" that
-// a rejected broadcast means.
+// signing or broadcasting any deposit. The payer must hear that the provider reported
+// declining before any deposit and that a new quote is the way forward, never the
+// "outcome unknown, reconcile" that a rejected broadcast means.
 
 import (
 	"bufio"
@@ -66,19 +66,32 @@ func TestDestinationLiquidityRefused_DocsSlugIsQuoteNotHonored(t *testing.T) {
 	}
 }
 
-// The distinction from BROADCAST_REJECTED is the whole value of this code: a
-// payer told to reconcile would chase a payment that cannot have moved funds.
-func TestDestinationLiquidityRefused_MessageSaysNoFundsMovedAndNothingToReconcile(t *testing.T) {
+// QUOTE_NOT_HONORED carries no factual guarantee, so its message may only relay
+// what the settlement provider reported rather than assert that funds did not
+// move; and unlike BROADCAST_REJECTED it must not send the payer to reconcile.
+func TestDestinationLiquidityRefused_MessageRelaysTheProviderReportAndNothingToReconcile(t *testing.T) {
 	e, ok := catalog.Entries[destinationLiquidityRefused]
 	if !ok {
 		t.Fatalf("catalog has no entry for %s", destinationLiquidityRefused)
 	}
 	msg := strings.ToLower(e.PublicMessage)
-	if !strings.Contains(msg, "no funds") {
-		t.Errorf("public_message does not state that no funds moved: %q", e.PublicMessage)
+	const attribution, claim = "reported", "before making any deposit"
+	reportedAt := strings.Index(msg, attribution)
+	claimAt := strings.Index(msg, claim)
+	if reportedAt < 0 {
+		t.Errorf("public_message does not attribute its statement to a report (no %q): %q", attribution, e.PublicMessage)
+	}
+	if claimAt < 0 {
+		t.Errorf("public_message does not say the refusal came %q: %q", claim, e.PublicMessage)
+	}
+	if reportedAt >= 0 && claimAt >= 0 && reportedAt > claimAt {
+		t.Errorf("%q must precede %q so the no-deposit statement reads as reported, not asserted: %q", attribution, claim, e.PublicMessage)
+	}
+	if strings.Contains(msg, "no funds") {
+		t.Errorf("public_message states as fact that no funds moved, a guarantee this code does not carry: %q", e.PublicMessage)
 	}
 	if strings.Contains(msg, "reconcile") {
-		t.Errorf("public_message tells the payer to reconcile, but nothing moved: %q", e.PublicMessage)
+		t.Errorf("public_message tells the payer to reconcile, which this code must not do: %q", e.PublicMessage)
 	}
 	broadcast, ok := catalog.Entries[string(CodeBroadcastRejected)]
 	if !ok {
