@@ -22,16 +22,18 @@ export const AWARD_HASH_DOMAIN_SEPARATOR = "atum:award_hash:v1";
  *       DOMAIN_SEPARATOR "\n" payment_id "\n" quote_hash "\n" settler_id)))
  *
  * The field order is FIXED and matches the Go binding byte-for-byte (pinned by
- * conformance/award-hash-golden.json). award_hash binds an award-authority VP to
- * a specific (payment_id, quote_hash, settler_id) award: it is the proof.challenge
- * the producer signs into the envelope and the verifier recomputes from the award
- * event, so a captured VP cannot be replayed across awards.
+ * conformance/award-hash-golden.json). award_hash binds an award VP (the
+ * authority's BidAwardEnvelope, or an originator's AwardRequestEnvelope) to a
+ * specific (payment_id, quote_hash, settler_id) award: it is the proof.challenge
+ * the producer signs into the envelope and the verifier recomputes from the
+ * award, so a captured VP cannot be replayed across awards.
  *
  *   - paymentId: the deposit / settlement key (BidAwardEnvelope.payment_id).
- *   - quoteHash: the canonical content hash of the awarded FulfillmentQuote —
- *     MUST be the same canonical value used elsewhere, never a separately
- *     re-derived one.
- *   - settlerId:  the awarded settler id (BidAwardEnvelope.settler_id).
+ *   - quoteHash: the canonical content hash of the awarded FulfillmentQuote, its
+ *     `quote_id` exactly as spelled. MUST be the same canonical value used
+ *     elsewhere, never a separately re-derived one.
+ *   - settlerId:  the awarded quote's `settler_address`, exactly as the quote
+ *     spells it (BidAwardEnvelope.settler_id).
  *
  * Rejects empty inputs and inputs containing "\n" (separator-collision risk).
  *

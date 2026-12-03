@@ -30,7 +30,7 @@ import {
   type IssuerKeyResolver,
   type VerificationMethodSet,
 } from "./verify-vc.js";
-import { canonicalize } from "./canonicalize.js";
+import { canonicalize, FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL } from "./canonicalize.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Walk up out of src/ to the package dir, then up to the
@@ -521,13 +521,15 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
   // AND set expectedDeclarationType to match, so the includes-gate PASSES — then
   // assert the rejection is a SIGNATURE failure (the recovered signer no longer
   // matches the holder because the tampered type changed the signed bytes), NOT
-  // the type gate.
+  // the type gate. The FQE context is added too, so the new type is one the envelope's
+  // contexts define.
   it("rejects a relabeled PRE on signature mismatch even when the includes-gate passes", async () => {
     const doc = JSON.parse(
       readFixture("secp256k1-go-pre-vp.json").toString("utf-8")
     ) as Record<string, unknown>;
     const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
 
+    doc["@context"] = [...(doc["@context"] as string[]), FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL];
     doc.type = ["VerifiablePresentation", "FulfillmentQuoteEnvelope"];
     const opts: VerifyVPOptions = {
       ...vpHappyOptsPRE(holder),
@@ -538,6 +540,34 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     await expect(verifyVP(JSON.stringify(doc), opts)).rejects.toThrow(
       /VP signer\/holder mismatch/
     );
+  });
+
+  // Every type name must be one the envelope's contexts define, on each cryptosuite, whether
+  // or not the caller expects that name. The Go verifier runs the same cases.
+  it.each([
+    ["secp256k1", "secp256k1-go-pre-vp.json", `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`],
+    [
+      "ed25519",
+      "ed25519-go-pre-vp.json",
+      "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS",
+    ],
+  ])("%s: refuses a PRE with a type appended that its contexts do not define", async (_s, fixture, holder) => {
+    const doc = JSON.parse(readFixture(fixture).toString("utf-8")) as Record<string, unknown>;
+    await expect(verifyVP(JSON.stringify(doc), vpHappyOptsPRE(holder))).resolves.toBeDefined();
+
+    for (const [appended, expected] of [
+      ["FulfillmentQuoteEnvelope", "FulfillmentQuoteEnvelope"],
+      ["FulfillmentQuoteEnvelope", "PaymentRequestEnvelope"],
+      ["Unknown", "PaymentRequestEnvelope"],
+    ]) {
+      const relabeled = { ...doc, type: [...(doc.type as string[]), appended] };
+      await expect(
+        verifyVP(JSON.stringify(relabeled), {
+          ...vpHappyOptsPRE(holder),
+          expectedDeclarationType: expected,
+        }),
+      ).rejects.toThrow(/names a type its @context does not define/);
+    }
   });
 });
 

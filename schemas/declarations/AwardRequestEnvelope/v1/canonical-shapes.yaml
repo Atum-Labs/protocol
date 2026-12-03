@@ -1,0 +1,35 @@
+# Shapes this declaration shares with the others are generated from
+# declarations/common/shapes/v1/schema.json rather than written here, so a producer and a
+# verifier reading different declarations cannot end up with different ideas of what a
+# credential, a proof or a signed message looks like.
+#
+# Where this declaration restricts a shared shape further, or names the specific value a
+# field binds to, that is listed under `overlay` with the reason. Everything else comes
+# from the shared definition unchanged.
+#
+# To change one of these, edit the shared source and run:
+#
+#     make -C schemas generate-canonical-shapes
+
+target: schema.json
+source: ../../common/shapes/v1/schema.json
+
+shapes:
+  - name: VerifiableCredential
+    from: $defs/VerifiableCredential
+  - name: VPDataIntegrityProof
+    from: $defs/VPDataIntegrityProof
+    reason: |
+      Names the value this envelope's challenge binds to, the environment identifier its
+      domain must equal, and the key the holder signs with. Each is specific to this
+      envelope: an originator signs it alone, with no inner declaration to match.
+    overlay:
+      properties:
+        type:
+          description: "Proof type identifier: EcdsaSecp256k1RecoverySignature2020 for a secp256k1 holder (EVM, Tron) or Ed25519Signature2020 for an ed25519 holder (Solana, Stellar)."
+        verificationMethod:
+          description: "DID URL of the holder's key: the holder's did:pkh followed by #blockchainAccountId, e.g. did:pkh:eip155:1:0x...#blockchainAccountId, did:pkh:solana:<chain>:<address>#blockchainAccountId or did:pkh:stellar:<network>:<G-account>#blockchainAccountId. It MUST name the holder's own key."
+        challenge:
+          description: "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it \u2014 recomputed by the verifier from the award request it received. The same holder key signing for a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards."
+        domain:
+          description: "Replay-binding domain. MUST equal the identifier of the environment the award is sent to, e.g. did:web:atum.network on mainnet or did:web:testnet.atum.network on testnet, so an envelope signed for one environment is not accepted in another."

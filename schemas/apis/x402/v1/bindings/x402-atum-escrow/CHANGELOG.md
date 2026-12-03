@@ -83,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the payment is submitted. Ordinary wallet keys and signatures are unaffected; the program never
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
+- The bundled signing library signs ed25519 presentations through a signer and refuses an ed25519 secret key whose public half does not match its seed. This package signs no presentations, so its behavior is unchanged.
 - **A custom `TrustResolver`'s answer is checked before it is used, on every chain the payment
   touches.** An answer that is not a roles object (`undefined`, an array, …), a role that is
   missing, blank (whitespace included) or not a string, a `tokens` member that is not an array, a

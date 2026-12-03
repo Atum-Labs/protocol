@@ -71,6 +71,14 @@ program
     parseSeconds('--wait-seconds'),
   )
   .option(
+    '--credential <file>',
+    'A JSON file holding your credential, or an array of them. The award carries a presentation of them, signed with PRIVATE_KEY and bound to this award (EVM, Tron, Solana). Needs --envelope-domain',
+  )
+  .option(
+    '--envelope-domain <did>',
+    'The environment the presentation is for, e.g. did:web:devnet.atum.network',
+  )
+  .option(
     '--solana-rpc-url <url>',
     'Solana RPC used to read the cluster clock for issued_at (falls back to the SOLANA_RPC_URL env var, then the public endpoint for the cluster)',
   )
@@ -82,6 +90,11 @@ Signing (the quote request's sender signs the deposit and the reserve):
   turnkey        --provider turnkey, with TURNKEY_ORGANIZATION_ID, TURNKEY_WALLET_ID,
                  TURNKEY_API_PUBLIC_KEY, TURNKEY_API_PRIVATE_KEY
   A quote request that names another account as quote_selector is awarded with the SDK.
+
+Identity (optional):
+  --credential cred.json --envelope-domain did:web:<env>.atum.network
+                 the award also carries your credentials, signed with PRIVATE_KEY by
+                 the quote request's source.account and bound to this award
 
 Script:
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> > quotes.json
@@ -120,6 +133,8 @@ makes it if not.`,
         args: ids,
         from: options.from,
         requestId: options.requestId,
+        credential: options.credential,
+        envelopeDomain: options.envelopeDomain,
         provider: options.provider,
         solanaRpcUrl: options.solanaRpcUrl,
         wait: options.wait,

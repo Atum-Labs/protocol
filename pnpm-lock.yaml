@@ -291,6 +291,9 @@ importers:
         specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
+      '@atum-labs/award-hash':
+        specifier: workspace:*
+        version: link:../../../../../../declarations/BidAwardEnvelope/v1/bindings/typescript/signing
       '@atum-labs/chain-address':
         specifier: workspace:*
         version: link:../../../../../../declarations/common/chain-address/typescript
