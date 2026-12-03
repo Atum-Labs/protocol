@@ -58,8 +58,8 @@ Payer (client)              Merchant (server)            Facilitator
    | <--------------------------- |                            |
 ```
 
-Naming the purchase is what makes re-attempting it resolve to the original payment instead of a
-second charge — see [Idempotency](#idempotency).
+Naming the purchase is what makes re-attempting it, from the same account with the same option,
+resolve to the original payment instead of a second charge — see [Idempotency](#idempotency).
 
 ## Server (merchant)
 
@@ -166,11 +166,13 @@ moved in between refuses the payment.
 
 A re-attempt collects an earlier attempt's result only when it repeats the purchase exactly: the
 same `paymentIdentifier`, page and paying account, and the same option. One on another page or from
-another account is a new purchase and pays again; one that changes the token, price or cap is
-refused (see [Reusing a key for different terms](#reusing-a-key-for-different-terms)). Keep each
-route's accepts in a stable order, since a payer's default choice is the first it accepts, and keep
-a page's terms unchanged while purchases on it may still be settling: a re-attempt made across a
-change cannot both match the new 402 and carry the old terms.
+another account is a new purchase and pays again (an EVM address is one account on every EVM
+chain); one that changes the token, price, cap or destination is refused (see
+[Reusing a key for different terms](#reusing-a-key-for-different-terms)). Keep each route's accepts
+in a stable order, since a payer's default choice is the first it accepts, and keep each page
+unchanged while purchases on it may still be settling. A change to the page itself (its route,
+mount point or query parsing) makes a re-attempt a new purchase that pays again; a change to its
+terms means a re-attempt cannot both match the new 402 and carry the old terms.
 
 If `price` is a function, compute the amount from your own data for the page, never from the
 request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
@@ -545,7 +547,7 @@ pay(url, {}, { paymentIdentifier: "order-4711" })
    ↓  travels in the standard x402 `payment-identifier` extension
    ↓  client derives request_id from (page, identifier, source account)
    ↓  gateway de-duplicates on request_id
-re-attempt of the same page under the same identifier → the ORIGINAL payment, not a second charge
+re-attempt of the same page under the same identifier, same account and option → the ORIGINAL payment
 ```
 
 The **page** is the request's method plus its path and parsed query, for example
@@ -575,12 +577,14 @@ an identifier, and the payer names the purchase.
 | Rule                                                  | Why                                                                                                                                                      |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Same identifier for every attempt at one purchase** | This is what makes the re-attempt safe. A new identifier is a new payment.                                                                               |
-| **Different identifier for a different purchase**     | Reusing one across two genuine purchases of the same page de-duplicates the second onto the first — the payer receives twice, the merchant is paid once. |
-| **Nothing can detect a reused identifier**            | Same as every idempotency-key API. The identifier IS the identity; correctness is the caller's.                                                          |
+| **Different identifier for a different purchase**     | Reusing one across two genuine purchases of the same page on the same terms de-duplicates the second onto the first — the payer receives twice, the merchant is paid once; on different terms the second is refused. |
+| **Nothing can detect a reused identifier**            | Not when the terms are the same: as with every idempotency-key API, the identifier IS the identity, and correctness is the caller's.                     |
 
 The third rule is the one with teeth, so it is worth being concrete about the failure and the
-defence. If a payer reuses one identifier across two genuine purchases of the same page, the network
-cannot tell them apart: the second resolves onto the first payment and only one payment is made.
+defence. If a payer reuses one identifier across two genuine purchases of the same page on the same
+terms, the network cannot tell them apart: the second resolves onto the first payment and only one
+payment is made. (On different terms, such as another token, the gateway refuses the second as
+`IDEMPOTENCY_TERMS_MISMATCH`.)
 Reused on a different page, the identifier names a different payment, so the second purchase is
 paid for separately.
 
@@ -590,8 +594,7 @@ payment_, so both are served the _same receipt_ — the same `payment_id` and th
 therefore fulfils once and recognises the second as already-fulfilled, instead of shipping twice
 against a single payment. Treat receipt-keyed fulfilment as a merchant responsibility: the scheme
 guarantees you will not be paid twice for one identifier on one page from one paying account, and
-this is how you avoid _delivering_
-twice for one.
+receipt-keyed fulfilment is how you avoid _delivering_ twice for one payment.
 
 A natural per-purchase reference — an order id, a cart id, an invoice number — is the right value.
 A UUID minted once per purchase and reused across that purchase's attempts works equally well.
