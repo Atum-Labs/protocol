@@ -50,7 +50,10 @@ export interface SettlerIdentityVerification {
   quoteChecked?: boolean;
   /** The settler's Known to Atum credentials. Their own proofs are not checked here. */
   knownToAtumCredentials?: unknown[];
-  /** The other credentials the settler presented, untouched, for you to check. */
+  /**
+   * The other credentials the settler presented, for you to check. Untouched: a presentation with
+   * a member no context defines, which its signature would not cover, is not valid.
+   */
   otherCredentials?: unknown[];
   /** Why it is not valid. Absent when it is. */
   reason?: string;
@@ -94,6 +97,23 @@ export async function verifySettlerIdentity(
     });
   } catch (e) {
     return { valid: false, reason: `the settler's presentation does not verify: ${messageOf(e)}` };
+  }
+  // Canonicalization drops a member no context defines, so the holder's signature would not cover
+  // it and it could have changed after signing: refuse rather than hand it back as signed.
+  let undefinedMember: { condition: string; path?: string } | null;
+  try {
+    undefinedMember = await ldSigning.undefinedMemberOf(identity.presentation, {
+      extraCredentialContexts: options.extraCredentialContexts,
+    });
+  } catch (e) {
+    return { valid: false, reason: `the settler's presentation does not verify: ${messageOf(e)}` };
+  }
+  if (undefinedMember) {
+    const where = undefinedMember.path ? ` at ${undefinedMember.path}` : '';
+    return {
+      valid: false,
+      reason: `the settler's presentation has a member no context defines${where} (${undefinedMember.condition}), so its signature does not cover it`,
+    };
   }
   const quoteChecked =
     response.fulfillment_quote !== undefined && response.fulfillment_quote !== null;

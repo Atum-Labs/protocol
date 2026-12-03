@@ -26,7 +26,14 @@ export type {
 export { verifyQuote } from "./verify.js";
 export type { VerifyResult } from "./verify.js";
 export { recoverSigner } from "./recover.js";
-export { verifyVP, recoverHolder, matchesSecp256k1DID, sameAccountDID } from "./verify-vp.js";
+export {
+  verifyVP,
+  recoverHolder,
+  matchesSecp256k1DID,
+  sameAccountDID,
+  undefinedMemberOf,
+} from "./verify-vp.js";
+export type { UndefinedMember } from "./verify-vp.js";
 export type {
   VerifyVPOptions,
   VPResult,

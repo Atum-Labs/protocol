@@ -226,8 +226,10 @@ if (settler.valid) {
 }
 ```
 
-It answers `valid: false` with a `reason` rather than throwing. It does not decide whom to trust,
-and it does not verify the credentials' own proofs. The credentials' dates are checked as of when
+It answers `valid: false` with a `reason` rather than throwing. A presentation with a member no
+context defines is not valid: canonicalization drops such a member, so the settler's signature
+would not cover it. The credentials it returns are therefore exactly what the settler signed. It
+does not decide whom to trust, and it does not verify the credentials' own proofs. The credentials' dates are checked as of when
 the settler signed the presentation, so a credential that expired after the quote still checks;
 pass `now` to require that it is valid now. A context is never fetched: pass the contexts of other
 credentials you expect as `extraCredentialContexts`.

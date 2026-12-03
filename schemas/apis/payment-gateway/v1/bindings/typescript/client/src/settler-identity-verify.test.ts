@@ -188,6 +188,24 @@ describe('verifySettlerIdentity', () => {
     expect(got.valid).toBe(false);
   });
 
+  it("refuses another credential with a member no context defines, which the signature can't cover", async () => {
+    const withClaim = { ...OTHER, credentialSubject: { id: HOLDER, legalName: 'Settler Ltd' } };
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [KNOWN_TO_ATUM, withClaim]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/no context defines/);
+    expect(got.reason).toContain('/verifiableCredential/1/credentialSubject/legalName');
+    expect(got.reason).not.toContain('Settler Ltd');
+  });
+
   it('refuses another credential changed after signing', async () => {
     const response = await status();
     const presented = response.settler_identity.presentation as { verifiableCredential: unknown[] };

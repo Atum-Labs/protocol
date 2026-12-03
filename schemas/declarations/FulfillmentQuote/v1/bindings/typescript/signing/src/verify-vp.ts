@@ -52,6 +52,8 @@
 //     `verifyVCProofs`) is the canonical pre-rollout safety valve.
 
 import bs58 from "bs58";
+import jsonld from "jsonld";
+import type { Options } from "jsonld";
 
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
@@ -725,6 +727,57 @@ function reservedVCTypes(options: VerifyVPOptions): string[] {
     if (!reserved.includes(t)) reserved.push(t);
   }
   return reserved;
+}
+
+// UndefinedMember is what undefinedMemberOf found: the condition jsonld's safe
+// mode refused, and for a member no context defines, its path.
+export interface UndefinedMember {
+  // jsonld's safe-mode event code, such as "invalid property".
+  condition: string;
+  // The member's JSON-pointer path (member names and list positions, never a
+  // value). Absent when the condition names no member.
+  path?: string;
+}
+
+// undefinedMemberOf finds a part of a presentation the holder's signature does
+// not cover: canonicalization drops a member no loaded context defines, so the
+// signature never saw it and it can change after signing. It expands the
+// presentation in jsonld's safe mode under the same per-call loader verifyVP
+// canonicalizes with, and returns the first such member, or null when every
+// part is covered. verifyVP itself is unchanged: it canonicalizes as before,
+// as the Go canonical does. A failure safe mode doesn't name (a context the
+// loader doesn't hold, say) is thrown.
+export async function undefinedMemberOf(
+  doc: object,
+  options: Pick<VerifyVPOptions, "extraEnvelopeContexts" | "extraCredentialContexts"> = {},
+): Promise<UndefinedMember | null> {
+  try {
+    await jsonld.toRDF(doc as Parameters<typeof jsonld.toRDF>[0], {
+      base: null,
+      safe: true,
+      documentLoader: verifyLoader(options as VerifyVPOptions).toJsonldLoader(),
+    } as unknown as Options.ToRdf);
+    return null;
+  } catch (err) {
+    const event = (
+      err as { details?: { event?: { code?: unknown; details?: { property?: unknown } } } } | null
+    )?.details?.event;
+    if (typeof event?.code !== "string") throw err;
+    const property = event.details?.property;
+    const path = typeof property === "string" ? memberPaths(doc, property)[0] : undefined;
+    return path === undefined ? { condition: event.code } : { condition: event.code, path };
+  }
+}
+
+// memberPaths lists the JSON-pointer paths (member names and list positions,
+// never a value) at which value holds a member named name.
+function memberPaths(value: unknown, name: string, at = ""): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => memberPaths(v, name, `${at}/${i}`));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, v]) => {
+    const here = `${at}/${key}`;
+    return [...(key === name ? [here] : []), ...memberPaths(v, name, here)];
+  });
 }
 
 // verifyContexts is the caller's extraEnvelopeContexts and
