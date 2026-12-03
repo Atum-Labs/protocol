@@ -48,6 +48,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the payment is submitted. Ordinary wallet keys and signatures are unaffected; the program never
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
+- **A custom `TrustResolver`'s answer is checked before it is used, on every chain the payment
+  touches.** An answer that is not a roles object (`undefined`, an array, …), a role that is
+  missing, blank (whitespace included) or not a string, a `tokens` member that is not an array, a
+  token that is not an object or whose `symbol` or `address` is blank or not a string, or an
+  `svmMessageScheme` that is set but not a string is refused with `TRUST_SOURCE_UNAVAILABLE` before
+  anything is signed; retrying will not change the outcome. This covers roles the client does not
+  compare on that chain, such as the escrow of a chain used only as the destination, so a resolver
+  that worked with 0.6.0 can now be refused. `tokens: []` is still valid, and a token the payment
+  uses whose decimals are unusable is still refused as `UNTRUSTED_ASSET`. Before upgrading, make
+  every role your resolver returns, on every chain it answers, a real address, and every entry in
+  `tokens` an object whose `symbol` and `address` are non-blank strings, including tokens a payment
+  does not use.
+- **`atumGatewayTrust` refuses a malformed gateway list when it is built.** It throws for `gateways`
+  that is not an array (`null` included: leave the option out to use the default gateways), and for
+  an entry that is not a string (a hole in a sparse array included) or that is empty once its
+  leading and trailing ASCII whitespace and control characters (U+0000 to U+0020) and its trailing
+  slashes are removed (`''`, `'/'`, `' '`). A list such as `['', 'https://gw.example']`, which used
+  to settle through its valid entry, now throws. Surrounding whitespace is no longer sent as part of
+  a gateway URL, and a gateway answer with a role, symbol or address made only of whitespace is
+  unusable rather than trusted and cached. `gateways: []` still trusts no chain. Before upgrading,
+  remove blank entries from `gateways`.
+
+### Fixed
+- The client keeps the code of a refusal raised by another Atum package's copy of
+  `AtumEscrowTrustError`, so a resolver from another Atum package passed as `trust` reports
+  `CHAIN_NOT_TRUSTED` (or any other refusal) as itself instead of as the retryable
+  `TRUST_SOURCE_UNAVAILABLE`. The error carries the network the client looked up and the original
+  as `cause`. To have the client refuse a Solana escrow that signs text
+  (`UNSUPPORTED_ESCROW_SCHEME`), use a resolver that reports `svmMessageScheme`, such as
+  `atumGatewayTrust()`.
+
+### Security
+- **Upgrade if you pass a custom `TrustResolver`.** The 402 chooses the chains the client asks the
+  resolver about, so with 0.6.0 a resolver that had no answer for one of them could let the client
+  sign against roles that were never vouched for on that chain. The client now refuses such an
+  answer before anything is signed, as described under Changed. Payers using the default trust
+  source, `atumGatewayTrust()`, were not affected.
 
 ## [0.6.0] - 2026-11-03
 
