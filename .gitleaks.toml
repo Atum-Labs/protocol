@@ -231,6 +231,11 @@ regexes = [
   # so a regenerated fixture is re-checked here. The VC proof, then the VP proof.
   '''znnLQzB5s7GCD428Dv5CBEqoANhLBpjGBmZoksvmNv7VhNdXFUAUaeLtDXLjSAKCZpbmNHH8vwiHpTDZ35L7upPH''',
   '''z1ossd2MTRqYAaHpRe9LY6pcgGdXBTEZ1Wg9nLEkc1rG1AjvHbG74tdiKrymBKH4wvYymqYWLq6QNRFPufvRdaMQ''',
+  # The Solana originator presentation's ed25519 proofValue in
+  # schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json, signed with the test
+  # key seeded by keccak256("award-sdk solana depositor") in award-sdk-vectors.test.ts. Its 64 bytes
+  # are not a keypair: the last 32 are not the public key of the first 32. By value, as above.
+  '''zpJffVUut2ZoYWTWf13jvusigvKArNDcQyx3rWNhxLWxKEsyMvKp9uMSZ9pTbYA67UsghY2xPdCnCK6PByjHeSVe''',
   # The six mainnet transactions committed as fixtures for the deployed-events value checks
   # (contracts/svm/bindings/typescript/escrow-encoding/testdata/), each its own transaction's signature.
   '''35tyoa5Q8CSDdyevFEwxA3zTEY2oyrdqkYuAoXWW3nyJ64oC9V9ohA9DjpAyaJo3213awVwgGDL6FyEcje4uFJgx''',
