@@ -9,8 +9,9 @@ BidAwardEnvelope `award_hash` binding:
 The contract is: **the `award_hash` computed in one language MUST equal the
 value computed in the other**, byte-for-byte, for the same inputs.
 
-`award_hash` is the `proof.challenge` of an award-authority VP — it binds a
-holder-signed BidAwardEnvelope to a specific
+`award_hash` is the `proof.challenge` of an award VP — it binds a holder-signed
+BidAwardEnvelope (the award authority's) or AwardRequestEnvelope (an originator's)
+to a specific
 `(payment_id, quote_hash, settler_id)` award decision so a captured VP cannot be
 replayed across awards. It is **signature-binding, not an identifier**: never
 index by it, look a record up by it, or commit it on-chain.

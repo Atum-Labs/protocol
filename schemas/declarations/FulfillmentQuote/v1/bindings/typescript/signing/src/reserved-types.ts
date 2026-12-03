@@ -79,7 +79,7 @@ export function typeLocalName(s: string): string {
   return i >= 0 ? s.slice(i + 1) : s;
 }
 
-async function expandForTypes(doc: Record<string, unknown>, loader: JsonldLoader): Promise<unknown[]> {
+export async function expandForTypes(doc: Record<string, unknown>, loader: JsonldLoader): Promise<unknown[]> {
   // base: null keeps a relative type relative, as json-gold's empty base
   // does in Go, so an undefined short name is unresolved on both sides.
   return (await jsonld.expand(doc as JsonLdDocument, {

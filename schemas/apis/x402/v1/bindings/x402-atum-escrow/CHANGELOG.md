@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- One `AtumEscrowServerScheme` serves routes at different prices. A route price is what you
+  receive, as an atomic amount of the destination token: `atumEscrowPrice(config, {
+  fulfillmentAmount: '25000000' })`, or `{ asset: <destination token>, amount }`. Each 402 carries
+  that amount as `extra.atum.fulfillmentAmount` and its source cap as `amount`.
+  `atumEscrowPrice(config)` still prices a route at the config's `fulfillmentAmount`.
+- A source may list several tokens as `assets: [{ asset, symbol, decimals }]`, sharing its escrow,
+  instead of the single `asset`, `symbol` and `decimals`. A route names the token it is paid in
+  with `atumEscrowPrice(config, { sourceAsset })`, and its cap is computed in that token's
+  decimals. New types `AtumEscrowSourceAsset` and `AtumEscrowSourceEscrow`.
 - Stellar source and destination addresses. The server config accepts a Stellar `G…` account or
   `C…` contract strkey wherever it accepts an EVM or base58 address, and a Stellar token is named
   `stellar:<network>/sep41:<contract>`. `StellarSigner` (`{ publicKey, sign }`, the same shape as
@@ -26,6 +35,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
+- `fulfillmentAmount` in the server config is optional: it is the default `atumEscrowPrice(config)`
+  restates. Without it, every route must name its own amount. TypeScript code that reads it from an
+  `AtumEscrowServerConfig` now sees `string | undefined`.
+- `AtumEscrowSource` is a union of the single-token and list forms. Writing either form compiles,
+  and writing both is a type error (also refused at runtime with `INVALID_CONFIG`). Code that reads a
+  source's `asset`, `symbol` or `decimals` must narrow it first, and an interface can no longer
+  extend it.
+- A route price is no longer refused for differing from the config's `fulfillmentAmount`: any
+  positive atomic amount of the destination token is that route's fulfillment. Still refused as
+  `PRICE_CONFLICT`: a dollar price, a price in another token, a zero amount or one with leading
+  zeros (either is accepted when it is the configured `fulfillmentAmount` exactly as written), and
+  any field the scheme does not read. A route on a source listing several tokens that names none is also `PRICE_CONFLICT`;
+  naming a token the source does not list is `SOURCE_NOT_CONFIGURED`.
+- `CAP_BELOW_PRICE` is also raised when a route is priced, for a route's own amount whose rounded cap
+  is worth less than it. The configured `fulfillmentAmount` is still checked at startup, for every
+  listed token.
+- `atumEscrowPrice` throws `INVALID_CONFIG` for a malformed `fulfillmentAmount` or `sourceAsset`
+  option, so a route table built at startup fails there.
+- `enhancePaymentRequirements` refuses, with `INVALID_CONFIG`, a requirement not built from this
+  scheme's `parsePrice` the way `x402ResourceServer` builds it, and one whose token or amount differs
+  from what the route was priced at. Routes served through `x402ResourceServer` are unaffected when
+  `parsePrice`'s result reaches it as returned. A scheme wrapper that returns a copy instead, such as
+  `{ ...(await inner.parsePrice(price, network)) }`, drops the result's non-enumerable `extra`, and
+  then every route it serves, default-priced ones included, is refused with `INVALID_CONFIG`. Code
+  that called `enhancePaymentRequirements` directly on a hand-made requirement must call `parsePrice`
+  first and pass its result's `extra` through.
 - The client refuses a Solana escrow that signs text (`svm_message` `escrow-text-v1` in the trust
   source's `escrows`) with `UNSUPPORTED_ESCROW_SCHEME` before signing, since x402 signs only the
   32-byte hash and such an escrow refuses it on chain. `TrustedRoles` gains `svmMessageScheme`.
@@ -48,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the payment is submitted. Ordinary wallet keys and signatures are unaffected; the program never
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
+- The bundled signing library signs ed25519 presentations through a signer and refuses an ed25519 secret key whose public half does not match its seed. This package signs no presentations, so its behavior is unchanged.
 - **A custom `TrustResolver`'s answer is checked before it is used, on every chain the payment
   touches.** An answer that is not a roles object (`undefined`, an array, …), a role that is
   missing, blank (whitespace included) or not a string, a `tokens` member that is not an array, a
@@ -85,6 +121,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sign against roles that were never vouched for on that chain. The client now refuses such an
   answer before anything is signed, as described under Changed. Payers using the default trust
   source, `atumGatewayTrust()`, were not affected.
+
+### Fixed
+- The README said an `IDEMPOTENCY_TERMS_MISMATCH` refusal meant nothing was charged and called for
+  a new key. The gateway returns it only when a payment already exists under the key, so a new key
+  pays twice; the README now says to re-attempt with the original terms or reconcile through
+  `statusUrl`.
+
+### Migration
+- Routes priced with `atumEscrowPrice(config)` on single-token sources need no change.
+- TypeScript that reads `fulfillmentAmount` from an `AtumEscrowServerConfig` must handle `undefined`.
+- TypeScript that reads `asset`, `symbol` or `decimals` from an `AtumEscrowSource` must first check
+  it is the single-token form (`source.assets === undefined`); an interface extending
+  `AtumEscrowSource` must become a type alias.
+- Code that calls `enhancePaymentRequirements` itself must build the requirement from this scheme's
+  `parsePrice` result, passing its `extra` through, as `x402ResourceServer` does.
+- A scheme wrapper around `parsePrice` must return the inner result object itself, or read its
+  `extra` by name and set it on what it returns: copying the result with a spread drops `extra`.
+- To offer several tokens on one chain, replace the source's `asset`, `symbol` and `decimals` with
+  `assets: [{ asset, symbol, decimals }, …]` and give each route one accept per token, priced
+  `atumEscrowPrice(config, { sourceAsset })`.
+- Downgrading to 0.6.0 or 0.7.0-rc.1: both ignore `atumEscrowPrice`'s options at run
+  time, so a route priced `atumEscrowPrice(config, { fulfillmentAmount })` would be sold at the
+  configured default without an error. Both also require `fulfillmentAmount`, refuse `assets`, and
+  refuse any route price other than the configured default. Remove per-route prices and `assets`
+  first, while no purchases on those routes are still settling. Going below 0.6.0 is a separate,
+  breaking downgrade (see 0.6.0).
 
 ## [0.6.0] - 2026-11-03
 

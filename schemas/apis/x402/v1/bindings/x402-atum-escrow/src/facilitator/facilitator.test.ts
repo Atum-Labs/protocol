@@ -10,7 +10,7 @@ import nacl from 'tweetnacl';
 import bs58 from 'bs58';
 import type { PaymentPayload, PaymentRequirements } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
-import { buildRequirement } from '../server/test-support';
+import { buildRequirement, pricedBase } from '../server/test-support';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import type { SolanaSigner } from '../chain-adapters';
 import {
@@ -259,16 +259,10 @@ beforeAll(async () => {
     now: () => Date.parse('2026-07-08T12:00:00Z'),
     trust,
   });
-  const priced = await server.parsePrice(atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-  ({ requirement } = await buildRequirement(server, {
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: priced.asset,
-    amount: priced.amount,
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  }));
+  ({ requirement } = await buildRequirement(
+    server,
+    await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK),
+  ));
   const result = await client.createPaymentPayload(2, requirement, naming(PURCHASE_ID));
   payload = {
     x402Version: result.x402Version,
@@ -1364,16 +1358,10 @@ describe('AtumEscrowFacilitatorScheme depositRequestHash v2', () => {
       now: () => Date.parse('2026-07-08T12:00:00Z'),
       trust,
     });
-    const priced = await server.parsePrice(atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-    ({ requirement: v2Requirement } = await buildRequirement(server, {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset: priced.asset,
-      amount: priced.amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    }));
+    ({ requirement: v2Requirement } = await buildRequirement(
+      server,
+      await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK),
+    ));
     const result = await client.createPaymentPayload(2, v2Requirement, naming(PURCHASE_ID));
     v2Payload = {
       x402Version: result.x402Version,

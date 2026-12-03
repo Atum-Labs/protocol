@@ -195,11 +195,27 @@ type AwardRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-	// travels alongside a request rather than inside it, and binds to it through the
-	// request's content hash (`request_hash` in the prepare response). This contract does
-	// not describe that envelope yet, so there is nothing here to move them to: treat this
-	// as a legacy carrier, and do not build a new integration on it.
+	// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+	// `presentation`. On other requests it binds to the request through its content hash
+	// (`request_hash` in the prepare response), and this contract does not describe that
+	// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
+
+	// Presentation Optional. The originator's identity for this award: a W3C VerifiablePresentation
+	// holding the originator's own credentials, signed by the holder it names, in the
+	// AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
+	// `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
+	// string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
+	// `payment_id` is the id of the deposit this request's `sender_auth` signs, as `0x` and
+	// 64 lowercase hex digits, and `quote_id` (this body's) and `settler_address` (the
+	// quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+	// Stellar retry does, binds the new deposit's id, which differs from the `payment_id` of
+	// the payment it replays.
+	// `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
+	// it was signed: parsing it into typed fields and serializing it again can change the
+	// spelling of `proof.created` and break the signature.
+	Presentation *json.RawMessage `json:"presentation,omitempty"`
 
 	// QuoteId The chosen quote's `quote_id`, as the quote-request endpoints return it: the content
 	// hash of the settler-signed quote, which the escrow commits on chain. One award names
@@ -375,10 +391,11 @@ type CreateQuoteRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-	// travels alongside a request rather than inside it, and binds to it through the
-	// request's content hash (`request_hash` in the prepare response). This contract does
-	// not describe that envelope yet, so there is nothing here to move them to: treat this
-	// as a legacy carrier, and do not build a new integration on it.
+	// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+	// `presentation`. On other requests it binds to the request through its content hash
+	// (`request_hash` in the prepare response), and this contract does not describe that
+	// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
 	// Proof W3C Data Integrity proof conforming to the Data Integrity 1.0 specification. Which of jws or proofValue is required depends on the cryptosuite named in type, and that pairing is checked where the proof is verified rather than by this schema, so a document can satisfy the schema and still be refused at verification.
@@ -849,10 +866,11 @@ type PaymentRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-	// travels alongside a request rather than inside it, and binds to it through the
-	// request's content hash (`request_hash` in the prepare response). This contract does
-	// not describe that envelope yet, so there is nothing here to move them to: treat this
-	// as a legacy carrier, and do not build a new integration on it.
+	// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+	// `presentation`. On other requests it binds to the request through its content hash
+	// (`request_hash` in the prepare response), and this contract does not describe that
+	// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
 	// QuoteDeadline Required. The deadline for receiving price quotes from settlement providers. After this
@@ -1759,10 +1777,11 @@ type SenderAuth struct {
 	// VerifiableCredential Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-	// travels alongside a request rather than inside it, and binds to it through the
-	// request's content hash (`request_hash` in the prepare response). This contract does
-	// not describe that envelope yet, so there is nothing here to move them to: treat this
-	// as a legacy carrier, and do not build a new integration on it.
+	// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+	// `presentation`. On other requests it binds to the request through its content hash
+	// (`request_hash` in the prepare response), and this contract does not describe that
+	// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+	// it.
 	VerifiableCredential *VerifiableCredentialAuth `json:"verifiable_credential,omitempty"`
 }
 
@@ -1867,10 +1886,11 @@ type SubmitPaymentRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-	// travels alongside a request rather than inside it, and binds to it through the
-	// request's content hash (`request_hash` in the prepare response). This contract does
-	// not describe that envelope yet, so there is nothing here to move them to: treat this
-	// as a legacy carrier, and do not build a new integration on it.
+	// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+	// `presentation`. On other requests it binds to the request through its content hash
+	// (`request_hash` in the prepare response), and this contract does not describe that
+	// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
 	// QuoteDeadline Required. The deadline for receiving price quotes from settlement providers. After this
@@ -2039,10 +2059,11 @@ type VerifiableCredential_Issuer struct {
 // VerifiableCredentialAuth Optional identity verification using cryptographic credentials.
 //
 // DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-// travels alongside a request rather than inside it, and binds to it through the
-// request's content hash (`request_hash` in the prepare response). This contract does
-// not describe that envelope yet, so there is nothing here to move them to: treat this
-// as a legacy carrier, and do not build a new integration on it.
+// travels alongside a request rather than inside it. On POST /v1/payments/awards it is
+// `presentation`. On other requests it binds to the request through its content hash
+// (`request_hash` in the prepare response), and this contract does not describe that
+// envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+// it.
 type VerifiableCredentialAuth struct {
 	// Signature Cryptographic signature matching the verification method type
 	Signature string `json:"signature"`

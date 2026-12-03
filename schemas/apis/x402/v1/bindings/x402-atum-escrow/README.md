@@ -58,8 +58,8 @@ Payer (client)              Merchant (server)            Facilitator
    | <--------------------------- |                            |
 ```
 
-Naming the purchase is what makes re-attempting it resolve to the original payment instead of a
-second charge — see [Idempotency](#idempotency).
+Naming the purchase is what makes re-attempting it, from the same account with the same option,
+resolve to the original payment instead of a second charge — see [Idempotency](#idempotency).
 
 ## Server (merchant)
 
@@ -87,9 +87,10 @@ const config: AtumEscrowServerConfig = {
     symbol: 'USDC',
     decimals: 6,
   },
-  // Exact amount you receive, in atomic units of the destination token.
+  // Default amount you receive, in atomic units of the destination token: what
+  // atumEscrowPrice(config) prices a route at. Omit it to have every route name its own.
   fulfillmentAmount: '10000000',
-  // Markup over fulfillmentAmount to derive each source cap, in basis points (300 = 3%).
+  // Markup over the fulfillment to derive each source cap, in basis points (300 = 3%).
   markupBps: 300,
   fulfillmentProxy: '0x…proxy',
   reserver: '0x…reserver',
@@ -126,7 +127,7 @@ const accepts = Object.entries(config.sources).map(([network, source]) => ({
   scheme: 'atum-escrow',
   network,
   payTo: source.escrow, // funds lock in escrow, not with the merchant
-  price: atumEscrowPrice(config), // must restate the config; any other price is refused
+  price: atumEscrowPrice(config), // the default fulfillment; see per-route prices below
   maxTimeoutSeconds: 60,
 }));
 
@@ -135,6 +136,85 @@ app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 
 `registerAtumEscrowScheme` registers under the `eip155:*` wildcard by default; pass an
 explicit network list as the third argument to pin it.
+
+### Per-route prices and several tokens per source
+
+Built and tested against `@x402/core` 2.17.0: register the scheme on an `x402ResourceServer` from
+that version. It passes the `extra` of `parsePrice`'s result on to `enhancePaymentRequirements`,
+which is how the scheme learns what a route was priced at; a server that does not is refused on
+the route's first request. The same holds for a scheme wrapper: it must hand on `parsePrice`'s result
+object itself (or read its `extra` by name), since a copy made with a spread drops that `extra`.
+
+One registration serves every price. A route's price is what you receive for it, in atomic units
+of the destination token:
+
+```ts
+const report = {
+  scheme: 'atum-escrow',
+  network: 'eip155:8453',
+  payTo: '0x…baseEscrow',
+  price: atumEscrowPrice(config, { fulfillmentAmount: '25000000' }), // 25 USDC to you
+  maxTimeoutSeconds: 60,
+};
+```
+
+The scheme turns that amount into the payer's cap: the amount plus `markupBps`, in the source
+token's units.
+
+Keep each page's price stable. x402 prices the route again when the paid request arrives and
+accepts the payment only if the rebuilt 402 matches the one the payer was shown, so a price that
+moved in between refuses the payment.
+
+A re-attempt collects an earlier attempt's result only when it repeats the purchase exactly: the
+same `paymentIdentifier`, page and paying account, and the same option. One on another page or from
+another account is a new purchase and pays again (an EVM address is one account on every EVM
+chain); one that changes the token, price, cap or destination is refused (see
+[Reusing a key for different terms](#reusing-a-key-for-different-terms)). Keep each route's accepts
+in a stable order, since a payer's default choice is the first it accepts, and keep each page
+unchanged while purchases on it may still be settling. A change to the page itself (its route,
+mount point or query parsing) makes a re-attempt a new purchase that pays again; a change to its
+terms means a re-attempt cannot both match the new 402 and carry the old terms.
+
+If `price` is a function, compute the amount from your own data for the page, never from the
+request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
+(0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
+prices the route at that larger amount.
+
+A source chain can offer several tokens sharing one escrow:
+
+```ts
+sources: {
+  'eip155:8453': {
+    escrow: '0x…baseEscrow',
+    assets: [
+      { asset: '0x…baseUSDC', symbol: 'USDC', decimals: 6 },
+      { asset: '0x…baseUSDT', symbol: 'USDT', decimals: 6 },
+    ],
+  },
+},
+```
+
+Each 402 option offers exactly one token, so a route on such a source names it, and lists one
+option per token it accepts:
+
+```ts
+const accepts = ['0x…baseUSDC', '0x…baseUSDT'].map((sourceAsset) => ({
+  scheme: 'atum-escrow',
+  network: 'eip155:8453',
+  payTo: '0x…baseEscrow',
+  price: atumEscrowPrice(config, { fulfillmentAmount: '25000000', sourceAsset }),
+  maxTimeoutSeconds: 60,
+}));
+```
+
+A route that names no token on a source listing several is refused rather than defaulted to the
+first, so the order of the list never decides what payers are charged in. Each option of a route is
+priced when the 402 is built, and one that fails to price (a token whose cap cannot cover the
+amount, a token the network does not list) fails the whole route, not only that option — including
+when the route is priced again for a paid request in a token that does price. A price that names a
+token belongs to that token's network: reused on a network that does not list the token, it is
+refused there. List only tokens your payers' trust source lists for that chain, with the same
+symbol and decimals; a payer refuses a token it cannot price.
 
 Each 402 binds its accepts to the requested page: the scheme adds `extra.atumResource` (method,
 path and parsed query) automatically. Two things decide how precise that page is:
@@ -160,11 +240,13 @@ A config that cannot serve payers throws `AtumEscrowConfigError`, whose `code` s
 
 | `code`                  | When          | Meaning                                                                                    |
 | ----------------------- | ------------- | ------------------------------------------------------------------------------------------ |
-| `INVALID_CONFIG`        | at startup    | a field is malformed; the message names its path                                           |
+| `INVALID_CONFIG`        | at startup    | a field is malformed (the message names its path), or `atumEscrowPrice` got a malformed option |
+| `INVALID_CONFIG`        | first request | a requirement was not built from this scheme's `parsePrice` as `x402ResourceServer` builds it |
 | `ASSETS_NOT_COMPARABLE` | at startup    | a source token is not the same money as the destination token (`network` names the source) |
-| `CAP_BELOW_PRICE`       | at startup    | a source's cap, rounded down to whole units, would be worth less than `fulfillmentAmount`  |
-| `PRICE_CONFLICT`        | first request | a route's `price` is not `atumEscrowPrice(config)`; x402 does not price routes at startup  |
-| `SOURCE_NOT_CONFIGURED` | first request | a route's network has no source in `sources` (`network` names it)                          |
+| `CAP_BELOW_PRICE`       | at startup    | a source token's cap, rounded down to whole units, would be worth less than `fulfillmentAmount` |
+| `CAP_BELOW_PRICE`       | first request | the same, for a route's own amount                                                         |
+| `PRICE_CONFLICT`        | first request | a route's `price` is not a positive atomic amount of the destination token, or names no token on a source listing several; x402 does not price routes at startup |
+| `SOURCE_NOT_CONFIGURED` | first request | a route's network has no source in `sources`, or its price names a token that source does not list (`network` names it) |
 
 Two tokens are the same money when they share a symbol or sit in one peg group. The default groups
 are the payer client's `DEFAULT_PEG_GROUPS` (the US-dollar stablecoins); `pegGroups` in the config
@@ -470,7 +552,7 @@ pay(url, {}, { paymentIdentifier: "order-4711" })
    ↓  travels in the standard x402 `payment-identifier` extension
    ↓  client derives request_id from (page, identifier, source account)
    ↓  gateway de-duplicates on request_id
-re-attempt of the same page under the same identifier → the ORIGINAL payment, not a second charge
+re-attempt of the same page under the same identifier, same account and option → the ORIGINAL payment
 ```
 
 The **page** is the request's method plus its path and parsed query, for example
@@ -500,12 +582,14 @@ an identifier, and the payer names the purchase.
 | Rule                                                  | Why                                                                                                                                                      |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Same identifier for every attempt at one purchase** | This is what makes the re-attempt safe. A new identifier is a new payment.                                                                               |
-| **Different identifier for a different purchase**     | Reusing one across two genuine purchases of the same page de-duplicates the second onto the first — the payer receives twice, the merchant is paid once. |
-| **Nothing can detect a reused identifier**            | Same as every idempotency-key API. The identifier IS the identity; correctness is the caller's.                                                          |
+| **Different identifier for a different purchase**     | Reusing one across two genuine purchases of the same page on the same terms de-duplicates the second onto the first — the payer receives twice, the merchant is paid once; on different terms the second is refused. |
+| **Nothing can detect a reused identifier**            | Not when the terms are the same: as with every idempotency-key API, the identifier IS the identity, and correctness is the caller's.                     |
 
 The third rule is the one with teeth, so it is worth being concrete about the failure and the
-defence. If a payer reuses one identifier across two genuine purchases of the same page, the network
-cannot tell them apart: the second resolves onto the first payment and only one payment is made.
+defence. If a payer reuses one identifier across two genuine purchases of the same page on the same
+terms, the network cannot tell them apart: the second resolves onto the first payment and only one
+payment is made. (On different terms, such as another token, the gateway refuses the second as
+`IDEMPOTENCY_TERMS_MISMATCH`.)
 Reused on a different page, the identifier names a different payment, so the second purchase is
 paid for separately.
 
@@ -514,8 +598,8 @@ payment_, so both are served the _same receipt_ — the same `payment_id` and th
 `destination_tx_hash`. A merchant that keys fulfilment on the receipt rather than on the request
 therefore fulfils once and recognises the second as already-fulfilled, instead of shipping twice
 against a single payment. Treat receipt-keyed fulfilment as a merchant responsibility: the scheme
-guarantees you will not be paid twice for one identifier, and this is how you avoid _delivering_
-twice for one.
+guarantees you will not be paid twice for one identifier on one page from one paying account, and
+receipt-keyed fulfilment is how you avoid _delivering_ twice for one payment.
 
 A natural per-purchase reference — an order id, a cart id, an invoice number — is the right value.
 A UUID minted once per purchase and reused across that purchase's attempts works equally well.
@@ -636,15 +720,17 @@ a **402**. That single flag covers three situations that call for three differen
 | `errorReason`                                       | What happened                                                                                | What the payer should do                                                                                                                                                                 |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(none — `success: true`)_                          | Payout on chain: `state` is `finalizing` (not yet final, the default) or `completed` (final) | Nothing; the resource is served                                                                                                                                                          |
-| `settlement_pending`                                | Accepted, still settling                                                                     | **Re-attempt under the SAME identifier** — it resolves to this payment                                                                                                                   |
+| `settlement_pending`                                | Accepted, still settling                                                                     | **Re-attempt under the SAME identifier**, from the same account with the same option — it resolves to this payment                                                                       |
 | `settlement_pending`, `state` is `refund_available` | Not delivered; the deposit is still in escrow                                                | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier: a late delivery can still complete it |
 | `settlement_failed`                                 | Terminal failure, or `refunded`: not delivered and the funds were returned                   | **Start a new purchase under a NEW identifier** — this one can never settle                                                                                                              |
 | `payment_expired`                                   | Refused before relay; nothing charged                                                        | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                              |
-| _a gateway code_                                    | Refused; nothing charged                                                                     | Fix the request and pay the same purchase again                                                                                                                                          |
+| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** for this purchase on different terms            | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms) |
+| _another gateway code_                              | Refused as sent                                                                              | Fix the request and pay the same purchase again under the **same** identifier. If an earlier attempt may have gone through, reconcile it before ever using a new identifier                  |
 
 Three of the four settlement outcomes carry the payment id, so a merchant can reconcile without
-parsing a message — the refusal is the one exception, because nothing was charged and there is no
-payment to name:
+parsing a message. A refusal carries none, even where a payment already exists, as it does for
+`IDEMPOTENCY_TERMS_MISMATCH`; re-attempting under the same identifier is what keeps such a payment
+from being paid twice:
 
 ```jsonc
 {
@@ -679,7 +765,8 @@ to a stricter finality rule. The fulfillment verifier publishes the current esti
 A pending payment is real and may already be moving funds. Do not release the goods, and **do not
 pay again under a new identifier**.
 
-Re-attempting the same purchase — the same `paymentIdentifier` on the same page — is how you
+Re-attempting the same purchase — the same `paymentIdentifier` on the same page, from the same
+account with the same option — is how you
 collect the result. The gateway resolves the re-attempt onto the same payment and replays its
 receipt once it has one, so re-attempting costs nothing. `statusUrl` is there for out-of-band
 reconciliation (dashboards, support, a ledger job); it is not a step the payment flow has to take,
@@ -701,7 +788,7 @@ while reading failed as pending strands the payer in a retry loop that can never
 ### Reusing a key for different terms
 
 The gateway refuses a key that comes back on the same page with different economics — a different
-source, destination, or `fulfillmentAmount` — instead of silently resolving it onto the first
+source, destination, `fulfillmentAmount` or cap — instead of silently resolving it onto the first
 payment. It
 arrives as a refusal carrying the gateway's code:
 
@@ -709,8 +796,12 @@ arrives as a refusal carrying the gateway's code:
 { "success": false, "errorReason": "IDEMPOTENCY_TERMS_MISMATCH", "errorMessage": "…" }
 ```
 
-Nothing was charged and nothing is in flight, so this is a request to fix rather than a payment to
-wait on — the fix is always a distinct key per purchase. Deadlines are deliberately **not** part of
+The gateway answers this when a payment **already exists** for the request, so something may be in
+flight: do not mint a new key for this purchase, which would pay twice. Re-attempt with the terms
+the first attempt used (the same option, with the same source token, price and cap, on the same
+page), or reconcile the existing payment through the `statusUrl` an earlier attempt returned, if
+one did. Use a distinct key only for a genuinely different
+purchase. Deadlines are deliberately **not** part of
 the comparison: every retry re-signs with fresh deadlines, so including them would make the
 mismatch fire on every legitimate retry.
 
@@ -720,13 +811,14 @@ payment for a purchase that may have gone through.
 
 ## How pricing works
 
-The merchant pins an exact `fulfillmentAmount` (what it receives, in the destination token's
-atomic units) and adds a static markup to derive each source option's cap (`amount`): the
-fulfillment plus markup, converted into the source token's atomic units with both tokens'
-declared decimals and rounded down. A corridor whose rounded cap would be worth less than the
-fulfillment is refused at startup. The payer signs a
+Each route pins an exact fulfillment (what the merchant receives for it, in the destination
+token's atomic units; the config's `fulfillmentAmount` by default) and the scheme adds a static
+markup to derive the cap (`amount`) in the route's source token: the fulfillment plus markup,
+converted into that token's atomic units with both tokens' declared decimals and rounded down. A
+corridor whose rounded cap would be worth less than the fulfillment is refused: at startup for the
+configured default, when the route is priced for a route's own amount. The payer signs a
 `max_source_amount` no greater than that cap; the merchant always receives exactly
-`fulfillmentAmount`, and the headroom covers settlement margin and gas. The payer refuses a cap
+the route's fulfillment, and the headroom covers settlement margin and gas. The payer refuses a cap
 more than `maxMarkupBps` above `fulfillmentAmount` (compared in one unit, and only between tokens
 it treats as the same money), so the markup also bounds what the payer can lose — see
 [Trusted corridors and the spend cap](#trusted-corridors-and-the-spend-cap). A payer may
