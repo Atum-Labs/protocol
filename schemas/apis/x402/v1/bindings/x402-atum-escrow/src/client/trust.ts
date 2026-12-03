@@ -180,7 +180,9 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
   // path '/v1/defaults', which a browser resolves against the page's own origin; refusing it here
   // reports the misconfiguration once instead of on every payment. Other malformed URLs are left to
   // fetch to reject.
-  const configured: unknown = options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS;
+  // Only an absent option means "use the defaults": `??` would also read `null` as absent.
+  const configured: unknown =
+    options.gateways === undefined ? ATUM_DEFAULT_TRUST_GATEWAYS : options.gateways;
   // Array.from would also accept any iterable, and would split a single URL string into one entry
   // per character, so anything other than an array is refused first.
   if (!Array.isArray(configured)) {
@@ -462,7 +464,7 @@ function readRoles(body: unknown, network: string): TrustedRoles | undefined {
     b['fulfillment_proxy'],
     account,
   ];
-  if (!fields.every((f): f is string => typeof f === 'string' && f !== '')) return undefined;
+  if (!fields.every(nonEmptyString)) return undefined;
   if (b['chain_id'] !== network) return undefined;
   // A chain with no allowlisted tokens answers without the field; that is an empty list, not a
   // malformed answer.
@@ -510,8 +512,7 @@ function readTokens(value: unknown): TrustedToken[] | undefined {
     if (typeof entry !== 'object' || entry === null) return undefined;
     const t = entry as Record<string, unknown>;
     const { symbol, address, decimals } = t;
-    if (typeof symbol !== 'string' || symbol === '') return undefined;
-    if (typeof address !== 'string' || address === '') return undefined;
+    if (!nonEmptyString(symbol) || !nonEmptyString(address)) return undefined;
     if (!isTokenDecimals(decimals)) return undefined;
     tokens.push({ symbol, address, decimals });
   }

@@ -936,6 +936,9 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
   it.each([
     ['a bare string', 'gw.example'],
     ['a Set', new Set(['https://gw.example'])],
+    // An explicit null is a value, not an omission: falling back to the default gateways would
+    // silently trust an operator the caller never chose.
+    ['null', null],
   ])('refuses gateways given as %s synchronously, before any lookup', (_label, gateways) => {
     const message = expectRefusedAtConstruction(gateways as unknown as string[]);
     expect(message).toMatch(/array/i);
@@ -952,4 +955,80 @@ describe('atumGatewayTrust — gateway validation at construction', () => {
     const { fetch } = fakeFetch(() => json(baseDefaults));
     expect(() => atumGatewayTrust({ fetch, now: fixedNow })).not.toThrow();
   });
+});
+
+describe('atumGatewayTrust — a whitespace-only role address', () => {
+  // Whitespace names no contract any more than '' does, so it is as unusable as a missing field.
+  // Each case pairs it with a 404 from the other gateway: the verdict must be "could not find
+  // out", never trusted roles carrying a blank address and never the authoritative refusal.
+  const blankRoleWith404: Array<[string, Record<string, unknown>]> = [
+    ['escrow_contract is a space', { ...baseDefaults, escrow_contract: ' ' }],
+    ['quote_selector is a tab', { ...baseDefaults, quote_selector: '\t' }],
+    ['fulfillment_proxy is a space and a newline', { ...baseDefaults, fulfillment_proxy: ' \n' }],
+    [
+      'fulfillment_verifier.account is a space',
+      {
+        ...baseDefaults,
+        fulfillment_verifier: { ...baseDefaults.fulfillment_verifier, account: ' ' },
+      },
+    ],
+  ];
+
+  for (const [label, body] of blankRoleWith404) {
+    it(`rejects TRUST_SOURCE_UNAVAILABLE on a 200 whose ${label} alongside a 404`, async () => {
+      const { fetch } = fakeFetch((gateway) => (gateway === MAINNET_GW ? json(body) : notFound()));
+      const err = await trustFailure(atumGatewayTrust({ fetch, now: fixedNow })(BASE));
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+      expect(err.network).toBe(BASE);
+    });
+  }
+
+  it('does not cache an answer with a whitespace-only role, so the next lookup asks again', async () => {
+    // An unusable answer is a failure, not a verdict; caching it for the TTL would keep refusing
+    // a chain the gateway serves correctly as soon as it answers well. The clock never moves, so
+    // the second lookup is well inside the TTL and only a non-cached failure explains a request.
+    let mainnetCalls = 0;
+    const { fetch, spy } = fakeFetch((gateway) => {
+      if (gateway !== MAINNET_GW) return notFound();
+      mainnetCalls += 1;
+      return mainnetCalls === 1
+        ? json({ ...baseDefaults, escrow_contract: ' ' })
+        : json(baseDefaults);
+    });
+    const resolve = atumGatewayTrust({ fetch, now: fixedNow });
+
+    const err = await trustFailure(resolve(BASE));
+    expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+    const afterFirst = spy.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await expect(resolve(BASE)).resolves.toEqual(baseRoles);
+    expect(spy.mock.calls.length).toBeGreaterThan(afterFirst);
+    expect(mainnetCalls).toBe(2);
+  });
+});
+
+describe('atumGatewayTrust — whitespace-only token fields', () => {
+  // A token's symbol and address are blank when only whitespace, the same as ''; an entry that
+  // cannot be trusted makes the whole answer unusable rather than being silently dropped.
+  const usdc = {
+    symbol: 'USDC',
+    address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    decimals: 6,
+  };
+  const blankToken: Array<[string, unknown]> = [
+    ['an entry has a space for its symbol', [{ ...usdc, symbol: ' ' }]],
+    ['an entry has a tab for its address', [{ ...usdc, address: '\t' }]],
+  ];
+
+  for (const [label, tokens] of blankToken) {
+    it(`rejects TRUST_SOURCE_UNAVAILABLE when ${label}, alongside a 404`, async () => {
+      const { fetch } = fakeFetch((gateway) =>
+        gateway === MAINNET_GW ? json({ ...baseDefaults, tokens }) : notFound(),
+      );
+      const err = await trustFailure(atumGatewayTrust({ fetch, now: fixedNow })(BASE));
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+      expect(err.network).toBe(BASE);
+    });
+  }
 });
