@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The bundled payment gateway client can attach the originator's credentials to a quote award, signs presentations and their requests for Solana and Stellar holders, and refuses an ed25519 secret key whose public half does not match its seed. This package awards no quotes and signs no presentations, so its payments are unchanged.
+- The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The bundled payment gateway client verifies Ed25519 proofs over the raw signing input or the `atum ld-proof v1` text, and knows the optional `ChainDefaults.escrows` list. Solana payments made through this package still sign the raw hash, as every v4 escrow requires.
 - Supports `mppx` up to 0.21.2 (peer range `>=0.8.12 <0.21.3`), so `npm install` in a new project resolves without pinning `viem`. Projects on `mppx` 0.8.x keep working unchanged.
 - The bundled Solana escrow encoding keeps a frozen copy of the v4 escrow IDL and names the raw 32 byte hash signing scheme its v4 deposits use. What is signed and sent is unchanged.
