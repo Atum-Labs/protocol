@@ -187,7 +187,6 @@ interface Vectors {
     created: string;
     holderVCs: unknown[];
   };
-  credentialContexts: Record<string, unknown>;
   envelopes: Record<string, unknown>;
   cases: Case[];
 }
@@ -196,7 +195,9 @@ const COMMENT =
   'Envelopes built by payment-gateway-client buildEnvelopeForAccount with a partner credential ' +
   'and its context, and the verdict verifyEnvelope gives each case: `build` holds the inputs, ' +
   '`envelopes` what was built from them or from a changed copy, and each case names an envelope, ' +
-  'the verifyEnvelope options (with or without the partner context) and whether it is accepted. ' +
+  'the verifyEnvelope options (with or without the partner context, ' +
+  'FulfillmentQuote/v1/conformance/fixtures/partner-credentials-v1-context.jsonld) and whether it ' +
+  'is accepted. ' +
   'Read by the Go client suite, which builds the same envelope and must give every case the same ' +
   'verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec ' +
   'jest src/envelope-verify.test.ts';
@@ -401,7 +402,6 @@ async function buildVectors(): Promise<Vectors> {
       created: CREATED,
       holderVCs: holderVCs(),
     },
-    credentialContexts: partnerContexts(),
     envelopes: {
       partner,
       claimFlipped,

@@ -34,9 +34,8 @@ type partnerEnvelopeVectors struct {
 		Created   string            `json:"created"`
 		HolderVCs []json.RawMessage `json:"holderVCs"`
 	} `json:"build"`
-	CredentialContexts map[string]any             `json:"credentialContexts"`
-	Envelopes          map[string]json.RawMessage `json:"envelopes"`
-	Cases              []struct {
+	Envelopes map[string]json.RawMessage `json:"envelopes"`
+	Cases     []struct {
 		Name     string `json:"name"`
 		Envelope string `json:"envelope"`
 		Options  struct {
@@ -100,7 +99,7 @@ func vectorBuildOptions(t *testing.T, v partnerEnvelopeVectors) EnvelopeOptions 
 		Challenge:               v.Build.Challenge,
 		Domain:                  v.Build.Domain,
 		Now:                     parseTime(t, v.Build.Created),
-		ExtraCredentialContexts: v.CredentialContexts,
+		ExtraCredentialContexts: partnerContexts(t),
 	}
 }
 
@@ -150,7 +149,7 @@ func TestPartnerEnvelopeSDKVectors_EveryCaseGetsItsVerdict(t *testing.T) {
 				MaxProofAge: time.Duration(c.Options.MaxProofAgeMs) * time.Millisecond,
 			}
 			if c.Options.CredentialContexts {
-				opts.ExtraCredentialContexts = v.CredentialContexts
+				opts.ExtraCredentialContexts = partnerContexts(t)
 			}
 			_, err := VerifyEnvelope(envelope, opts)
 			if c.Accepted {

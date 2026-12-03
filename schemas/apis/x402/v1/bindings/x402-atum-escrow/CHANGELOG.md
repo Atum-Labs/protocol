@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the payment is submitted. Ordinary wallet keys and signatures are unaffected; the program never
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
+- The bundled signing library can check a credential under a partner's JSON-LD context, and its presentation verifier refuses an invalid clock and reads a presentation as the Go verifier does. This package verifies no presentations or credentials, so its behavior is unchanged.
 
 ## [0.6.0] - 2026-11-03
 

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's signing libraries can verify a payer's wallet-signed (EIP-712) payment request and payment request envelope where the verifier asks, and no longer accept the settler identity typed form on a payment request envelope. This package verifies neither, so its payments behave as before.
 - The bundled payment gateway client's documentation describes how the gateway answers a direct deposit, one the payer funds before submitting, that is re-submitted with moved deadlines: a `200` with the payment that holds the `request_id`, or `409 CONFLICT` with a `payment_id`. Payments made through this package are not direct deposits, so they behave as before.
 - The bundled payment gateway client resolves the Known to Atum v2 credential context, `https://schemas.atum.xyz/credentials/known-to-atum/v2`, beside v1. v2 adds the `quoteAwarder` and `merchant` roles.
+- The bundled payment gateway client can attach a partner's credential to the identity envelope and check an envelope and a credential's proof, and its signing library's presentation verifier refuses an invalid clock and reads a presentation as the Go verifier does. This package builds no identity envelopes and verifies no presentations, so its payments are unchanged.
 
 ## [0.7.1] - 2026-11-16
 
