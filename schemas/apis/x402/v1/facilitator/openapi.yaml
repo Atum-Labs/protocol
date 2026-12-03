@@ -136,11 +136,13 @@ paths:
             unexpected_settle_error, and transaction and network are empty. It is
             not a settlement outcome, and it says nothing about whether a payment was
             created. It names no payment, so there is nothing to look up.
-            Re-presenting the same purchase under the same idempotency key (the
+            While the payer's signed authorization is still valid, re-presenting
+            the same purchase under the same idempotency key (the
             payment-identifier extension of the payment payload) is safe: it
             resolves onto any payment the first attempt created rather than starting
-            a second. A purchase that keeps answering 500 needs its outcome
-            confirmed before the payer is asked to pay again under a new key.
+            a second. A purchase that keeps answering 500, or whose authorization
+            has expired, needs its outcome confirmed before the payer is asked to
+            pay again under a new key.
           content:
             application/json:
               schema:
@@ -315,9 +317,10 @@ components:
             uses `unsupported_network` where §9 says `invalid_network`, and
             `invalid_version` where §9 says `invalid_x402_version`. Atum's
             facilitator emits the specification's codes deliberately, and a client
-            reconciling against the SDK should not treat them as typos. The SDK
-            defines no value for invalid_payload, invalid_payment_requirements,
-            unexpected_verify_error or unexpected_settle_error, so a client built on
+            reconciling against the SDK should not treat them as typos. Across both
+            endpoints, the SDK exports no constant for invalid_payload,
+            invalid_payment_requirements, unexpected_verify_error (the /verify 500
+            code) or unexpected_settle_error (a /settle code), so a client built on
             it supplies those strings itself.
         invalidMessage:
           type: string
@@ -370,8 +373,8 @@ components:
         transaction:
           type: string
           description: >
-            Destination settlement transaction hash. Empty when success is false,
-            including on settlement_pending.
+            Destination settlement transaction hash. Atum's facilitator leaves it
+            empty whenever success is false, including on settlement_pending.
         network:
           type: string
           description: >
@@ -400,8 +403,8 @@ components:
             settlement_pending with an empty transaction, so a client whose automatic
             pending retry waits for a transaction hash does not retry. Collect the
             result by re-presenting the purchase under the same idempotency key (the
-            payment-identifier extension of the payment payload), which resolves onto
-            this payment.
+            payment-identifier extension of the payment payload) while the payer's
+            signed authorization is still valid, which resolves onto this payment.
 
 
             Atum codes: settlement_failed (200, terminal; a terminal settlement does
@@ -523,12 +526,17 @@ components:
           description: Correlation id to quote to support.
         request_id_reusable:
           type: boolean
-          description: Whether the same request may be sent again unchanged.
+          description: >
+            Whether the caller may send this request_id again. True means no
+            payment was created for it, so the id is still free to carry a
+            corrected request. False means a payment exists for it. Absent means
+            undetermined, which a caller should read as false.
         retry_classification:
           type: string
           description: >
-            What the caller should do next. Absent means unclassified, which is not
-            the same as safe to retry.
+            What the caller should do next, from the same closed set Atum's error
+            catalog uses. Absent means unclassified, which is not the same as safe
+            to retry.
           pattern: "^[A-Z][A-Z0-9_]*$"
 
     SupportedResponse:

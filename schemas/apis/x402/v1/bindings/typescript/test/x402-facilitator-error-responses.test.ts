@@ -350,25 +350,31 @@ describe("x402-facilitator OpenAPI error responses", () => {
     });
   });
 
-  // A downstream bundler inlines only the two scheme sibling schemas and refuses
-  // any other external reference, so the raw document must point nowhere else.
-  it("raw document's $refs are local or one of the two scheme sibling schemas", async () => {
+  // A downstream bundler inlines exactly two component entries from the scheme
+  // siblings and refuses any other external reference, so each sibling path is
+  // legal only at its own component, and nowhere else in the raw document.
+  it("raw document's only external $refs are AtumEscrowExtra and AtumEscrowPayload to their scheme siblings", async () => {
     const raw = await SwaggerParser.parse(openapiPath);
-    const allowedExternal = new Set(["../extra/schema.json", "../payload/schema.json"]);
-    const refs: string[] = [];
-    const walk = (node: unknown): void => {
+    const allowedExternal: Record<string, string> = {
+      "components/schemas/AtumEscrowExtra": "../extra/schema.json",
+      "components/schemas/AtumEscrowPayload": "../payload/schema.json",
+    };
+    const refs: Array<{ at: string; ref: string }> = [];
+    const walk = (node: unknown, path: string[]): void => {
       if (Array.isArray(node)) {
-        node.forEach(walk);
+        node.forEach((item, i) => walk(item, [...path, String(i)]));
       } else if (node !== null && typeof node === "object") {
         for (const [key, value] of Object.entries(node)) {
-          if (key === "$ref" && typeof value === "string") refs.push(value);
-          else walk(value);
+          if (key === "$ref" && typeof value === "string") refs.push({ at: path.join("/"), ref: value });
+          else walk(value, [...path, key]);
         }
       }
     };
-    walk(raw);
+    walk(raw, []);
     expect(refs.length).toBeGreaterThan(0);
-    const offending = refs.filter((ref) => !ref.startsWith("#/") && !allowedExternal.has(ref));
+    const offending = refs.filter(
+      ({ at, ref }) => !ref.startsWith("#/") && allowedExternal[at] !== ref,
+    );
     expect(offending).toEqual([]);
   });
 
@@ -397,6 +403,64 @@ describe("x402-facilitator OpenAPI error responses", () => {
       const description: string =
         responseSchema("settle", "200").properties.transaction.description ?? "";
       expect(description).toContain("settlement_pending");
+    });
+  });
+
+  describe("descriptions give the client a safe next step", () => {
+    it("/settle 500 description names the signed authorization and an outcome confirmed before a new payment", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      expect(description).toContain("signed authorization");
+      expect(description).toContain("outcome confirmed before");
+    });
+
+    it("/settle 500 description does not tell the client to hold off asking the payer for a new payment", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      // A missing description would satisfy the negative check vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("Do not ask the payer for a new payment until");
+    });
+
+    it("errorReason description says to collect the result by re-presenting the signed authorization", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.errorReason.description ?? "";
+      expect(description).toContain("Collect the result by re-presenting");
+      expect(description).toContain("signed authorization");
+    });
+
+    it("errorReason description notes the SDK also exports the settlement_failed string", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.errorReason.description ?? "";
+      expect(description).toContain("also exports this string");
+    });
+
+    it("invalidReason description does not name an ErrCode identifier", () => {
+      const description: string =
+        responseSchema("verify", "200").properties.invalidReason.description ?? "";
+      // A missing description would satisfy the negative check vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("ErrCode");
+    });
+
+    it("invalidReason description does not list AUTHORIZATION_UNAVAILABLE, a no-verdict code", () => {
+      const description: string =
+        responseSchema("verify", "200").properties.invalidReason.description ?? "";
+      // A missing description would satisfy the negative check vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("AUTHORIZATION_UNAVAILABLE");
+    });
+
+    it("request_id_reusable description says the id is still free", () => {
+      const description: string =
+        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
+      expect(description).toContain("still free");
+    });
+
+    it("request_id_reusable description does not promise the request can be sent again unchanged", () => {
+      const description: string =
+        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
+      // A missing description would satisfy the negative check vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("sent again unchanged");
     });
   });
 });
