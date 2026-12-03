@@ -947,6 +947,7 @@ export type PaymentFailure = {
      * - `SERVICE_BUSY`: no capacity was available to start an auction
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
+     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
      * On a payment, an auction that closes without a usable quote fails it here, under
@@ -1088,6 +1089,13 @@ export type PreparePaymentRequest = {
      * a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
      * failed, reissue it with a larger value. See quote_deadline.
      *
+     * The deadline is stamped when the request is prepared, and settlers get only what is
+     * left of the window when the request is submitted. That window still has to respect
+     * both of quote_deadline's bounds, so add only the time you expect to spend signing,
+     * and submit promptly. A request
+     * submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
+     * needs a fresh prepare and a new signature.
+     *
      */
     quote_deadline_seconds?: number;
     /**
@@ -1104,22 +1112,87 @@ export type PreparePaymentRequest = {
 };
 
 /**
- * Complete unsigned PaymentRequest ready for signing.
- * Contains all resolved technical details and typed data ready for signing.
+ * An unsigned PaymentRequest, its content hash, and the steps left to submit it.
+ * Preparing a request submits nothing and moves no funds.
  *
  */
 export type PreparePaymentResponse = {
     /**
-     * Complete PaymentRequest with signature field set to null.
-     * Client should fill in the signature field(s) in
-     * sender_auth.signed_messages, either by signing the message_hash
-     * field in signed_messages or by using typed data signing on the
-     * message_prehash field in signed messages, and then submit the full
-     * object to POST /v1/payments.
+     * The complete PaymentRequest, with every `signature` in
+     * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+     * signs each entry.
+     *
+     * The EIP-712 typed data in `message_prehash` is the transfer the signature
+     * authorizes, so check it against your own request and `GET /v1/defaults` for the
+     * source chain before signing. Then sign the typed data, or sign the 32-byte digest in
+     * `message` once you have checked that it is the EIP-712 hash of that typed data.
+     *
+     * An account that signs with its own key signs the digest without a message prefix,
+     * since a signature over it as a personal message is refused, and writes it as `0x` and
+     * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+     * compact signature. A smart contract account that is already deployed on the source
+     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest. An
+     * account with an EIP-7702 delegation on the source chain has code there too, so it puts
+     * what its delegate's `isValidSignature` accepts for the digest. An account with no code
+     * there yet cannot sign this permit. Put each signature in its `signature`, then submit
+     * the request to `submit_endpoint`.
      *
      */
     payment_request: PaymentRequest;
+    /**
+     * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
+     * the `challenge` that a holder-signed presentation (an identity envelope) sent with
+     * the request binds to, so a client that builds one does not have to canonicalize the
+     * request itself. Filling in the `sender_auth` signatures, adding the request's own
+     * `proof`, or attaching that presentation does not change it, so it is also the hash
+     * of the request you submit when you submit it as returned with only those added.
+     * Changing any of the payment's terms changes it, such as an amount, an account or the
+     * deadline, and so does writing a value in another form, for example a deadline at a
+     * different precision.
+     *
+     */
+    request_hash: string;
+    /**
+     * The steps left, in order. `sign_sender_auth`: the sender signs the entries of
+     * `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+     * `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
+     * (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
+     * does not know must not submit the request.
+     *
+     */
+    next_steps: Array<PrepareNextStep>;
+    submit_endpoint: PrepareSubmitEndpoint;
+    /**
+     * Always `false`: preparing a request moves no funds. Funds move only after the signed
+     * request is submitted.
+     *
+     */
+    funds_moved: boolean;
 };
+
+/**
+ * A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
+ * entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
+ * submit endpoint. More steps may be added; a client that meets a step it does not know
+ * must not submit the request.
+ *
+ */
+export type PrepareNextStep = 'sign_sender_auth' | 'submit';
+
+/**
+ * Where to send a signed prepared request: the HTTP method, and the path to append to the
+ * base URL the prepare request was sent to.
+ *
+ */
+export type PrepareSubmitEndpoint = {
+    method: PrepareSubmitMethod;
+    path: string;
+};
+
+/**
+ * The HTTP method to submit a signed prepared request with.
+ */
+export type PrepareSubmitMethod = 'POST';
 
 export type ResolvePaymentResponse = {
     /**
@@ -2298,6 +2371,11 @@ export type $OpenApiTs = {
                  * re-submitting the same `request_id` answers `200` with `status` `failed` and
                  * `idempotent_replay` `true`.
                  *
+                 * With `code` `QUOTE_NOT_HONORED`, the settler reported that it declined the payment
+                 * before making any deposit because it could no longer pay it out. Submit with a new
+                 * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
+                 * and `idempotent_replay` `true`.
+                 *
                  */
                 422: ErrorResponse;
                 /**
@@ -2400,9 +2478,26 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
+                 * With `code` `PAYLOAD_TOO_LARGE`, the request body is over the size limit. Nothing was
+                 * prepared.
+                 *
+                 */
+                413: ErrorResponse;
+                /**
+                 * Internal server error. Nothing was prepared and there is nothing to sign.
+                 *
+                 */
+                500: ErrorResponse;
+                /**
                  * Endpoint not yet implemented
                  */
                 501: ErrorResponse;
+                /**
+                 * A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+                 * delay.
+                 *
+                 */
+                503: ErrorResponse;
             };
         };
     };
@@ -2594,6 +2689,11 @@ export type $OpenApiTs = {
                  * the chosen quote's `source_amount`. The quote request stays awarded, so fix the paying
                  * account, then open a new quote request; re-sending the same award answers `200` with
                  * `status` `failed` and `idempotent_replay` `true`.
+                 *
+                 * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
+                 * before making any deposit because it could no longer pay the chosen quote out. The quote
+                 * request stays awarded, so open a new quote request; re-sending the same award answers
+                 * `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;

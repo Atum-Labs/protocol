@@ -77,6 +77,17 @@ const (
 	PaymentStatusRefunding       PaymentStatus = "refunding"
 )
 
+// Defines values for PrepareNextStep.
+const (
+	PrepareNextStepSignSenderAuth PrepareNextStep = "sign_sender_auth"
+	PrepareNextStepSubmit         PrepareNextStep = "submit"
+)
+
+// Defines values for PrepareSubmitMethod.
+const (
+	PrepareSubmitMethodPost PrepareSubmitMethod = "POST"
+)
+
 // Defines values for QuoteRequestAcceptedStatus.
 const (
 	QuoteRequestAcceptedStatusCollecting QuoteRequestAcceptedStatus = "collecting"
@@ -764,6 +775,7 @@ type PaymentFailure struct {
 	// - `SERVICE_BUSY`: no capacity was available to start an auction
 	// - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
 	// - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
+	// - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
 	// - `INTERNAL_ERROR`: an unexpected error occurred
 	//
 	// On a payment, an auction that closes without a usable quote fails it here, under
@@ -1333,6 +1345,12 @@ type PaymentTransactions struct {
 	Refund *PaymentTransaction `json:"refund,omitempty"`
 }
 
+// PrepareNextStep A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
+// entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
+// submit endpoint. More steps may be added; a client that meets a step it does not know
+// must not submit the request.
+type PrepareNextStep string
+
 // PreparePaymentRequest Human-readable payment request parameters for generating an unsigned PaymentRequest.
 // Asset identifiers use a CAIP-19-like format with "/" separator and support friendly names.
 type PreparePaymentRequest struct {
@@ -1374,6 +1392,13 @@ type PreparePaymentRequest struct {
 	// payout first, such as through a swap, may need longer than the default and declines
 	// a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
 	// failed, reissue it with a larger value. See quote_deadline.
+	//
+	// The deadline is stamped when the request is prepared, and settlers get only what is
+	// left of the window when the request is submitted. That window still has to respect
+	// both of quote_deadline's bounds, so add only the time you expect to spend signing,
+	// and submit promptly. A request
+	// submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
+	// needs a fresh prepare and a new signature.
 	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
 
 	// RequestId Unique identifier for tracking this payment request.
@@ -1390,12 +1415,49 @@ type PreparePaymentRequest struct {
 	SourceAsset string `json:"source_asset"`
 }
 
-// PreparePaymentResponse Complete unsigned PaymentRequest ready for signing.
-// Contains all resolved technical details and typed data ready for signing.
+// PreparePaymentResponse An unsigned PaymentRequest, its content hash, and the steps left to submit it.
+// Preparing a request submits nothing and moves no funds.
 type PreparePaymentResponse struct {
+	// FundsMoved Always `false`: preparing a request moves no funds. Funds move only after the signed
+	// request is submitted.
+	FundsMoved bool `json:"funds_moved"`
+
+	// NextSteps The steps left, in order. `sign_sender_auth`: the sender signs the entries of
+	// `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+	// `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
+	// (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
+	// does not know must not submit the request.
+	NextSteps []PrepareNextStep `json:"next_steps"`
+
 	// PaymentRequest Structured payment request with sender authorization and optional W3C Verifiable Credentials
 	PaymentRequest PaymentRequest `json:"payment_request"`
+
+	// RequestHash The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
+	// the `challenge` that a holder-signed presentation (an identity envelope) sent with
+	// the request binds to, so a client that builds one does not have to canonicalize the
+	// request itself. Filling in the `sender_auth` signatures, adding the request's own
+	// `proof`, or attaching that presentation does not change it, so it is also the hash
+	// of the request you submit when you submit it as returned with only those added.
+	// Changing any of the payment's terms changes it, such as an amount, an account or the
+	// deadline, and so does writing a value in another form, for example a deadline at a
+	// different precision.
+	RequestHash string `json:"request_hash"`
+
+	// SubmitEndpoint Where to send a signed prepared request: the HTTP method, and the path to append to the
+	// base URL the prepare request was sent to.
+	SubmitEndpoint PrepareSubmitEndpoint `json:"submit_endpoint"`
 }
+
+// PrepareSubmitEndpoint Where to send a signed prepared request: the HTTP method, and the path to append to the
+// base URL the prepare request was sent to.
+type PrepareSubmitEndpoint struct {
+	// Method The HTTP method to submit a signed prepared request with.
+	Method PrepareSubmitMethod `json:"method"`
+	Path   string              `json:"path"`
+}
+
+// PrepareSubmitMethod The HTTP method to submit a signed prepared request with.
+type PrepareSubmitMethod string
 
 // Quote One collected quote — the content-hash identifier plus the verbatim settler-signed FulfillmentQuote.
 type Quote struct {
