@@ -358,7 +358,8 @@ type SchemaJsonPayloadPaymentRequestPresentationProof struct {
 	// Equals the request's request_hash (content hash of the request).
 	Challenge string `json:"challenge" yaml:"challenge" mapstructure:"challenge"`
 
-	// Names the environment the presentation is for, e.g. did:web:atum.network.
+	// Names the environment the presentation is for: did:web:atum.network on Mainnet,
+	// did:web:testnet.atum.network on Testnet.
 	Domain string `json:"domain" yaml:"domain" mapstructure:"domain"`
 
 	// Always 'authentication' for a VerifiablePresentation proof.

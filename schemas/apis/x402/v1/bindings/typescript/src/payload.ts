@@ -151,7 +151,7 @@ export interface AtumEscrowPayload {
            */
           challenge: string;
           /**
-           * Names the environment the presentation is for, e.g. did:web:atum.network.
+           * Names the environment the presentation is for: did:web:atum.network on Mainnet, did:web:testnet.atum.network on Testnet.
            */
           domain: string;
           [k: string]: unknown;

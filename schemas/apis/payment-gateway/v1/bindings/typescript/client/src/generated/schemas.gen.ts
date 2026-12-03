@@ -649,9 +649,9 @@ export const $VerifiableCredentialAuth = {
     description: `Optional identity verification using cryptographic credentials.
 
 DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-POST /v1/payments and /v1/payments/authorizations it is the payment request's
-\`presentation\`. Treat this as a legacy carrier, and do not build a new integration on
-it.`,
+POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+the request's \`presentation\`. Treat this as a legacy carrier, and do not build a new
+integration on it.`,
     required: ['verifiable_credential', 'verification_method_id', 'signature'],
     properties: {
         verifiable_credential: {
@@ -1756,6 +1756,9 @@ than quote_deadline.
         originator_auth: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth'
         },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
+        },
         quote_selector: {
             type: 'string',
             description: `The account that picks the settler at award: the award's \`sender_auth\` names it as
@@ -2646,7 +2649,7 @@ export const $ChainDefaultsByChain = {
 
 export const $PaymentRequestEnvelope = {
     type: 'object',
-    description: `Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+    description: `Optional. Credentials about the payer, presented with this request: a W3C Verifiable
 Presentation that holds one or more issuer-signed credentials and is signed by its
 \`holder\` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
 \`proof.challenge\` binds it to this request and \`proof.domain\` to the environment.
@@ -2771,14 +2774,16 @@ keep its spelling exactly as signed.`,
         },
         challenge: {
             type: 'string',
-            description: `The request's \`request_hash\`, the content hash of this payment request.
-\`computeRequestHash\` from \`@atum-labs/payment-gateway-client/signing\` derives it.`,
+            description: `The request's \`request_hash\`, the content hash of the request this presentation is
+sent with. \`computeRequestHash\` from \`@atum-labs/payment-gateway-client/signing\`
+derives it.`,
             minLength: 1,
             example: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
         },
         domain: {
             type: 'string',
-            description: 'Names the environment the presentation is for, e.g. `did:web:atum.network`.',
+            description: `Names the environment the presentation is for: \`did:web:atum.network\` on Mainnet,
+\`did:web:testnet.atum.network\` on Testnet.`,
             minLength: 1,
             example: 'did:web:atum.network'
         },

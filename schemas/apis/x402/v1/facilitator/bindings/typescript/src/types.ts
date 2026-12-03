@@ -275,7 +275,7 @@ export interface components {
                             proofPurpose: "authentication";
                             /** @description Equals the request's request_hash (content hash of the request). */
                             challenge: string;
-                            /** @description Names the environment the presentation is for, e.g. did:web:atum.network. */
+                            /** @description Names the environment the presentation is for: did:web:atum.network on Mainnet, did:web:testnet.atum.network on Testnet. */
                             domain: string;
                         } & {
                             [key: string]: unknown;

@@ -184,9 +184,9 @@ type AwardRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-	// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-	// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-	// it.
+	// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+	// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+	// integration on it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
 	// QuoteId The chosen quote's `quote_id`, as the quote-request endpoints return it: the content
@@ -363,10 +363,21 @@ type CreateQuoteRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-	// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-	// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-	// it.
+	// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+	// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+	// integration on it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
+
+	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+	// Presentation that holds one or more issuer-signed credentials and is signed by its
+	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
+	// `buildEnvelope` from `@atum-labs/payment-gateway-client/signing` builds and signs it for
+	// a secp256k1 holder (EVM, Tron).
+	//
+	// Send it as it was signed: parsing it into typed fields and serializing it again can
+	// change the spelling of `proof.created` and break the signature.
+	Presentation *PaymentRequestEnvelope `json:"presentation,omitempty"`
 
 	// Proof W3C Data Integrity proof conforming to the Data Integrity 1.0 specification. Which of jws or proofValue is required depends on the cryptosuite named in type, and that pairing is checked where the proof is verified rather than by this schema, so a document can satisfy the schema and still be refused at verification.
 	Proof *DataIntegrityProof `json:"proof,omitempty"`
@@ -830,12 +841,12 @@ type PaymentRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-	// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-	// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-	// it.
+	// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+	// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+	// integration on it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
-	// Presentation Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
 	// Presentation that holds one or more issuer-signed credentials and is signed by its
 	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
 	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
@@ -928,7 +939,7 @@ type PaymentRequest_Executor struct {
 	union json.RawMessage
 }
 
-// PaymentRequestEnvelope Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+// PaymentRequestEnvelope Optional. Credentials about the payer, presented with this request: a W3C Verifiable
 // Presentation that holds one or more issuer-signed credentials and is signed by its
 // `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
 // `proof.challenge` binds it to this request and `proof.domain` to the environment.
@@ -1706,9 +1717,9 @@ type SenderAuth struct {
 	// VerifiableCredential Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-	// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-	// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-	// it.
+	// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+	// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+	// integration on it.
 	VerifiableCredential *VerifiableCredentialAuth `json:"verifiable_credential,omitempty"`
 }
 
@@ -1785,12 +1796,12 @@ type SubmitPaymentRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
 	// DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-	// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-	// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-	// it.
+	// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+	// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+	// integration on it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
-	// Presentation Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
 	// Presentation that holds one or more issuer-signed credentials and is signed by its
 	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
 	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
@@ -1973,9 +1984,9 @@ type VerifiableCredential_Issuer struct {
 // VerifiableCredentialAuth Optional identity verification using cryptographic credentials.
 //
 // DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-// POST /v1/payments and /v1/payments/authorizations it is the payment request's
-// `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-// it.
+// POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+// the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+// integration on it.
 type VerifiableCredentialAuth struct {
 	// Signature Cryptographic signature matching the verification method type
 	Signature string `json:"signature"`

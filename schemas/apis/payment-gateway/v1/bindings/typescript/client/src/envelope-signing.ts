@@ -84,14 +84,15 @@ export interface BuildEnvelopeOptions {
   verificationMethod: string;
 
   /**
-   * The cross-request replay binding: the payment's `request_hash`, which the gateway recomputes over the inner request. Use `computeRequestHash` to derive it.
+   * The cross-request replay binding: the request's `request_hash`, which the gateway recomputes
+   * over the payment or quote request. Use `computeRequestHash` to derive it.
    */
   challenge: string;
 
   /**
-   * The cross-environment replay binding: the network-wide, env-suffixed did:web identifier
-   * (e.g. `did:web:devnet.atum.network`). NOT service-bound — the envelope has several
-   * consumers.
+   * The cross-environment replay binding: `did:web:atum.network` on Mainnet,
+   * `did:web:testnet.atum.network` on Testnet. It names the network, not one service: the
+   * envelope has several consumers.
    */
   domain: string;
 

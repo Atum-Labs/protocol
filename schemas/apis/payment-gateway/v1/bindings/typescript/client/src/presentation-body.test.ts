@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
-import { buildEnvelopeForAccount, signerFromEthersWallet } from './signing';
-import type { PaymentRequest, SubmitPaymentRequest } from './index';
+import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from './signing';
+import type { CreateQuoteRequest, PaymentRequest, SubmitPaymentRequest } from './index';
 import { contractValidator, describeViolations } from './test-support/fake-gateway';
 
 const PRIVATE_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -82,6 +82,30 @@ describe('presentation on a payment request', () => {
 
     expect(violation('SubmitPaymentRequest', submit)).toBe('');
     expect(violation('PaymentRequest', authorization)).toBe('');
+  });
+
+  it('goes on a quote request, with no cast', async () => {
+    const presentation = await envelope();
+    const quote: CreateQuoteRequest = { ...request, presentation };
+
+    expect(violation('CreateQuoteRequest', quote)).toBe('');
+    expect(
+      violation('CreateQuoteRequest', {
+        ...quote,
+        presentation: { ...presentation, verifiableCredential: [] },
+      }),
+    ).toContain('/presentation/verifiableCredential');
+  });
+
+  it('derives the same challenge from a submit or quote body, with or without the presentation', async () => {
+    const presentation = await envelope();
+    const submit: SubmitPaymentRequest = { ...request, presentation };
+    const quote: CreateQuoteRequest = { ...request, presentation };
+    const hash = await computeRequestHash(request);
+
+    expect(hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(await computeRequestHash(submit)).toBe(hash);
+    expect(await computeRequestHash(quote)).toBe(hash);
   });
 
   it('stays optional', () => {

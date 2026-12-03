@@ -456,9 +456,9 @@ export type SignedMessage = {
  * Optional identity verification using cryptographic credentials.
  *
  * DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
- * POST /v1/payments and /v1/payments/authorizations it is the payment request's
- * `presentation`. Treat this as a legacy carrier, and do not build a new integration on
- * it.
+ * POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+ * the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+ * integration on it.
  */
 export type VerifiableCredentialAuth = {
     verifiable_credential: VerifiableCredential;
@@ -1365,6 +1365,7 @@ export type CreateQuoteRequest = {
         [key: string]: (boolean);
     };
     originator_auth?: VerifiableCredentialAuth;
+    presentation?: PaymentRequestEnvelope;
     /**
      * The account that picks the settler at award: the award's `sender_auth` names it as
      * the `reserver`, and it signs the award's `reserve_auth`. Name it on every quote
@@ -2049,7 +2050,7 @@ export type ChainDefaultsByChain = {
 };
 
 /**
- * Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+ * Optional. Credentials about the payer, presented with this request: a W3C Verifiable
  * Presentation that holds one or more issuer-signed credentials and is signed by its
  * `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
  * `proof.challenge` binds it to this request and `proof.domain` to the environment.
@@ -2112,12 +2113,14 @@ export type VPDataIntegrityProof = {
      */
     proofPurpose: 'authentication';
     /**
-     * The request's `request_hash`, the content hash of this payment request.
-     * `computeRequestHash` from `@atum-labs/payment-gateway-client/signing` derives it.
+     * The request's `request_hash`, the content hash of the request this presentation is
+     * sent with. `computeRequestHash` from `@atum-labs/payment-gateway-client/signing`
+     * derives it.
      */
     challenge: string;
     /**
-     * Names the environment the presentation is for, e.g. `did:web:atum.network`.
+     * Names the environment the presentation is for: `did:web:atum.network` on Mainnet,
+     * `did:web:testnet.atum.network` on Testnet.
      */
     domain: string;
     /**

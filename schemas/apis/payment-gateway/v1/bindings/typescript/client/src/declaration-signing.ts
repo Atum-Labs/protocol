@@ -13,7 +13,11 @@
 // declared here in terms of this package's own generated types, and the upstream module is
 // loaded for its behaviour only.
 
-import type { PaymentRequest } from './generated/types.gen';
+import type {
+  CreateQuoteRequest,
+  PaymentRequest,
+  SubmitPaymentRequest,
+} from './generated/types.gen';
 
 // Loaded through require rather than a static import so no type edge to the upstream package
 // is created; see the note above. tsup bundles the call because @atum-labs/* is noExternal, so
@@ -200,11 +204,13 @@ export async function verifyDeclaration(
 }
 
 /**
- * Computes the canonical content hash of a PaymentRequest.
+ * Computes the canonical content hash of a payment or quote request.
  *
  * This is the value an identity envelope binds as its `challenge`, so a caller assembling one
  * needs the same hash the gateway will recompute.
  */
-export async function computeRequestHash(request: PaymentRequest): Promise<string> {
+export async function computeRequestHash(
+  request: PaymentRequest | SubmitPaymentRequest | CreateQuoteRequest,
+): Promise<string> {
   return ldSigning.computeRequestHash(request) as Promise<string>;
 }

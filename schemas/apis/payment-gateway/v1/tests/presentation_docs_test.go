@@ -68,7 +68,7 @@ func mustSchema(t *testing.T, schemas map[string]specSchema, name string) specSc
 
 func TestPresentationOnPaymentRequestBodies(t *testing.T) {
 	schemas := loadSpecSchemas(t)
-	for _, name := range []string{"PaymentRequest", "SubmitPaymentRequest"} {
+	for _, name := range []string{"PaymentRequest", "SubmitPaymentRequest", "CreateQuoteRequest"} {
 		s := mustSchema(t, schemas, name)
 		p, ok := s.Properties["presentation"]
 		if !ok {
@@ -308,10 +308,22 @@ func TestPaymentRequestEnvelopeIsRawInGo(t *testing.T) {
 
 func TestVerifiableCredentialAuthNamesPresentation(t *testing.T) {
 	desc := strings.Join(strings.Fields(mustSchema(t, loadSpecSchemas(t), "VerifiableCredentialAuth").Description), " ")
-	if !strings.Contains(desc, "On POST /v1/payments and /v1/payments/authorizations it is the payment request's `presentation`") {
+	if !strings.Contains(desc, "On POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is the request's `presentation`") {
 		t.Errorf("the deprecation notice does not name presentation as the replacement: %q", desc)
 	}
 	if strings.Contains(desc, "nothing here to move them to") {
 		t.Errorf("the deprecation notice still says there is no replacement: %q", desc)
+	}
+}
+
+// A presentation whose domain names another environment does not verify there, so the
+// reference gives the value for each public one.
+func TestPresentationDomainNamesEachEnvironment(t *testing.T) {
+	proof := mustSchema(t, loadSpecSchemas(t), "VPDataIntegrityProof")
+	desc := strings.Join(strings.Fields(proof.Properties["domain"].Description), " ")
+	for _, want := range []string{"`did:web:atum.network` on Mainnet", "`did:web:testnet.atum.network` on Testnet"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("proof.domain does not say %q: %q", want, desc)
+		}
 	}
 }

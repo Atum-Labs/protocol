@@ -254,15 +254,15 @@ shapes:
       description written beside a $ref, so a notice written at a field reaches only some
       generators. Saying it on the shape is the one place the text reaches all of them, and
       it must stay true at every site: it names a replacement only where this contract
-      publishes one, the payment request's `presentation`.
+      publishes one, the request's `presentation`.
     overlay:
       description: |-
         Optional identity verification using cryptographic credentials.
 
         DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
-        POST /v1/payments and /v1/payments/authorizations it is the payment request's
-        `presentation`. Treat this as a legacy carrier, and do not build a new integration on
-        it.
+        POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+        the request's `presentation`. Treat this as a legacy carrier, and do not build a new
+        integration on it.
 
   - name: VerifiableCredential
     from: $defs/VerifiableCredential
@@ -314,7 +314,7 @@ shapes:
       - properties.proof.description
     overlay:
       description: |-
-        Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+        Optional. Credentials about the payer, presented with this request: a W3C Verifiable
         Presentation that holds one or more issuer-signed credentials and is signed by its
         `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
         `proof.challenge` binds it to this request and `proof.domain` to the environment.
@@ -422,10 +422,12 @@ shapes:
             Always `authentication`.
         challenge:
           description: |-
-            The request's `request_hash`, the content hash of this payment request.
-            `computeRequestHash` from `@atum-labs/payment-gateway-client/signing` derives it.
+            The request's `request_hash`, the content hash of the request this presentation is
+            sent with. `computeRequestHash` from `@atum-labs/payment-gateway-client/signing`
+            derives it.
           example: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
         domain:
           description: |-
-            Names the environment the presentation is for, e.g. `did:web:atum.network`.
+            Names the environment the presentation is for: `did:web:atum.network` on Mainnet,
+            `did:web:testnet.atum.network` on Testnet.
           example: did:web:atum.network
