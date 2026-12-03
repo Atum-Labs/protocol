@@ -1017,7 +1017,7 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
             ],
             description: `The winning settler, as it presented itself on its quote. Present when \`status\` is
 \`completed\` and the settler presented credentials the gateway verified; absent when it
-presented none, or the gateway does not serve it. See \`SettlerIdentity\`.
+presented none. See \`SettlerIdentity\`.
 `
         },
         error: {
@@ -1148,7 +1148,7 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
             ],
             description: `The winning settler, as it presented itself on its quote. Present once a quote has been
 awarded and the settler presented credentials the gateway verified; absent when it
-presented none, or the gateway does not serve it. See \`SettlerIdentity\`.
+presented none. See \`SettlerIdentity\`.
 `
         },
         error: {
@@ -1227,12 +1227,11 @@ export const $SettlerIdentity = {
 \`did\` is the holder whose signature over \`presentation\` the gateway verified when the
 quote arrived, and the account the gateway found had signed the quote. A caller holding
 the quote (\`fulfillment_quote\`, where the response carries it) can check that link
-itself. \`roles\` lists the Known to Atum
-roles the gateway could vouch for: those of Known to Atum credentials whose signature it
-verified and whose issuer it trusts. It is absent when the gateway checked neither in
-that environment. \`presentation\` is the settler's signed presentation: its Known to Atum
-credential and any other credentials the settler chose to present. The gateway does not
-check those other credentials; verify them, and the presentation, yourself.
+itself. \`roles\` lists the Known to Atum roles the gateway vouches for: those of Known to
+Atum credentials whose signature it verified and whose issuer it trusts. It is absent
+when it vouches for none. \`presentation\` is the settler's signed presentation: its Known
+to Atum credential and any other credentials the settler chose to present. The gateway
+does not check those other credentials; verify them, and the presentation, yourself.
 `,
     required: ['did', 'presentation'],
     properties: {
@@ -1246,8 +1245,8 @@ check those other credentials; verify them, and the presentation, yourself.
             items: {
                 type: 'string'
             },
-            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when the
-gateway did not verify the credentials' signatures and issuers.
+            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when it
+vouches for none.
 `
         },
         presentation: {

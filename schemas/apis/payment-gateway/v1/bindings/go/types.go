@@ -677,7 +677,7 @@ type GetPaymentStatusResponse struct {
 
 	// SettlerIdentity The winning settler, as it presented itself on its quote. Present once a quote has been
 	// awarded and the settler presented credentials the gateway verified; absent when it
-	// presented none, or the gateway does not serve it. See `SettlerIdentity`.
+	// presented none. See `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
@@ -1097,7 +1097,7 @@ type PaymentResponse struct {
 
 	// SettlerIdentity The winning settler, as it presented itself on its quote. Present when `status` is
 	// `completed` and the settler presented credentials the gateway verified; absent when it
-	// presented none, or the gateway does not serve it. See `SettlerIdentity`.
+	// presented none. See `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
@@ -1798,12 +1798,11 @@ type SenderAuthMessageScheme string
 // `did` is the holder whose signature over `presentation` the gateway verified when the
 // quote arrived, and the account the gateway found had signed the quote. A caller holding
 // the quote (`fulfillment_quote`, where the response carries it) can check that link
-// itself. `roles` lists the Known to Atum
-// roles the gateway could vouch for: those of Known to Atum credentials whose signature it
-// verified and whose issuer it trusts. It is absent when the gateway checked neither in
-// that environment. `presentation` is the settler's signed presentation: its Known to Atum
-// credential and any other credentials the settler chose to present. The gateway does not
-// check those other credentials; verify them, and the presentation, yourself.
+// itself. `roles` lists the Known to Atum roles the gateway vouches for: those of Known to
+// Atum credentials whose signature it verified and whose issuer it trusts. It is absent
+// when it vouches for none. `presentation` is the settler's signed presentation: its Known
+// to Atum credential and any other credentials the settler chose to present. The gateway
+// does not check those other credentials; verify them, and the presentation, yourself.
 type SettlerIdentity struct {
 	// Did The settler's DID, the presentation's verified holder.
 	Did string `json:"did"`
@@ -1818,8 +1817,8 @@ type SettlerIdentity struct {
 	// unaffected by either. Never re-serialized through a typed representation.
 	Presentation json.RawMessage `json:"presentation"`
 
-	// Roles The Known to Atum roles the gateway vouches for, such as `settler`. Absent when the
-	// gateway did not verify the credentials' signatures and issuers.
+	// Roles The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
+	// vouches for none.
 	Roles *[]string `json:"roles,omitempty"`
 }
 
