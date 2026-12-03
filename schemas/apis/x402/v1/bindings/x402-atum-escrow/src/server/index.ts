@@ -429,10 +429,12 @@ const noFieldDropped: [FieldsTheSchemaDrops] extends [never] ? true : never = tr
 void noFieldDropped;
 
 /**
- * Why the server refused its config. `INVALID_CONFIG` is a malformed field (the message names its
- * path); `ASSETS_NOT_COMPARABLE` is a source token that is not the same money as the destination;
- * `CAP_BELOW_PRICE` is a source whose cap, rounded down to a whole atomic unit, is worth less than
- * the fulfillment, so every fill would lose money and no settler would take it; `PRICE_CONFLICT`
+ * Why the server refused its config or a route. `INVALID_CONFIG` is a malformed config field (the
+ * message names its path), a malformed {@link atumEscrowPrice} option, or a requirement this scheme
+ * did not price; `ASSETS_NOT_COMPARABLE` is a source token that is not the same money as the
+ * destination; `CAP_BELOW_PRICE` is a source token whose cap, rounded down to a whole atomic unit,
+ * is worth less than the fulfillment (the configured default, or a route's own amount), so every
+ * fill would lose money and no settler would take it; `PRICE_CONFLICT`
  * is a route price that is not an atomic amount of the destination token, or one that names no
  * source token on a source offering several; `SOURCE_NOT_CONFIGURED` is a route on a network, or
  * naming a source token, the config does not offer.
@@ -461,7 +463,10 @@ export type AtumEscrowConfigErrorCode =
 export class AtumEscrowConfigError extends Error {
   readonly code: AtumEscrowConfigErrorCode;
   /** The network at fault: the source for `ASSETS_NOT_COMPARABLE` and `CAP_BELOW_PRICE`, the
-   * priced network for `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED`. */
+   * priced network for `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED`, the requirement's network for
+   * an `INVALID_CONFIG` from `enhancePaymentRequirements`, and the chain for one from
+   * {@link depositRequestHashVersionsFromDefaults}. Absent for a malformed config or
+   * {@link atumEscrowPrice} option. */
   readonly network?: string;
 
   constructor(init: { code: AtumEscrowConfigErrorCode; message: string; network?: string }) {
@@ -646,8 +651,8 @@ function coveringCap(
  * The resource-server (merchant) side of the `atum-escrow` x402 scheme.
  *
  * Register one instance per corridor into an `x402ResourceServer`; it produces the
- * scheme-specific parts of the `402`: the source-side spend cap (the configured
- * receive amount plus a markup, in the source token's units), `payTo` pointing at
+ * scheme-specific parts of the `402`: the source-side spend cap (the route's receive
+ * amount plus a markup, in the selected source token's units), `payTo` pointing at
  * the source escrow, and the `extra.atum` block the client reads to build the
  * payment locally.
  *
@@ -694,7 +699,7 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
    * @throws {@link AtumEscrowConfigError} `INVALID_CONFIG` if the config is malformed (invalid
    *   address, non-positive deadline, missing token decimals, …), `ASSETS_NOT_COMPARABLE` if a
    *   source token is not the same money as the destination token, or `CAP_BELOW_PRICE` if a
-   *   source's cap would be worth less than the fulfillment
+   *   source token's cap would be worth less than the configured default `fulfillmentAmount`
    */
   constructor(config: AtumEscrowServerConfig) {
     const result = ConfigSchema.safeParse(config);
