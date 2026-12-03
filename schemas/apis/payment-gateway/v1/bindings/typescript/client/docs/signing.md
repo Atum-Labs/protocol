@@ -197,6 +197,43 @@ term means, and therefore what the signature covers.
 For development against a modified snapshot, an environment variable can override the embedded
 copies. It reads from local disk only, and the library reports it on first use when it is set.
 
+## Checking who settled a payment
+
+Once a quote is awarded, a payment's status, and a completed `POST /v1/payments` response, can
+carry `settler_identity`: the winning settler's DID, the Known to Atum roles the gateway vouches
+for, and the presentation the settler signed for that quote. `verifySettlerIdentity` checks the
+presentation yourself instead of taking the gateway's word for it: the holder's signature
+verifies, it is bound to the payment's `quote_id` and to the network's settler domain, and its
+holder is `settler_identity.did`. When the response also carries the awarded quote
+(`fulfillment_quote`), it checks that quote too: its signature verifies, `quote_id` is its hash,
+and its signer is the presentation's holder. `quoteChecked` says whether it did; without the
+quote, that the settler signed this quote is the gateway's statement.
+
+```ts
+import {
+  verifySettlerIdentity,
+  SETTLER_PRESENTATION_DOMAINS,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const status = await client.payments.getPaymentStatus({ paymentId });
+const settler = await verifySettlerIdentity(status, {
+  expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
+});
+if (settler.valid) {
+  // settler.did presented for this payment's quote; when settler.quoteChecked,
+  // it also signed that quote. Check the issuers and proofs of
+  // settler.knownToAtumCredentials and settler.otherCredentials yourself.
+}
+```
+
+It answers `valid: false` with a `reason` rather than throwing. A presentation with a member no
+context defines is not valid: canonicalization drops such a member, so the settler's signature
+would not cover it. The credentials it returns are therefore exactly what the settler signed. It
+does not decide whom to trust, and it does not verify the credentials' own proofs. The credentials' dates are checked as of when
+the settler signed the presentation, so a credential that expired after the quote still checks;
+pass `now` to require that it is valid now. A context is never fetched: pass the contexts of other
+credentials you expect as `extraCredentialContexts`.
+
 ## The identity envelope
 
 **Prerequisite: at least one issuer-signed credential about the originator.** The schema rejects
