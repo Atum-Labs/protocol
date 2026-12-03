@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,7 +53,6 @@ const reservedField = "AdditionalProperties"
 // still decoded into it.
 type MemberRules struct {
 	root    *node
-	read    []string        // declared root members whose values the twin scan reads
 	carried []carriedMember // root members carried for others: only their declared members are read
 }
 
@@ -100,7 +100,6 @@ func NewMemberRules(schema []byte, refs map[string][]byte, carried ...string) (*
 		return rules, nil
 	}
 
-	isCarried := make(map[string]bool, len(carried))
 	for _, entry := range carried {
 		name, ok := strings.CutPrefix(entry, "$.")
 		if !ok || name == "" || strings.ContainsAny(name, ".[") {
@@ -110,13 +109,7 @@ func NewMemberRules(schema []byte, refs map[string][]byte, carried ...string) (*
 		if !declared || member.properties == nil {
 			return nil, fmt.Errorf("carried member %q is not a root member the schema declares with properties", entry)
 		}
-		isCarried[name] = true
 		rules.carried = append(rules.carried, carriedMember{name: name, declared: sortedKeys(member.properties)})
-	}
-	for _, name := range sortedKeys(n.properties) {
-		if !isCarried[name] {
-			rules.read = append(rules.read, name)
-		}
 	}
 	return rules, nil
 }
@@ -228,15 +221,15 @@ func (r *MemberRules) Check(document []byte) error {
 	if err := r.checkTwins(document); err != nil {
 		return err
 	}
+	if err := checkNumberTokens(document); err != nil {
+		return err
+	}
 
 	dec := json.NewDecoder(bytes.NewReader(document))
 	dec.UseNumber()
 	var value any
 	if err := dec.Decode(&value); err != nil {
 		return refuse(jsonmembers.ErrInvalidJSON, "%v: %v", jsonmembers.ErrInvalidJSON, err)
-	}
-	if err := checkNumbers(value, "$"); err != nil {
-		return err
 	}
 	return checkMembers(r.root, value, "$")
 }
@@ -255,13 +248,19 @@ func (r *MemberRules) checkTwins(document []byte) error {
 	if len(r.carried) == 0 {
 		return ambiguous(jsonmembers.FirstAmbiguousMember(document))
 	}
-	if err := ambiguous(jsonmembers.FirstAmbiguousMemberIn(document, r.read)); err != nil {
-		return err
-	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(document, &root); err != nil {
-		// Not an object at the root: the scan above read all of it.
-		return nil
+		// Not one JSON object: the full scan refuses invalid input, and has nothing to exempt.
+		return ambiguous(jsonmembers.FirstAmbiguousMember(document))
+	}
+	read := make([]string, 0, len(root))
+	for name := range root {
+		if !r.isCarried(name) {
+			read = append(read, name)
+		}
+	}
+	if err := ambiguous(jsonmembers.FirstAmbiguousMemberIn(document, read)); err != nil {
+		return err
 	}
 	for _, c := range r.carried {
 		raw, ok := root[c.name]
@@ -279,6 +278,15 @@ func (r *MemberRules) checkTwins(document []byte) error {
 	return nil
 }
 
+func (r *MemberRules) isCarried(name string) bool {
+	for _, c := range r.carried {
+		if c.name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func sortedNames(object map[string]any) []string {
 	names := make([]string, 0, len(object))
 	for name := range object {
@@ -288,34 +296,86 @@ func sortedNames(object map[string]any) []string {
 	return names
 }
 
-func checkNumbers(value any, path string) error {
-	switch v := value.(type) {
-	case json.Number:
-		if err := checkNumber(string(v), path); err != nil {
-			return err
-		}
-	case map[string]any:
-		for _, name := range sortedNames(v) {
-			if err := checkNumbers(v[name], path+"."+name); err != nil {
-				return err
+// checkNumberTokens checks every number in the document in the order it appears. It reads tokens,
+// not a decoded value, because decoding keeps only the last of a repeated member and so would hide
+// the numbers before it.
+func checkNumberTokens(document []byte) error {
+	type frame struct {
+		object    bool
+		key       string
+		expectKey bool
+		index     int
+	}
+	var stack []*frame
+	pathOf := func() string {
+		var b strings.Builder
+		b.WriteString("$")
+		for _, f := range stack {
+			if f.object {
+				b.WriteString("." + f.key)
+			} else {
+				b.WriteString("[" + strconv.Itoa(f.index) + "]")
 			}
 		}
-	case []any:
-		for i, element := range v {
-			if err := checkNumbers(element, fmt.Sprintf("%s[%d]", path, i)); err != nil {
-				return err
-			}
+		return b.String()
+	}
+	valueDone := func() {
+		if len(stack) == 0 {
+			return
+		}
+		top := stack[len(stack)-1]
+		if top.object {
+			top.expectKey = true
+		} else {
+			top.index++
 		}
 	}
-	return nil
+
+	dec := json.NewDecoder(bytes.NewReader(document))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return refuse(jsonmembers.ErrInvalidJSON, "%v: %v", jsonmembers.ErrInvalidJSON, err)
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				stack = append(stack, &frame{object: true, expectKey: true})
+			case '[':
+				stack = append(stack, &frame{})
+			default:
+				stack = stack[:len(stack)-1]
+				valueDone()
+			}
+		case string:
+			if len(stack) > 0 && stack[len(stack)-1].object && stack[len(stack)-1].expectKey {
+				stack[len(stack)-1].key = t
+				stack[len(stack)-1].expectKey = false
+				continue
+			}
+			valueDone()
+		case json.Number:
+			if err := checkNumber(string(t), pathOf()); err != nil {
+				return err
+			}
+			valueDone()
+		default:
+			valueDone()
+		}
+	}
 }
 
 // maxNumberLength bounds the text of one number. The numbers in these documents are versions, counts
-// and small integers; a longer token only costs the decoders time.
+// and small integers.
 const maxNumberLength = 64
 
-// maxExponent bounds a number's exponent. A float64 spans about 1e-324 to 1e308, so no exponent
-// beyond this magnitude names a value one can hold, and converting such a token exactly is costly.
+// maxExponent bounds a number's exponent. A float64 spans about 1e-324 to 1e308, so within the
+// length bound no exponent beyond this magnitude names a value one can hold.
 const maxExponent = 400
 
 func checkNumber(token, path string) error {

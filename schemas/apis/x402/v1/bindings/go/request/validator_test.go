@@ -776,6 +776,35 @@ func requireLongNumber(t *testing.T, err error, path string) {
 	requireExact(t, err, "number at "+path+" has more than 64 characters")
 }
 
+// withLeadingDuplicate encodes doc with the member name of the object at parent written twice, the
+// first occurrence holding leading and the second the value already there. The leading copy is
+// encoded under a marker that sorts before every member name, then renamed.
+func withLeadingDuplicate(t *testing.T, doc map[string]any, parent []string, name string, leading any) []byte {
+	t.Helper()
+	obj := objectAt(t, doc, parent)
+	if _, ok := obj[name]; !ok {
+		t.Fatalf("document has no %s", strings.Join(append(clone(parent), name), "."))
+	}
+	const marker = "!leading-duplicate-marker"
+	for existing := range obj {
+		if existing != marker && existing <= marker {
+			t.Fatalf("member %q sorts before the marker", existing)
+		}
+	}
+	obj[marker] = leading
+	raw := marshal(t, doc)
+	delete(obj, marker)
+	quotedMarker := []byte(`"` + marker + `"`)
+	if bytes.Count(raw, quotedMarker) != 1 {
+		t.Fatalf("marker member appears %d times", bytes.Count(raw, quotedMarker))
+	}
+	quotedName, err := json.Marshal(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Replace(raw, quotedMarker, quotedName, 1)
+}
+
 // unlistedMember is a member name no schema object here lists, so adding it exercises additionalProperties.
 const unlistedMember = "unlistedMember"
 
@@ -1308,4 +1337,11 @@ func TestValidateRefusesUnrepresentableNumberTokens(t *testing.T) {
 			requireNumber(t, err, "$.extra.quoteDeadlineSeconds")
 		})
 	}
+}
+
+// A repeated member is refused by the twin scan, which runs before the number check, even when its
+// first occurrence holds an unrepresentable number.
+func TestValidateRefusesARepeatedMemberBeforeItsNumber(t *testing.T) {
+	raw := withLeadingDuplicate(t, baseDoc(t), []string{"extra", "destination"}, "network", json.Number("1e-999999"))
+	requireAmbiguous(t, validateNoPanic(t, raw), "$.extra.destination.network")
 }

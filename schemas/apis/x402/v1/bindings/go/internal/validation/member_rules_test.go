@@ -64,6 +64,7 @@ func TestCheckAccepts(t *testing.T) {
 		"the smallest positive float64":                      `{"bag":{"n":5e-324}}`,
 		"a small number that does not round to zero":         `{"bag":{"n":1e-300}}`,
 		"zero with an exponent of 400":                       `{"bag":{"n":0e400}}`,
+		"zero with an exponent of -400":                      `{"bag":{"n":0e-400}}`,
 		"a 64-character number":                              `{"bag":{"n":1000000000000000000000000000000000000000000000000000000000000000}}`,
 		"an empty document object":                           `{}`,
 	}
@@ -139,6 +140,16 @@ func TestCheckRefuses(t *testing.T) {
 		{"exponent beyond 400", `{"bag":{"n":1e-999999}}`, number("$.bag.n")},
 		{"zero with an exponent beyond 400", `{"bag":{"n":0e-999999}}`, number("$.bag.n")},
 		{"zero with an exponent of 401", `{"bag":{"n":0e401}}`, number("$.bag.n")},
+		{"zero with an exponent of -401", `{"bag":{"n":0e-401}}`, number("$.bag.n")},
+		// Numbers are reported in document order, not in sorted member order.
+		{"first out-of-range number in document order within an object", `{"bag":{"z":1e309,"a":1e309}}`, number("$.bag.z")},
+		{"first out-of-range number in document order across members", `{"open":{"y":1e309},"bag":{"n":1e309}}`, number("$.open.y")},
+		// Literals before the number must not shift the member or element the path names.
+		{"out-of-range number after a literal member", `{"zz":{"t":true,"n":1e999}}`, number("$.zz.n")},
+		{"out-of-range number after literal elements", `{"zz":[null,false,1e999]}`, number("$.zz[2]")},
+		{"first long number in document order", `{"bag":{"z":10000000000000000000000000000000000000000000000000000000000000000,"a":1e309}}`, long("$.bag.z")},
+		// The twin scan runs first, so a repeated member holding an out-of-range number is ambiguous.
+		{"repeated member holding an out-of-range number", `{"bag":{"a":1e-999999,"a":1}}`, ambiguous("$.bag.a")},
 		{"non-zero number that rounds to zero", `{"bag":{"n":1e-330}}`, number("$.bag.n")},
 		{"negative number that rounds to zero", `{"bag":{"n":-1e-400}}`, number("$.bag.n")},
 		{"65-character number", `{"bag":{"n":10000000000000000000000000000000000000000000000000000000000000000}}`, long("$.bag.n")},
@@ -348,8 +359,6 @@ func TestCheckWithACarriedMemberAccepts(t *testing.T) {
 		"declared members spelled exactly":                               `{"kind":{"k":1},"plain":"a","ext":{"pid":{"info":1}}}`,
 		"twins inside an undeclared member of the carried one":           `{"ext":{"foo":{"a":1,"A":2}}}`,
 		"exact duplicate inside an undeclared member of the carried one": `{"ext":{"foo":{"a":1,"a":2}}}`,
-		"twins inside an undeclared root member":                         `{"other":{"a":1,"A":2}}`,
-		"exact duplicate inside an undeclared root member":               `{"other":{"a":1,"a":2}}`,
 		"a carried member whose value is not an object":                  `{"ext":[{"a":1,"A":2}]}`,
 		"twins inside an @context value":                                 `{"kind":{"@context":{"term":1,"TERM":2}}}`,
 	}
@@ -386,6 +395,8 @@ func TestCheckWithACarriedMemberRefuses(t *testing.T) {
 		{"duplicate in an array inside a declared root member", `{"kind":{"k":[{"a":1,"a":2}]}}`, ambiguous("$.kind.k[0].a")},
 		{"twin inside a declared root member without properties", `{"plain":{"a":1,"A":2}}`, ambiguous("$.plain.A")},
 		{"twin of undeclared root members", `{"other":1,"OTHER":2}`, ambiguous("$.OTHER")},
+		{"twin inside an undeclared root member", `{"other":{"a":1,"A":2}}`, ambiguous("$.other.A")},
+		{"exact duplicate inside an undeclared root member", `{"other":{"a":1,"a":2}}`, ambiguous("$.other.a")},
 		{"the document scan before the carried member's", `{"ext":{"foo":1,"FOO":2},"kind":{"a":1,"A":2}}`, ambiguous("$.kind.A")},
 	}
 	rules := newCarriedRules(t)
@@ -449,6 +460,60 @@ func TestNewMemberRulesRefusesAReferenceCycle(t *testing.T) {
 				requireSchemaError(t, err, "a.json")
 			case <-time.After(10 * time.Second):
 				t.Fatal("NewMemberRules did not return for a reference cycle")
+			}
+		})
+	}
+}
+
+// The twin scan leaves the values of the carried member's undeclared members unread, but every
+// number token is still checked in document order, so a repeated member there cannot hide an
+// out-of-range number behind a later in-range one.
+func TestCheckWithACarriedMemberChecksEveryNumberToken(t *testing.T) {
+	cases := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"out of range before an in-range repeat", `{"ext":{"foo":{"a":1e-999999,"a":1}}}`, "number at $.ext.foo.a is outside the range a float64 can hold"},
+		{"too long before an in-range repeat", `{"ext":{"foo":{"a":10000000000000000000000000000000000000000000000000000000000000000,"a":1}}}`, "number at $.ext.foo.a has more than 64 characters"},
+	}
+	rules := newCarriedRules(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := rules.Check([]byte(c.doc))
+			if err == nil {
+				t.Fatalf("Check(%s) = nil, want %q", c.doc, c.want)
+			}
+			if err.Error() != c.want {
+				t.Fatalf("Check(%s) = %q, want %q", c.doc, err.Error(), c.want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		})
+	}
+}
+
+// Two members referring to the same schema are not a cycle: the schema is accepted and its
+// declared members are enforced under each of them.
+func TestNewMemberRulesAcceptsASharedReference(t *testing.T) {
+	schema := `{"type": "object", "properties": {"a": {"$ref": "x.json"}, "b": {"$ref": "x.json"}}}`
+	rules, err := NewMemberRules([]byte(schema), map[string][]byte{"x.json": []byte(referencedSchema)})
+	if err != nil {
+		t.Fatalf("NewMemberRules: %v", err)
+	}
+	if err := rules.Check([]byte(`{"a":{"deep":{"desk":1}},"b":{"deep":{"desk":1}}}`)); err != nil {
+		t.Fatalf("exact spellings under both members must pass: %v", err)
+	}
+	for _, member := range []string{"a", "b"} {
+		t.Run(member, func(t *testing.T) {
+			err := rules.Check([]byte(`{"` + member + `":{"DEEP":{}}}`))
+			want := "member $." + member + ".DEEP folds to the declared member \"deep\" but is spelled differently"
+			if err == nil || err.Error() != want {
+				t.Fatalf("Check = %v, want %q", err, want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
 			}
 		})
 	}

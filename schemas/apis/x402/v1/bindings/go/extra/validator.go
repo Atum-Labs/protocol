@@ -60,10 +60,11 @@ func getValidator() (*gojsonschema.Schema, error) {
 // the range of a float64, one with an exponent beyond 400, or one longer than 64 characters.
 //
 // Format keywords follow gojsonschema's checkers, which differ from RFC 3339 at the edges:
-// date-time also accepts a time or a date alone, and uri accepts any absolute URL that url.Parse
-// accepts. A nil result does not guarantee that decoding succeeds: a number such as 20.0 satisfies
-// an integer schema but not an int field, and the generated types keep only some members the schema
-// leaves undeclared. Read those from the raw document when they matter.
+// date-time also accepts a time or a date alone, and uri accepts an absolute URL that url.Parse
+// accepts and that holds no backslash. A nil result does not guarantee that decoding succeeds: a
+// number such as 20.0 satisfies an integer schema but not an int field, and the generated types
+// keep only some members the schema leaves undeclared. Read those from the raw document when they
+// matter.
 //
 // The whole document is decoded in memory; bound the size of untrusted input before calling. Every
 // refusal caused by the document unwraps to ErrInvalidDocument. Safe for concurrent use; the schema
