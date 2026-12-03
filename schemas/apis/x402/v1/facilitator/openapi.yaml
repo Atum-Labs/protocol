@@ -135,11 +135,12 @@ paths:
             x402 clients parse this route as one: success is false, errorReason is
             unexpected_settle_error, and transaction and network are empty. It is
             not a settlement outcome, and it says nothing about whether a payment was
-            created. It names no payment, so there is nothing to look up. Re-present
-            the same purchase under the same idempotency key, which resolves onto
-            any payment the first attempt created rather than starting a second.
-            Do not ask the payer for a new payment until an answer says the first
-            did not settle.
+            created. It names no payment, so there is nothing to look up.
+            Re-presenting the same purchase under the same idempotency key (the
+            payment-identifier extension of the payment payload) is safe: it
+            resolves onto any payment the first attempt created rather than starting
+            a second. A purchase that keeps answering 500 needs its outcome
+            confirmed before the payer is asked to pay again under a new key.
           content:
             application/json:
               schema:
@@ -284,20 +285,21 @@ components:
         invalidReason:
           type: string
           description: >
-            Present when isValid is false. A machine-readable reason that comes from
-            one of three sources, which is why it is a string rather than an enum.
+            Present when isValid is false. A machine-readable reason, and an open
+            set: a string rather than an enum, so a client should branch on the codes
+            it knows and treat any other value as a refusal it cannot classify.
+            Atum's facilitator draws it from three sources.
 
 
-            The x402 v2 specification's §9 codes, for a request this facilitator
+            The x402 v2 specification's §9 codes, for a request the facilitator
             cannot read or route: invalid_payload, invalid_payment_requirements and
             invalid_x402_version (answered 400), and unsupported_scheme and
-            invalid_network (answered 200, for a scheme or network this facilitator
-            does not serve). On a 500, unexpected_verify_error.
+            invalid_network (answered 200, for a scheme or network the facilitator
+            does not serve).
 
 
             Atum codes: UNAUTHENTICATED (200), when the originator of the payment
-            could not be authenticated, and AUTHORIZATION_UNAVAILABLE (503), when
-            that check could not be made.
+            could not be authenticated.
 
 
             Free prose from the atum-escrow scheme, naming the term of the payment
@@ -305,14 +307,18 @@ components:
             codes; display the prose.
 
 
+            The no-verdict answers (500, 503) carry their reason in
+            VerifyNoVerdictResponse, not here.
+
+
             The x402 Go SDK spells two of these conditions differently from §9: it
-            exports `unsupported_network` (ErrCodeUnsupportedNetwork) where §9 says
-            `invalid_network`, and `invalid_version` (ErrInvalidVersion) where §9
-            says `invalid_x402_version`. This facilitator emits the specification's
-            codes deliberately, and a client reconciling against the SDK should not
-            treat them as typos. The SDK exports no constant for invalid_payload,
-            invalid_payment_requirements, unexpected_verify_error or
-            unexpected_settle_error, so a Go client defines those itself.
+            uses `unsupported_network` where §9 says `invalid_network`, and
+            `invalid_version` where §9 says `invalid_x402_version`. Atum's
+            facilitator emits the specification's codes deliberately, and a client
+            reconciling against the SDK should not treat them as typos. The SDK
+            defines no value for invalid_payload, invalid_payment_requirements,
+            unexpected_verify_error or unexpected_settle_error, so a client built on
+            it supplies those strings itself.
         invalidMessage:
           type: string
           description: >
@@ -335,6 +341,9 @@ components:
         decide.
       required:
         - invalidReason
+      not:
+        required:
+          - isValid
       properties:
         invalidReason:
           type: string
@@ -360,7 +369,9 @@ components:
           type: boolean
         transaction:
           type: string
-          description: Destination settlement transaction hash. Empty when success is false.
+          description: >
+            Destination settlement transaction hash. Empty when success is false,
+            including on settlement_pending.
         network:
           type: string
           description: >
@@ -374,25 +385,33 @@ components:
         errorReason:
           type: string
           description: >
-            Present when success is false. A machine-readable reason that comes from
-            one of three sources, which is why it is a string rather than an enum.
+            Present when success is false. A machine-readable reason, and an open
+            set: a string rather than an enum, so a client should branch on the codes
+            it knows and treat any other value as an outcome it cannot classify.
+            Atum's facilitator draws it from three sources.
 
 
             The x402 v2 specification's §9 codes: invalid_payload,
             invalid_payment_requirements and invalid_x402_version (answered 400);
-            unsupported_scheme and invalid_network (200, for a scheme or network this
+            unsupported_scheme and invalid_network (200, for a scheme or network the
             facilitator does not serve); settlement_pending (200, not terminal: the
             payment may still settle); unexpected_settle_error (500, and on a 200
-            when a refusal named no reason).
+            when a refusal named no reason). Atum's facilitator answers
+            settlement_pending with an empty transaction, so a client whose automatic
+            pending retry waits for a transaction hash does not retry. Collect the
+            result by re-presenting the purchase under the same idempotency key (the
+            payment-identifier extension of the payment payload), which resolves onto
+            this payment.
 
 
             Atum codes: settlement_failed (200, terminal; a terminal settlement does
-            not prove nothing moved, so reconcile before acting),
-            settlement_not_accepted (200, the network declined to take the payment
-            up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200, refused
-            before anything was committed; retry after a short wait), and other codes
-            from Atum's error catalog relayed from the network's own refusal of the
-            payment, such as UNAUTHENTICATED.
+            not prove nothing moved, so reconcile against extensions.atum.paymentId
+            before acting; the x402 Go SDK also exports this string, with a generic
+            meaning), settlement_not_accepted (200, the network declined to take the
+            payment up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200,
+            refused before anything was committed; retry after a short wait), and
+            other codes from Atum's error catalog relayed from the network's own
+            refusal of the payment, such as UNAUTHENTICATED.
 
 
             Free prose from the atum-escrow scheme, relayed from verification, naming
@@ -449,12 +468,13 @@ components:
         `errorReason` or `invalidReason` has a label and no instruction.
 
 
-        Present on the refusals that are answers about the payment: every /verify
+        Optional: a facilitator serving this contract may omit it. Atum's facilitator
+        includes it on the refusals that are answers about the payment: every /verify
         answer with isValid false (200 or 400), and every /settle answer at 200 with
         success false, except one whose errorReason is unsupported_scheme or
         invalid_network. Absent on a success, because there is nothing to retry.
         Absent from a 5xx, from a /settle 400, and from a /settle 200 for a scheme or
-        network this facilitator does not serve.
+        network the facilitator does not serve.
 
 
         Absent means the answer is not classified, which is not the same as safe to
@@ -470,11 +490,46 @@ components:
       example: "NOT_RETRYABLE_FIX_REQUEST"
 
     ErrorResponse:
+      type: object
       description: >
         The error shape Atum's other APIs use, which only /supported answers in. The
         /verify and /settle error answers keep the x402 response shapes instead,
         because x402 clients parse those routes as VerifyResponse and SettleResponse.
-      $ref: "../../../error/v1/openapi.yaml#/components/schemas/ErrorResponse"
+        Branch on `code`; `message` is curated and not stable.
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Public, machine-readable error category in SCREAMING_SNAKE_CASE.
+          pattern: "^[A-Z][A-Z0-9_]*$"
+          example: "INVALID_REQUEST"
+        message:
+          type: string
+          description: Curated, human-readable message. Not request-specific.
+        docs_url:
+          type: string
+          format: uri
+          description: Link to the documentation page for this code.
+        domain:
+          type: string
+          description: The service domain that raised the error.
+        payment_id:
+          type: string
+          description: Absent here, because a /supported refusal is never about a payment.
+        request_id:
+          type: string
+          description: Correlation id to quote to support.
+        request_id_reusable:
+          type: boolean
+          description: Whether the same request may be sent again unchanged.
+        retry_classification:
+          type: string
+          description: >
+            What the caller should do next. Absent means unclassified, which is not
+            the same as safe to retry.
+          pattern: "^[A-Z][A-Z0-9_]*$"
 
     SupportedResponse:
       type: object

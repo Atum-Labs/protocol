@@ -1,8 +1,10 @@
 /**
  * Pins the non-200 answers of the x402-facilitator OpenAPI document. A client
  * generated from the document can only parse what the document declares, so every
- * status the facilitator sends must be listed with a schema, and representative
- * wire bodies must validate against the schema declared for their status.
+ * status the facilitator sends must be listed with a schema, and the wire bodies
+ * below, taken from the facilitator's source, must validate against the schema
+ * declared for their status. The /supported 400 body is the full serialised error
+ * body, so a schema that forbids any of its members fails here.
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { fileURLToPath } from "node:url";
@@ -151,7 +153,11 @@ describe("x402-facilitator OpenAPI error responses", () => {
         body: {
           code: "INVALID_REQUEST",
           message: "The request was malformed or missing required fields.",
+          request_id: "req_0123456789",
+          docs_url: "https://docs.atum.xyz/errors#invalid-request",
+          domain: "PAYMENT_GATEWAY",
           retry_classification: "NOT_RETRYABLE_FIX_REQUEST",
+          request_id_reusable: true,
         },
       },
     ];
@@ -320,5 +326,77 @@ describe("x402-facilitator OpenAPI error responses", () => {
     const description: string =
       responseSchema("verify", "200").properties.invalidReason.description ?? "";
     expect(description).toContain("unexpected_settle_error");
+  });
+
+  describe("/verify fault schemas reject a verdict", () => {
+    const cases: Array<{ name: string; status: string; body: unknown }> = [
+      {
+        name: "/verify 500 rejects a body carrying isValid",
+        status: "500",
+        body: { isValid: false, invalidReason: "unexpected_verify_error" },
+      },
+      {
+        name: "/verify 503 rejects a body carrying isValid",
+        status: "503",
+        body: { isValid: false, invalidReason: "AUTHORIZATION_UNAVAILABLE" },
+      },
+    ];
+
+    it.each(cases)("$name", ({ status, body }) => {
+      const ajv = new Ajv2020({ strict: false, allErrors: true });
+      addFormats(ajv);
+      const validate = ajv.compile(responseSchema("verify", status));
+      expect(validate(body)).toBe(false);
+    });
+  });
+
+  // A downstream bundler inlines only the two scheme sibling schemas and refuses
+  // any other external reference, so the raw document must point nowhere else.
+  it("raw document's $refs are local or one of the two scheme sibling schemas", async () => {
+    const raw = await SwaggerParser.parse(openapiPath);
+    const allowedExternal = new Set(["../extra/schema.json", "../payload/schema.json"]);
+    const refs: string[] = [];
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) {
+        node.forEach(walk);
+      } else if (node !== null && typeof node === "object") {
+        for (const [key, value] of Object.entries(node)) {
+          if (key === "$ref" && typeof value === "string") refs.push(value);
+          else walk(value);
+        }
+      }
+    };
+    walk(raw);
+    expect(refs.length).toBeGreaterThan(0);
+    const offending = refs.filter((ref) => !ref.startsWith("#/") && !allowedExternal.has(ref));
+    expect(offending).toEqual([]);
+  });
+
+  describe("descriptions state the client-facing rules", () => {
+    it("/settle 500 description names the same idempotency key and payment-identifier", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      expect(description).toContain("same idempotency key");
+      expect(description).toContain("payment-identifier");
+    });
+
+    it("retryClassification description says it is absent from a 5xx and that a response may omit it", () => {
+      const description: string =
+        responseSchema("verify", "200").properties.extensions.properties.atum.properties
+          .retryClassification.description ?? "";
+      expect(description).toContain("Absent from a 5xx");
+      expect(description).toContain("may omit it");
+    });
+
+    it("errorReason description names UNAUTHENTICATED", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.errorReason.description ?? "";
+      expect(description).toContain("UNAUTHENTICATED");
+    });
+
+    it("SettleResponse transaction description names settlement_pending", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.transaction.description ?? "";
+      expect(description).toContain("settlement_pending");
+    });
   });
 });
