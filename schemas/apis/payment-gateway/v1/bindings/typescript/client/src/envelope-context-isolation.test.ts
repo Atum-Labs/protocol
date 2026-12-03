@@ -1,6 +1,17 @@
-import { buildEnvelope, signerFromEthersWallet } from './signing';
+import { buildEnvelope, createAwardOriginator, signerFromEthersWallet } from './signing';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
+import { AWARD_REQUEST_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import { ethers } from 'ethers';
+
+// The real signer, wrapped so a test sees what it is handed. Its exports are getters, which
+// jest.spyOn cannot replace.
+jest.mock('@atum-labs/ld-signing', () => {
+  const actual = jest.requireActual('@atum-labs/ld-signing');
+  return { ...actual, signVPWithSigner: jest.fn(actual.signVPWithSigner) };
+});
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const signVPWithSigner: jest.Mock = require('@atum-labs/ld-signing').signVPWithSigner;
 
 const KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const wallet = new ethers.Wallet(KEY);
@@ -61,4 +72,48 @@ it('the signer is handed a clone, so the processor cannot mutate the shared cont
   const snapshot = JSON.stringify(PAYMENT_REQUEST_ENVELOPE_CONTEXT);
   await buildEnvelope(opts());
   expect(JSON.stringify(PAYMENT_REQUEST_ENVELOPE_CONTEXT)).toBe(snapshot);
+});
+
+it('the award context is frozen and handed to the signer as a clone', async () => {
+  const originator = createAwardOriginator({
+    holderVCs: opts().holderVCs,
+    signer: signerFromEthersWallet(wallet),
+    holder,
+    verificationMethod: `${holder}#blockchainAccountId`,
+    domain: 'did:web:devnet.atum.network',
+  });
+  const inner = AWARD_REQUEST_ENVELOPE_CONTEXT['@context'] as Record<string, unknown>;
+  expect(() => {
+    inner.challenge = { '@id': 'https://attacker.example/#challenge' };
+  }).toThrow();
+
+  const snapshot = JSON.stringify(AWARD_REQUEST_ENVELOPE_CONTEXT);
+  await originator[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32));
+  expect(JSON.stringify(AWARD_REQUEST_ENVELOPE_CONTEXT)).toBe(snapshot);
+});
+
+it.each([
+  ['payment', PAYMENT_REQUEST_ENVELOPE_CONTEXT, () => buildEnvelope(opts())],
+  [
+    'award',
+    AWARD_REQUEST_ENVELOPE_CONTEXT,
+    () =>
+      createAwardOriginator({
+        holderVCs: opts().holderVCs,
+        signer: signerFromEthersWallet(wallet),
+        holder,
+        verificationMethod: `${holder}#blockchainAccountId`,
+        domain: 'did:web:devnet.atum.network',
+      })[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32)),
+  ],
+])('the %s context the signer receives is a copy', async (_kind, context, sign) => {
+  signVPWithSigner.mockClear();
+  await sign();
+  const passed = Object.values(
+    (signVPWithSigner.mock.calls[0][2] as { extraEnvelopeContexts: Record<string, unknown> })
+      .extraEnvelopeContexts,
+  );
+  expect(passed).toHaveLength(1);
+  expect(passed[0]).toEqual(context);
+  expect(passed[0]).not.toBe(context);
 });

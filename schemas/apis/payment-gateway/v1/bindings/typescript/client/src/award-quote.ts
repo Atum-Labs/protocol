@@ -42,7 +42,8 @@ import { signReserveAuth } from './reserve-auth';
 import { escrowSigningOf } from './escrow-signing';
 import type { SenderSigner } from './signers';
 
-const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
+// Lower case, as the gateway issues it and looks it up.
+const QUOTE_ID = /^0x[0-9a-f]{64}$/;
 
 /** What an award is built from, as checked before anything is fetched or signed. */
 export interface AwardInputs {
@@ -74,7 +75,9 @@ export function readAwardInputs(params: {
     throw new Error('payment-gateway-client: quoteRequestId is required');
   }
   if (typeof quote.quote_id !== 'string' || !QUOTE_ID.test(quote.quote_id)) {
-    throw new Error('payment-gateway-client: quote_id is not a 0x-prefixed 32-byte hex value');
+    throw new Error(
+      'payment-gateway-client: quote_id is not a 0x-prefixed 32-byte lower-case hex value, as the quote-request endpoints return it',
+    );
   }
   const fq = quote.fulfillment_quote as Record<string, unknown> | null | undefined;
   if (typeof fq !== 'object' || fq === null) {

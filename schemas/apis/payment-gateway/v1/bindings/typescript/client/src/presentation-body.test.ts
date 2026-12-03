@@ -1,5 +1,12 @@
 import { ethers } from 'ethers';
-import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from './signing';
+import nacl from 'tweetnacl';
+import bs58 from 'bs58';
+import {
+  buildEnvelopeForAccount,
+  computeRequestHash,
+  ed25519SignerFromSecretKey,
+  signerFromEthersWallet,
+} from './signing';
 import type { CreateQuoteRequest, PaymentRequest, SubmitPaymentRequest } from './index';
 import { contractValidator, describeViolations } from './test-support/fake-gateway';
 
@@ -95,6 +102,35 @@ describe('presentation on a payment request', () => {
         presentation: { ...presentation, verifiableCredential: [] },
       }),
     ).toContain('/presentation/verifiableCredential');
+  });
+
+  it("takes an ed25519 holder's presentation, with no cast", async () => {
+    const SOLANA_CHAIN_ID = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+    const keyPair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(7));
+    const solanaAccount = bs58.encode(keyPair.publicKey);
+    const presentation = await buildEnvelopeForAccount(SOLANA_CHAIN_ID, solanaAccount, {
+      holderVCs: [
+        {
+          ...credential(),
+          credentialSubject: {
+            id: `did:pkh:${SOLANA_CHAIN_ID}:${solanaAccount}`,
+            role: 'originator',
+          },
+          proof: { ...credential().proof, type: 'Ed25519Signature2020' },
+        },
+      ],
+      signer: ed25519SignerFromSecretKey(keyPair.secretKey),
+      challenge: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+      domain: 'did:web:atum.network',
+      created: CREATED,
+    });
+    expect(presentation.proof.proofValue).toMatch(/^z/);
+    expect(presentation.proof.jws).toBeUndefined();
+
+    const submit: SubmitPaymentRequest = { ...request, presentation };
+    const quote: CreateQuoteRequest = { ...request, presentation };
+    expect(violation('SubmitPaymentRequest', submit)).toBe('');
+    expect(violation('CreateQuoteRequest', quote)).toBe('');
   });
 
   it('derives the same challenge from a submit or quote body, with or without the presentation', async () => {

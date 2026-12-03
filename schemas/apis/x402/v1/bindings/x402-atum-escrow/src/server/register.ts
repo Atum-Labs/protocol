@@ -40,8 +40,9 @@ export interface AtumEscrowServerRegistrar {
  * @param networks - networks to register under; defaults to the `eip155:*` wildcard
  * @returns the same `server`, for chaining
  * @throws {@link AtumEscrowConfigError} if `config` cannot serve payers: `INVALID_CONFIG`
- *   (malformed), `ASSETS_NOT_COMPARABLE` (a source is not the destination's money) or
- *   `CAP_BELOW_PRICE` (a source's cap would be worth less than the fulfillment)
+ *   (malformed), `ASSETS_NOT_COMPARABLE` (a source token is not the destination's money) or
+ *   `CAP_BELOW_PRICE` (a source token's cap would be worth less than the configured default
+ *   `fulfillmentAmount`; a route's own amount is checked when the route is priced)
  *
  * @example
  * ```ts

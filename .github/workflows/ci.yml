@@ -204,7 +204,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - name: Build and test every Go module
         shell: bash
         run: |
@@ -265,7 +265,7 @@ jobs:
           cache: pnpm
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - name: Install workspace
         run: pnpm install --frozen-lockfile
       # Build every workspace package in dependency order. `pnpm -r build` walks
@@ -405,7 +405,7 @@ jobs:
           cache: pnpm
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - name: Install workspace
         run: pnpm install --frozen-lockfile
       - name: Install gojq
@@ -1159,7 +1159,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -1217,7 +1217,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - name: Install buf
         run: .github/scripts/go-install.sh buf github.com/bufbuild/buf/cmd/buf@v1.50.0
       - name: Lint protos and verify generated bindings are up to date

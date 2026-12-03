@@ -1,13 +1,13 @@
 // Package awardhash is the single cross-language source of the
-// BidAwardEnvelope award_hash binding. It is consumed by every producer
-// and verifier of an award-authority VP so the value can never drift:
+// award_hash binding. It is consumed by every producer and verifier of an
+// award VP so the value can never drift:
 //
 //   - The awarding party (Go) computes it as the proof.challenge it signs
 //     into the BidAwardEnvelope when awarding a bid.
-//   - The verifier (Go/TS) recomputes it from the award event to assert the
+//   - An originator's client SDK (TS) computes it as the proof.challenge of
+//     the AwardRequestEnvelope it sends with a quote award.
+//   - The verifier (Go/TS) recomputes it from the award to assert the
 //     holder-signed VP is bound to THIS award.
-//   - A client SDK (TS) computes it when signing the award-authority VP on the
-//     quote-award flow.
 //
 // The TS port (signing/typescript) and this Go implementation are pinned
 // byte-for-byte by the frozen vectors in
@@ -44,19 +44,22 @@ const DomainSeparator = "atum:award_hash:v1"
 //	    DomainSeparator "\n" payment_id "\n" quote_hash "\n" settler_id)))
 //
 // The field order is FIXED; cross-language consumers MUST build the preimage in
-// this exact order. award_hash binds an award-authority VP to a specific award:
-// it is the proof.challenge the producer signs into the envelope and the
-// verifier recomputes from the award event to assert the VP is bound to THIS
-// award. The same authority key signing a different payment, quote, or settler
+// this exact order. award_hash binds an award VP (the authority's
+// BidAwardEnvelope, or an originator's AwardRequestEnvelope) to a specific
+// award: it is the proof.challenge the producer signs into the envelope and the
+// verifier recomputes from the award to assert the VP is bound to THIS award.
+// The same key signing a different payment, quote, or settler
 // yields a different challenge, so a captured VP cannot be replayed across
 // awards.
 //
 //   - payment_id: the deposit / settlement key (BidAwardEnvelope.payment_id).
-//   - quote_hash: the canonical content hash of the awarded FulfillmentQuote.
-//     It MUST be the same canonical value used everywhere else, never a
-//     separately re-derived one, so the signature-binding quote_hash and the
-//     quote_hash identifier can't drift apart.
-//   - settler_id:  the awarded settler id (BidAwardEnvelope.settler_id).
+//   - quote_hash: the canonical content hash of the awarded FulfillmentQuote,
+//     its quote_id exactly as spelled. It MUST be the same canonical value
+//     used everywhere else, never a separately re-derived one, so the
+//     signature-binding quote_hash and the quote_hash identifier can't drift
+//     apart.
+//   - settler_id:  the awarded quote's settler_address, exactly as the quote
+//     spells it (BidAwardEnvelope.settler_id).
 //
 // The "\n" separator is unambiguous because all three inputs are newline-free
 // hex hashes / ids; ComputeAwardHash rejects any input containing "\n" rather

@@ -308,11 +308,13 @@ func TestPaymentRequestEnvelopeIsRawInGo(t *testing.T) {
 
 func TestVerifiableCredentialAuthNamesPresentation(t *testing.T) {
 	desc := strings.Join(strings.Fields(mustSchema(t, loadSpecSchemas(t), "VerifiableCredentialAuth").Description), " ")
-	if !strings.Contains(desc, "On POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is the request's `presentation`") {
-		t.Errorf("the deprecation notice does not name presentation as the replacement: %q", desc)
+	if !strings.Contains(desc, "On POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is the request's `presentation`, and on POST /v1/payments/awards the award's `presentation`") {
+		t.Errorf("the deprecation notice does not name presentation as the replacement on every route: %q", desc)
 	}
-	if strings.Contains(desc, "nothing here to move them to") {
-		t.Errorf("the deprecation notice still says there is no replacement: %q", desc)
+	for _, stale := range []string{"nothing here to move them to", "does not describe that envelope"} {
+		if strings.Contains(desc, stale) {
+			t.Errorf("the deprecation notice still says there is no replacement (%q): %q", stale, desc)
+		}
 	}
 }
 

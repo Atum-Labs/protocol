@@ -650,8 +650,9 @@ export const $VerifiableCredentialAuth = {
 
 DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
 POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
-the request's \`presentation\`. Treat this as a legacy carrier, and do not build a new
-integration on it.`,
+the request's \`presentation\`, and on POST /v1/payments/awards the award's
+\`presentation\`. Treat this as a legacy carrier, and do not build a new integration on
+it.`,
     required: ['verifiable_credential', 'verification_method_id', 'signature'],
     properties: {
         verifiable_credential: {
@@ -2506,6 +2507,24 @@ quote request's \`quote_selector\` as the \`reserver\`.
 request's \`quote_selector\`.
 `
         },
+        presentation: {
+            type: 'object',
+            description: `Optional. The originator's identity for this award: a W3C VerifiablePresentation
+holding the originator's own credentials, signed by the holder it names, in the
+AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
+\`proof.challenge\` binds it to this award: \`0x\` and the hex keccak256 of the UTF-8
+string \`atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>\`, where
+\`payment_id\` is the id of the deposit this request's \`sender_auth\` signs, as \`0x\` and
+64 lowercase hex digits, and \`quote_id\` (this body's) and \`settler_address\` (the
+quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+Stellar retry does, binds the new deposit's id, which differs from the \`payment_id\` of
+the payment it replays.
+\`proof.domain\` names the environment, e.g. \`did:web:devnet.atum.network\`. Send it as
+it was signed: parsing it into typed fields and serializing it again can change the
+spelling of \`proof.created\` and break the signature.
+`,
+            'x-go-type': 'json.RawMessage'
+        },
         originator_auth: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth'
         }
@@ -2747,8 +2766,8 @@ export const $PaymentRequestEnvelope = {
 Presentation that holds one or more issuer-signed credentials and is signed by its
 \`holder\` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
 \`proof.challenge\` binds it to this request and \`proof.domain\` to the environment.
-\`buildEnvelope\` from \`@atum-labs/payment-gateway-client/signing\` builds and signs it for
-a secp256k1 holder (EVM, Tron).
+\`buildEnvelope\` from \`@atumlabs/payment-gateway-client/signing\` builds and signs it for
+a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 
 Send it as it was signed: parsing it into typed fields and serializing it again can
 change the spelling of \`proof.created\` and break the signature.`,
@@ -2869,7 +2888,7 @@ keep its spelling exactly as signed.`,
         challenge: {
             type: 'string',
             description: `The request's \`request_hash\`, the content hash of the request this presentation is
-sent with. \`computeRequestHash\` from \`@atum-labs/payment-gateway-client/signing\`
+sent with. \`computeRequestHash\` from \`@atumlabs/payment-gateway-client/signing\`
 derives it.`,
             minLength: 1,
             example: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
