@@ -1,6 +1,7 @@
 import { buildEnvelope, createAwardOriginator, signerFromEthersWallet } from './signing';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 import { BID_AWARD_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import { ethers } from 'ethers';
 
 // The real signer, wrapped so a test sees what it is handed. Its exports are getters, which
@@ -87,7 +88,7 @@ it('the award context is frozen and handed to the signer as a clone', async () =
   }).toThrow();
 
   const snapshot = JSON.stringify(BID_AWARD_ENVELOPE_CONTEXT);
-  await originator.signAwardPresentation('0x' + '01'.repeat(32));
+  await originator[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32));
   expect(JSON.stringify(BID_AWARD_ENVELOPE_CONTEXT)).toBe(snapshot);
 });
 
@@ -103,7 +104,7 @@ it.each([
         holder,
         verificationMethod: `${holder}#blockchainAccountId`,
         domain: 'did:web:devnet.atum.network',
-      }).signAwardPresentation('0x' + '01'.repeat(32)),
+      })[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32)),
   ],
 ])('the %s context the signer receives is a copy', async (_kind, context, sign) => {
   signVPWithSigner.mockClear();

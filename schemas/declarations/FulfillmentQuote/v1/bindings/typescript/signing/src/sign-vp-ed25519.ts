@@ -199,8 +199,12 @@ export async function signVPEd25519WithSigner(
   const signature = await signer.signMessage(
     options.textProof === true ? ed25519ProofMessage(signingInput) : signingInput
   );
-  if (signature.length !== 64) {
-    throw new Error(`expected 64-byte ed25519 signature, got ${signature.length}`);
+  // By tag, not instanceof: a signer in another realm returns its own Uint8Array (or a Buffer).
+  const tag = Object.prototype.toString.call(signature).slice(8, -1);
+  if (!ArrayBuffer.isView(signature) || tag !== "Uint8Array" || signature.length !== 64) {
+    throw new Error(
+      `expected 64-byte ed25519 signature as a Uint8Array, got ${tag === "Uint8Array" ? `${signature.length} bytes` : tag}`
+    );
   }
   const proofValue = encodeEd25519ProofValue(signature);
 

@@ -13,9 +13,8 @@
 // declared here in terms of this package's own generated types, and the upstream module is
 // loaded for its behaviour only.
 
-import bs58 from 'bs58';
-import { Address } from '@atum-labs/stellar-escrow-encoding';
 import type { PaymentRequest } from './generated/types.gen';
+import { parseEd25519Did } from './ed25519-did';
 import {
   assertSignerFitsHolder,
   isEd25519Signer,
@@ -145,49 +144,6 @@ export interface DeclarationSigner {
 export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
   ldSigning.signerFromEthersWallet;
 
-// An ed25519 verificationMethod the document verifiers resolve to a key, spelled so that every
-// character is covered by the proof: a value that is not a well-formed IRI drops out of the
-// canonical form, and the signer's network could then be rewritten after signing. Case is folded
-// in ASCII only (no `u` flag), as the Go verifier folds it.
-const CAIP2_REFERENCE = /^[-_a-zA-Z0-9]{1,32}$/;
-const FRAGMENT = /^[A-Za-z0-9._~-]*$/;
-const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
-
-function isEd25519Account(namespace: 'solana' | 'stellar', account: string): boolean {
-  if (namespace === 'solana') {
-    return BASE58.test(account) && bs58.decode(account).length === 32;
-  }
-  if (!/^G[A-Z2-7]{55}$/.test(account)) return false;
-  try {
-    Address.fromStrkey(account);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** The `<namespace>:<reference>` chain a well-formed ed25519 verificationMethod names. */
-function ed25519VerificationMethodChain(verificationMethod: string): string | undefined {
-  const hash = verificationMethod.indexOf('#');
-  if (hash !== -1 && !FRAGMENT.test(verificationMethod.slice(hash + 1))) return undefined;
-  const did = hash === -1 ? verificationMethod : verificationMethod.slice(0, hash);
-  const parts = did.split(':');
-  if (parts.length !== 5 || !/^did$/i.test(parts[0]) || !/^pkh$/i.test(parts[1])) return undefined;
-  const namespace = /^solana$/i.test(parts[2])
-    ? 'solana'
-    : /^stellar$/i.test(parts[2])
-      ? 'stellar'
-      : undefined;
-  if (
-    namespace === undefined ||
-    !CAIP2_REFERENCE.test(parts[3]) ||
-    !isEd25519Account(namespace, parts[4])
-  ) {
-    return undefined;
-  }
-  return `${namespace}:${parts[3]}`;
-}
-
 /**
  * Signs a PaymentRequest document, returning a copy with `@context` and `proof` attached.
  *
@@ -218,7 +174,7 @@ export async function signDeclaration(
       );
     }
     assertSignerFitsHolder('signDeclaration', true, verificationMethod.split('#')[0]);
-    const chain = ed25519VerificationMethodChain(verificationMethod);
+    const chain = parseEd25519Did(verificationMethod)?.chain;
     if (chain === undefined) {
       throw new Error(
         'signDeclaration: an ed25519 verificationMethod is a Solana or Stellar did:pkh, as ' +

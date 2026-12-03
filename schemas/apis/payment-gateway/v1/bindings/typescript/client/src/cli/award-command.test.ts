@@ -9,6 +9,7 @@ import { contractsProblem, runAwardQuote, SCRIPT_NEEDS_FROM } from './award-comm
 import { EXIT_ERROR, EXIT_PENDING } from './payment-outcome';
 import type { SelectorKey } from './quote-selector';
 import type { Terminal } from './terminal';
+import * as turnkeyEnv from './turnkey-env';
 import { scriptedChoose } from '../test-support/terminal';
 import { computeAwardHash } from '@atum-labs/award-hash';
 import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
@@ -173,6 +174,7 @@ describe('award-quote from a script', () => {
     expect(awards()).toHaveLength(1);
     expect(awards()[0].violation).toBeUndefined();
     expect(awards()[0].body.quote_id).toBe(cheap.quote_id);
+    expect(Object.keys(awards()[0].body)).not.toContain('presentation');
     expect(lines).toContain(
       `Chose quote ${cheap.quote_id}, the cheapest of 2 that can be awarded.`,
     );
@@ -557,7 +559,8 @@ describe('award-quote --credential', () => {
     expect(awards()).toHaveLength(0);
   });
 
-  it('refuses --provider turnkey before a key is read', async () => {
+  it('refuses --provider turnkey before the Turnkey config or a key is read', async () => {
+    const loadTurnkeyConfig = jest.spyOn(turnkeyEnv, 'loadTurnkeyConfigFromEnv');
     await start();
     const body = await quoteRequest();
     listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
@@ -573,7 +576,10 @@ describe('award-quote --credential', () => {
 
     expect(code).toBe(EXIT_ERROR);
     expect(lines.join('\n')).toContain('--credential signs the presentation with PRIVATE_KEY');
+    expect(loadTurnkeyConfig).not.toHaveBeenCalled();
+    expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
+    loadTurnkeyConfig.mockRestore();
   });
 });
 

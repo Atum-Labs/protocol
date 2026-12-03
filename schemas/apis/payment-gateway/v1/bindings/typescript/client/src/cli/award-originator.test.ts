@@ -4,6 +4,7 @@ import bs58 from 'bs58';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
 import { didForAccount } from '../signing';
+import { SIGN_AWARD_PRESENTATION } from '../award-originator-key';
 import { tronBase58 } from '../test-support/quotes';
 import {
   credentialFor,
@@ -44,7 +45,7 @@ describe('cliAwardOriginator', () => {
       domain: ENVELOPE_DOMAIN,
     });
 
-    const presentation = await originator.signAwardPresentation(CHALLENGE);
+    const presentation = await originator[SIGN_AWARD_PRESENTATION](CHALLENGE);
 
     await expect(
       verifyAwardPresentation(presentation, { holder, challenge: CHALLENGE }),

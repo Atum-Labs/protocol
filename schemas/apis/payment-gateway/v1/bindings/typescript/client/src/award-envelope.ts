@@ -7,6 +7,7 @@
 
 import { BID_AWARD_ENVELOPE_CONTEXT_URL, BID_AWARD_ENVELOPE_TYPE } from '@atum-labs/award-hash';
 import { BID_AWARD_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import {
   assertHolderOptions,
   signHolderEnvelope,
@@ -40,7 +41,7 @@ export interface AwardOriginator {
    * Signs the presentation with `challenge`, the award hash, as its `proof.challenge`.
    * `awardQuote` calls it once the deposit and the reserve are signed.
    */
-  signAwardPresentation(challenge: string): Promise<SignedBidAwardEnvelope>;
+  readonly [SIGN_AWARD_PRESENTATION]: (challenge: string) => Promise<SignedBidAwardEnvelope>;
 }
 
 /**
@@ -57,9 +58,11 @@ const BID_AWARD_ENVELOPE: EnvelopeDeclaration = {
 
 /**
  * The originator that signs an award's presentation: its credentials, its signer and the
- * environment's domain. A missing input, or a signer whose key type the holder's chain does not
- * use, is refused here; credentials the presentation cannot carry are refused by `check`, which
- * `awardQuote` awaits before the deposit is signed. That the signer holds the holder's key is not
+ * environment's domain. Refused here: a missing input, a holder that does not match the envelope
+ * schema's `did:pkh` pattern, a signer whose key type the holder's chain does not use, and, with an
+ * ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar `did:pkh` or
+ * that names another chain or key than the holder's. Credentials the presentation cannot carry are
+ * refused by `check`, which `awardQuote` awaits before the deposit is signed. That the signer holds the holder's key is not
  * checked: a verifier refuses the presentation if not.
  */
 export function createAwardOriginator(options: AwardOriginatorOptions): AwardOriginator {
@@ -99,10 +102,10 @@ export function createAwardOriginator(options: AwardOriginatorOptions): AwardOri
   let checked: Promise<void> | undefined;
   return {
     check: () => (checked ??= dryRun(sign, ed25519)),
-    signAwardPresentation: async (challenge) => {
+    [SIGN_AWARD_PRESENTATION]: async (challenge: string) => {
       if (typeof challenge !== 'string' || !AWARD_HASH.test(challenge)) {
         throw new Error(
-          'signAwardPresentation: challenge must be an award hash, 0x and 64 lowercase hex digits',
+          'createAwardOriginator: challenge must be an award hash, 0x and 64 lowercase hex digits',
         );
       }
       return sign(signer, challenge);
@@ -137,5 +140,4 @@ async function dryRun(
       { cause: e },
     );
   }
-  throw new Error('payment-gateway-client: the originator check signed without its signer');
 }

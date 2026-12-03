@@ -32,6 +32,7 @@ import {
   verificationMethodForAccount,
 } from './signing';
 import type { AwardOriginator, AwardOriginatorOptions } from './signing';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import { startFakeGateway, type FakeGateway, type Responder } from './test-support/fake-gateway';
 import { quoteFor as settlerQuote, tronBase58 } from './test-support/quotes';
 import {
@@ -689,6 +690,19 @@ describe('awardQuote with an originator', () => {
   const challengeOf = (request: AwardRequest) =>
     (request.presentation as { proof: { challenge: string } }).proof.challenge;
 
+  it.each(CHAINS)('$name: sends no presentation without an originator', async (chain) => {
+    const quoteRequest = await quoteRequestFor(chain);
+    const { request } = await client.awardQuote(awardParams(chain, quoteRequest));
+
+    const [posted] = gateway.received('POST', '/v1/payments/awards');
+    expect(posted.body).toEqual(request);
+    expect(Object.keys(posted.body as object)).not.toContain('presentation');
+  });
+
+  it("an originator's only public method is check; awardQuote signs through its own key", () => {
+    expect(Reflect.ownKeys(originatorFor(CHAINS[0]))).toEqual(['check', SIGN_AWARD_PRESENTATION]);
+  });
+
   it.each(CHAINS)(
     '$name: presents the credentials, bound to the award by its hash',
     async (chain) => {
@@ -823,8 +837,12 @@ describe('awardQuote with an originator', () => {
   });
 
   it.each<[string, unknown]>([
-    ['an object without signAwardPresentation', {}],
-    ['an object without check', { signAwardPresentation: async () => ({}) }],
+    ['an object without its signing key', {}],
+    [
+      'an object with check and signAwardPresentation',
+      { check: async () => undefined, signAwardPresentation: async () => ({}) },
+    ],
+    ['an object without check', { [SIGN_AWARD_PRESENTATION]: async () => ({}) }],
     ['null', null],
   ])('refuses %s as the originator before the depositor signs', async (_label, originator) => {
     const chain = CHAINS[0];
@@ -848,7 +866,7 @@ describe('awardQuote with an originator', () => {
     const real = originatorFor(chain);
     const originator: AwardOriginator = {
       check: real.check,
-      signAwardPresentation: () => real.signAwardPresentation('0x' + '00'.repeat(32)),
+      [SIGN_AWARD_PRESENTATION]: () => real[SIGN_AWARD_PRESENTATION]('0x' + '00'.repeat(32)),
     };
 
     await expect(
@@ -877,11 +895,42 @@ describe('awardQuote with an originator', () => {
       'signs with a secp256k1 key, but the signer is ed25519',
     ],
     ['no domain', { domain: '' }, 'domain is required'],
+    [
+      'a holder that is not a did:pkh',
+      { holder: 'did:web:example.com' },
+      'holder must be a did:pkh',
+    ],
   ])('createAwardOriginator refuses %s', (_label, overrides, message) => {
     const create = () => originatorFor(CHAINS[0], overrides as Partial<AwardOriginatorOptions>);
     expect(create).toThrow(/^createAwardOriginator: /);
     expect(create).toThrow(message);
   });
+
+  it.each<[string, Partial<AwardOriginatorOptions>, string]>([
+    [
+      'a verificationMethod naming another key',
+      { verificationMethod: verificationMethodForAccount('solana:devnet', solanaAccount(0x56)) },
+      "verificationMethod names a key other than the holder's",
+    ],
+    [
+      'a verificationMethod on another network',
+      { verificationMethod: `did:pkh:solana:mainnet:${bs58.encode(solanaDepositor.publicKey)}` },
+      'verificationMethod names solana:mainnet, but the holder is on solana:devnet',
+    ],
+    [
+      'a malformed verificationMethod',
+      { verificationMethod: `did:pkh:solana:devnet:${bs58.encode(solanaDepositor.publicKey)}#a b` },
+      'an ed25519 verificationMethod is a Solana or Stellar did:pkh',
+    ],
+  ])(
+    'createAwardOriginator refuses an ed25519 originator with %s',
+    (_label, overrides, message) => {
+      const solana = CHAINS.find((chain) => chain.name === 'solana')!;
+      const create = () => originatorFor(solana, overrides);
+      expect(create).toThrow(/^createAwardOriginator: /);
+      expect(create).toThrow(message);
+    },
+  );
 
   it('presents the credentials as they were when the originator was made', async () => {
     const chain = CHAINS[0];
@@ -892,7 +941,7 @@ describe('awardQuote with an originator', () => {
     holderVCs.push({});
     (credential.credentialSubject as { role: string }).role = 'settler';
 
-    const presentation = await originator.signAwardPresentation('0x' + '01'.repeat(32));
+    const presentation = await originator[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32));
 
     expect(presentation.verifiableCredential).toEqual([credentialFor(holder)]);
   });
@@ -900,8 +949,8 @@ describe('awardQuote with an originator', () => {
   it.each([
     ['a challenge in upper case', '0x' + 'AB'.repeat(32)],
     ['a challenge that is not a hash', 'anything\nat all'],
-  ])('signAwardPresentation refuses %s', async (_label, challenge) => {
-    await expect(originatorFor(CHAINS[0]).signAwardPresentation(challenge)).rejects.toThrow(
+  ])('the originator refuses to sign %s', async (_label, challenge) => {
+    await expect(originatorFor(CHAINS[0])[SIGN_AWARD_PRESENTATION](challenge)).rejects.toThrow(
       'challenge must be an award hash',
     );
   });

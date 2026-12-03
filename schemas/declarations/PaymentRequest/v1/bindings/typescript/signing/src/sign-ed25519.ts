@@ -82,6 +82,12 @@ export async function signPaymentRequestEd25519(
       `Ed25519 secretKey must be 64 bytes (got ${secretKey.length}); pass the full Solana Keypair secret`
     );
   }
+  // nacl signs with the seed and the stored public half without checking that they belong
+  // together, so a mismatched key would sign a proof no verifier accepts.
+  const derived = nacl.sign.keyPair.fromSeed(secretKey.subarray(0, 32)).publicKey;
+  if (!nacl.verify(derived, secretKey.subarray(32))) {
+    throw new Error("Ed25519 secretKey: its last 32 bytes are not the public key of its seed");
+  }
   return signPaymentRequestEd25519WithSigner(
     request,
     { signMessage: (message) => nacl.sign.detached(message, secretKey) },
@@ -135,10 +141,11 @@ export async function signPaymentRequestEd25519WithSigner(
   const signature = await signer.signMessage(
     options.textProof === true ? ed25519ProofMessage(signingInput) : signingInput
   );
-  // A typed-array view, not instanceof: a signer in another realm returns its own Uint8Array.
-  if (!ArrayBuffer.isView(signature) || signature.byteLength !== 64) {
+  // By tag, not instanceof: a signer in another realm returns its own Uint8Array (or a Buffer).
+  const tag = Object.prototype.toString.call(signature).slice(8, -1);
+  if (!ArrayBuffer.isView(signature) || tag !== "Uint8Array" || signature.length !== 64) {
     throw new Error(
-      `expected 64-byte ed25519 signature, got ${ArrayBuffer.isView(signature) ? `${signature.byteLength} bytes` : typeof signature}`
+      `expected 64-byte ed25519 signature as a Uint8Array, got ${tag === "Uint8Array" ? `${signature.length} bytes` : tag}`
     );
   }
   const proofValue =

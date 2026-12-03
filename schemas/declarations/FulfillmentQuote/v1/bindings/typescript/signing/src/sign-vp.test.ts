@@ -326,11 +326,42 @@ describe("signVPEd25519: envelope shape and determinism", () => {
     ).rejects.toThrow(/must implement signMessage/);
   });
 
-  it("refuses a signer that returns other than 64 bytes", async () => {
+  it.each<[string, unknown, RegExp]>([
+    ["65 bytes", new Uint8Array(65), /got 65 bytes/],
+    ["a Uint16Array of 64 elements", new Uint16Array(64), /got Uint16Array/],
+    ["a Uint16Array of 64 bytes", new Uint16Array(32), /got Uint16Array/],
+    ["a plain array of 64 numbers", Array(64).fill(0), /got Array/],
+    [
+      "a fake-tagged object",
+      { [Symbol.toStringTag]: "Uint8Array", length: 64 },
+      /64-byte ed25519 signature as a Uint8Array/,
+    ],
+  ])("refuses a signer that returns %s", async (_label, signature, error) => {
     const { opts } = ed25519Fixture();
     await expect(
-      signVPEd25519WithSigner([fixtureVC()], { signMessage: () => new Uint8Array(65) }, opts)
-    ).rejects.toThrow(/64-byte ed25519 signature/);
+      signVPEd25519WithSigner([fixtureVC()], { signMessage: () => signature as Uint8Array }, opts)
+    ).rejects.toThrow(error);
+  });
+
+  // A KMS or wallet signer often returns a Node Buffer, which may be a view into a shared pool.
+  it.each<[string, (sig: Uint8Array) => Uint8Array]>([
+    ["a Buffer from hex", (sig) => Buffer.from(Buffer.from(sig).toString("hex"), "hex")],
+    [
+      "a view into a larger buffer",
+      (sig) => {
+        const pool = new Uint8Array(200).fill(0xff);
+        pool.set(sig, 7);
+        return pool.subarray(7, 71);
+      },
+    ],
+  ])("accepts a signature returned as %s", async (_label, wrap) => {
+    const { secretKey, opts } = ed25519Fixture();
+    const signer = {
+      signMessage: (message: Uint8Array) => wrap(nacl.sign.detached(message, secretKey)),
+    };
+    const withKey = await signVPEd25519([fixtureVC()], secretKey, opts);
+    const withSigner = await signVPEd25519WithSigner([fixtureVC()], signer, opts);
+    expect(withSigner).toEqual(withKey);
   });
 });
 

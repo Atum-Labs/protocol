@@ -12,6 +12,7 @@
 
 import nacl from 'tweetnacl';
 import type { PaymentRequest } from './generated/types.gen';
+import { parseEd25519Did } from './ed25519-did';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 
 // Loaded through require rather than a static import so no type edge to the upstream package
@@ -204,8 +205,10 @@ const PAYMENT_REQUEST_ENVELOPE: EnvelopeDeclaration = {
   context: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
 };
 
-// The PaymentRequestEnvelope and BidAwardEnvelope schemas' verifiableCredential maxItems.
-const MAX_HOLDER_VCS = 16;
+// The PaymentRequestEnvelope and BidAwardEnvelope schemas' verifiableCredential maxItems and
+// holder pattern.
+export const MAX_HOLDER_VCS = 16;
+export const HOLDER_DID = /^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$/;
 
 /**
  * Checks every holder input but the challenge, and returns whether the signer is ed25519.
@@ -238,12 +241,47 @@ export function assertHolderOptions(
     );
   }
   if (!holder) throw new Error(`${label}: holder is required`);
+  if (!HOLDER_DID.test(holder)) {
+    throw new Error(`${label}: holder must be a did:pkh, as didForAccount returns it`);
+  }
   assertSignerFitsHolder(label, ed25519, holder);
   if (!verificationMethod) throw new Error(`${label}: verificationMethod is required`);
+  if (ed25519) assertEd25519VerificationMethod(label, holder, verificationMethod);
   if (!domain) {
     throw new Error(`${label}: domain is required (the environment replay binding)`);
   }
   return ed25519;
+}
+
+/**
+ * The verifier reads an ed25519 signer's key from `verificationMethod` and requires it to be the
+ * holder's key, on the holder's chain compared case-insensitively. A value it cannot read, or one
+ * naming another key or chain, fails here before signing.
+ */
+function assertEd25519VerificationMethod(
+  label: string,
+  holder: string,
+  verificationMethod: string,
+): void {
+  const held = parseEd25519Did(holder);
+  if (held === undefined) {
+    throw new Error(`${label}: an ed25519 signer's holder is a Solana or Stellar did:pkh`);
+  }
+  const method = parseEd25519Did(verificationMethod);
+  if (method === undefined) {
+    throw new Error(
+      `${label}: an ed25519 verificationMethod is a Solana or Stellar did:pkh, as ` +
+        'verificationMethodForAccount returns it',
+    );
+  }
+  if (method.chain.toLowerCase() !== held.chain.toLowerCase()) {
+    throw new Error(
+      `${label}: verificationMethod names ${method.chain}, but the holder is on ${held.chain}`,
+    );
+  }
+  if (!nacl.verify(held.key, method.key)) {
+    throw new Error(`${label}: verificationMethod names a key other than the holder's`);
+  }
 }
 
 /** Signs the holder proof under `declaration`; the options are checked by the caller. */

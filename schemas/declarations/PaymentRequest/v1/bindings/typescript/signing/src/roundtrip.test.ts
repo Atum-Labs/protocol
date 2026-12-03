@@ -162,6 +162,19 @@ describe("signPaymentRequestEd25519 → verifyPaymentRequest roundtrip", () => {
     expect(withSigner).toEqual(withKey);
   });
 
+  it("refuses a secret key whose public half is not its seed's", async () => {
+    const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(3));
+    const other = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey;
+    const mismatched = Uint8Array.from([...kp.secretKey.subarray(0, 32), ...other]);
+    const pubBase58 = bs58.encode(kp.publicKey);
+    await expect(
+      signPaymentRequestEd25519(ed25519Doc(pubBase58) as never, mismatched, {
+        verificationMethod: `did:pkh:solana:devnet:${pubBase58}#blockchainAccountId`,
+        created: PINNED_CREATED,
+      })
+    ).rejects.toThrow(/not the public key of its seed/);
+  });
+
   it("hands the signer the text form with textProof", async () => {
     const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(4));
     const pubBase58 = bs58.encode(kp.publicKey);
@@ -203,7 +216,9 @@ describe("signPaymentRequestEd25519 → verifyPaymentRequest roundtrip", () => {
   it.each<[string, unknown, RegExp]>([
     ["a signer without signMessage", {}, /must implement signMessage/],
     ["a signer that returns other than 64 bytes", { signMessage: () => new Uint8Array(65) }, /64-byte ed25519 signature/],
-    ["a signer that returns a plain array", { signMessage: () => Array(64).fill(0) }, /got object/],
+    ["a signer that returns a plain array", { signMessage: () => Array(64).fill(0) }, /got Array/],
+    ["a signer that returns a Uint16Array of 64 bytes", { signMessage: () => new Uint16Array(32) }, /got Uint16Array/],
+    ["a signer that returns a fake-tagged object", { signMessage: () => ({ [Symbol.toStringTag]: "Uint8Array", length: 64 }) }, /64-byte ed25519 signature as a Uint8Array/],
   ])("signPaymentRequestEd25519WithSigner refuses %s", async (_label, signer, message) => {
     await expect(
       signPaymentRequestEd25519WithSigner(ed25519Doc("x") as never, signer as never, {

@@ -256,10 +256,16 @@ const signed = await signDeclaration(authorized, ed25519SignerFromSecretKey(keyp
 });
 ```
 
-An ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder,
-is refused before anything is signed, as are more than 16 credentials, the most the envelope
-schema allows. Whether the signer holds the key its holder or `verificationMethod` names is
-checked by the verifier, not here.
+These are refused before anything is signed:
+
+- a holder that does not match the envelope schema's `did:pkh` pattern, as `didForAccount` returns
+  it: `did:pkh` and the namespace in lower case, the account spelled as its chain spells it;
+- an ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder;
+- with an ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar
+  `did:pkh`, or one naming another chain or key than the holder's;
+- more than 16 credentials, the most the envelope schema allows.
+
+Whether the signer holds the holder's key is checked by the verifier, not here.
 
 Three things the verifier enforces, so they are not optional:
 

@@ -31,6 +31,7 @@ import type {
 import { readAwardInputs, sameAccount, signAward } from './award-quote';
 // Type only: the originator's signing code lives in the /signing entry with the JSON-LD stack.
 import type { AwardOriginator } from './award-envelope';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import { computeAwardHash } from '@atum-labs/award-hash';
 import { isApiError, isGatewayTimeoutError } from './errors';
 import type { ChainDefaults } from './chain-adapters';
@@ -1633,7 +1634,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     const { originator } = params;
     if (
       originator !== undefined &&
-      (typeof originator?.signAwardPresentation !== 'function' ||
+      (typeof originator?.[SIGN_AWARD_PRESENTATION] !== 'function' ||
         typeof originator?.check !== 'function')
     ) {
       throw new Error(
@@ -1706,7 +1707,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     if (originator !== undefined) {
       // Over the exact strings: normalizing one changes the hash.
       const challenge = computeAwardHash(paymentId, params.quote.quote_id, inputs.settler);
-      const presentation = await originator.signAwardPresentation(challenge);
+      const presentation = await originator[SIGN_AWARD_PRESENTATION](challenge);
       if (presentation?.proof?.challenge !== challenge) {
         throw new Error(
           "payment-gateway-client: the originator's presentation is not bound to this award: " +

@@ -1,5 +1,5 @@
 {
-  "_comment": "Awards built by payment-gateway-client awardQuote, one per source chain family and reserve route: the quote request, the settler's signed quote, the award body, the payment id the SDK derives, and the reserve witness a verifier expects. Each tampered entry is a reserve the SDK builds for another settler or for one unit less, with the reason the verifier refuses it. Read by the sender-auth Go and TypeScript suites and the EVM escrow test. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/award-sdk-vectors.test.ts",
+  "_comment": "Awards built by payment-gateway-client awardQuote, one per source chain family and reserve route: the quote request, the settler's signed quote, the award body, the payment id the SDK derives, and the reserve witness a verifier expects. Each tampered entry is a reserve the SDK builds for another settler or for one unit less, with the reason the verifier refuses it. A depositor-route award also carries the depositor's presentation as the originator; its proof.challenge is the award hash over paymentId, the quote_id and the quote's settler_address. Read by the sender-auth Go and TypeScript suites and the EVM escrow test. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/award-sdk-vectors.test.ts",
   "vectors": [
     {
       "name": "eip155-depositor",
@@ -94,6 +94,52 @@
           "message": "0xd7be2f5b73101e78ae7426ba1d2a25b62bd0629895465631eb860ffd7aeb5ca0",
           "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x1\",\"verifyingContract\":\"0xE5e5E5E5e5e5E5E5E5E5e5E5e5e5e5E5e5e5e5e5\"},\"message\":{\"depositId\":\"0xb60e08bb65236c286d7f725b3d2359be4e528b1c55ae1fa0828453ff3e9e9312\",\"quoteHash\":\"0x328b709bbc602f2bdfb8be6955c59ba59169375111f47e5a388089d491e1d42a\",\"settler\":\"0x838Bb764befE99c94443f1726934dFfC1bD2355e\",\"sourceAmount\":\"99000000\"}}",
           "signature": "0x09392dde88298c7d077cf3eff220aee4a06ec2392b5b886b94db82d57ce8cbcb7617f6e3534f7820f6873661c4e9818802948699dfdb3b904410a5cdf5925fba1c"
+        },
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+          ],
+          "type": [
+            "VerifiablePresentation",
+            "BidAwardEnvelope"
+          ],
+          "holder": "did:pkh:eip155:1:0x2D08E5Fb0C4EBdfbB227E888E8c9305f8F7A9d39",
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+              ],
+              "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000a0a0",
+              "type": [
+                "VerifiableCredential",
+                "KnownToAtumVerifiableCredential"
+              ],
+              "issuer": "did:web:devnet.atum.network",
+              "issuanceDate": "2026-04-01T00:00:00.000Z",
+              "credentialSubject": {
+                "id": "did:pkh:eip155:1:0x2D08E5Fb0C4EBdfbB227E888E8c9305f8F7A9d39",
+                "role": "psp"
+              },
+              "proof": {
+                "type": "EcdsaSecp256k1RecoverySignature2020",
+                "created": "2026-04-01T00:00:00.000Z",
+                "verificationMethod": "did:pkh:eip155:1:0x2D08E5Fb0C4EBdfbB227E888E8c9305f8F7A9d39#blockchainAccountId",
+                "proofPurpose": "assertionMethod"
+              }
+            }
+          ],
+          "proof": {
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "created": "2026-06-01T00:00:00.000Z",
+            "verificationMethod": "did:pkh:eip155:1:0x2D08E5Fb0C4EBdfbB227E888E8c9305f8F7A9d39#blockchainAccountId",
+            "proofPurpose": "authentication",
+            "challenge": "0xe69969e9d664e77d03263552e9af23b24c481b68685c403d16d690df6fe663a7",
+            "domain": "did:web:devnet.atum.network",
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..duK19dThe47ZquP3z2N6a7Lm8vl4g2th4oRqh2uNYwkUULOeAdFdogHiJ8Fha3DBl21v-908zmEuRlRcqW8LxBs"
+          }
         }
       },
       "paymentId": "0xb60e08bb65236c286d7f725b3d2359be4e528b1c55ae1fa0828453ff3e9e9312",
@@ -485,6 +531,52 @@
           "message": "0xd48b4bf320d7d8c705d26c924fa7feb3ee92648b4cde54aae97cabf2064640af",
           "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x2b6653dc\",\"verifyingContract\":\"0xe5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\"},\"message\":{\"depositId\":\"0x51ef75c7a766109e8ba62ff45a492c5243ae93d0ff175cb132d47686a24e13d6\",\"quoteHash\":\"0x89df8e724c1244b15efa00395ab104e52d116f709544a49caa27462582a65f21\",\"settler\":\"0x838bb764befe99c94443f1726934dffc1bd2355e\",\"sourceAmount\":\"99000000\"}}",
           "signature": "0x5ad523f28a2775436cc913f7dee002b32589b60b0c2e2faf5ecf4b815bc916332361ea45ac610a69f00e7b246444d8f4027203fa13d5106fbe84958b4c9a42851c"
+        },
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+          ],
+          "type": [
+            "VerifiablePresentation",
+            "BidAwardEnvelope"
+          ],
+          "holder": "did:pkh:tron:mainnet:TE5L4xf2DZ1FHVUNP7qFS45X82msebTFv9",
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+              ],
+              "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000a0a0",
+              "type": [
+                "VerifiableCredential",
+                "KnownToAtumVerifiableCredential"
+              ],
+              "issuer": "did:web:devnet.atum.network",
+              "issuanceDate": "2026-04-01T00:00:00.000Z",
+              "credentialSubject": {
+                "id": "did:pkh:tron:mainnet:TE5L4xf2DZ1FHVUNP7qFS45X82msebTFv9",
+                "role": "psp"
+              },
+              "proof": {
+                "type": "EcdsaSecp256k1RecoverySignature2020",
+                "created": "2026-04-01T00:00:00.000Z",
+                "verificationMethod": "did:pkh:tron:mainnet:TE5L4xf2DZ1FHVUNP7qFS45X82msebTFv9#blockchainAccountId",
+                "proofPurpose": "assertionMethod"
+              }
+            }
+          ],
+          "proof": {
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "created": "2026-06-01T00:00:00.000Z",
+            "verificationMethod": "did:pkh:tron:mainnet:TE5L4xf2DZ1FHVUNP7qFS45X82msebTFv9#blockchainAccountId",
+            "proofPurpose": "authentication",
+            "challenge": "0x35dc4d2f033ed77d1de534ed254c662d647e981d4fbf2b0417fb222c6dff41bc",
+            "domain": "did:web:devnet.atum.network",
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..W3jAH53wZ5o9B1FYz0c4D8p6dbUgDT9RGM2iwTppKi1ZNPleTiWLeRZceN38uP3COHjKZJOUJV3E9osJPnaHnBw"
+          }
         }
       },
       "paymentId": "0x51ef75c7a766109e8ba62ff45a492c5243ae93d0ff175cb132d47686a24e13d6",
@@ -750,6 +842,52 @@
           "message": "0xcb0b33a0c6d78c9fb9ca95f5ec4ffc138a14b05f748b0ec24e4f28da5f9961a5",
           "message_prehash": "{\"deposit_hash\":\"0x5980351261d5e801a29a71b12f6c9870c6a9256599d47f4722e55d00265b4a6b\",\"recipient\":\"FdfP9gQEL2QJPLVZpYVhbXCbAg3UwZxxMeVgX98tzT2U\",\"quote_hash\":\"0x4aac3e845214a4b3df6aa23a4eeef5fda59ffc66bedcd9cde6160979b151eb56\",\"source_amount\":\"99000000\"}",
           "signature": "0xd573506e0eeefc11d62611b9c202191de28083d53ac8cae45dc4b992407688fc398a0c87ab81e60a87d052b40e7be26a5fc9f35f36d5ec197b9a939534b8db02"
+        },
+        "presentation": {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://w3id.org/security/suites/ed25519-2020/v1"
+          ],
+          "type": [
+            "VerifiablePresentation",
+            "BidAwardEnvelope"
+          ],
+          "holder": "did:pkh:solana:devnet:FfYFBgDPgWF6xB3GFF5M3zTuDPRUcBAiRvpxfPer25Aa",
+          "verifiableCredential": [
+            {
+              "@context": [
+                "https://www.w3.org/2018/credentials/v1",
+                "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+              ],
+              "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000a0a0",
+              "type": [
+                "VerifiableCredential",
+                "KnownToAtumVerifiableCredential"
+              ],
+              "issuer": "did:web:devnet.atum.network",
+              "issuanceDate": "2026-04-01T00:00:00.000Z",
+              "credentialSubject": {
+                "id": "did:pkh:solana:devnet:FfYFBgDPgWF6xB3GFF5M3zTuDPRUcBAiRvpxfPer25Aa",
+                "role": "psp"
+              },
+              "proof": {
+                "type": "Ed25519Signature2020",
+                "created": "2026-04-01T00:00:00.000Z",
+                "verificationMethod": "did:pkh:solana:devnet:FfYFBgDPgWF6xB3GFF5M3zTuDPRUcBAiRvpxfPer25Aa#blockchainAccountId",
+                "proofPurpose": "assertionMethod"
+              }
+            }
+          ],
+          "proof": {
+            "type": "Ed25519Signature2020",
+            "created": "2026-06-01T00:00:00.000Z",
+            "verificationMethod": "did:pkh:solana:devnet:FfYFBgDPgWF6xB3GFF5M3zTuDPRUcBAiRvpxfPer25Aa#blockchainAccountId",
+            "proofPurpose": "authentication",
+            "challenge": "0xdcf60efc79b33deadcc7dbb4e1515767a99338f7eb66bbf66651417e1e885385",
+            "domain": "did:web:devnet.atum.network",
+            "proofValue": "zpJffVUut2ZoYWTWf13jvusigvKArNDcQyx3rWNhxLWxKEsyMvKp9uMSZ9pTbYA67UsghY2xPdCnCK6PByjHeSVe"
+          }
         }
       },
       "paymentId": "0x5980351261d5e801a29a71b12f6c9870c6a9256599d47f4722e55d00265b4a6b",
