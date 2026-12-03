@@ -1,0 +1,501 @@
+package schemaguard_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/schemaguard"
+)
+
+func TestRefuseUnreadableNumbers_AcceptsReadableNumbers(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+	}{
+		{"zero", `0`},
+		{"negative zero", `-0`},
+		{"largest finite float64", `1.7976931348623157e308`},
+		{"most negative finite float64", `-1.7976931348623157e308`},
+		{"underflow rounds to zero", `1e-400`},
+		{"smallest subnormal", `4.9e-324`},
+		{"integer wider than int64", `123456789012345678901234567890`},
+		{"numbers in an array", `[1, -2.5, 3e10]`},
+		{"numbers nested in objects and arrays", `{"a":{"b":[{"c":[1.7976931348623157e308, 1e-400]}]},"d":-0}`},
+		{"string that looks like an overflowing number", `"1e400"`},
+		{"member holding a string that looks like an overflowing number", `{"amount":"1e400"}`},
+		{"document with no numbers", `{"a":["x",true,null]}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := schemaguard.RefuseUnreadableNumbers([]byte(c.document)); err != nil {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want nil", c.document, err)
+			}
+		})
+	}
+}
+
+func TestRefuseUnreadableNumbers_RefusesNumbersBeyondFloat64(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+		path     string
+	}{
+		{"whole document", `1e400`, `$`},
+		{"negative whole document", `-1e400`, `$`},
+		{"upper-case exponent", `1E400`, `$`},
+		{"explicit positive exponent", `1e+400`, `$`},
+		{"just above the largest finite float64", `1.8e308`, `$`},
+		{"object member value", `{"amount":1e400}`, `$.amount`},
+		{"array element", `{"a":[1,2,1e400]}`, `$.a[2]`},
+		{"root array element", `[0,-1e400]`, `$[1]`},
+		{"member of an object inside an array", `[{"k":1},{"k":-1e400}]`, `$[1].k`},
+		{"deeply nested", `{"a":{"b":[{"c":[[{"d":1.8e308}]]}]}}`, `$.a.b[0].c[0][0].d`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := schemaguard.RefuseUnreadableNumbers([]byte(c.document))
+			if err == nil {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = nil, want an error", c.document)
+			}
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want errors.Is ErrUnreadableNumber", c.document, err)
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("error %q does not name path %q", err.Error(), c.path)
+			}
+		})
+	}
+}
+
+// The reported path must identify the first offending number in document order, so a caller
+// can point at one location rather than an arbitrary or last match.
+func TestRefuseUnreadableNumbers_NamesTheFirstUnreadableNumber(t *testing.T) {
+	document := []byte(`{"x":{"y":1e400},"z":1e400}`)
+	err := schemaguard.RefuseUnreadableNumbers(document)
+	if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+		t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+	}
+	if !strings.Contains(err.Error(), "$.x.y") {
+		t.Errorf("error %q does not name the first path $.x.y", err.Error())
+	}
+	if strings.Contains(err.Error(), "$.z") {
+		t.Errorf("error %q names the later path $.z", err.Error())
+	}
+}
+
+// Only the first JSON value is read, matching how the schema library reads a document; when that
+// value does not parse, the schema library reports it, so this check stays silent rather than
+// competing with that diagnosis.
+func TestRefuseUnreadableNumbers_LeavesAnUnparsableFirstValueToTheValidator(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+	}{
+		{"empty input", ``},
+		{"truncated object", `{"a":`},
+		{"not json", `not json`},
+		{"truncated object holding an unreadable number", `{"a":1e400`},
+		{"two readable values", `{} {}`},
+		{"unreadable number only after the first value", `{"a":1} 1e400`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := schemaguard.RefuseUnreadableNumbers([]byte(c.document)); err != nil {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want nil", c.document, err)
+			}
+		})
+	}
+}
+
+func TestRefuseUnreadableNumbers_RefusesAnUnreadableFirstValueWhateverFollows(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+		path     string
+	}{
+		{"unreadable number followed by garbage", `1e400 x`, `$`},
+		{"unreadable member followed by a second value", `{"a":1e400} {"b":1}`, `$.a`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := schemaguard.RefuseUnreadableNumbers([]byte(c.document))
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want errors.Is ErrUnreadableNumber", c.document, err)
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("error %q does not name path %q", err.Error(), c.path)
+			}
+		})
+	}
+}
+
+func TestRefuseUnreadableNumbers_DoesNotModifyItsInput(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+	}{
+		{"readable", `{"a":[1, 2.5e10, -0]}`},
+		{"unreadable", `{"a":[1, 1e400], "b": -1.8e308}`},
+		{"malformed", `{"a": 1e400`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			input := []byte(c.document)
+			want := bytes.Clone(input)
+			_ = schemaguard.RefuseUnreadableNumbers(input)
+			if !bytes.Equal(input, want) {
+				t.Fatalf("input changed: got %q, want %q", input, want)
+			}
+		})
+	}
+}
+
+func nestedObjects(depth int, key, innermost string) []byte {
+	var b strings.Builder
+	for range depth {
+		b.WriteString(`{"` + key + `":`)
+	}
+	b.WriteString(innermost)
+	b.WriteString(strings.Repeat("}", depth))
+	return []byte(b.String())
+}
+
+func TestRefuseUnreadableNumbers_RendersMemberNamesInThePath(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+		path     string
+		notPath  string
+	}{
+		{"identifier-like name with a leading at sign", `{"@context":[1e400]}`, `$.@context[0]`, ""},
+		{"name with a hyphen and a dollar sign", `{"a-b$":1e400}`, `$.a-b$`, ""},
+		{"name with an underscore", `{"_a1":1e400}`, `$._a1`, ""},
+		{"name containing a dot is quoted", `{"a.b":1e400}`, `$["a.b"]`, `$.a.b`},
+		{"empty name is quoted", `{"":1e400}`, `$[""]`, ""},
+		{"name starting with a digit is quoted", `{"1a":1e400}`, `$["1a"]`, `$.1a`},
+		{"name containing a space is quoted", `{"a b":1e400}`, `$["a b"]`, `$.a b`},
+		{"name containing a bracket is quoted", `{"a[0]":1e400}`, `$["a[0]"]`, `$.a[0]`},
+		{"quoted name followed by an identifier-like name", `{"a.b":{"c":1e400}}`, `$["a.b"].c`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := schemaguard.RefuseUnreadableNumbers([]byte(c.document))
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want errors.Is ErrUnreadableNumber", c.document, err)
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("error %q does not name path %q", err.Error(), c.path)
+			}
+			if c.notPath != "" && strings.Contains(err.Error(), c.notPath) {
+				t.Errorf("error %q renders the name unquoted as %q", err.Error(), c.notPath)
+			}
+		})
+	}
+}
+
+// Member names come from the document, so the rendered path must be safe to place in a single
+// log line: no control characters, and a bounded length whatever the document holds.
+func TestRefuseUnreadableNumbers_KeepsThePathPrintableAndBounded(t *testing.T) {
+	t.Run("escaped control characters in a name are not emitted raw", func(t *testing.T) {
+		for _, document := range []string{
+			`{"x\n[INFO] fake":1e400}`,
+			`{"x\r\t\u0000\u001b[31m\u007f\u0085":1e400}`,
+		} {
+			err := schemaguard.RefuseUnreadableNumbers([]byte(document))
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want errors.Is ErrUnreadableNumber", document, err)
+			}
+			if strings.IndexByte(err.Error(), '\n') >= 0 {
+				t.Errorf("error %q contains a newline", err.Error())
+			}
+			for _, r := range err.Error() {
+				if unicode.IsControl(r) {
+					t.Errorf("error %q contains control character %U", err.Error(), r)
+				}
+			}
+		}
+	})
+	t.Run("a long member name is shortened", func(t *testing.T) {
+		document := `{"` + strings.Repeat("a", 10_000) + `":1e400}`
+		err := schemaguard.RefuseUnreadableNumbers([]byte(document))
+		if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+			t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+		}
+		if n := len(err.Error()); n >= 512 {
+			t.Errorf("error is %d bytes, want fewer than 512", n)
+		}
+	})
+	t.Run("a long quoted member name is shortened", func(t *testing.T) {
+		document := `{"` + strings.Repeat("a.", 5_000) + `":1e400}`
+		err := schemaguard.RefuseUnreadableNumbers([]byte(document))
+		if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+			t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+		}
+		if n := len(err.Error()); n >= 512 {
+			t.Errorf("error is %d bytes, want fewer than 512", n)
+		}
+	})
+	t.Run("a deep path is bounded", func(t *testing.T) {
+		document := nestedObjects(9_999, strings.Repeat("k", 95), `1e400`)
+		err := schemaguard.RefuseUnreadableNumbers(document)
+		if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+			t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+		}
+		if n := len(err.Error()); n > 1024 {
+			t.Errorf("error is %d bytes, want at most 1024", n)
+		}
+	})
+}
+
+// A name over 64 bytes is cut to its first 64 bytes, backed off to a rune boundary so the text
+// stays valid UTF-8, and always bracket-quoted. The ellipsis sits after the closing quote, where
+// no quoted name can put it, so a shortened name is told apart from a real name ending in "…".
+func TestRefuseUnreadableNumbers_ShortensLongMemberNames(t *testing.T) {
+	cases := []struct {
+		name     string
+		member   string
+		path     string
+		notPaths []string
+	}{
+		{
+			"identifier-like name over 64 bytes is shortened and quoted",
+			"b" + strings.Repeat("a", 9_999),
+			`$["b` + strings.Repeat("a", 63) + `"…]`,
+			[]string{`$.b`, `$["b` + strings.Repeat("a", 64)},
+		},
+		{
+			"name of 65 bytes is shortened",
+			strings.Repeat("a", 65),
+			`$["` + strings.Repeat("a", 64) + `"…]`,
+			[]string{`$.a`, strings.Repeat("a", 65)},
+		},
+		{
+			"multi-byte name cut on a rune boundary that falls at 64 bytes",
+			strings.Repeat("é", 100),
+			`$["` + strings.Repeat("é", 32) + `"…]`,
+			[]string{strings.Repeat("é", 33)},
+		},
+		{
+			"multi-byte name cut back to the rune boundary before 64 bytes",
+			"a" + strings.Repeat("é", 100),
+			`$["a` + strings.Repeat("é", 31) + `"…]`,
+			[]string{"a" + strings.Repeat("é", 32)},
+		},
+		{
+			"name of 64 bytes ending in an ellipsis is quoted whole, not marked as shortened",
+			strings.Repeat("a", 61) + "…",
+			`$["` + strings.Repeat("a", 61) + `…"]`,
+			[]string{`"…]`},
+		},
+		{
+			"name of exactly 64 bytes is neither shortened nor quoted",
+			strings.Repeat("a", 64),
+			`$.` + strings.Repeat("a", 64),
+			[]string{`…`, `$["`},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			document := `{"` + c.member + `":1e400}`
+			err := schemaguard.RefuseUnreadableNumbers([]byte(document))
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+			}
+			if !utf8.ValidString(err.Error()) {
+				t.Errorf("error %q is not valid UTF-8", err.Error())
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("error %q does not name path %q", err.Error(), c.path)
+			}
+			for _, notPath := range c.notPaths {
+				if strings.Contains(err.Error(), notPath) {
+					t.Errorf("error %q contains %q", err.Error(), notPath)
+				}
+			}
+		})
+	}
+}
+
+func allocatedBy(f func()) uint64 {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// decodeLikeTheSchemaLibrary decodes a document the way the schema library does before
+// validating, so its allocation is the reference cost the guard is compared against.
+func decodeLikeTheSchemaLibrary(document []byte) {
+	d := json.NewDecoder(bytes.NewReader(document))
+	d.UseNumber()
+	var v any
+	_ = d.Decode(&v)
+}
+
+// The guard runs in front of the schema library's own decode, so its allocation must stay linear
+// and within a small factor of that decode rather than adding a cost of a different order.
+func TestRefuseUnreadableNumbers_AllocatesNoMoreThanTheSchemaLibraryDecode(t *testing.T) {
+	key := strings.Repeat("a", 95)
+	ones := "[" + strings.TrimSuffix(strings.Repeat("1,", 200_000), ",") + "]"
+	cases := []struct {
+		name       string
+		document   []byte
+		unreadable bool
+	}{
+		{"deeply nested objects with long names", nestedObjects(9_999, key, `1`), false},
+		{"deeply nested objects ending in an unreadable number", nestedObjects(9_999, key, `1e400`), true},
+		{"deeply nested arrays", []byte(strings.Repeat("[", 9_999) + "1" + strings.Repeat("]", 9_999)), false},
+		{"nested objects around a wide array", nestedObjects(2_000, key, ones), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			decodeLikeTheSchemaLibrary(c.document)
+			baseline := allocatedBy(func() { decodeLikeTheSchemaLibrary(c.document) })
+
+			var err error
+			_ = schemaguard.RefuseUnreadableNumbers(c.document)
+			guard := allocatedBy(func() { err = schemaguard.RefuseUnreadableNumbers(c.document) })
+
+			if c.unreadable {
+				if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+					t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+				}
+			} else if err != nil {
+				t.Fatalf("RefuseUnreadableNumbers = %v, want nil", err)
+			}
+			if limit := 2*baseline + 65_536; guard > limit {
+				t.Errorf("guard allocated %d bytes, schema decode %d; want at most %d", guard, baseline, limit)
+			}
+		})
+	}
+}
+
+// Nesting beyond encoding/json's depth limit makes the schema library's decode fail, so that
+// decode is no reference here; the guard must still return and stay linear in its input.
+func TestRefuseUnreadableNumbers_StaysLinearBeyondTheDecoderDepthLimit(t *testing.T) {
+	const depth = 100_000
+	document := []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
+
+	decodeLikeTheSchemaLibrary(document)
+	baseline := allocatedBy(func() { decodeLikeTheSchemaLibrary(document) })
+
+	_ = schemaguard.RefuseUnreadableNumbers(document)
+	guard := allocatedBy(func() { _ = schemaguard.RefuseUnreadableNumbers(document) })
+
+	if limit := uint64(64 * len(document)); guard > limit {
+		t.Errorf("guard allocated %d bytes for a %d-byte input (schema decode %d), want at most %d",
+			guard, len(document), baseline, limit)
+	}
+}
+
+var errSentinel = errors.New("sentinel from the validated function")
+
+func TestContain_ReturnsWhatTheFunctionReturns(t *testing.T) {
+	t.Run("nil stays nil", func(t *testing.T) {
+		if err := schemaguard.Contain(func() error { return nil }); err != nil {
+			t.Fatalf("Contain = %v, want nil", err)
+		}
+	})
+	t.Run("returned error is passed through unchanged", func(t *testing.T) {
+		err := schemaguard.Contain(func() error { return errSentinel })
+		if err != errSentinel {
+			t.Fatalf("Contain = %v, want the identical error value", err)
+		}
+		if errors.Is(err, schemaguard.ErrValidationAborted) {
+			t.Errorf("a returned error must not be reported as an aborted validation")
+		}
+	})
+	t.Run("wrapped error keeps its identity and chain", func(t *testing.T) {
+		wrapped := fmt.Errorf("context: %w", errSentinel)
+		err := schemaguard.Contain(func() error { return wrapped })
+		if err != wrapped {
+			t.Fatalf("Contain = %v, want the identical error value", err)
+		}
+		if !errors.Is(err, errSentinel) {
+			t.Errorf("errors.Is(%v, errSentinel) = false", err)
+		}
+	})
+}
+
+func TestContain_ConvertsAPanicIntoAnError(t *testing.T) {
+	cases := []struct {
+		name string
+		f    func() error
+	}{
+		{"string value", func() error { panic("secret-member-value-7731") }},
+		{"error value", func() error { panic(fmt.Errorf("secret-member-value-7731")) }},
+		{"nil value", func() error { panic(nil) }},
+		{"nil map write", func() error {
+			var m map[string]int
+			m["k"] = 1
+			return nil
+		}},
+		{"nil pointer dereference", func() error {
+			var p *struct{ v int }
+			return fmt.Errorf("%d", p.v)
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var err error
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("Contain re-panicked with %v", r)
+					}
+				}()
+				err = schemaguard.Contain(c.f)
+			}()
+			if err == nil {
+				t.Fatal("Contain = nil, want an error")
+			}
+			if !errors.Is(err, schemaguard.ErrValidationAborted) {
+				t.Fatalf("Contain = %v, want errors.Is ErrValidationAborted", err)
+			}
+		})
+	}
+}
+
+// The panic value can carry document content, so it must not reach the caller's error text.
+func TestContain_OmitsThePanicValueFromTheError(t *testing.T) {
+	const marker = "secret-member-value-7731"
+	cases := []struct {
+		name string
+		f    func() error
+	}{
+		{"string value", func() error { panic(marker) }},
+		{"error value", func() error { panic(fmt.Errorf("%s", marker)) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := schemaguard.Contain(c.f)
+			if err == nil {
+				t.Fatal("Contain = nil, want an error")
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error %q includes the panic value", err.Error())
+			}
+		})
+	}
+}
+
+func TestSentinelsAreDistinct(t *testing.T) {
+	if schemaguard.ErrUnreadableNumber == nil || schemaguard.ErrValidationAborted == nil {
+		t.Fatal("both sentinels must be non-nil")
+	}
+	if errors.Is(schemaguard.ErrUnreadableNumber, schemaguard.ErrValidationAborted) {
+		t.Error("ErrUnreadableNumber must not match ErrValidationAborted")
+	}
+	if errors.Is(schemaguard.ErrValidationAborted, schemaguard.ErrUnreadableNumber) {
+		t.Error("ErrValidationAborted must not match ErrUnreadableNumber")
+	}
+}
