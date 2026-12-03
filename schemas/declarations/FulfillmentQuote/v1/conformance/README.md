@@ -168,8 +168,9 @@ included) sets no keyword but `@version`, `@protected`, `@propagate`,
 `@language` and `@direction`, and every term:
 
 - has a name that is not empty and has no colon;
-- maps to an IRI, written in full or as a compact IRI whose prefix a term of
-  the same context object defines, that is outside the W3C credentials, security and RDF
+- maps to an IRI, written in full or as a compact IRI whose prefix is a prefix
+  term of the same context object (one mapped to an IRI ending in `:`, `/`, `?`,
+  `#`, `[`, `]` or `@`, or defined with `"@prefix": true`), that is outside the W3C credentials, security and RDF
   namespaces (in any letter case) and outside Atum's schemas hosts, or aliases
   `@id` or `@type`;
 - as an expanded definition, has `@id` or `@reverse` and sets nothing but

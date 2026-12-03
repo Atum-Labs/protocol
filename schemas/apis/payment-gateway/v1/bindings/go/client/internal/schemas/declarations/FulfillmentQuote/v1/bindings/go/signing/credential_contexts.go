@@ -29,8 +29,9 @@ var atumSchemasHosts = []string{"schemas.atum.xyz", "schemas.atum.network"}
 // a list of them. A context may set only @version, @protected, @propagate,
 // @language and @direction, and define terms. A term maps to an IRI outside the
 // W3C credentials, security and RDF namespaces and outside Atum's schemas hosts,
-// written in full or as a compact IRI whose prefix a term of the same context
-// object defines, or aliases @id or @type. An expanded term definition may set only @id, @reverse,
+// written in full or as a compact IRI whose prefix is a prefix term of the same
+// context object (one mapped to an IRI ending in :, /, ?, #, [, ] or @, or
+// defined with "@prefix": true), or aliases @id or @type. An expanded term definition may set only @id, @reverse,
 // @type (an IRI or @id), @container (@set, @list or @language), a scoped
 // @context checked the same way, @protected, @prefix, @language and
 // @direction. Anything else is refused, so a supplied context adds a
@@ -225,7 +226,7 @@ func termIRIProblem(term, value string, terms map[string]any, keywordAlias bool)
 	}
 	iri, ok := expandContextIRI(value, terms, 0)
 	if !ok {
-		return fmt.Sprintf("must map the term %q to an absolute IRI or a compact IRI whose prefix the same context object defines", term)
+		return fmt.Sprintf("must map the term %q to an absolute IRI or a compact IRI whose prefix is a prefix term of the same context object", term)
 	}
 	if reservedIRI(iri) {
 		return fmt.Sprintf("must not map the term %q into a W3C, security, RDF or Atum namespace", term)
@@ -235,10 +236,11 @@ func termIRIProblem(term, value string, terms map[string]any, keywordAlias bool)
 
 // expandContextIRI expands an IRI the way the context object's own terms
 // define it: in full when the part after the first colon starts with //, else
-// as a compact IRI whose prefix a term of the same object maps. A processor
+// as a compact IRI whose prefix is a prefix term of the same object. A processor
 // resolves any other prefix against whatever context is active when the term
-// is used, which may be a later one, so a term reference, a blank node, or a
-// prefix defined elsewhere is not expanded.
+// is used, which may be a later one, and reads a term without the JSON-LD 1.1
+// prefix flag as an IRI scheme, so a term reference, a blank node, or any
+// other prefix is not expanded.
 func expandContextIRI(value string, terms map[string]any, depth int) (string, bool) {
 	prefix, suffix, ok := strings.Cut(value, ":")
 	if !ok || prefix == "" || prefix == "_" || depth > 8 {
@@ -251,15 +253,23 @@ func expandContextIRI(value string, terms map[string]any, depth int) (string, bo
 	if !ok {
 		return "", false
 	}
+	base, simple := def.(string)
+	flagged := false
 	if object, isObject := def.(map[string]any); isObject {
-		def = object["@id"]
+		base, _ = object["@id"].(string)
+		flagged = object["@prefix"] == true
 	}
-	base, isString := def.(string)
-	if !isString || strings.HasPrefix(base, "@") {
+	if base == "" || strings.HasPrefix(base, "@") {
 		return "", false
 	}
 	expanded, ok := expandContextIRI(base, terms, depth+1)
 	if !ok {
+		return "", false
+	}
+	if simple {
+		flagged = strings.ContainsRune(":/?#[]@", rune(expanded[len(expanded)-1]))
+	}
+	if !flagged {
 		return "", false
 	}
 	return expanded + suffix, true

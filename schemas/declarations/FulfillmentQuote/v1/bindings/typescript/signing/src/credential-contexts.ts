@@ -166,7 +166,7 @@ function termIRIProblem(term: string, value: string, terms: Members, keywordAlia
   }
   const iri = expandContextIRI(value, terms, 0);
   if (iri === undefined) {
-    return `must map the term ${name} to an absolute IRI or a compact IRI whose prefix the same context object defines`;
+    return `must map the term ${name} to an absolute IRI or a compact IRI whose prefix is a prefix term of the same context object`;
   }
   if (reservedIRI(iri)) return `must not map the term ${name} into a W3C, security, RDF or Atum namespace`;
   return undefined;
@@ -174,10 +174,11 @@ function termIRIProblem(term: string, value: string, terms: Members, keywordAlia
 
 // expandContextIRI expands an IRI the way the context object's own terms
 // define it: in full when the part after the first colon starts with //, else
-// as a compact IRI whose prefix a term of the same object maps. A processor
+// as a compact IRI whose prefix is a prefix term of the same object. A processor
 // resolves any other prefix against whatever context is active when the term
-// is used, which may be a later one, so a term reference, a blank node, or a
-// prefix defined elsewhere is not expanded.
+// is used, which may be a later one, and reads a term without the JSON-LD 1.1
+// prefix flag as an IRI scheme, so a term reference, a blank node, or any
+// other prefix is not expanded.
 function expandContextIRI(value: string, terms: Members, depth: number): string | undefined {
   const colon = value.indexOf(":");
   if (colon === -1 || depth > 8) return undefined;
@@ -188,9 +189,11 @@ function expandContextIRI(value: string, terms: Members, depth: number): string 
   if (!Object.prototype.hasOwnProperty.call(terms, prefix)) return undefined;
   const def = terms[prefix];
   const base = isObject(def) ? def["@id"] : def;
-  if (typeof base !== "string" || base.startsWith("@")) return undefined;
+  if (typeof base !== "string" || base === "" || base.startsWith("@")) return undefined;
   const expanded = expandContextIRI(base, terms, depth + 1);
-  return expanded === undefined ? undefined : expanded + suffix;
+  if (expanded === undefined) return undefined;
+  const flagged = isObject(def) ? def["@prefix"] === true : ":/?#[]@".includes(expanded.slice(-1));
+  return flagged ? expanded + suffix : undefined;
 }
 
 function reservedIRI(iri: string): boolean {

@@ -328,8 +328,8 @@ await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
 });
 ```
 
-`verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope whose holder signature
-recovers to `holder`, bound to `challenge` and `domain`, and every credential in it is about the
+`verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope that `holder`'s key signed
+(secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), bound to `challenge` and `domain`, and every credential in it is about the
 holder and within its dates at `now` (default: the current time). A proof created after `now` is
 refused, and one older than `maxProofAgeMs` too when you set it. It does not check the
 credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
@@ -348,8 +348,9 @@ The rules for a supplied context, the same on every call that takes one:
 - **Each document only adds the partner's own terms.** Its `@context` is an object, a URL or a
   list of them. A term maps to an IRI outside the W3C credentials, security and RDF namespaces
   and outside `schemas.atum.xyz` and `schemas.atum.network`, written in full
-  (`"riskScore": "https://partner.example/vocab#riskScore"`) or as a compact IRI whose prefix a
-  term of the same context object defines, or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
+  (`"riskScore": "https://partner.example/vocab#riskScore"`) or as a compact IRI whose prefix is a
+  prefix term of the same context object (one mapped to an IRI ending in `:`, `/`, `?`, `#`, `[`, `]`
+  or `@`, or defined with `"@prefix": true`), or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
   `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
   under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
   itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So

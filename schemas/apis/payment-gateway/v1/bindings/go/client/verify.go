@@ -42,10 +42,11 @@ type VerifyEnvelopeOptions struct {
 
 // VerifiedEnvelope is what VerifyEnvelope returns.
 type VerifiedEnvelope struct {
-	// Holder is the holder the signature recovered to, as a did:pkh identifier.
+	// Holder is the holder whose key signed the envelope, as a did:pkh identifier.
 	Holder string
 
-	// Cryptosuite is the holder proof's type, e.g. EcdsaSecp256k1RecoverySignature2020.
+	// Cryptosuite is the holder proof's type: EcdsaSecp256k1RecoverySignature2020 or
+	// Ed25519Signature2020.
 	Cryptosuite string
 
 	// Credentials is every credential in the envelope, as it arrived. Each is about the holder
@@ -53,8 +54,8 @@ type VerifiedEnvelope struct {
 	Credentials []json.RawMessage
 }
 
-// VerifyEnvelope checks a PaymentRequestEnvelope: that it is one, that its holder signature
-// recovers to Holder, that it is bound to Challenge and Domain, and that every credential in it
+// VerifyEnvelope checks a PaymentRequestEnvelope: that it is one, that Holder's key signed it
+// (secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), that it is bound to Challenge and Domain, and that every credential in it
 // is about the holder and within its dates. It returns an error on any failure.
 //
 // It does not check the credentials' own proofs or who issued them: run VerifyVCProof on each

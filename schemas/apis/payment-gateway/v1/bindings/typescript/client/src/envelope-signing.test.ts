@@ -11,6 +11,7 @@ import {
   didForAccount,
   verificationMethodForAccount,
   signerFromEthersWallet,
+  verifyEnvelope,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
 } from './signing';
@@ -590,7 +591,11 @@ describe('buildEnvelope — ed25519 holder', () => {
   });
 
   it('carries a partner credential under its supplied context', async () => {
-    const holderVCs = [solanaCredential(), partnerCredential()];
+    const partner = partnerCredential();
+    const holderVCs = [
+      solanaCredential(),
+      { ...partner, credentialSubject: { ...partner.credentialSubject, id: solanaHolder } },
+    ];
     await expect(buildEnvelope(solanaOptions({ holderVCs }))).rejects.toThrow(
       /partner\.example\/credentials\/v1/,
     );
@@ -599,17 +604,16 @@ describe('buildEnvelope — ed25519 holder', () => {
       solanaOptions({ holderVCs, extraCredentialContexts: partnerContexts() }),
     );
     expect(envelope.proof.type).toBe('Ed25519Signature2020');
-    const verified = await verifyVP(
-      envelope,
-      verifyOptions({
-        expectedHolder: solanaHolder,
-        extraEnvelopeContexts: {
-          [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
-          ...partnerContexts(),
-        },
-      }),
-    );
+    // verifyEnvelope holds every credential to the holder, the partner's included.
+    const verified = await verifyEnvelope(envelope, {
+      challenge: 'req-envelope-1',
+      domain: 'did:web:devnet.atum.network',
+      holder: solanaHolder,
+      extraCredentialContexts: partnerContexts(),
+      now: new Date(Date.parse(CREATED) + 30_000),
+    });
     expect(verified.holder).toBe(solanaHolder);
+    expect(verified.credentials).toHaveLength(2);
   });
 
   it('ed25519SignerFromSecretKey keeps signing with the key it was given', async () => {

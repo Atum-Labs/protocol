@@ -1,5 +1,5 @@
 {
-  "_comment": "Envelopes built by payment-gateway-client buildEnvelopeForAccount with a partner credential and its context, and the verdict verifyEnvelope gives each case: `build` holds the inputs, `envelopes` what was built from them or from a changed copy, and each case names an envelope, the verifyEnvelope options (with or without the partner context, FulfillmentQuote/v1/conformance/fixtures/partner-credentials-v1-context.jsonld) and whether it is accepted. Read by the Go client suite, which builds the same envelope and must give every case the same verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/envelope-verify.test.ts",
+  "_comment": "Envelopes built by payment-gateway-client buildEnvelopeForAccount with a partner credential and its context, and the verdict verifyEnvelope gives each case: `build` holds the inputs, `envelopes` what was built from them or from a changed copy, and each case names an envelope, the verifyEnvelope options (with or without the partner context, FulfillmentQuote/v1/conformance/fixtures/partner-credentials-v1-context.jsonld) and whether it is accepted. An ed25519 (Solana) holder's envelope is included too. Read by the Go client suite, which builds the same secp256k1 envelope and must give every case the same verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/envelope-verify.test.ts",
   "build": {
     "chainId": "eip155:1",
     "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
@@ -557,6 +557,150 @@
         "domain": "did:web:devnet.atum.network",
         "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..jbaKSLUtNHbBcPDMoyIkkYRovl38Lp0zuIloy4-QwbtCFutXJjxq57XqLhOMJTknrE3rCT1P3zYe9ByH34T5mRs"
       }
+    },
+    "ed25519Partner": {
+      "@context": [
+        "https://www.w3.org/2018/credentials/v1",
+        "https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld",
+        "https://w3id.org/security/suites/ed25519-2020/v1"
+      ],
+      "type": [
+        "VerifiablePresentation",
+        "PaymentRequestEnvelope"
+      ],
+      "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+      "verifiableCredential": [
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+          ],
+          "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000acce",
+          "type": [
+            "VerifiableCredential",
+            "KnownToAtumVerifiableCredential"
+          ],
+          "issuer": "did:web:devnet.atum.network",
+          "issuanceDate": "2026-04-01T00:00:00.000Z",
+          "credentialSubject": {
+            "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+            "role": "originator"
+          },
+          "proof": {
+            "type": "Ed25519Signature2020",
+            "created": "2026-04-01T00:00:00.000Z",
+            "verificationMethod": "did:web:devnet.atum.network#key-1",
+            "proofPurpose": "assertionMethod"
+          }
+        },
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://partner.example/credentials/v1"
+          ],
+          "credentialSubject": {
+            "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+            "riskScore": "low"
+          },
+          "expirationDate": "2027-01-01T00:00:00Z",
+          "id": "urn:uuid:vc-partner-conformance",
+          "issuanceDate": "2026-01-01T00:00:00Z",
+          "issuer": "did:web:atumlabs.xyz",
+          "type": [
+            "VerifiableCredential",
+            "PartnerAttestationCredential"
+          ],
+          "proof": {
+            "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "created": "2026-01-01T00:00:00Z",
+            "verificationMethod": "did:web:atumlabs.xyz#key-1",
+            "proofPurpose": "assertionMethod",
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..txhdfsFF6uZqCQG77iQ8znmBVZCwmnWrQ-satW1hzU9lZH5csBrNJjmWNGwfkGOqui2kSu_yXdN0Ri1zVtgyLRs"
+          }
+        }
+      ],
+      "proof": {
+        "type": "Ed25519Signature2020",
+        "created": "2026-04-01T00:00:00.000Z",
+        "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9#blockchainAccountId",
+        "proofPurpose": "authentication",
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "proofValue": "z2K9TWxZ8CA19qJXgsSu3TCWq5usbNuywGcJVD3gkduBEtGiJTVkTvK9G5n7g7bZGircc3HBYgFFcgdfLAhi2mKia"
+      }
+    },
+    "ed25519ClaimFlipped": {
+      "@context": [
+        "https://www.w3.org/2018/credentials/v1",
+        "https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld",
+        "https://w3id.org/security/suites/ed25519-2020/v1"
+      ],
+      "type": [
+        "VerifiablePresentation",
+        "PaymentRequestEnvelope"
+      ],
+      "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+      "verifiableCredential": [
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+          ],
+          "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000acce",
+          "type": [
+            "VerifiableCredential",
+            "KnownToAtumVerifiableCredential"
+          ],
+          "issuer": "did:web:devnet.atum.network",
+          "issuanceDate": "2026-04-01T00:00:00.000Z",
+          "credentialSubject": {
+            "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+            "role": "originator"
+          },
+          "proof": {
+            "type": "Ed25519Signature2020",
+            "created": "2026-04-01T00:00:00.000Z",
+            "verificationMethod": "did:web:devnet.atum.network#key-1",
+            "proofPurpose": "assertionMethod"
+          }
+        },
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://partner.example/credentials/v1"
+          ],
+          "credentialSubject": {
+            "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+            "riskScore": "high"
+          },
+          "expirationDate": "2027-01-01T00:00:00Z",
+          "id": "urn:uuid:vc-partner-conformance",
+          "issuanceDate": "2026-01-01T00:00:00Z",
+          "issuer": "did:web:atumlabs.xyz",
+          "type": [
+            "VerifiableCredential",
+            "PartnerAttestationCredential"
+          ],
+          "proof": {
+            "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "created": "2026-01-01T00:00:00Z",
+            "verificationMethod": "did:web:atumlabs.xyz#key-1",
+            "proofPurpose": "assertionMethod",
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..txhdfsFF6uZqCQG77iQ8znmBVZCwmnWrQ-satW1hzU9lZH5csBrNJjmWNGwfkGOqui2kSu_yXdN0Ri1zVtgyLRs"
+          }
+        }
+      ],
+      "proof": {
+        "type": "Ed25519Signature2020",
+        "created": "2026-04-01T00:00:00.000Z",
+        "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9#blockchainAccountId",
+        "proofPurpose": "authentication",
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "proofValue": "z2K9TWxZ8CA19qJXgsSu3TCWq5usbNuywGcJVD3gkduBEtGiJTVkTvK9G5n7g7bZGircc3HBYgFFcgdfLAhi2mKia"
+      }
     }
   },
   "cases": [
@@ -805,6 +949,58 @@
       "refusedWith": {
         "ts": "does not match eip155 holder address",
         "go": "does not match eip155 holder address"
+      }
+    },
+    {
+      "name": "ed25519-holder-accepted",
+      "why": "a Solana holder, signing with ed25519, carrying a partner credential about itself",
+      "envelope": "ed25519Partner",
+      "options": {
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+        "now": "2026-04-01T00:00:30.000Z",
+        "maxProofAgeMs": 300000,
+        "credentialContexts": true
+      },
+      "accepted": true
+    },
+    {
+      "name": "ed25519-no-partner-context",
+      "why": "the partner credential cannot be canonicalized without its context",
+      "envelope": "ed25519Partner",
+      "options": {
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+        "now": "2026-04-01T00:00:30.000Z",
+        "maxProofAgeMs": 300000,
+        "credentialContexts": false
+      },
+      "accepted": false,
+      "control": "ed25519-holder-accepted",
+      "refusedWith": {
+        "ts": "unknown JSON-LD context: https://partner.example/credentials/v1",
+        "go": "unknown JSON-LD context: https://partner.example/credentials/v1"
+      }
+    },
+    {
+      "name": "ed25519-partner-claim-flipped",
+      "why": "riskScore, which the partner context defines, changed after the holder signed",
+      "envelope": "ed25519ClaimFlipped",
+      "options": {
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:AKnL4NNf3DGWZJS6cPknBuEGnVsV4A4m5tgebLHaRSZ9",
+        "now": "2026-04-01T00:00:30.000Z",
+        "maxProofAgeMs": 300000,
+        "credentialContexts": true
+      },
+      "accepted": false,
+      "control": "ed25519-holder-accepted",
+      "refusedWith": {
+        "ts": "ed25519 signature verification failed",
+        "go": "ed25519 VP signature verification failed"
       }
     }
   ]

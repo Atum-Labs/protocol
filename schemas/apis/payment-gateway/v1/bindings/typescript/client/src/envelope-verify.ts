@@ -49,9 +49,9 @@ export interface VerifyEnvelopeOptions {
 
 /** What {@link verifyEnvelope} returns. */
 export interface VerifiedEnvelope {
-  /** The holder the signature recovered to, as a did:pkh identifier. */
+  /** The holder whose key signed the envelope, as a did:pkh identifier. */
   holder: string;
-  /** The holder proof's type, e.g. `EcdsaSecp256k1RecoverySignature2020`. */
+  /** The holder proof's type: `EcdsaSecp256k1RecoverySignature2020` or `Ed25519Signature2020`. */
   cryptosuite: string;
   /**
    * Every credential in the envelope, as it arrived. Each is about the holder and within its
@@ -61,8 +61,8 @@ export interface VerifiedEnvelope {
 }
 
 /**
- * Checks a PaymentRequestEnvelope: that it is one, that its holder signature recovers to
- * `holder`, that it is bound to `challenge` and `domain`, and that every credential in it is
+ * Checks a PaymentRequestEnvelope: that it is one, that `holder`'s key signed it (secp256k1 for
+ * an EVM or Tron holder, ed25519 for a Solana or Stellar holder), that it is bound to `challenge` and `domain`, and that every credential in it is
  * about the holder and within its dates. Throws on any failure.
  *
  * It does not check the credentials' own proofs or who issued them: run {@link verifyVCProof} on

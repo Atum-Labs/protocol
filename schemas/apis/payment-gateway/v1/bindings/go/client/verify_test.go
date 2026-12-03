@@ -174,6 +174,29 @@ func TestVerifyEnvelope_ReturnsTheHolderCryptosuiteAndCredentials(t *testing.T) 
 	}
 }
 
+func TestVerifyEnvelope_AcceptsAnEd25519Holder(t *testing.T) {
+	v := sdkVectors(t)
+	for _, c := range v.Cases {
+		if c.Name != "ed25519-holder-accepted" {
+			continue
+		}
+		res, err := VerifyEnvelope(v.Envelopes[c.Envelope], VerifyEnvelopeOptions{
+			Challenge:               c.Options.Challenge,
+			Domain:                  c.Options.Domain,
+			Holder:                  c.Options.Holder,
+			ExtraCredentialContexts: partnerContexts(t),
+			Now:                     parseTime(t, c.Options.Now),
+		})
+		require.NoError(t, err)
+		require.Equal(t, "Ed25519Signature2020", res.Cryptosuite)
+		require.Equal(t, c.Options.Holder, res.Holder)
+		require.True(t, strings.HasPrefix(res.Holder, "did:pkh:solana:"), res.Holder)
+		require.Len(t, res.Credentials, 2)
+		return
+	}
+	t.Fatal("no ed25519-holder-accepted case in the vectors")
+}
+
 func TestVerifyEnvelope_ChecksTheDatesAgainstTheCurrentTimeWhenNowIsZero(t *testing.T) {
 	v := sdkVectors(t)
 	opts := vectorBuildOptions(t, v)

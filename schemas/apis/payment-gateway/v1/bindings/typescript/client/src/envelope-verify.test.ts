@@ -5,6 +5,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ethers } from 'ethers';
+import nacl from 'tweetnacl';
+import bs58 from 'bs58';
 
 import type {
   IssuerKeyResolver as UpstreamIssuerKeyResolver,
@@ -18,6 +20,7 @@ import type {
 import {
   buildEnvelopeForAccount,
   didForAccount,
+  ed25519SignerFromSecretKey,
   signerFromEthersWallet,
   verifyEnvelope,
   verifyVCProof,
@@ -120,11 +123,18 @@ const CREATED = '2026-04-01T00:00:00.000Z';
 const CHALLENGE = 'req-partner-envelope-1';
 const DOMAIN = 'did:web:devnet.atum.network';
 
+// A Solana holder, whose envelope is signed with ed25519. The Go SDK cannot build one, so the
+// vectors carry it for the Go SDK to check.
+const SOLANA_CHAIN_ID = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+const solanaKeys = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(1));
+const solanaAccount = bs58.encode(solanaKeys.publicKey);
+const solanaHolder = didForAccount(SOLANA_CHAIN_ID, solanaAccount);
+
 const at = (offsetMs: number) => new Date(Date.parse(CREATED) + offsetMs).toISOString();
 
 // A Known to Atum credential with a structural proof: the envelope checks do not verify a
 // credential's own proof, but the block must exist and match the holder's cryptosuite.
-function knownToAtumCredential(subject: string) {
+function knownToAtumCredential(subject: string, proofType = 'EcdsaSecp256k1RecoverySignature2020') {
   return {
     '@context': [
       'https://www.w3.org/2018/credentials/v1',
@@ -136,7 +146,7 @@ function knownToAtumCredential(subject: string) {
     issuanceDate: CREATED,
     credentialSubject: { id: subject, role: 'originator' },
     proof: {
-      type: 'EcdsaSecp256k1RecoverySignature2020',
+      type: proofType,
       created: CREATED,
       verificationMethod: 'did:web:devnet.atum.network#key-1',
       proofPurpose: 'assertionMethod',
@@ -173,6 +183,8 @@ interface Case {
   envelope: string;
   options: CaseOptions;
   accepted: boolean;
+  /** The accepted case this one differs from in one respect; the first accepted case if absent. */
+  control?: string;
   /** Words each SDK's refusal contains, so a case is refused for its own reason. */
   refusedWith?: { ts: string; go: string };
 }
@@ -198,8 +210,9 @@ const COMMENT =
   'the verifyEnvelope options (with or without the partner context, ' +
   'FulfillmentQuote/v1/conformance/fixtures/partner-credentials-v1-context.jsonld) and whether it ' +
   'is accepted. ' +
-  'Read by the Go client suite, which builds the same envelope and must give every case the same ' +
-  'verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec ' +
+  "An ed25519 (Solana) holder's envelope is included too. " +
+  'Read by the Go client suite, which builds the same secp256k1 envelope and must give every ' +
+  'case the same verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec ' +
   'jest src/envelope-verify.test.ts';
 
 async function buildVectors(): Promise<Vectors> {
@@ -240,6 +253,34 @@ async function buildVectors(): Promise<Vectors> {
       [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: structuredClone(PAYMENT_REQUEST_ENVELOPE_CONTEXT),
     },
   });
+
+  // The partner's credential about the Solana holder, signed by the same conformance issuer key.
+  const { proof: partnerProof, ...partnerBody } = partnerCredential();
+  const solanaPartnerCredential = await ldSigning.signVCProofSecp256k1(
+    { ...partnerBody, credentialSubject: { ...partnerBody.credentialSubject, id: solanaHolder } },
+    wallet.privateKey,
+    {
+      verificationMethod: partnerProof.verificationMethod,
+      proofPurpose: 'assertionMethod',
+      created: partnerProof.created,
+      extraCredentialContexts: partnerContexts(),
+    },
+  );
+  const ed25519Partner = await buildEnvelopeForAccount(SOLANA_CHAIN_ID, solanaAccount, {
+    holderVCs: [
+      knownToAtumCredential(solanaHolder, 'Ed25519Signature2020'),
+      solanaPartnerCredential,
+    ],
+    signer: ed25519SignerFromSecretKey(solanaKeys.secretKey),
+    challenge: CHALLENGE,
+    domain: DOMAIN,
+    created: CREATED,
+    extraCredentialContexts: partnerContexts(),
+  });
+  const ed25519ClaimFlipped = structuredClone(ed25519Partner);
+  (
+    ed25519ClaimFlipped.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
+  ).credentialSubject.riskScore = 'high';
 
   const base: CaseOptions = {
     challenge: CHALLENGE,
@@ -390,6 +431,37 @@ async function buildVectors(): Promise<Vectors> {
         go: 'does not match eip155 holder address',
       },
     },
+    {
+      name: 'ed25519-holder-accepted',
+      why: 'a Solana holder, signing with ed25519, carrying a partner credential about itself',
+      envelope: 'ed25519Partner',
+      options: { ...base, holder: solanaHolder },
+      accepted: true,
+    },
+    {
+      name: 'ed25519-no-partner-context',
+      why: 'the partner credential cannot be canonicalized without its context',
+      envelope: 'ed25519Partner',
+      options: { ...base, holder: solanaHolder, credentialContexts: false },
+      accepted: false,
+      control: 'ed25519-holder-accepted',
+      refusedWith: {
+        ts: 'unknown JSON-LD context: https://partner.example/credentials/v1',
+        go: 'unknown JSON-LD context: https://partner.example/credentials/v1',
+      },
+    },
+    {
+      name: 'ed25519-partner-claim-flipped',
+      why: 'riskScore, which the partner context defines, changed after the holder signed',
+      envelope: 'ed25519ClaimFlipped',
+      options: { ...base, holder: solanaHolder },
+      accepted: false,
+      control: 'ed25519-holder-accepted',
+      refusedWith: {
+        ts: 'ed25519 signature verification failed',
+        go: 'ed25519 VP signature verification failed',
+      },
+    },
   ];
 
   return {
@@ -410,6 +482,8 @@ async function buildVectors(): Promise<Vectors> {
       contextAsAString,
       fulfillmentQuoteEnvelope,
       typedProof,
+      ed25519Partner,
+      ed25519ClaimFlipped,
     },
     cases,
   };
@@ -453,8 +527,9 @@ describe('partner-envelope-sdk-vectors', () => {
 
   // Without the control, every refusal above could come from one broken input.
   it('each refused case differs from the accepted one in one respect', async () => {
-    const accepted = built.cases.find((c) => c.accepted)!;
+    const firstAccepted = built.cases.find((c) => c.accepted)!;
     for (const c of built.cases.filter((c) => !c.accepted)) {
+      const accepted = c.control ? built.cases.find((a) => a.name === c.control)! : firstAccepted;
       const sameEnvelope = c.envelope === accepted.envelope;
       const sameOptions = JSON.stringify(c.options) === JSON.stringify(accepted.options);
       expect([c.name, sameEnvelope !== sameOptions]).toEqual([c.name, true]);
