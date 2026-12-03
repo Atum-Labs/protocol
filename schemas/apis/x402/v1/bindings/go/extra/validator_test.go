@@ -1,0 +1,786 @@
+package extra
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
+)
+
+// The schema is embedded, so it has to compile with nothing but this module's own files on disk.
+func TestEmbeddedSchemaCompiles(t *testing.T) {
+	if len(schemaJSON) == 0 {
+		t.Fatal("embedded extra schema is empty")
+	}
+	if _, err := getValidator(); err != nil {
+		t.Fatalf("embedded extra schema failed to compile: %v", err)
+	}
+}
+
+// An empty object must fail validation, never schema loading — a loading failure means the embed is broken.
+func TestValidateReportsValidationNotLoadFailure(t *testing.T) {
+	err := Validate([]byte(`{}`))
+	if err == nil {
+		t.Fatal("expected an empty object to fail extra validation")
+	}
+	if strings.Contains(err.Error(), "failed to load") {
+		t.Fatalf("schema could not be loaded: %v", err)
+	}
+}
+
+// A mis-wired copy step would embed a different schema, which every other assertion here accepts.
+func TestEmbeddedSchemaIsThisSchema(t *testing.T) {
+	var doc struct {
+		ID string `json:"$id"`
+	}
+	if err := json.Unmarshal(schemaJSON, &doc); err != nil {
+		t.Fatalf("embedded schema is not valid JSON: %v", err)
+	}
+	// Suffix, not the whole IRI: the suffix identifies the schema regardless of host.
+	const want = "/apis/x402/v1/extra/schema.json"
+	if !strings.HasSuffix(doc.ID, want) {
+		t.Fatalf("embedded schema $id is %q, want one ending %q", doc.ID, want)
+	}
+}
+
+// The $id alone can be right while the body is the sibling's; a sibling document must not pass.
+func TestValidateRejectsThePayloadDocument(t *testing.T) {
+	raw, err := os.ReadFile("../payload/testdata/base.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(raw)
+	if err == nil {
+		t.Fatal("expected the payload example to fail extra validation")
+	}
+	// A root-level violation carries its description alone, with no field prefix.
+	requireViolation(t, err, "destination is required")
+}
+
+// The example has no folded-twin members, so the member refusal must not reject it.
+func TestValidateAcceptsTheExample(t *testing.T) {
+	raw := baseBytes(t)
+	if path, err := jsonmembers.FirstAmbiguousMember(raw); err != nil || path != "" {
+		t.Fatalf("the base document must be twin-free, got path %q, err %v", path, err)
+	}
+	if err := Validate(raw); err != nil {
+		t.Fatalf("the example extra object must validate: %v", err)
+	}
+	if err := Validate(marshal(t, baseDoc(t))); err != nil {
+		t.Fatalf("the re-encoded example extra object must validate: %v", err)
+	}
+}
+
+// null is one well-formed JSON value, so it reaches the schema, whose root type refuses it.
+func TestValidateRejectsNullDocument(t *testing.T) {
+	err := Validate([]byte(`null`))
+	if err == nil {
+		t.Fatal("expected a null document to fail extra validation")
+	}
+	requireViolation(t, err, "Invalid type. Expected: object, given: null")
+}
+
+// One violation is reported singular, with gojsonschema's dotted field path and description verbatim.
+func TestValidateFormatsASingleViolation(t *testing.T) {
+	doc := baseDoc(t)
+	setMember(t, doc, []string{"destination"}, "network", nil)
+	err := Validate(marshal(t, doc))
+	if err == nil {
+		t.Fatal("expected a null destination.network to fail extra validation")
+	}
+	const want = "validation error: destination.network: Invalid type. Expected: string, given: null"
+	if err.Error() != want {
+		t.Fatalf("error is %q, want %q", err.Error(), want)
+	}
+}
+
+// Several violations are reported plural and each one appears, joined by "; ", so none is dropped.
+func TestValidateFormatsSeveralViolations(t *testing.T) {
+	doc := baseDoc(t)
+	setMember(t, doc, []string{"destination"}, "network", nil)
+	setMember(t, doc, nil, "fulfillmentAmount", nil)
+	err := Validate(marshal(t, doc))
+	if err == nil {
+		t.Fatal("expected two null members to fail extra validation")
+	}
+	msg := err.Error()
+	const prefix = "validation errors: "
+	if !strings.HasPrefix(msg, prefix) {
+		t.Fatalf("error %q does not start with %q", msg, prefix)
+	}
+	parts := strings.Split(strings.TrimPrefix(msg, prefix), "; ")
+	if len(parts) != 2 {
+		t.Fatalf("error %q carries %d violations, want 2", msg, len(parts))
+	}
+	for _, want := range []string{
+		"destination.network: Invalid type. Expected: string, given: null",
+		"fulfillmentAmount: Invalid type. Expected: string, given: null",
+	} {
+		found := false
+		for _, p := range parts {
+			if p == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("error %q lacks the violation %q", msg, want)
+		}
+	}
+}
+
+// Anything but exactly one JSON value is refused before the schema runs, as invalid JSON.
+func TestValidateRefusesWhatIsNotExactlyOneJSONValue(t *testing.T) {
+	raw := baseBytes(t)
+	cases := map[string][]byte{
+		"trailing garbage":        append(append([]byte{}, raw...), []byte(" x")...),
+		"two documents":           append(append([]byte{}, raw...), raw...),
+		"empty input":             {},
+		"truncated document":      raw[:len(raw)/2],
+		"invalid JSON":            []byte(`{"escrow":}`),
+		"two top-level scalars":   []byte(`1 2`),
+		"invalid UTF-8 in a name": []byte("{\"\xff\":1}"),
+	}
+	for name, doc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(doc)
+			if !errors.Is(err, jsonmembers.ErrInvalidJSON) {
+				t.Fatalf("error %v is not jsonmembers.ErrInvalidJSON", err)
+			}
+		})
+	}
+}
+
+// Readers disagree on which of two folded-equal members wins, so every declared member, at every
+// level the schema reaches, refuses a twin that differs from it only in letter case.
+func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	if got, want := len(sites.declared), 15; got != want {
+		t.Fatalf("schema walk found %d declared members, want %d: %v", got, want, sites.declared)
+	}
+	for _, member := range sites.declared {
+		t.Run(member.String(), func(t *testing.T) {
+			twin := caseTwin(t, member.name)
+			doc := baseDoc(t)
+			parent := objectAt(t, doc, member.parent)
+			value, present := parent[member.name]
+			if !present {
+				value = nil
+				parent[member.name] = value
+			}
+			parent[twin] = value
+			raw := marshal(t, doc)
+			// json.Marshal sorts member names, so the later of the pair in byte order is the one
+			// the scan meets second and reports.
+			want := jsonPath(member.parent, max(member.name, twin))
+			if got, err := jsonmembers.FirstAmbiguousMember(raw); err != nil || got != want {
+				t.Fatalf("test document: scan reports %q (err %v), want %q", got, err, want)
+			}
+			requireAmbiguous(t, Validate(raw), want)
+		})
+	}
+}
+
+// An exact repeat of a member name is the degenerate fold and is refused the same way.
+func TestValidateRefusesAnExactDuplicateMember(t *testing.T) {
+	raw := marshal(t, baseDoc(t))
+	doc := append([]byte(`{"escrow":"0x938deF3968f2227dD44Dbd270C491F6CAC1F2e33",`), raw[1:]...)
+	requireAmbiguous(t, Validate(doc), "$.escrow")
+}
+
+// The refusal covers the whole document, not only the names the schema declares: two unlisted
+// members that fold together are reported as ambiguous, ahead of the closed object refusing them.
+func TestValidateRefusesFoldedUnlistedMembers(t *testing.T) {
+	doc := baseDoc(t)
+	setMember(t, doc, []string{"destination"}, "foo", 1)
+	setMember(t, doc, []string{"destination"}, "FOO", 2)
+	requireAmbiguous(t, Validate(marshal(t, doc)), "$.destination.foo")
+}
+
+// The member refusal runs before the schema, so a document with both a twin and a schema violation
+// reports the twin.
+func TestValidateReportsAmbiguityBeforeSchemaViolations(t *testing.T) {
+	doc := baseDoc(t)
+	setMember(t, doc, []string{"destination"}, "network", nil)
+	setMember(t, doc, nil, "ESCROW", "0x938deF3968f2227dD44Dbd270C491F6CAC1F2e33")
+	requireAmbiguous(t, Validate(marshal(t, doc)), "$.escrow")
+}
+
+// Every required member is checked by the schema's own walk, so a member added to the schema is
+// covered without a hand-kept list. The floor stops a walker that finds nothing from passing.
+func TestValidateRejectsNullInEveryRequiredMember(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	if got, want := len(sites.required), 12; got != want {
+		t.Fatalf("schema walk found %d required members, want %d: %v", got, want, sites.required)
+	}
+	for _, member := range sites.required {
+		t.Run(member.String(), func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, member.parent, member.name, nil)
+			requireValidationError(t, Validate(marshal(t, doc)), member.String())
+		})
+	}
+}
+
+// A const accepts exactly one value; any other value of the same JSON type is refused.
+func TestValidateRejectsAnyOtherValueAtEveryConst(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	got := make([]string, 0, len(sites.consts))
+	for _, c := range sites.consts {
+		got = append(got, c.String())
+	}
+	// The extra object carries no const today; the cases below cover any that is added.
+	want := []string{}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("schema walk found const sites %v, want %v", got, want)
+	}
+	for _, c := range sites.consts {
+		t.Run(c.String(), func(t *testing.T) {
+			doc := baseDoc(t)
+			replacement := differentValueOfSameType(t, c.value)
+			if c.contains {
+				replacement = []any{replacement}
+			}
+			setMember(t, doc, c.parent, c.name, replacement)
+			requireValidationError(t, Validate(marshal(t, doc)), c.path())
+		})
+	}
+}
+
+// An object that admits unlisted members, whether it says so or leaves additionalProperties out,
+// admits them as null.
+func TestValidateAcceptsNullInEveryOpenObject(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	got := make([]string, 0, len(sites.open))
+	for _, o := range sites.open {
+		got = append(got, o.display())
+	}
+	// Every object in the extra schema is closed today; the cases below cover any that opens.
+	want := []string{}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("schema walk found open objects %v, want %v", got, want)
+	}
+	for _, obj := range sites.open {
+		t.Run(obj.display(), func(t *testing.T) {
+			if _, listed := obj.properties[unlistedMember]; listed {
+				t.Fatalf("%q is a listed property of %s, so it does not probe additionalProperties", unlistedMember, obj.display())
+			}
+			doc := baseDoc(t)
+			setMember(t, doc, obj.path, unlistedMember, nil)
+			if err := Validate(marshal(t, doc)); err != nil {
+				t.Fatalf("null unlisted member in %s must validate: %v", obj.display(), err)
+			}
+		})
+	}
+}
+
+// A closed object refuses an unlisted member even when its value is null.
+func TestValidateRejectsNullInEveryClosedObject(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	if got, want := len(sites.closed), 2; got != want {
+		t.Fatalf("schema walk found %d closed objects, want %d: %v", got, want, sites.closed)
+	}
+	for _, obj := range sites.closed {
+		t.Run(obj.display(), func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, obj.path, unlistedMember, nil)
+			err := Validate(marshal(t, doc))
+			if err == nil {
+				t.Fatalf("null unlisted member in %s must fail validation", obj.display())
+			}
+			want := "Additional property " + unlistedMember + " is not allowed"
+			// A root-level violation carries its description alone, with no field prefix.
+			if len(obj.path) > 0 {
+				want = strings.Join(obj.path, ".") + ": " + want
+			}
+			requireViolation(t, err, want)
+		})
+	}
+}
+
+// Optional is not nullable: a member that may be absent but whose schema refuses null (a type
+// without null, a const, or an enum without null) refuses it when present.
+func TestValidateRejectsNullInEveryNullRejectingOptionalMember(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	got := make([]string, 0, len(sites.nullRejectingOptional))
+	for _, m := range sites.nullRejectingOptional {
+		got = append(got, m.String())
+	}
+	want := []string{
+		"depositRequestHashVersions",
+		"svmSignatureClusterId",
+		"svmSignatureDomainVersion",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("schema walk found null-rejecting optional members %v, want %v", got, want)
+	}
+	for _, member := range sites.nullRejectingOptional {
+		t.Run(member.String(), func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, member.parent, member.name, nil)
+			requireValidationError(t, Validate(marshal(t, doc)), member.String())
+		})
+	}
+}
+
+// unlistedMember is a member name no schema object here lists, so adding it exercises additionalProperties.
+const unlistedMember = "unlistedMember"
+
+// requireAmbiguous asserts the member refusal's exact message for path.
+func requireAmbiguous(t *testing.T, err error, path string) {
+	t.Helper()
+	want := "ambiguous member " + path + ": two members of one object fold to the same name"
+	if err == nil {
+		t.Fatalf("expected %q, got nil", want)
+	}
+	if err.Error() != want {
+		t.Fatalf("error is %q, want %q", err.Error(), want)
+	}
+}
+
+// requireValidationError asserts that one of the reported violations is at field.
+func requireValidationError(t *testing.T, err error, field string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected a validation error at %s, got nil", field)
+	}
+	for _, v := range violations(t, err) {
+		if strings.HasPrefix(v, field+": ") {
+			return
+		}
+	}
+	t.Fatalf("error %q does not name the field %s", err.Error(), field)
+}
+
+// requireViolation asserts that one of the reported violations is exactly want.
+func requireViolation(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected the violation %q, got nil", want)
+	}
+	for _, v := range violations(t, err) {
+		if v == want {
+			return
+		}
+	}
+	t.Fatalf("error %q lacks the violation %q", err.Error(), want)
+}
+
+// violations splits a validation error into its violations. No violation may carry a "(root)"
+// prefix: a root-level violation is reported by its description alone.
+func violations(t *testing.T, err error) []string {
+	t.Helper()
+	msg := err.Error()
+	var rest string
+	switch {
+	case strings.HasPrefix(msg, "validation error: "):
+		rest = strings.TrimPrefix(msg, "validation error: ")
+	case strings.HasPrefix(msg, "validation errors: "):
+		rest = strings.TrimPrefix(msg, "validation errors: ")
+	default:
+		t.Fatalf("error %q is not a validation error", msg)
+	}
+	parts := strings.Split(rest, "; ")
+	for _, v := range parts {
+		if strings.HasPrefix(v, "(root)") {
+			t.Fatalf("error %q reports a root-level violation with a %q prefix", msg, "(root)")
+		}
+	}
+	return parts
+}
+
+func baseBytes(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/base.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// baseDoc decodes numbers as json.Number so a re-marshalled document keeps every integer's spelling.
+func baseDoc(t *testing.T) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(baseBytes(t)))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func marshal(t *testing.T, doc any) []byte {
+	t.Helper()
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// objectAt returns the object at path. Every object and array on path must already exist in the
+// document, otherwise the case would not reach the member it claims to test. A segment of digits
+// is an array index: the walker refuses a property named with digits only.
+func objectAt(t *testing.T, doc map[string]any, path []string) map[string]any {
+	t.Helper()
+	var node any = doc
+	for i, seg := range path {
+		switch n := node.(type) {
+		case map[string]any:
+			next, ok := n[seg]
+			if !ok {
+				t.Fatalf("base document has no %s", strings.Join(path[:i+1], "."))
+			}
+			node = next
+		case []any:
+			idx, err := strconv.Atoi(seg)
+			if err != nil || idx < 0 || idx >= len(n) {
+				t.Fatalf("base document has no element %s", strings.Join(path[:i+1], "."))
+			}
+			node = n[idx]
+		default:
+			t.Fatalf("base document %s is neither an object nor an array", strings.Join(path[:i], "."))
+		}
+	}
+	obj, ok := node.(map[string]any)
+	if !ok {
+		t.Fatalf("base document %s is not an object", strings.Join(path, "."))
+	}
+	return obj
+}
+
+func setMember(t *testing.T, doc map[string]any, parent []string, name string, value any) {
+	t.Helper()
+	objectAt(t, doc, parent)[name] = value
+}
+
+// jsonPath spells a member's location the way the member scan reports it: "$", ".name" for an
+// object member and "[i]" for an array element.
+func jsonPath(parent []string, name string) string {
+	var b strings.Builder
+	b.WriteString("$")
+	for _, seg := range parent {
+		if isIndex(seg) {
+			b.WriteString("[" + seg + "]")
+		} else {
+			b.WriteString("." + seg)
+		}
+	}
+	b.WriteString("." + name)
+	return b.String()
+}
+
+func isIndex(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	for _, r := range seg {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// caseTwin returns name with its letter case changed, so the two differ but fold to one name.
+func caseTwin(t *testing.T, name string) string {
+	t.Helper()
+	twin := strings.ToUpper(name)
+	if twin == name {
+		twin = strings.ToLower(name)
+	}
+	if twin == name || jsonmembers.FoldMemberName(twin) != jsonmembers.FoldMemberName(name) {
+		t.Fatalf("no case twin for member name %q", name)
+	}
+	return twin
+}
+
+func differentValueOfSameType(t *testing.T, v any) any {
+	t.Helper()
+	switch c := v.(type) {
+	case string:
+		return c + "-other"
+	case float64:
+		return c + 1
+	case bool:
+		return !c
+	default:
+		t.Fatalf("no different-value rule for const %v (%T)", v, v)
+		return nil
+	}
+}
+
+type memberSite struct {
+	parent []string
+	name   string
+}
+
+func (m memberSite) String() string {
+	return strings.Join(append(append([]string{}, m.parent...), m.name), ".")
+}
+
+type constSite struct {
+	memberSite
+	value    any
+	contains bool
+}
+
+func (c constSite) path() string { return c.memberSite.String() }
+
+func (c constSite) String() string {
+	if c.contains {
+		return c.path() + " (contains)"
+	}
+	return c.path()
+}
+
+type objectSite struct {
+	path       []string
+	properties map[string]any
+}
+
+func (o objectSite) display() string {
+	if len(o.path) == 0 {
+		return "(root)"
+	}
+	return strings.Join(o.path, ".")
+}
+
+type schemaSites struct {
+	declared              []memberSite
+	required              []memberSite
+	consts                []constSite
+	open                  []objectSite
+	closed                []objectSite
+	nullRejectingOptional []memberSite
+}
+
+// annotationKeywords carry no assertion and no subschema.
+var annotationKeywords = map[string]bool{
+	"description": true, "title": true, "$comment": true, "$schema": true, "$id": true,
+	"examples": true, "default": true,
+}
+
+// leafKeywords assert on the instance without holding a subschema.
+var leafKeywords = map[string]bool{
+	"type": true, "required": true, "const": true, "enum": true, "pattern": true, "format": true,
+	"minLength": true, "maxLength": true, "minimum": true, "maximum": true,
+	"exclusiveMinimum": true, "exclusiveMaximum": true, "multipleOf": true,
+	"minItems": true, "maxItems": true, "uniqueItems": true,
+	"minProperties": true, "maxProperties": true,
+}
+
+// walkedKeywords hold subschemas the walker descends into. additionalProperties is accepted only
+// as a boolean; a schema-valued one fails the walk.
+var walkedKeywords = map[string]bool{
+	"properties": true, "items": true, "contains": true, "additionalProperties": true,
+}
+
+// walkEmbeddedSchema visits every schema reachable from the root through properties, items and
+// contains, an array's items standing for element 0 of that array. It fails closed: a keyword it
+// does not understand fails the test, so the "every" in each test above stays true as the schema
+// grows.
+func walkEmbeddedSchema(t *testing.T) schemaSites {
+	t.Helper()
+	var root map[string]any
+	if err := json.Unmarshal(schemaJSON, &root); err != nil {
+		t.Fatalf("embedded schema is not valid JSON: %v", err)
+	}
+	var sites schemaSites
+	var visit func(schema map[string]any, path []string, underContains bool)
+	visit = func(schema map[string]any, path []string, underContains bool) {
+		where := "(root)"
+		if len(path) > 0 {
+			where = strings.Join(path, ".")
+		}
+		for kw := range schema {
+			if !annotationKeywords[kw] && !leafKeywords[kw] && !walkedKeywords[kw] {
+				t.Fatalf("schema walk does not understand keyword %q at %s", kw, where)
+			}
+		}
+		if underContains {
+			// Element 0 need not be the element a contains matches, so a structural subschema
+			// there cannot be mapped onto the base document.
+			for _, kw := range []string{"properties", "items", "contains", "required", "additionalProperties"} {
+				if _, ok := schema[kw]; ok {
+					t.Fatalf("schema walk does not understand keyword %q under contains at %s", kw, where)
+				}
+			}
+			return
+		}
+
+		props := map[string]any{}
+		if raw, ok := schema["properties"]; ok {
+			p, ok := raw.(map[string]any)
+			if !ok {
+				t.Fatalf("properties at %s is not an object", where)
+			}
+			props = p
+		}
+		isObject := typeIncludes(t, schema, "object", where)
+		if len(props) > 0 && !isObject {
+			t.Fatalf("schema at %s has properties but is not typed object", where)
+		}
+		if _, ok := schema["required"]; ok && !isObject {
+			t.Fatalf("schema at %s has required but is not typed object", where)
+		}
+
+		required := map[string]bool{}
+		if raw, ok := schema["required"]; ok {
+			req, ok := raw.([]any)
+			if !ok {
+				t.Fatalf("required at %s is not an array", where)
+			}
+			for _, r := range req {
+				name, ok := r.(string)
+				if !ok {
+					t.Fatalf("required entry %v at %s is not a string", r, where)
+				}
+				required[name] = true
+				sites.required = append(sites.required, memberSite{parent: clone(path), name: name})
+			}
+		}
+
+		if isObject {
+			open := true
+			if raw, ok := schema["additionalProperties"]; ok {
+				ap, ok := raw.(bool)
+				if !ok {
+					t.Fatalf("schema walk does not understand a schema-valued additionalProperties at %s", where)
+				}
+				open = ap
+			}
+			site := objectSite{path: clone(path), properties: props}
+			if open {
+				sites.open = append(sites.open, site)
+			} else {
+				sites.closed = append(sites.closed, site)
+			}
+		} else if _, ok := schema["additionalProperties"]; ok {
+			t.Fatalf("schema at %s has additionalProperties but is not typed object", where)
+		}
+
+		names := make([]string, 0, len(props))
+		for name := range props {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if isIndex(name) {
+				t.Fatalf("property %q at %s would be read as an array index", name, where)
+			}
+			child, ok := props[name].(map[string]any)
+			if !ok {
+				t.Fatalf("property %s at %s is not a schema object", name, where)
+			}
+			member := memberSite{parent: clone(path), name: name}
+			sites.declared = append(sites.declared, member)
+			if c, ok := child["const"]; ok {
+				sites.consts = append(sites.consts, constSite{memberSite: member, value: c})
+			}
+			if contains, ok := child["contains"].(map[string]any); ok {
+				if c, ok := contains["const"]; ok {
+					sites.consts = append(sites.consts, constSite{memberSite: member, value: c, contains: true})
+				}
+			}
+			if !required[name] && rejectsNull(t, child, where+"."+name) {
+				sites.nullRejectingOptional = append(sites.nullRejectingOptional, member)
+			}
+			visit(child, append(clone(path), name), false)
+		}
+
+		if raw, ok := schema["items"]; ok {
+			items, ok := raw.(map[string]any)
+			if !ok {
+				t.Fatalf("schema walk does not understand a non-object items at %s", where)
+			}
+			visit(items, append(clone(path), "0"), false)
+		}
+		if raw, ok := schema["contains"]; ok {
+			contains, ok := raw.(map[string]any)
+			if !ok {
+				t.Fatalf("schema walk does not understand a non-object contains at %s", where)
+			}
+			visit(contains, path, true)
+		}
+	}
+	visit(root, nil, false)
+	sortSites(&sites)
+	return sites
+}
+
+// typeIncludes reports whether the schema's type keyword names want, as a string or in a list.
+func typeIncludes(t *testing.T, schema map[string]any, want, where string) bool {
+	t.Helper()
+	raw, ok := schema["type"]
+	if !ok {
+		return false
+	}
+	switch ty := raw.(type) {
+	case string:
+		return ty == want
+	case []any:
+		for _, e := range ty {
+			s, ok := e.(string)
+			if !ok {
+				t.Fatalf("type entry %v at %s is not a string", e, where)
+			}
+			if s == want {
+				return true
+			}
+		}
+		return false
+	default:
+		t.Fatalf("type at %s is neither a string nor a list", where)
+		return false
+	}
+}
+
+// rejectsNull reports whether the schema refuses a null instance through type, const or enum.
+func rejectsNull(t *testing.T, schema map[string]any, where string) bool {
+	t.Helper()
+	if _, ok := schema["type"]; ok && !typeIncludes(t, schema, "null", where) {
+		return true
+	}
+	if c, ok := schema["const"]; ok && c != nil {
+		return true
+	}
+	if raw, ok := schema["enum"]; ok {
+		values, ok := raw.([]any)
+		if !ok {
+			t.Fatalf("enum at %s is not an array", where)
+		}
+		for _, v := range values {
+			if v == nil {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func clone(path []string) []string {
+	return append([]string{}, path...)
+}
+
+func sortSites(s *schemaSites) {
+	byMember := func(m []memberSite) {
+		sort.Slice(m, func(i, j int) bool { return m[i].String() < m[j].String() })
+	}
+	byObject := func(o []objectSite) {
+		sort.Slice(o, func(i, j int) bool { return o[i].display() < o[j].display() })
+	}
+	byMember(s.declared)
+	byMember(s.required)
+	byMember(s.nullRejectingOptional)
+	byObject(s.open)
+	byObject(s.closed)
+	sort.Slice(s.consts, func(i, j int) bool { return s.consts[i].String() < s.consts[j].String() })
+}
