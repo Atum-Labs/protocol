@@ -51,7 +51,17 @@ const reservedField = "AdditionalProperties"
 // differently from a declared one escapes every rule the schema places on that member and is
 // still decoded into it.
 type MemberRules struct {
-	root *node
+	root    *node
+	read    []string        // declared root members whose values the twin scan reads
+	carried []carriedMember // root members carried for others: only their declared members are read
+}
+
+// carriedMember is a root member whose own members are partly data the reader passes on unread, such
+// as extension data a client echoes unchanged. Its member names and its declared members' values are
+// scanned for twins; the values of the members it does not declare are not.
+type carriedMember struct {
+	name     string
+	declared []string
 }
 
 // node is one schema position that can hold object members.
@@ -64,7 +74,11 @@ type node struct {
 // NewMemberRules reads schema, resolving each $ref through refs (keyed by the $ref text). It refuses
 // a schema with a keyword it does not understand where members can be declared, because a rule it
 // cannot read would leave the members under it unchecked without saying so.
-func NewMemberRules(schema []byte, refs map[string][]byte) (*MemberRules, error) {
+//
+// Each carried entry, written "$.<name>", names a root member the schema declares with properties
+// whose undeclared members are data carried for others. Without carried entries the whole document is
+// scanned for members that fold to one name.
+func NewMemberRules(schema []byte, refs map[string][]byte, carried ...string) (*MemberRules, error) {
 	parsed := make(map[string]map[string]any, len(refs))
 	for ref, raw := range refs {
 		var doc map[string]any
@@ -77,11 +91,43 @@ func NewMemberRules(schema []byte, refs map[string][]byte) (*MemberRules, error)
 	if err := json.Unmarshal(schema, &root); err != nil {
 		return nil, fmt.Errorf("schema is not a JSON object: %w", err)
 	}
-	n, err := build(root, "#", parsed)
+	n, err := build(root, "#", parsed, map[string]bool{})
 	if err != nil {
 		return nil, err
 	}
-	return &MemberRules{root: n}, nil
+	rules := &MemberRules{root: n}
+	if len(carried) == 0 {
+		return rules, nil
+	}
+
+	isCarried := make(map[string]bool, len(carried))
+	for _, entry := range carried {
+		name, ok := strings.CutPrefix(entry, "$.")
+		if !ok || name == "" || strings.ContainsAny(name, ".[") {
+			return nil, fmt.Errorf("carried member %q is not a root member written as $.<name>", entry)
+		}
+		member, declared := n.properties[name]
+		if !declared || member.properties == nil {
+			return nil, fmt.Errorf("carried member %q is not a root member the schema declares with properties", entry)
+		}
+		isCarried[name] = true
+		rules.carried = append(rules.carried, carriedMember{name: name, declared: sortedKeys(member.properties)})
+	}
+	for _, name := range sortedKeys(n.properties) {
+		if !isCarried[name] {
+			rules.read = append(rules.read, name)
+		}
+	}
+	return rules, nil
+}
+
+func sortedKeys(m map[string]*node) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 var leafKeywords = map[string]bool{
@@ -92,7 +138,9 @@ var leafKeywords = map[string]bool{
 	"$id": true, "examples": true, "default": true,
 }
 
-func build(schema map[string]any, path string, refs map[string]map[string]any) (*node, error) {
+// build reads one schema position. building holds the references being resolved on the current path,
+// so a reference that leads back to one of them is refused instead of followed forever.
+func build(schema map[string]any, path string, refs map[string]map[string]any, building map[string]bool) (*node, error) {
 	if ref, ok := schema["$ref"]; ok {
 		target, ok := ref.(string)
 		if !ok {
@@ -107,7 +155,12 @@ func build(schema map[string]any, path string, refs map[string]map[string]any) (
 				return nil, fmt.Errorf("schema %s: keyword %q beside $ref is not understood", path, keyword)
 			}
 		}
-		return build(resolved, path+"/$ref", refs)
+		if building[target] {
+			return nil, fmt.Errorf("schema %s: $ref %q leads back to itself", path, target)
+		}
+		building[target] = true
+		defer delete(building, target)
+		return build(resolved, path+"/$ref", refs, building)
 	}
 
 	n := &node{open: true}
@@ -126,7 +179,7 @@ func build(schema map[string]any, path string, refs map[string]map[string]any) (
 				if !ok {
 					return nil, fmt.Errorf("schema %s/%s: not an object schema", at, name)
 				}
-				built, err := build(child, at+"/"+name, refs)
+				built, err := build(child, at+"/"+name, refs, building)
 				if err != nil {
 					return nil, err
 				}
@@ -143,7 +196,7 @@ func build(schema map[string]any, path string, refs map[string]map[string]any) (
 			if !ok {
 				return nil, fmt.Errorf("schema %s: items that is not one object schema is not understood", at)
 			}
-			built, err := build(child, at, refs)
+			built, err := build(child, at, refs, building)
 			if err != nil {
 				return nil, err
 			}
@@ -167,16 +220,13 @@ func build(schema map[string]any, path string, refs map[string]map[string]any) (
 	return n, nil
 }
 
-// Check refuses a document that is not exactly one JSON value, whose root has two members that fold
-// to one name, that holds a number beyond the range of a float64 (no decoder of these documents can
-// hold one), or that spells a member differently from the name the schema declares for it.
-// Members the schema does not declare in an open object are not inspected: they decode into maps,
-// which match names exactly.
+// Check refuses a document that is not exactly one JSON value, that holds two members of one object
+// whose names fold to one (outside data carried for others), that holds a number no decoder of these
+// documents can hold, or that spells a member differently from the name the schema declares for it.
+// The declared-name rule applies only where the schema declares members.
 func (r *MemberRules) Check(document []byte) error {
-	if path, err := jsonmembers.FirstAmbiguousMemberIn(document, nil); err != nil {
-		return refuse(err, "%v", err)
-	} else if path != "" {
-		return refuse(nil, "ambiguous member %s: two members of one object fold to the same name", path)
+	if err := r.checkTwins(document); err != nil {
+		return err
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(document))
@@ -191,6 +241,44 @@ func (r *MemberRules) Check(document []byte) error {
 	return checkMembers(r.root, value, "$")
 }
 
+func ambiguous(path string, err error) error {
+	if err != nil {
+		return refuse(err, "%v", err)
+	}
+	if path != "" {
+		return refuse(nil, "ambiguous member %s: two members of one object fold to the same name", path)
+	}
+	return nil
+}
+
+func (r *MemberRules) checkTwins(document []byte) error {
+	if len(r.carried) == 0 {
+		return ambiguous(jsonmembers.FirstAmbiguousMember(document))
+	}
+	if err := ambiguous(jsonmembers.FirstAmbiguousMemberIn(document, r.read)); err != nil {
+		return err
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(document, &root); err != nil {
+		// Not an object at the root: the scan above read all of it.
+		return nil
+	}
+	for _, c := range r.carried {
+		raw, ok := root[c.name]
+		if !ok || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+			continue
+		}
+		path, err := jsonmembers.FirstAmbiguousMemberIn(raw, c.declared)
+		if path != "" {
+			path = "$." + c.name + strings.TrimPrefix(path, "$")
+		}
+		if err := ambiguous(path, err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func sortedNames(object map[string]any) []string {
 	names := make([]string, 0, len(object))
 	for name := range object {
@@ -203,9 +291,8 @@ func sortedNames(object map[string]any) []string {
 func checkNumbers(value any, path string) error {
 	switch v := value.(type) {
 	case json.Number:
-		// ParseFloat reports every value beyond the float64 range as an error.
-		if _, err := strconv.ParseFloat(string(v), 64); err != nil {
-			return refuse(nil, "number at %s is outside the range a float64 can hold", path)
+		if err := checkNumber(string(v), path); err != nil {
+			return err
 		}
 	case map[string]any:
 		for _, name := range sortedNames(v) {
@@ -219,6 +306,40 @@ func checkNumbers(value any, path string) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// maxNumberLength bounds the text of one number. The numbers in these documents are versions, counts
+// and small integers; a longer token only costs the decoders time.
+const maxNumberLength = 64
+
+// maxExponent bounds a number's exponent. A float64 spans about 1e-324 to 1e308, so no exponent
+// beyond this magnitude names a value one can hold, and converting such a token exactly is costly.
+const maxExponent = 400
+
+func checkNumber(token, path string) error {
+	if len(token) > maxNumberLength {
+		return refuse(nil, "number at %s has more than %d characters", path, maxNumberLength)
+	}
+	outside := func() error {
+		return refuse(nil, "number at %s is outside the range a float64 can hold", path)
+	}
+	mantissa := token
+	if i := strings.IndexAny(token, "eE"); i >= 0 {
+		mantissa = token[:i]
+		exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
+		if err != nil || exponent > maxExponent || exponent < -maxExponent {
+			return outside()
+		}
+	}
+	value, err := strconv.ParseFloat(token, 64)
+	if err != nil {
+		return outside()
+	}
+	// ParseFloat rounds a value below the smallest float64 to zero without an error.
+	if value == 0 && strings.Trim(mantissa, "-+0.") != "" {
+		return outside()
 	}
 	return nil
 }

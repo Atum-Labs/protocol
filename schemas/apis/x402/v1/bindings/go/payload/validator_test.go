@@ -162,8 +162,7 @@ func TestValidateRefusesWhatIsNotExactlyOneJSONValue(t *testing.T) {
 }
 
 // Readers disagree on which of two folded-equal members wins, so every declared member, at every
-// level the schema reaches, refuses a twin that differs from it only in letter case: at the root the
-// pair is refused as ambiguous, and below it the spelling that is not the declared one is refused.
+// level the schema reaches, refuses a twin that differs from it only in letter case as ambiguous.
 func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 	sites := walkEmbeddedSchema(t)
 	if got, want := len(sites.declared), 44; got != want {
@@ -181,14 +180,10 @@ func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 			}
 			parent[twin] = value
 			raw := marshal(t, doc)
-			if len(member.parent) > 0 {
-				requireFolded(t, validateNoPanic(t, raw), jsonPath(member.parent, twin), member.name)
-				return
-			}
 			// json.Marshal sorts member names, so the later of the pair in byte order is the one
 			// the scan meets second and reports.
-			want := jsonPath(nil, max(member.name, twin))
-			if got, err := jsonmembers.FirstAmbiguousMemberIn(raw, nil); err != nil || got != want {
+			want := jsonPath(member.parent, max(member.name, twin))
+			if got, err := jsonmembers.FirstAmbiguousMember(raw); err != nil || got != want {
 				t.Fatalf("test document: scan reports %q (err %v), want %q", got, err, want)
 			}
 			requireAmbiguous(t, validateNoPanic(t, raw), want)
@@ -203,15 +198,69 @@ func TestValidateRefusesAnExactDuplicateMember(t *testing.T) {
 	requireAmbiguous(t, Validate(doc), "$.x402Version")
 }
 
-// Undeclared members of an open object decode into a map keyed by the exact name, where two
-// spellings cannot collide, so case-distinct undeclared members below the root, and their contents,
-// are accepted.
-func TestValidateAcceptsFoldedUndeclaredMembersInAnOpenObject(t *testing.T) {
+// An exact repeat of a member name below the root is refused at every object this scheme reads:
+// the requirement echo, the signed request and its identity binding, and the payment-identifier
+// extension.
+func TestValidateRefusesAnExactDuplicateBelowTheRoot(t *testing.T) {
+	cases := []struct {
+		parent []string
+		name   string
+	}{
+		{[]string{"accepted"}, "scheme"},
+		{[]string{"accepted", "extra", "atum"}, "escrow"},
+		{[]string{"payload", "paymentRequest"}, "version"},
+		{[]string{"payload", "paymentRequest", "source"}, "account"},
+		{[]string{"payload", "paymentRequest", "sender_auth"}, "message_scheme"},
+		{[]string{"payload", "paymentRequest", "presentation"}, "holder"},
+		{[]string{"payload", "paymentRequest", "presentation", "verifiableCredential", "0"}, "issuer"},
+		{[]string{"extensions"}, "payment-identifier"},
+		{[]string{"extensions", "payment-identifier"}, "info"},
+		{[]string{"extensions", "payment-identifier", "info"}, "id"},
+	}
+	for _, c := range cases {
+		path := jsonPath(c.parent, c.name)
+		t.Run(path, func(t *testing.T) {
+			requireAmbiguous(t, validateNoPanic(t, withDuplicate(t, baseDoc(t), c.parent, c.name)), path)
+		})
+	}
+}
+
+// Extension names are read to find the payment-identifier, so two extension names that fold
+// together are refused.
+func TestValidateRefusesFoldedExtensionNames(t *testing.T) {
 	doc := baseDoc(t)
-	setMember(t, doc, []string{"extensions"}, "foo", map[string]any{"bar": 1, "BAR": 2})
-	setMember(t, doc, []string{"extensions"}, "FOO", 2)
+	setMember(t, doc, []string{"extensions"}, "foo", map[string]any{})
+	setMember(t, doc, []string{"extensions"}, "FOO", map[string]any{})
+	requireAmbiguous(t, validateNoPanic(t, marshal(t, doc)), "$.extensions.foo")
+}
+
+// A third-party extension's value is carried through unread, so twins and exact duplicates inside
+// it are accepted.
+func TestValidateAcceptsTwinsInsideAThirdPartyExtension(t *testing.T) {
+	t.Run("case twins", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions"}, "foo", map[string]any{"bar": 1, "BAR": 2})
+		if err := validateNoPanic(t, marshal(t, doc)); err != nil {
+			t.Fatalf("twins inside a third-party extension must validate: %v", err)
+		}
+	})
+	t.Run("exact duplicate", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions"}, "foo", map[string]any{"bar": 1})
+		raw := withDuplicate(t, doc, []string{"extensions", "foo"}, "bar")
+		if err := validateNoPanic(t, raw); err != nil {
+			t.Fatalf("an exact duplicate inside a third-party extension must validate: %v", err)
+		}
+	})
+}
+
+// The value of a root member the schema does not declare is carried through unread, so twins
+// inside it are accepted.
+func TestValidateAcceptsTwinsInsideAnUndeclaredRootMember(t *testing.T) {
+	doc := baseDoc(t)
+	setMember(t, doc, nil, unlistedMember, map[string]any{"bar": 1, "BAR": 2})
 	if err := validateNoPanic(t, marshal(t, doc)); err != nil {
-		t.Fatalf("case-distinct undeclared members in an open object must validate: %v", err)
+		t.Fatalf("twins inside an undeclared root member must validate: %v", err)
 	}
 }
 
@@ -237,15 +286,13 @@ func TestValidateAcceptsCaseDistinctTermsInsideAJSONLDContext(t *testing.T) {
 	}
 }
 
-// The same pair of terms placed directly in presentation are undeclared members of an open object,
-// so they are accepted too.
-func TestValidateAcceptsCaseDistinctTermsOutsideAJSONLDContext(t *testing.T) {
+// The "@context" exemption covers that member's value only: the same pair of terms placed directly
+// in the enclosing object is refused.
+func TestValidateRefusesCaseDistinctTermsOutsideAJSONLDContext(t *testing.T) {
 	doc := baseDoc(t)
 	setMember(t, doc, []string{"payload", "paymentRequest", "presentation"}, "amount", "https://example.com/terms#amount")
 	setMember(t, doc, []string{"payload", "paymentRequest", "presentation"}, "Amount", "https://example.com/terms#Amount")
-	if err := validateNoPanic(t, marshal(t, doc)); err != nil {
-		t.Fatalf("case-distinct undeclared members of presentation must validate: %v", err)
-	}
+	requireAmbiguous(t, validateNoPanic(t, marshal(t, doc)), "$.payload.paymentRequest.presentation.amount")
 }
 
 // The member refusal runs before the schema, so a document with both a twin and a schema violation
@@ -263,6 +310,7 @@ func TestValidateAppliesMemberRulesBeforeSchemaViolations(t *testing.T) {
 	t.Run("folded spelling", func(t *testing.T) {
 		doc := baseDoc(t)
 		setMember(t, doc, []string{"payload", "paymentRequest"}, "request_id", nil)
+		delete(objectAt(t, doc, []string{"accepted"}), "scheme")
 		setMember(t, doc, []string{"accepted"}, "SCHEME", "atum-escrow")
 		requireFolded(t, validateNoPanic(t, marshal(t, doc)), "$.accepted.SCHEME", "scheme")
 	})
@@ -704,6 +752,35 @@ func bindsToDeclaredField(raw []byte, member memberSite) bool {
 		return len(v) > 0
 	}
 	return true
+}
+
+// withDuplicate encodes doc with the member name of the object at parent written twice, which no
+// Go map can hold, by encoding a marker member beside it and renaming the marker.
+func withDuplicate(t *testing.T, doc map[string]any, parent []string, name string) []byte {
+	t.Helper()
+	obj := objectAt(t, doc, parent)
+	value, ok := obj[name]
+	if !ok {
+		t.Fatalf("base document has no %s", strings.Join(append(clone(parent), name), "."))
+	}
+	const marker = "duplicate-member-marker"
+	obj[marker] = value
+	raw := marshal(t, doc)
+	delete(obj, marker)
+	quotedMarker := []byte(`"` + marker + `"`)
+	if bytes.Count(raw, quotedMarker) != 1 {
+		t.Fatalf("marker member appears %d times", bytes.Count(raw, quotedMarker))
+	}
+	quotedName, err := json.Marshal(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Replace(raw, quotedMarker, quotedName, 1)
+}
+
+func requireLongNumber(t *testing.T, err error, path string) {
+	t.Helper()
+	requireExact(t, err, "number at "+path+" has more than 64 characters")
 }
 
 // unlistedMember is a member name no schema object here lists, so adding it exercises additionalProperties.
@@ -1163,4 +1240,31 @@ func sortSites(s *schemaSites) {
 	byObject(s.open)
 	byObject(s.closed)
 	sort.Slice(s.consts, func(i, j int) bool { return s.consts[i].String() < s.consts[j].String() })
+}
+
+// A number token longer than 64 characters, an exponent beyond 400 in magnitude, and a non-zero
+// number that rounds to zero are refused at a typed position before the schema runs.
+func TestValidateRefusesUnrepresentableNumberTokens(t *testing.T) {
+	cases := []struct {
+		name   string
+		number string
+		long   bool
+	}{
+		{"token longer than 64 characters", "10000000000000000000000000000000000000000000000000000000000000000", true},
+		{"exponent beyond 400 in magnitude", "1e-999999", false},
+		{"zero with an exponent beyond 400", "0e-999999", false},
+		{"non-zero number that rounds to zero", "1e-330", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, []string{"accepted"}, "maxTimeoutSeconds", json.Number(c.number))
+			err := validateNoPanic(t, marshal(t, doc))
+			if c.long {
+				requireLongNumber(t, err, "$.accepted.maxTimeoutSeconds")
+				return
+			}
+			requireNumber(t, err, "$.accepted.maxTimeoutSeconds")
+		})
+	}
 }

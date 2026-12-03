@@ -263,8 +263,7 @@ func TestValidateRefusesWhatIsNotExactlyOneJSONValue(t *testing.T) {
 }
 
 // Readers disagree on which of two folded-equal members wins, so every declared member, at every
-// level the schema reaches, refuses a twin that differs from it only in letter case: at the root the
-// pair is refused as ambiguous, and below it the spelling that is not the declared one is refused.
+// level the schema reaches, refuses a twin that differs from it only in letter case as ambiguous.
 func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 	sites := walkEmbeddedSchema(t)
 	if got, want := len(sites.declared), 20; got != want {
@@ -282,14 +281,10 @@ func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 			}
 			parent[twin] = value
 			raw := marshal(t, doc)
-			if len(member.parent) > 0 {
-				requireFolded(t, validateNoPanic(t, raw), jsonPath(member.parent, twin), member.name)
-				return
-			}
 			// json.Marshal sorts member names, so the later of the pair in byte order is the one
 			// the scan meets second and reports.
-			want := jsonPath(nil, max(member.name, twin))
-			if got, err := jsonmembers.FirstAmbiguousMemberIn(raw, nil); err != nil || got != want {
+			want := jsonPath(member.parent, max(member.name, twin))
+			if got, err := jsonmembers.FirstAmbiguousMember(raw); err != nil || got != want {
 				t.Fatalf("test document: scan reports %q (err %v), want %q", got, err, want)
 			}
 			requireAmbiguous(t, validateNoPanic(t, raw), want)
@@ -304,15 +299,30 @@ func TestValidateRefusesAnExactDuplicateMember(t *testing.T) {
 	requireAmbiguous(t, Validate(doc), "$.source")
 }
 
-// Undeclared members below the root are not scanned for twins; in a closed object the schema
-// refuses each of them as unlisted.
-func TestValidateRejectsFoldedUnlistedMembersInAClosedObject(t *testing.T) {
+// The whole document is scanned for twins, so two unlisted members below the root that fold
+// together are refused as ambiguous before the closed object's schema sees them.
+func TestValidateRefusesFoldedUnlistedMembersInAClosedObject(t *testing.T) {
 	doc := baseDoc(t)
 	setMember(t, doc, []string{"extra", "destination"}, "foo", 1)
 	setMember(t, doc, []string{"extra", "destination"}, "FOO", 2)
-	err := validateNoPanic(t, marshal(t, doc))
-	requireViolation(t, err, "extra.destination: Additional property foo is not allowed")
-	requireViolation(t, err, "extra.destination: Additional property FOO is not allowed")
+	requireAmbiguous(t, validateNoPanic(t, marshal(t, doc)), "$.extra.destination.foo")
+}
+
+// An exact repeat of a member name below the root is refused as ambiguous at its path.
+func TestValidateRefusesAnExactDuplicateBelowTheRoot(t *testing.T) {
+	cases := []struct {
+		parent []string
+		name   string
+	}{
+		{[]string{"extra", "destination"}, "network"},
+		{[]string{"extra"}, "destination"},
+	}
+	for _, c := range cases {
+		path := jsonPath(c.parent, c.name)
+		t.Run(path, func(t *testing.T) {
+			requireAmbiguous(t, validateNoPanic(t, withDuplicate(t, baseDoc(t), c.parent, c.name)), path)
+		})
+	}
 }
 
 // The member refusal runs before the schema, so a document with both a twin and a schema violation
@@ -330,6 +340,7 @@ func TestValidateAppliesMemberRulesBeforeSchemaViolations(t *testing.T) {
 	t.Run("folded spelling", func(t *testing.T) {
 		doc := baseDoc(t)
 		setMember(t, doc, []string{"source"}, "network", nil)
+		delete(objectAt(t, doc, []string{"extra", "destination"}), "address")
 		setMember(t, doc, []string{"extra", "destination"}, "ADDRESS", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
 		requireFolded(t, validateNoPanic(t, marshal(t, doc)), "$.extra.destination.ADDRESS", "address")
 	})
@@ -734,6 +745,35 @@ func bindsToDeclaredField(raw []byte, member memberSite) bool {
 		return len(v) > 0
 	}
 	return true
+}
+
+// withDuplicate encodes doc with the member name of the object at parent written twice, which no
+// Go map can hold, by encoding a marker member beside it and renaming the marker.
+func withDuplicate(t *testing.T, doc map[string]any, parent []string, name string) []byte {
+	t.Helper()
+	obj := objectAt(t, doc, parent)
+	value, ok := obj[name]
+	if !ok {
+		t.Fatalf("base document has no %s", strings.Join(append(clone(parent), name), "."))
+	}
+	const marker = "duplicate-member-marker"
+	obj[marker] = value
+	raw := marshal(t, doc)
+	delete(obj, marker)
+	quotedMarker := []byte(`"` + marker + `"`)
+	if bytes.Count(raw, quotedMarker) != 1 {
+		t.Fatalf("marker member appears %d times", bytes.Count(raw, quotedMarker))
+	}
+	quotedName, err := json.Marshal(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Replace(raw, quotedMarker, quotedName, 1)
+}
+
+func requireLongNumber(t *testing.T, err error, path string) {
+	t.Helper()
+	requireExact(t, err, "number at "+path+" has more than 64 characters")
 }
 
 // unlistedMember is a member name no schema object here lists, so adding it exercises additionalProperties.
@@ -1241,4 +1281,31 @@ func sortSites(s *schemaSites) {
 	byObject(s.open)
 	byObject(s.closed)
 	sort.Slice(s.consts, func(i, j int) bool { return s.consts[i].String() < s.consts[j].String() })
+}
+
+// A number token longer than 64 characters, an exponent beyond 400 in magnitude, and a non-zero
+// number that rounds to zero are refused at a typed position before the schema runs.
+func TestValidateRefusesUnrepresentableNumberTokens(t *testing.T) {
+	cases := []struct {
+		name   string
+		number string
+		long   bool
+	}{
+		{"token longer than 64 characters", "10000000000000000000000000000000000000000000000000000000000000000", true},
+		{"exponent beyond 400 in magnitude", "1e-999999", false},
+		{"zero with an exponent beyond 400", "0e-999999", false},
+		{"non-zero number that rounds to zero", "1e-330", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, []string{"extra"}, "quoteDeadlineSeconds", json.Number(c.number))
+			err := validateNoPanic(t, marshal(t, doc))
+			if c.long {
+				requireLongNumber(t, err, "$.extra.quoteDeadlineSeconds")
+				return
+			}
+			requireNumber(t, err, "$.extra.quoteDeadlineSeconds")
+		})
+	}
 }

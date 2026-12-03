@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
 )
@@ -49,15 +50,21 @@ func TestErrInvalidDocumentIsASentinel(t *testing.T) {
 }
 
 // Members the rules do not reach, and documents with every declared member spelled exactly, pass.
+// Without a carried member the whole document is scanned for twins, so none of these holds one.
 func TestCheckAccepts(t *testing.T) {
 	cases := map[string]string{
 		"every declared member spelled exactly":              `{"kind":"a","list":[{"mask":1}],"rows":[{}],"open":{"x":1},"implicit":{"x":1},"closed":{"x":1},"bag":{},"ref":{"deep":{"desk":1}},"tags":["a"]}`,
-		"case-distinct undeclared members of an open object": `{"open":{"foo":1,"FOO":2}}`,
-		"contents of an undeclared member of an open object": `{"open":{"y":{"Kind":1,"KIND":2,"AdditionalProperties":3,"x":{"X":1}}}}`,
-		"an object whose schema declares no properties":      `{"bag":{"Kind":1,"KIND":2,"AdditionalProperties":3}}`,
-		"array elements whose schema declares no properties": `{"rows":[{"Kind":1,"KIND":2,"additionalProperties":3}]}`,
+		"contents of an undeclared member of an open object": `{"open":{"y":{"Kind":1,"AdditionalProperties":3,"x":{"X":1}}}}`,
+		"an object whose schema declares no properties":      `{"bag":{"Kind":1,"AdditionalProperties":3}}`,
+		"array elements whose schema declares no properties": `{"rows":[{"Kind":1,"additionalProperties":3}]}`,
+		"twins inside an @context value":                     `{"open":{"@context":{"term":1,"TERM":2}}}`,
 		"the reserved name in a closed object":               `{"closed":{"AdditionalProperties":1}}`,
 		"the largest finite float64":                         `{"kind":1.7976931348623157e308,"bag":{"n":-1.7976931348623157e308}}`,
+		"zero":                                               `{"bag":{"a":0,"b":0.0,"c":-0}}`,
+		"the smallest positive float64":                      `{"bag":{"n":5e-324}}`,
+		"a small number that does not round to zero":         `{"bag":{"n":1e-300}}`,
+		"zero with an exponent of 400":                       `{"bag":{"n":0e400}}`,
+		"a 64-character number":                              `{"bag":{"n":1000000000000000000000000000000000000000000000000000000000000000}}`,
 		"an empty document object":                           `{}`,
 	}
 	rules := newRules(t)
@@ -107,6 +114,9 @@ func TestCheckRefuses(t *testing.T) {
 	folded := func(path, declared string) string {
 		return "member " + path + " folds to the declared member \"" + declared + "\" but is spelled differently"
 	}
+	long := func(path string) string {
+		return "number at " + path + " has more than 64 characters"
+	}
 	reserved := func(path string) string {
 		return "member " + path + " folds to \"AdditionalProperties\", a field the decoded type reserves"
 	}
@@ -126,6 +136,13 @@ func TestCheckRefuses(t *testing.T) {
 		{"number inside an undeclared member of an open object", `{"open":{"y":{"z":1e309}}}`, number("$.open.y.z")},
 		{"number in an array element", `{"list":[{"mask":[1e309]}]}`, number("$.list[0].mask[0]")},
 		{"number before a folded spelling", `{"KIND":1e309}`, number("$.KIND")},
+		{"exponent beyond 400", `{"bag":{"n":1e-999999}}`, number("$.bag.n")},
+		{"zero with an exponent beyond 400", `{"bag":{"n":0e-999999}}`, number("$.bag.n")},
+		{"zero with an exponent of 401", `{"bag":{"n":0e401}}`, number("$.bag.n")},
+		{"non-zero number that rounds to zero", `{"bag":{"n":1e-330}}`, number("$.bag.n")},
+		{"negative number that rounds to zero", `{"bag":{"n":-1e-400}}`, number("$.bag.n")},
+		{"65-character number", `{"bag":{"n":10000000000000000000000000000000000000000000000000000000000000000}}`, long("$.bag.n")},
+		{"65-character number that would also overflow", `{"bag":{"n":1000000000000000000000000000000000000000000000000000000000000e999}}`, long("$.bag.n")},
 
 		{"title case at the root", `{"Kind":"a"}`, folded("$.Kind", "kind")},
 		{"Kelvin sign at the root", `{"Kind":"a"}`, folded("$.Kind", "kind")},
@@ -137,7 +154,13 @@ func TestCheckRefuses(t *testing.T) {
 		{"Kelvin sign in a referenced schema", `{"ref":{"deep":{"desK":1}}}`, folded("$.ref.deep.desK", "desk")},
 		{"closed object", `{"closed":{"X":1}}`, folded("$.closed.X", "x")},
 		{"implicitly open object", `{"implicit":{"X":1}}`, folded("$.implicit.X", "x")},
-		{"twin of a declared member below the root", `{"open":{"x":1,"X":2}}`, folded("$.open.X", "x")},
+		{"twin of a declared member below the root", `{"open":{"x":1,"X":2}}`, ambiguous("$.open.X")},
+		{"exact duplicate below the root", `{"open":{"x":1,"x":2}}`, ambiguous("$.open.x")},
+		{"twin of undeclared members of an open object", `{"open":{"foo":1,"FOO":2}}`, ambiguous("$.open.FOO")},
+		{"twin inside an undeclared member", `{"open":{"y":{"Kind":1,"KIND":2}}}`, ambiguous("$.open.y.KIND")},
+		{"twin in an object without declared properties", `{"bag":{"Kind":1,"KIND":2}}`, ambiguous("$.bag.KIND")},
+		{"twin in an array element", `{"rows":[{},{"Kind":1,"KIND":2}]}`, ambiguous("$.rows[1].KIND")},
+		{"exact duplicate behind a reference", `{"ref":{"deep":{"desk":1,"desk":2}}}`, ambiguous("$.ref.deep.desk")},
 
 		{"reserved name in an open object", `{"open":{"AdditionalProperties":1}}`, reserved("$.open.AdditionalProperties")},
 		{"reserved name in lower case", `{"open":{"additionalproperties":1}}`, reserved("$.open.additionalproperties")},
@@ -153,7 +176,7 @@ func TestCheckRefuses(t *testing.T) {
 		// before "oPEN", so its element is reported though "oPEN" is shallower and written first.
 		{"depth-first in byte order", `{"oPEN":{},"list":[{"MASK":1}]}`, folded("$.list[0].MASK", "mask")},
 		{"byte order, not document order", `{"open":{"X":1},"Kind":1}`, folded("$.Kind", "kind")},
-		{"byte order within an object", `{"open":{"x":1,"additionalproperties":1,"X":1}}`, folded("$.open.X", "x")},
+		{"byte order within an object", `{"open":{"additionalproperties":1,"X":1}}`, folded("$.open.X", "x")},
 		{"byte order puts the reserved name first", `{"open":{"additionalproperties":1,"y":1}}`, reserved("$.open.additionalproperties")},
 	}
 	rules := newRules(t)
@@ -295,5 +318,138 @@ func requireSchemaError(t *testing.T, err error, mention string) {
 	}
 	if mention != "" && !strings.Contains(err.Error(), mention) {
 		t.Fatalf("error %q does not name %q", err.Error(), mention)
+	}
+}
+
+// carriedSchema has a root member, ext, whose value is carried for others: only the names of its
+// members and the values of the ones it declares are read.
+const carriedSchema = `{
+	"type": "object",
+	"properties": {
+		"kind": {"type": "object", "properties": {"k": {}}},
+		"plain": {"type": "string"},
+		"ext": {"type": "object", "properties": {"pid": {"type": "object", "properties": {"info": {}}}}}
+	}
+}`
+
+func newCarriedRules(t *testing.T) *MemberRules {
+	t.Helper()
+	rules, err := NewMemberRules([]byte(carriedSchema), nil, "$.ext")
+	if err != nil {
+		t.Fatalf("NewMemberRules: %v", err)
+	}
+	return rules
+}
+
+// What a carried member holds for others is not read, so twins there pass; so do twins inside a
+// root member the schema does not declare.
+func TestCheckWithACarriedMemberAccepts(t *testing.T) {
+	cases := map[string]string{
+		"declared members spelled exactly":                               `{"kind":{"k":1},"plain":"a","ext":{"pid":{"info":1}}}`,
+		"twins inside an undeclared member of the carried one":           `{"ext":{"foo":{"a":1,"A":2}}}`,
+		"exact duplicate inside an undeclared member of the carried one": `{"ext":{"foo":{"a":1,"a":2}}}`,
+		"twins inside an undeclared root member":                         `{"other":{"a":1,"A":2}}`,
+		"exact duplicate inside an undeclared root member":               `{"other":{"a":1,"a":2}}`,
+		"a carried member whose value is not an object":                  `{"ext":[{"a":1,"A":2}]}`,
+		"twins inside an @context value":                                 `{"kind":{"@context":{"term":1,"TERM":2}}}`,
+	}
+	rules := newCarriedRules(t)
+	for name, doc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := rules.Check([]byte(doc)); err != nil {
+				t.Fatalf("Check(%s) = %v, want nil", doc, err)
+			}
+		})
+	}
+}
+
+// Root member names, the full values of declared root members, the names inside the carried
+// member and the values of the members it declares are all read, so twins there are refused, with
+// the path rooted at the document.
+func TestCheckWithACarriedMemberRefuses(t *testing.T) {
+	ambiguous := func(path string) string {
+		return "ambiguous member " + path + ": two members of one object fold to the same name"
+	}
+	cases := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"twin of the carried member's name", `{"ext":{},"EXT":{}}`, ambiguous("$.EXT")},
+		{"repeated carried member", `{"ext":{},"ext":{}}`, ambiguous("$.ext")},
+		{"twin among the carried member's names", `{"ext":{"foo":1,"FOO":2}}`, ambiguous("$.ext.FOO")},
+		{"exact duplicate among the carried member's names", `{"ext":{"foo":1,"foo":2}}`, ambiguous("$.ext.foo")},
+		{"repeated declared member of the carried one", `{"ext":{"pid":{},"pid":{}}}`, ambiguous("$.ext.pid")},
+		{"twin inside a declared member of the carried one", `{"ext":{"pid":{"info":1,"INFO":2}}}`, ambiguous("$.ext.pid.INFO")},
+		{"duplicate deep inside a declared member of the carried one", `{"ext":{"pid":{"x":{"a":1,"a":2}}}}`, ambiguous("$.ext.pid.x.a")},
+		{"twin inside a declared root member", `{"kind":{"a":1,"A":2}}`, ambiguous("$.kind.A")},
+		{"duplicate in an array inside a declared root member", `{"kind":{"k":[{"a":1,"a":2}]}}`, ambiguous("$.kind.k[0].a")},
+		{"twin inside a declared root member without properties", `{"plain":{"a":1,"A":2}}`, ambiguous("$.plain.A")},
+		{"twin of undeclared root members", `{"other":1,"OTHER":2}`, ambiguous("$.OTHER")},
+		{"the document scan before the carried member's", `{"ext":{"foo":1,"FOO":2},"kind":{"a":1,"A":2}}`, ambiguous("$.kind.A")},
+	}
+	rules := newCarriedRules(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := rules.Check([]byte(c.doc))
+			if err == nil {
+				t.Fatalf("Check(%s) = nil, want %q", c.doc, c.want)
+			}
+			if err.Error() != c.want {
+				t.Fatalf("Check(%s) = %q, want %q", c.doc, err.Error(), c.want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		})
+	}
+	t.Run("invalid JSON inside the carried member", func(t *testing.T) {
+		err := rules.Check([]byte(`{"ext":{"foo":}}`))
+		if !errors.Is(err, jsonmembers.ErrInvalidJSON) || !errors.Is(err, ErrInvalidDocument) {
+			t.Fatalf("error %v is not both jsonmembers.ErrInvalidJSON and ErrInvalidDocument", err)
+		}
+	})
+}
+
+// A carried entry must name a root member the schema declares with properties, written "$.<name>".
+func TestNewMemberRulesRefusesAnInvalidCarriedMember(t *testing.T) {
+	for _, carried := range []string{"ext", "$.ext.pid", "$.missing", "$.plain", "$", "$."} {
+		t.Run(carried, func(t *testing.T) {
+			_, err := NewMemberRules([]byte(carriedSchema), nil, carried)
+			requireSchemaError(t, err, "")
+		})
+	}
+}
+
+// A reference chain that returns to a schema already being read is refused, naming the cycle,
+// instead of recursing forever. The timeout turns a regression into a failure, not a hang.
+func TestNewMemberRulesRefusesAReferenceCycle(t *testing.T) {
+	root := `{"type": "object", "properties": {"r": {"$ref": "a.json"}}}`
+	cases := map[string]map[string][]byte{
+		"two schemas": {
+			"a.json": []byte(`{"type": "object", "properties": {"b": {"$ref": "b.json"}}}`),
+			"b.json": []byte(`{"type": "object", "properties": {"a": {"$ref": "a.json"}}}`),
+		},
+		"self reference": {
+			"a.json": []byte(`{"type": "object", "properties": {"self": {"$ref": "a.json"}}}`),
+		},
+		"through array elements": {
+			"a.json": []byte(`{"type": "array", "items": {"$ref": "a.json"}}`),
+		},
+	}
+	for name, refs := range cases {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan error, 1)
+			go func() {
+				_, err := NewMemberRules([]byte(root), refs)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				requireSchemaError(t, err, "a.json")
+			case <-time.After(10 * time.Second):
+				t.Fatal("NewMemberRules did not return for a reference cycle")
+			}
+		})
 	}
 }
