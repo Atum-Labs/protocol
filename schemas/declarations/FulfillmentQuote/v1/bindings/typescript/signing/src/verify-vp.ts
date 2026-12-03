@@ -930,6 +930,29 @@ function holderEquals(a: string, b: string): boolean {
   }
 }
 
+// sameAccountDID returns true when two did:pkh URIs name the same account:
+// the same namespace and address, under holderEquals' rules for each, whatever
+// chain reference each names. A quote's verificationMethod names the chain its
+// signer chose, while a presentation's holder names the payment's source
+// chain, so a caller tying a quote's signer to a presentation's holder
+// compares accounts, as the gateway does when it takes the holder from the
+// source chain and the quote's recovered signer. Fails closed on malformed
+// input.
+export function sameAccountDID(a: string, b: string): boolean {
+  const aSeg = splitDIDPKH(a);
+  const bSeg = splitDIDPKH(b);
+  if (!aSeg || !bSeg) return false;
+  for (let i = 0; i < 3; i++) {
+    if ((aSeg[i] ?? "").toLowerCase() !== (bSeg[i] ?? "").toLowerCase()) return false;
+  }
+  switch (aSeg[2].toLowerCase()) {
+    case "eip155":
+      return aSeg[4].toLowerCase() === bSeg[4].toLowerCase();
+    default:
+      return aSeg[4] === bSeg[4];
+  }
+}
+
 // signerMatchesHolderSecp256k1 ties the recovered EVM-style hex
 // address to envelope.Holder under the holder's chain namespace.
 // Mirror of Go ld-verification's same-named helper — closes the

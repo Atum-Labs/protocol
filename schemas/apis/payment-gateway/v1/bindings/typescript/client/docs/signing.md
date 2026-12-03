@@ -204,7 +204,10 @@ carry `settler_identity`: the winning settler's DID, the Known to Atum roles the
 for, and the presentation the settler signed for that quote. `verifySettlerIdentity` checks the
 presentation yourself instead of taking the gateway's word for it: the holder's signature
 verifies, it is bound to the payment's `quote_id` and to the network's settler domain, and its
-holder is `settler_identity.did`.
+holder is `settler_identity.did`. When the response also carries the awarded quote
+(`fulfillment_quote`), it checks that quote too: its signature verifies, `quote_id` is its hash,
+and its signer is the presentation's holder. `quoteChecked` says whether it did; without the
+quote, that the settler signed this quote is the gateway's statement.
 
 ```ts
 import {
@@ -217,7 +220,8 @@ const settler = await verifySettlerIdentity(status, {
   expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
 });
 if (settler.valid) {
-  // settler.did signed this payment's quote. Check the issuers and proofs of
+  // settler.did presented for this payment's quote; when settler.quoteChecked,
+  // it also signed that quote. Check the issuers and proofs of
   // settler.knownToAtumCredentials and settler.otherCredentials yourself.
 }
 ```

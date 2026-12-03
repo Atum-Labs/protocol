@@ -1796,7 +1796,9 @@ type SenderAuthMessageScheme string
 // SettlerIdentity Who settled the payment, as the winning settler presented itself on its quote.
 //
 // `did` is the holder whose signature over `presentation` the gateway verified when the
-// quote arrived; it is also the key that signed the quote. `roles` lists the Known to Atum
+// quote arrived, and the account the gateway found had signed the quote. A caller holding
+// the quote (`fulfillment_quote`, where the response carries it) can check that link
+// itself. `roles` lists the Known to Atum
 // roles the gateway could vouch for: those of Known to Atum credentials whose signature it
 // verified and whose issuer it trusts. It is absent when the gateway checked neither in
 // that environment. `presentation` is the settler's signed presentation: its Known to Atum

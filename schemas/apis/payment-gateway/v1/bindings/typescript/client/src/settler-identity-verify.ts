@@ -2,6 +2,7 @@
 // status or completed response carries it in settler_identity.
 
 import type { GetPaymentStatusResponse } from './generated/types.gen';
+import { verifyFulfillmentQuote } from './quote-verify';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- a static import would create a type
    edge into @atum-labs/schema-declarations, whose raw .ts entry points fail the DTS build with
@@ -40,6 +41,13 @@ export interface SettlerIdentityVerification {
   valid: boolean;
   /** The settler's DID, the presentation's holder. Absent when it does not verify. */
   did?: string;
+  /**
+   * Whether the quote's signer was checked: true when the response carried `fulfillment_quote`,
+   * it verified, `quote_id` is its hash and its signer is `did`; false when the response carried
+   * no `fulfillment_quote`, so that `did` signed this quote is the gateway's statement. Absent
+   * when the presentation does not verify.
+   */
+  quoteChecked?: boolean;
   /** The settler's Known to Atum credentials. Their own proofs are not checked here. */
   knownToAtumCredentials?: unknown[];
   /** The other credentials the settler presented, untouched, for you to check. */
@@ -51,12 +59,17 @@ export interface SettlerIdentityVerification {
 /**
  * Checks the winning settler's presentation from a payment's status or completed response: the
  * holder's signature verifies, it is bound to the payment's `quote_id` and to `expectedDomain`,
- * and its holder is `settler_identity.did`. It does not decide whom to trust, and it does not
+ * and its holder is `settler_identity.did`. When the response carries `fulfillment_quote`, it also
+ * checks that quote: its signature verifies, `quote_id` is its hash, and its signer is the
+ * presentation's holder (`quoteChecked: true`). Without it, that `did` signed this quote is the
+ * gateway's statement (`quoteChecked: false`). It does not decide whom to trust, and it does not
  * verify the credentials' own proofs: check the issuers and proofs of the credentials it returns.
  * Never throws on a bad presentation; it answers `valid: false` with a `reason`.
  */
 export async function verifySettlerIdentity(
-  response: Pick<GetPaymentStatusResponse, 'quote_id' | 'settler_identity'>,
+  response: Pick<GetPaymentStatusResponse, 'quote_id' | 'settler_identity'> & {
+    fulfillment_quote?: unknown;
+  },
   options: VerifySettlerIdentityOptions,
 ): Promise<SettlerIdentityVerification> {
   const identity = response.settler_identity;
@@ -82,9 +95,29 @@ export async function verifySettlerIdentity(
   } catch (e) {
     return { valid: false, reason: `the settler's presentation does not verify: ${messageOf(e)}` };
   }
+  const quoteChecked =
+    response.fulfillment_quote !== undefined && response.fulfillment_quote !== null;
+  if (quoteChecked) {
+    const quote = await verifyFulfillmentQuote({
+      quote_id: response.quote_id,
+      fulfillment_quote: response.fulfillment_quote,
+    } as Parameters<typeof verifyFulfillmentQuote>[0]);
+    if (!quote.valid) {
+      return { valid: false, reason: `the payment's quote does not check: ${quote.reason}` };
+    }
+    // The quote's DID names the chain its signer chose; the holder names the source chain. The
+    // same key signed both when they name the same account.
+    if (!quote.signerDID || !ldSigning.sameAccountDID(quote.signerDID, result.holder)) {
+      return {
+        valid: false,
+        reason: `the quote's signer ${quote.signerDID} is not the presentation holder ${result.holder}`,
+      };
+    }
+  }
   return {
     valid: true,
     did: result.holder,
+    quoteChecked,
     knownToAtumCredentials: result.attestedClaims,
     otherCredentials: result.passThroughClaims,
   };

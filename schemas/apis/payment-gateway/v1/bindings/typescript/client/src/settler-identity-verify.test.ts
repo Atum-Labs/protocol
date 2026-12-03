@@ -77,14 +77,88 @@ async function status(overrides: { challenge?: string; did?: string } = {}) {
   };
 }
 
+// signQuote names chain 1 in the quote's DID, while the holder names the source chain: the same
+// account either way.
+const QUOTE = {
+  version: '1.0',
+  source_amount: '1000000',
+  award_deadline: '2035-01-15T11:00:00Z',
+  source: {
+    id: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    account: '0x742d35CC6634c0532925a3B8d8c5e48C4e6B4A72',
+  },
+  destination: {
+    id: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    account: '0x0707070707070707070707070707070707070707',
+  },
+  payment_request_json: '{"request_id":"qr-1"}',
+};
+
+async function signedQuote(signer: ethers.Wallet = settler) {
+  const fulfillmentQuote = (await ldSigning.signQuote(
+    { ...QUOTE, settler_address: signer.address },
+    signer.privateKey,
+    { created: '2035-01-15T10:00:00Z' },
+  )) as Record<string, unknown>;
+  const quoteId = (await ldSigning.computeQuoteHash(fulfillmentQuote)) as string;
+  return { quoteId, fulfillmentQuote };
+}
+
+// A completed response carrying the awarded quote, with the settler's presentation bound to
+// quoteId (the quote's hash unless told otherwise).
+async function completedWithQuote(quote: { quoteId: string; fulfillmentQuote: unknown }) {
+  return {
+    quote_id: quote.quoteId,
+    fulfillment_quote: quote.fulfillmentQuote,
+    settler_identity: {
+      did: HOLDER,
+      roles: ['settler'],
+      presentation: await presentation(quote.quoteId),
+    },
+  };
+}
+
 describe('verifySettlerIdentity', () => {
   it("verifies the winning settler's presentation and hands back both credentials", async () => {
     const got = await verifySettlerIdentity(await status(), { expectedDomain: DOMAIN });
 
     expect(got.valid).toBe(true);
     expect(got.did).toBe(HOLDER);
+    expect(got.quoteChecked).toBe(false);
     expect(got.knownToAtumCredentials).toHaveLength(1);
     expect(got.otherCredentials).toEqual([OTHER]);
+  });
+
+  it('checks the quote the response carries was signed by the presentation holder', async () => {
+    const got = await verifySettlerIdentity(await completedWithQuote(await signedQuote()), {
+      expectedDomain: DOMAIN,
+    });
+
+    expect(got.valid).toBe(true);
+    expect(got.did).toBe(HOLDER);
+    expect(got.quoteChecked).toBe(true);
+  });
+
+  it('refuses a quote signed by a key other than the presentation holder', async () => {
+    const other = new ethers.Wallet(ethers.id('settler-identity test other settler'));
+    const got = await verifySettlerIdentity(await completedWithQuote(await signedQuote(other)), {
+      expectedDomain: DOMAIN,
+    });
+
+    expect(got.valid).toBe(false);
+    expect(got.reason).toContain(`did:pkh:eip155:1:${other.address.toLowerCase()}`);
+    expect(got.reason).toMatch(/is not the presentation holder/);
+  });
+
+  it("refuses a quote_id that is not the quote's hash", async () => {
+    const { fulfillmentQuote } = await signedQuote();
+    const got = await verifySettlerIdentity(
+      await completedWithQuote({ quoteId: QUOTE_ID, fulfillmentQuote }),
+      { expectedDomain: DOMAIN },
+    );
+
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/quote_id is not the quote's hash/);
   });
 
   it('refuses a presentation bound to another quote', async () => {
