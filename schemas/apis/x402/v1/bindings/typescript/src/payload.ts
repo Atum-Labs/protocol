@@ -119,15 +119,15 @@ export interface AtumEscrowPayload {
         [k: string]: unknown;
       };
       /**
-       * Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. It travels with the payment so the business receiving it can check the credentials. Only its core fields are constrained here; the full envelope validates against the declaration.
+       * Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. Its holder must be the account that signed the payment request's own `proof`. `/verify` checks only its shape; `/settle` submits it with the payment, which verifies it as `POST /v1/payments` does. Only its core fields are constrained here; the full envelope validates against the declaration.
        */
       presentation?: {
         /**
-         * MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1.
+         * MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second names the declaration the holder signed: a presentation without it does not verify.
          */
         type: string[];
         /**
-         * did:pkh of the account presenting the credentials and signing this presentation.
+         * did:pkh of the account presenting the credentials and signing this presentation. It must be the account that signed the payment request's own `proof`: a presentation on an unsigned request does not verify.
          */
         holder: string;
         /**

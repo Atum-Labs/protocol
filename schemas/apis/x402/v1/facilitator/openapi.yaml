@@ -33,7 +33,8 @@ paths:
         Checks the credential against the selected requirement, including the
         sender authorization, escrow terms, that destination and fulfillment amount
         equal the requirement's, and that the signed source cap does not exceed the
-        advertised amount. Does not move funds.
+        advertised amount. A presentation on the payment request is checked only
+        for its shape. Does not move funds.
       requestBody:
         required: true
         content:
@@ -59,7 +60,8 @@ paths:
         configured to wait for that. Returns the settlement transaction and
         network; extensions.atum.state says whether the payment is finalizing (on
         chain, not yet final) or completed. Asynchronous settlement beyond the
-        synchronous window is a deferred extension.
+        synchronous window is a deferred extension. A presentation on the payment
+        request is submitted with it and verified as on POST /v1/payments.
       requestBody:
         required: true
         content:

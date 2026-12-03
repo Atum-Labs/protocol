@@ -265,9 +265,11 @@ type SchemaJsonPayloadPaymentRequest struct {
 	// Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation
 	// in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1),
 	// bound to this request by proof.challenge (its request_hash) and to the
-	// environment by proof.domain. It travels with the payment so the business
-	// receiving it can check the credentials. Only its core fields are constrained
-	// here; the full envelope validates against the declaration.
+	// environment by proof.domain. Its holder must be the account that signed the
+	// payment request's own `proof`. `/verify` checks only its shape; `/settle`
+	// submits it with the payment, which verifies it as `POST /v1/payments` does.
+	// Only its core fields are constrained here; the full envelope validates against
+	// the declaration.
 	Presentation *SchemaJsonPayloadPaymentRequestPresentation `json:"presentation,omitempty" yaml:"presentation,omitempty" mapstructure:"presentation,omitempty"`
 
 	// QuoteDeadline corresponds to the JSON schema field "quote_deadline".
@@ -333,18 +335,23 @@ func (j *SchemaJsonPayloadPaymentRequestDestinationElem) UnmarshalJSON(value []b
 // Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation
 // in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1),
 // bound to this request by proof.challenge (its request_hash) and to the
-// environment by proof.domain. It travels with the payment so the business
-// receiving it can check the credentials. Only its core fields are constrained
-// here; the full envelope validates against the declaration.
+// environment by proof.domain. Its holder must be the account that signed the
+// payment request's own `proof`. `/verify` checks only its shape; `/settle`
+// submits it with the payment, which verifies it as `POST /v1/payments` does. Only
+// its core fields are constrained here; the full envelope validates against the
+// declaration.
 type SchemaJsonPayloadPaymentRequestPresentation struct {
 	// did:pkh of the account presenting the credentials and signing this
-	// presentation.
+	// presentation. It must be the account that signed the payment request's own
+	// `proof`: a presentation on an unsigned request does not verify.
 	Holder string `json:"holder" yaml:"holder" mapstructure:"holder"`
 
 	// Proof corresponds to the JSON schema field "proof".
 	Proof SchemaJsonPayloadPaymentRequestPresentationProof `json:"proof" yaml:"proof" mapstructure:"proof"`
 
-	// MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1.
+	// MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second
+	// names the declaration the holder signed: a presentation without it does not
+	// verify.
 	Type []string `json:"type" yaml:"type" mapstructure:"type"`
 
 	// VerifiableCredential corresponds to the JSON schema field

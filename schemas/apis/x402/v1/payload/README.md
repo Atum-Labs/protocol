@@ -19,7 +19,13 @@ Presentation that holds one or more issuer-signed credentials about the payer an
 conforms to `declarations/PaymentRequestEnvelope/v1`. Its `proof.challenge` is the
 request's `request_hash` (the content hash of the whole request) and its
 `proof.domain` names the environment, so a presentation belongs to one request.
-It travels with the payment so the business receiving it can check the
-credentials.
+Its `holder` must be the account that signed the payment request's own `proof`,
+and its `type` must contain `PaymentRequestEnvelope`.
+
+`/verify` checks only its shape. `/settle` submits it with the payment, where it
+is verified as on `POST /v1/payments` and identifies the originator in place of
+the resource server's own credentials. A presentation on an unsigned request, or
+on one another account signed, does not verify, so attach one only when its
+holder signed the request.
 
 `schema.json` is the source of truth; `example.json` is validated against it.

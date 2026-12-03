@@ -56,6 +56,7 @@ export type {
   SignedAwardRequestEnvelope,
 } from './award-envelope';
 export type {
+  DeclarationRequest,
   SignedDeclaration,
   SignDeclarationOptions,
   VerifyDeclarationResult,

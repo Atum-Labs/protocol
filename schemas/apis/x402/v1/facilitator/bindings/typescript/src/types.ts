@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Validate a payment credential against a requirement.
-         * @description Checks the credential against the selected requirement, including the sender authorization, escrow terms, that destination and fulfillment amount equal the requirement's, and that the signed source cap does not exceed the advertised amount. Does not move funds.
+         * @description Checks the credential against the selected requirement, including the sender authorization, escrow terms, that destination and fulfillment amount equal the requirement's, and that the signed source cap does not exceed the advertised amount. A presentation on the payment request is checked only for its shape. Does not move funds.
          *
          */
         post: operations["verify"];
@@ -36,7 +36,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a validated payment for settlement.
-         * @description Submits the request to the Atum network for settlement and resolves synchronously within the requirement's maxTimeoutSeconds: once the payout to the recipient is on chain, or once it is final when the facilitator is configured to wait for that. Returns the settlement transaction and network; extensions.atum.state says whether the payment is finalizing (on chain, not yet final) or completed. Asynchronous settlement beyond the synchronous window is a deferred extension.
+         * @description Submits the request to the Atum network for settlement and resolves synchronously within the requirement's maxTimeoutSeconds: once the payout to the recipient is on chain, or once it is final when the facilitator is configured to wait for that. Returns the settlement transaction and network; extensions.atum.state says whether the payment is finalizing (on chain, not yet final) or completed. Asynchronous settlement beyond the synchronous window is a deferred extension. A presentation on the payment request is submitted with it and verified as on POST /v1/payments.
          *
          */
         post: operations["settle"];
@@ -258,11 +258,11 @@ export interface components {
                     } & {
                         [key: string]: unknown;
                     };
-                    /** @description Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. It travels with the payment so the business receiving it can check the credentials. Only its core fields are constrained here; the full envelope validates against the declaration. */
+                    /** @description Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. Its holder must be the account that signed the payment request's own `proof`. `/verify` checks only its shape; `/settle` submits it with the payment, which verifies it as `POST /v1/payments` does. Only its core fields are constrained here; the full envelope validates against the declaration. */
                     presentation?: {
-                        /** @description MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1. */
+                        /** @description MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second names the declaration the holder signed: a presentation without it does not verify. */
                         type: string[];
-                        /** @description did:pkh of the account presenting the credentials and signing this presentation. */
+                        /** @description did:pkh of the account presenting the credentials and signing this presentation. It must be the account that signed the payment request's own `proof`: a presentation on an unsigned request does not verify. */
                         holder: string;
                         verifiableCredential: {
                             [key: string]: unknown;

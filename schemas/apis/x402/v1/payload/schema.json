@@ -147,19 +147,19 @@
             "presentation": {
               "type": "object",
               "additionalProperties": true,
-              "description": "Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. It travels with the payment so the business receiving it can check the credentials. Only its core fields are constrained here; the full envelope validates against the declaration.",
+              "description": "Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. Its holder must be the account that signed the payment request's own `proof`. `/verify` checks only its shape; `/settle` submits it with the payment, which verifies it as `POST /v1/payments` does. Only its core fields are constrained here; the full envelope validates against the declaration.",
               "required": ["type", "holder", "verifiableCredential", "proof"],
               "properties": {
                 "type": {
                   "type": "array",
-                  "description": "MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1.",
+                  "description": "MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second names the declaration the holder signed: a presentation without it does not verify.",
                   "contains": { "const": "VerifiablePresentation" },
                   "items": { "type": "string" }
                 },
                 "holder": {
                   "type": "string",
                   "pattern": "^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$",
-                  "description": "did:pkh of the account presenting the credentials and signing this presentation."
+                  "description": "did:pkh of the account presenting the credentials and signing this presentation. It must be the account that signed the payment request's own `proof`: a presentation on an unsigned request does not verify."
                 },
                 "verifiableCredential": {
                   "type": "array",

@@ -329,3 +329,40 @@ func TestPresentationDomainNamesEachEnvironment(t *testing.T) {
 		}
 	}
 }
+
+// The gateway checks that the signed `type` names the declaration, so a presentation built
+// from the reference alone must carry the term.
+func TestPaymentRequestEnvelopeTypeNamesTheDeclaration(t *testing.T) {
+	env := mustSchema(t, loadSpecSchemas(t), "PaymentRequestEnvelope")
+	if desc := env.Properties["type"].Description; !strings.Contains(desc, "`PaymentRequestEnvelope`") {
+		t.Errorf("type does not say it must contain PaymentRequestEnvelope: %q", desc)
+	}
+	types, _ := env.Example.(map[string]any)["type"].([]any)
+	for _, want := range []string{"VerifiablePresentation", "PaymentRequestEnvelope"} {
+		found := false
+		for _, got := range types {
+			found = found || got == want
+		}
+		if !found {
+			t.Errorf("the example's type %v lacks %q", types, want)
+		}
+	}
+}
+
+// The holder is checked against the account that signed the request's own proof, which may
+// not be the account paying.
+func TestPresentationHolderIsTheRequestSigner(t *testing.T) {
+	env := mustSchema(t, loadSpecSchemas(t), "PaymentRequestEnvelope")
+	const signer = "signed the request's own `proof`"
+	for where, text := range map[string]string{
+		"description": env.Description,
+		"holder":      env.Properties["holder"].Description,
+	} {
+		if !strings.Contains(strings.Join(strings.Fields(text), " "), signer) {
+			t.Errorf("%s does not say the holder %s: %q", where, signer, text)
+		}
+	}
+	if strings.Contains(env.Description, "about the payer") {
+		t.Errorf("description calls the credentials the payer's: %q", env.Description)
+	}
+}

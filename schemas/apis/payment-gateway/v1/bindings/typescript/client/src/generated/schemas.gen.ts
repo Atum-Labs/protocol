@@ -2762,10 +2762,13 @@ export const $ChainDefaultsByChain = {
 
 export const $PaymentRequestEnvelope = {
     type: 'object',
-    description: `Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+    description: `Optional. The originator's credentials, presented with this request: a W3C Verifiable
 Presentation that holds one or more issuer-signed credentials and is signed by its
 \`holder\` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
-\`proof.challenge\` binds it to this request and \`proof.domain\` to the environment.
+The holder is the account that signed the request's own \`proof\`, which
+\`signDeclaration\` attaches: a presentation on an unsigned request, or on one another
+account signed, does not verify. \`proof.challenge\` binds it to this request and
+\`proof.domain\` to the environment.
 \`buildEnvelope\` from \`@atumlabs/payment-gateway-client/signing\` builds and signs it for
 a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 
@@ -2792,15 +2795,18 @@ https://w3id.org/security/suites/ed25519-2020/v1). \`buildEnvelope\` adds all th
         },
         type: {
             type: 'array',
-            description: 'Must contain `VerifiablePresentation`.',
+            description: `Must contain \`VerifiablePresentation\` and \`PaymentRequestEnvelope\`. The second names
+the declaration the holder signed: a presentation without it does not verify.
+\`buildEnvelope\` adds both.`,
             items: {
                 type: 'string'
             },
-            example: ['VerifiablePresentation']
+            example: ['VerifiablePresentation', 'PaymentRequestEnvelope']
         },
         holder: {
             type: 'string',
-            description: 'did:pkh of the account presenting the credentials and signing this presentation.',
+            description: `did:pkh of the account presenting the credentials and signing this presentation. It
+must be the account that signed the request's own \`proof\`.`,
             pattern: '^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$',
             example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
         },
@@ -2820,7 +2826,7 @@ https://w3id.org/security/suites/ed25519-2020/v1). \`buildEnvelope\` adds all th
     'x-go-type': 'json.RawMessage',
     example: {
         '@context': ['https://www.w3.org/2018/credentials/v1', 'https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld', 'https://w3id.org/security/suites/secp256k1recovery-2020/v2'],
-        type: ['VerifiablePresentation'],
+        type: ['VerifiablePresentation', 'PaymentRequestEnvelope'],
         holder: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360',
         verifiableCredential: [
             {

@@ -396,10 +396,13 @@ type CreateQuoteRequest struct {
 	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
-	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+	// Presentation Optional. The originator's credentials, presented with this request: a W3C Verifiable
 	// Presentation that holds one or more issuer-signed credentials and is signed by its
 	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
-	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
+	// The holder is the account that signed the request's own `proof`, which
+	// `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+	// account signed, does not verify. `proof.challenge` binds it to this request and
+	// `proof.domain` to the environment.
 	// `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
 	// a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 	//
@@ -876,10 +879,13 @@ type PaymentRequest struct {
 	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
-	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+	// Presentation Optional. The originator's credentials, presented with this request: a W3C Verifiable
 	// Presentation that holds one or more issuer-signed credentials and is signed by its
 	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
-	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
+	// The holder is the account that signed the request's own `proof`, which
+	// `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+	// account signed, does not verify. `proof.challenge` binds it to this request and
+	// `proof.domain` to the environment.
 	// `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
 	// a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 	//
@@ -969,10 +975,13 @@ type PaymentRequest_Executor struct {
 	union json.RawMessage
 }
 
-// PaymentRequestEnvelope Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+// PaymentRequestEnvelope Optional. The originator's credentials, presented with this request: a W3C Verifiable
 // Presentation that holds one or more issuer-signed credentials and is signed by its
 // `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
-// `proof.challenge` binds it to this request and `proof.domain` to the environment.
+// The holder is the account that signed the request's own `proof`, which
+// `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+// account signed, does not verify. `proof.challenge` binds it to this request and
+// `proof.domain` to the environment.
 // `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
 // a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 //
@@ -1883,10 +1892,13 @@ type SubmitPaymentRequest struct {
 	// it.
 	OriginatorAuth *VerifiableCredentialAuth `json:"originator_auth,omitempty"`
 
-	// Presentation Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+	// Presentation Optional. The originator's credentials, presented with this request: a W3C Verifiable
 	// Presentation that holds one or more issuer-signed credentials and is signed by its
 	// `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
-	// `proof.challenge` binds it to this request and `proof.domain` to the environment.
+	// The holder is the account that signed the request's own `proof`, which
+	// `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+	// account signed, does not verify. `proof.challenge` binds it to this request and
+	// `proof.domain` to the environment.
 	// `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
 	// a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
 	//

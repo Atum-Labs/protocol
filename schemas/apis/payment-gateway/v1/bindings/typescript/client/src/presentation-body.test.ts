@@ -5,7 +5,9 @@ import {
   buildEnvelopeForAccount,
   computeRequestHash,
   ed25519SignerFromSecretKey,
+  signDeclaration,
   signerFromEthersWallet,
+  verifyDeclaration,
 } from './signing';
 import type { CreateQuoteRequest, PaymentRequest, SubmitPaymentRequest } from './index';
 import { contractValidator, describeViolations } from './test-support/fake-gateway';
@@ -142,6 +144,28 @@ describe('presentation on a payment request', () => {
     expect(hash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(await computeRequestHash(submit)).toBe(hash);
     expect(await computeRequestHash(quote)).toBe(hash);
+  });
+
+  // The gateway takes a presentation's holder from the account that signed the request's own
+  // proof, on a quote request as on a payment.
+  it("signs a quote or submit body as its presentation's holder, with no cast", async () => {
+    const quote: CreateQuoteRequest = { ...request };
+    const signedQuote = await signDeclaration(quote, signerFromEthersWallet(wallet), {
+      chainId: 8453,
+      created: CREATED,
+    });
+    const signedSubmit = await signDeclaration(request, signerFromEthersWallet(wallet), {
+      chainId: 8453,
+      created: CREATED,
+    });
+    const presentation = await envelope();
+    const body: CreateQuoteRequest = { ...signedQuote, presentation };
+
+    expect(violation('CreateQuoteRequest', body)).toBe('');
+    for (const signed of [signedQuote, signedSubmit]) {
+      expect((await verifyDeclaration(signed)).signer.did.toLowerCase()).toBe(presentation.holder);
+    }
+    expect(await computeRequestHash(signedQuote)).toBe(await computeRequestHash(request));
   });
 
   it('stays optional', () => {

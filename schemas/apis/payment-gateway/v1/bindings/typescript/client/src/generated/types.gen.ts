@@ -2143,10 +2143,13 @@ export type ChainDefaultsByChain = {
 };
 
 /**
- * Optional. Credentials about the payer, presented with this request: a W3C Verifiable
+ * Optional. The originator's credentials, presented with this request: a W3C Verifiable
  * Presentation that holds one or more issuer-signed credentials and is signed by its
  * `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
- * `proof.challenge` binds it to this request and `proof.domain` to the environment.
+ * The holder is the account that signed the request's own `proof`, which
+ * `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+ * account signed, does not verify. `proof.challenge` binds it to this request and
+ * `proof.domain` to the environment.
  * `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
  * a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
  *
@@ -2166,11 +2169,14 @@ export type PaymentRequestEnvelope = {
      */
     '@context': Array<(string)>;
     /**
-     * Must contain `VerifiablePresentation`.
+     * Must contain `VerifiablePresentation` and `PaymentRequestEnvelope`. The second names
+     * the declaration the holder signed: a presentation without it does not verify.
+     * `buildEnvelope` adds both.
      */
     type: Array<(string)>;
     /**
-     * did:pkh of the account presenting the credentials and signing this presentation.
+     * did:pkh of the account presenting the credentials and signing this presentation. It
+     * must be the account that signed the request's own `proof`.
      */
     holder: string;
     /**

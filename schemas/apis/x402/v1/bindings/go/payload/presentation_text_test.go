@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// No published text may say a payment needs a presentation or that the facilitator verifies one.
+// No published text may say a payment needs a presentation or that /verify verifies one: /verify
+// checks its shape, and it is verified with the payment at /settle.
 var verificationClaims = []string{
 	"required for atum-escrow conformance",
 	"re-verif",
@@ -17,8 +18,9 @@ var verificationClaims = []string{
 	"equals source.account",
 	"enforces its presence",
 	"required for full x402",
-	"verifies the presentation",
-	"verify the presentation",
+	"/verify verifies",
+	"/verify checks the presentation",
+	"facilitator verifies the presentation",
 	"must carry a presentation",
 	"presentation is required",
 }
@@ -61,6 +63,7 @@ func collectDescriptions(node any, out *[]string) {
 func TestVerificationClaimsAreCaught(t *testing.T) {
 	for _, text := range []string{
 		"The facilitator verifies the presentation before it settles.",
+		"/verify verifies the presentation's credentials.",
 		"A payment must carry a presentation.",
 		"The presentation is\n  REQUIRED.",
 	} {
@@ -131,6 +134,42 @@ func TestPresentationDomainNamesEachEnvironment(t *testing.T) {
 	for _, want := range []string{"did:web:atum.network on Mainnet", "did:web:testnet.atum.network on Testnet"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("proof.domain does not say %q: %q", want, desc)
+		}
+	}
+}
+
+// A presentation is verified with the payment at /settle, and only on a request its holder
+// signed, so the text says so rather than leave a payer to attach one that cannot verify.
+func TestPresentationTextSaysWhereItIsVerified(t *testing.T) {
+	read := func(parts ...string) string {
+		raw, err := os.ReadFile(filepath.Join(append([]string{"..", "..", ".."}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(raw)), " ")
+	}
+	for doc, wants := range map[string][]string{
+		"payload/README.md": {
+			"`/verify` checks only its shape",
+			"verified as on `POST /v1/payments`",
+			"signed the payment request's own `proof`",
+			"must contain `PaymentRequestEnvelope`",
+		},
+		"payload/schema.json": {
+			"`/verify` checks only its shape",
+			"signed the payment request's own `proof`",
+			"'PaymentRequestEnvelope'",
+		},
+		"facilitator/openapi.yaml": {
+			"checked only for its shape",
+			"verified as on POST /v1/payments",
+		},
+	} {
+		text := read(strings.Split(doc, "/")...)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q", doc, want)
+			}
 		}
 	}
 }
