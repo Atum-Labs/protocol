@@ -108,6 +108,15 @@ export type {
 export { verifyFulfillmentQuote } from './quote-verify';
 export type { FulfillmentQuoteVerification } from './quote-verify';
 
+// Checking who settled a payment: the winning settler's presentation on its status or completed
+// response, bound to the payment's quote. Here rather than at the root because it canonicalizes
+// with JSON-LD.
+export { verifySettlerIdentity, SETTLER_PRESENTATION_DOMAINS } from './settler-identity-verify';
+export type {
+  VerifySettlerIdentityOptions,
+  SettlerIdentityVerification,
+} from './settler-identity-verify';
+
 // Checking what a sender_auth signature actually commits to, BEFORE signing it. The signing
 // path is deliberately blind — signPaymentRequest signs every signed_messages[] entry exactly
 // as given — so the check that makes blind signing safe has to be reachable from this package.

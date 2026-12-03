@@ -773,6 +773,13 @@ export type PaymentResponse = {
     fulfillment_authorization?: {
         [key: string]: unknown;
     };
+    /**
+     * The winning settler, as it presented itself on its quote. Present when `status` is
+     * `completed` and the settler presented credentials the gateway verified; absent when it
+     * presented none. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     error?: PaymentFailure;
     /**
      * Why the settler did not deliver, as it reported when it gave up. Present only when
@@ -875,6 +882,13 @@ export type GetPaymentStatusResponse = {
     fulfillment_authorization?: {
         [key: string]: unknown;
     };
+    /**
+     * The winning settler, as it presented itself on its quote. Present once a quote has been
+     * awarded and the settler presented credentials the gateway verified; absent when it
+     * presented none. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     error?: PaymentFailure;
     /**
      * Why the settler did not deliver, as it reported when it gave up. Present only when
@@ -925,6 +939,46 @@ export type GetPaymentStatusResponse = {
      *
      */
     decline_summary?: Array<DeclineSummaryEntry>;
+};
+
+/**
+ * Who settled the payment, as the winning settler presented itself on its quote.
+ *
+ * `did` is the holder whose signature over `presentation` the gateway verified when the
+ * quote arrived, and the account the gateway found had signed the quote. A caller holding
+ * the quote (`fulfillment_quote`, where the response carries it) can check that link
+ * itself. `roles` lists the Known to Atum roles the gateway vouches for: those of Known to
+ * Atum credentials whose signature it verified and whose issuer it trusts. It is absent
+ * when it vouches for none. `presentation` is the settler's signed presentation: its Known
+ * to Atum credential and any other credentials the settler chose to present. The gateway
+ * does not check those other credentials; verify them, and the presentation, yourself.
+ *
+ */
+export type SettlerIdentity = {
+    /**
+     * The settler's DID, the presentation's verified holder.
+     */
+    did: string;
+    /**
+     * The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
+     * vouches for none.
+     *
+     */
+    roles?: Array<(string)>;
+    /**
+     * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
+     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * settler domain of the network: `did:web:settler.atum.network` on mainnet and
+     * `did:web:settler.testnet.atum.network` on testnet.
+     *
+     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
+     * escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+     * unaffected by either. Never re-serialized through a typed representation.
+     *
+     */
+    presentation: {
+        [key: string]: unknown;
+    };
 };
 
 /**

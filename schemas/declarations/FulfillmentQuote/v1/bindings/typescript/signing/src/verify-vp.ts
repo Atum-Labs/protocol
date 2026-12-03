@@ -52,6 +52,8 @@
 //     `verifyVCProofs`) is the canonical pre-rollout safety valve.
 
 import bs58 from "bs58";
+import jsonld from "jsonld";
+import type { Options } from "jsonld";
 
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
@@ -721,6 +723,57 @@ function reservedVCTypes(options: VerifyVPOptions): string[] {
   return reserved;
 }
 
+// UndefinedMember is what undefinedMemberOf found: the condition jsonld's safe
+// mode refused, and for a member no context defines, its path.
+export interface UndefinedMember {
+  // jsonld's safe-mode event code, such as "invalid property".
+  condition: string;
+  // The member's JSON-pointer path (member names and list positions, never a
+  // value). Absent when the condition names no member.
+  path?: string;
+}
+
+// undefinedMemberOf finds a part of a presentation the holder's signature does
+// not cover: canonicalization drops a member no loaded context defines, so the
+// signature never saw it and it can change after signing. It expands the
+// presentation in jsonld's safe mode under the same per-call loader verifyVP
+// canonicalizes with, and returns the first such member, or null when every
+// part is covered. verifyVP itself is unchanged: it canonicalizes as before,
+// as the Go canonical does. A failure safe mode doesn't name (a context the
+// loader doesn't hold, say) is thrown.
+export async function undefinedMemberOf(
+  doc: object,
+  options: Pick<VerifyVPOptions, "extraEnvelopeContexts" | "extraCredentialContexts"> = {},
+): Promise<UndefinedMember | null> {
+  try {
+    await jsonld.toRDF(doc as Parameters<typeof jsonld.toRDF>[0], {
+      base: null,
+      safe: true,
+      documentLoader: verifyLoader(options as VerifyVPOptions).toJsonldLoader(),
+    } as unknown as Options.ToRdf);
+    return null;
+  } catch (err) {
+    const event = (
+      err as { details?: { event?: { code?: unknown; details?: { property?: unknown } } } } | null
+    )?.details?.event;
+    if (typeof event?.code !== "string") throw err;
+    const property = event.details?.property;
+    const path = typeof property === "string" ? memberPaths(doc, property)[0] : undefined;
+    return path === undefined ? { condition: event.code } : { condition: event.code, path };
+  }
+}
+
+// memberPaths lists the JSON-pointer paths (member names and list positions,
+// never a value) at which value holds a member named name.
+function memberPaths(value: unknown, name: string, at = ""): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => memberPaths(v, name, `${at}/${i}`));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, v]) => {
+    const here = `${at}/${key}`;
+    return [...(key === name ? [here] : []), ...memberPaths(v, name, here)];
+  });
+}
+
 // verifyContexts is the caller's extraEnvelopeContexts and
 // extraCredentialContexts together: what the per-call loader overlays.
 function verifyContexts(options: VerifyVPOptions): Record<string, unknown> | undefined {
@@ -932,6 +985,29 @@ function holderEquals(a: string, b: string): boolean {
   // case-fold. solana / tron use base58 / base58check which ARE
   // case-sensitive — case-fold there would collapse two distinct
   // accounts. Default to exact compare on unknown namespaces.
+  switch (aSeg[2].toLowerCase()) {
+    case "eip155":
+      return aSeg[4].toLowerCase() === bSeg[4].toLowerCase();
+    default:
+      return aSeg[4] === bSeg[4];
+  }
+}
+
+// sameAccountDID returns true when two did:pkh URIs name the same account:
+// the same namespace and address, under holderEquals' rules for each, whatever
+// chain reference each names. A quote's verificationMethod names the chain its
+// signer chose, while a presentation's holder names the payment's source
+// chain, so a caller tying a quote's signer to a presentation's holder
+// compares accounts, as the gateway does when it takes the holder from the
+// source chain and the quote's recovered signer. Fails closed on malformed
+// input.
+export function sameAccountDID(a: string, b: string): boolean {
+  const aSeg = splitDIDPKH(a);
+  const bSeg = splitDIDPKH(b);
+  if (!aSeg || !bSeg) return false;
+  for (let i = 0; i < 3; i++) {
+    if ((aSeg[i] ?? "").toLowerCase() !== (bSeg[i] ?? "").toLowerCase()) return false;
+  }
   switch (aSeg[2].toLowerCase()) {
     case "eip155":
       return aSeg[4].toLowerCase() === bSeg[4].toLowerCase();
