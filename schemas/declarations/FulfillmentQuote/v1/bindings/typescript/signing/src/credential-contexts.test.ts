@@ -14,6 +14,7 @@ describe("checkCredentialContexts: context documents", () => {
     ["an array", [], true],
     ["the URL instead of the document", url, true],
     ["null", null, true],
+    ["a null context", { "@context": null }, false],
   ])("%s", (_name, doc, refused) => {
     const check = () => checkCredentialContexts({ [url]: doc }, "test");
     if (refused) expect(check).toThrow(/^test: credential context refused: .* must be a parsed context document/);

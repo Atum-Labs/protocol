@@ -900,11 +900,12 @@ describe("conformance: content-addressed quote_hash parity (Go↔TS golden)", ()
 
 // Mirror of conformance_test.go's TestConformance_EnvelopeDecodeRefusals: the
 // verifier refuses while decoding exactly the rows the committed table marks
-// refused, as Go does.
+// refused, a credential row's credential on its own too, and accepts exactly
+// the rows marked accepted, as Go does.
 describe("conformance: envelope decode refusals", () => {
   type Row = {
     name: string;
-    at: "envelope" | "proof" | "credential";
+    at: "envelope" | "proof" | "credential" | "first credential";
     member: string;
     value?: unknown;
     absent?: boolean;
@@ -912,10 +913,12 @@ describe("conformance: envelope decode refusals", () => {
     whole?: unknown;
     copies?: number;
     refused: boolean;
+    accepted?: boolean;
   };
   const table = JSON.parse(readFixture("envelope-decode-refusals.json").toString("utf-8")) as { rows: Row[] };
   const base = readFixture("secp256k1-ts-pre-vp-partner.json").toString("utf-8");
   const opts: VerifyVPOptions = { ...vpHappyOptsPRE(PARTNER_SUITES[0].holder), extraCredentialContexts: partnerContexts() };
+  const issuerKeys = jwkSidecarResolver("vc-issuer-secp256k1.jwk.json");
 
   function apply(doc: Record<string, any>, row: Row): void {
     const vcs = doc.verifiableCredential as unknown[];
@@ -927,7 +930,12 @@ describe("conformance: envelope decode refusals", () => {
       doc.verifiableCredential = Array.from({ length: row.copies }, () => vcs[1]);
       return;
     }
-    const target = { envelope: doc, proof: doc.proof, credential: vcs[1] as Record<string, unknown> }[row.at];
+    const target = {
+      envelope: doc,
+      proof: doc.proof,
+      credential: vcs[1] as Record<string, unknown>,
+      "first credential": vcs[0] as Record<string, unknown>,
+    }[row.at];
     if (row.absent) {
       delete target[row.member];
     } else if (row.rename) {
@@ -949,6 +957,14 @@ describe("conformance: envelope decode refusals", () => {
         (e: unknown) => (e instanceof Error ? e.message : String(e))
       );
       expect(message.startsWith("verifyVP: malformed envelope: ")).toBe(row.refused);
+      expect(message === "").toBe(row.accepted === true);
+      if (row.at !== "credential") return;
+      const vc = (doc.verifiableCredential as unknown[])[1] as Record<string, unknown>;
+      const alone = await verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() }).then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e))
+      );
+      expect(alone.startsWith("verifyVCProof: malformed credential: ")).toBe(row.refused);
     });
   }
 });

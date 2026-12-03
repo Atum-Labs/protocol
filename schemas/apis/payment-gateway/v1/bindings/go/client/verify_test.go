@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
+
+	fqsigning "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/FulfillmentQuote/v1/bindings/go/signing"
 )
 
 const partnerContextURL = "https://partner.example/credentials/v1"
@@ -44,7 +47,10 @@ type partnerEnvelopeVectors struct {
 			MaxProofAgeMs      int64  `json:"maxProofAgeMs"`
 			CredentialContexts bool   `json:"credentialContexts"`
 		} `json:"options"`
-		Accepted bool `json:"accepted"`
+		Accepted    bool `json:"accepted"`
+		RefusedWith struct {
+			Go string `json:"go"`
+		} `json:"refusedWith"`
 	} `json:"cases"`
 }
 
@@ -150,7 +156,8 @@ func TestPartnerEnvelopeSDKVectors_EveryCaseGetsItsVerdict(t *testing.T) {
 			if c.Accepted {
 				require.NoError(t, err)
 			} else {
-				require.Error(t, err)
+				require.NotEmpty(t, c.RefusedWith.Go)
+				require.ErrorContains(t, err, c.RefusedWith.Go)
 			}
 		})
 	}
@@ -303,5 +310,33 @@ func TestVerifyVCProof_RefusesACredentialIssuedByADIDPKHAccount(t *testing.T) {
 		}
 	}`)
 	err := VerifyVCProof(context.Background(), vc, issuerKeys(t), VerifyVCProofOptions{})
-	require.ErrorContains(t, err, "issuer not holder")
+	require.ErrorIs(t, err, ErrVCIssuerNotHolder)
+}
+
+// The issuer's key, also pinned under another issuer's DID: a resolver that answers with its
+// pinned keys whoever is asked would let that other issuer's proof stand for this issuer.
+func TestVerifyVCProof_RefusesAKeyOfAnotherIssuer(t *testing.T) {
+	const otherKey = "did:web:other-issuer.example#key-1"
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(partnerCredential(t), &body))
+	delete(body, "proof")
+	priv, err := crypto.HexToECDSA(fixtureKey)
+	require.NoError(t, err)
+	signed, err := fqsigning.SignVCProofSecp256k1WithOptions(body, priv, fqsigning.SignVCProofOptions{
+		VerificationMethod:      otherKey,
+		ProofPurpose:            "assertionMethod",
+		Created:                 "2026-01-01T00:00:00Z",
+		ExtraCredentialContexts: partnerContexts(t),
+	})
+	require.NoError(t, err)
+	vc, err := json.Marshal(signed)
+	require.NoError(t, err)
+
+	keys := issuerKeys(t).(pinnedIssuerKeys).keys
+	other := keys[0]
+	other.ID = otherKey
+	resolver := pinnedIssuerKeys{keys: append(VerificationMethodSet{other}, keys...)}
+	err = VerifyVCProof(context.Background(), vc, resolver, VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
+	require.ErrorIs(t, err, ErrVCIssuerKeyMismatch)
+	require.ErrorContains(t, err, "is not a key of issuer")
 }

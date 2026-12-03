@@ -1,6 +1,7 @@
 package ldverification
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -21,6 +22,11 @@ func TestCheckCredentialContexts_Documents(t *testing.T) {
 		{"an array", []any{}, true},
 		{"the URL instead of the document", url, true},
 		{"nil", nil, true},
+		{"a null context", map[string]any{"@context": nil}, false},
+		// Go only: a document must be the decoded JSON object, as encoding/json gives it.
+		{"a map of strings", map[string]string{"@context": "{}"}, true},
+		{"raw JSON bytes", json.RawMessage(`{"@context":{}}`), true},
+		{"a nil map", map[string]any(nil), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := CheckCredentialContexts(map[string]any{url: c.doc})

@@ -1,5 +1,5 @@
 {
-  "$comment": "Presentation shapes and whether the verifier refuses them while decoding, before any signature or policy check. Each row changes secp256k1-ts-pre-vp-partner.json: `at` names the envelope, its proof or its second credential; `member` is set to `value`, removed (`absent`), renamed to `rename` (keeping its value unless `value` is given), the credential replaced (`whole`) or verifiableCredential filled with `copies` of the second credential. Read by the Go and TypeScript conformance suites.",
+  "$comment": "Presentation shapes, whether the verifier refuses them while decoding, before any signature or policy check (`refused`), and whether it accepts the presentation (`accepted`). A credential row's `refused` holds for the credential checked on its own too. Each row changes secp256k1-ts-pre-vp-partner.json: `at` names the envelope, its proof, its second credential or its first credential, which has no expirationDate; `member` is set to `value`, removed (`absent`), renamed to `rename` (keeping its value unless `value` is given), the credential replaced (`whole`) or verifiableCredential filled with `copies` of the second credential. Read by the Go and TypeScript conformance suites.",
   "rows": [
     {
       "name": "envelope without @context",
@@ -86,7 +86,8 @@
       "at": "envelope",
       "member": "version",
       "value": null,
-      "refused": false
+      "refused": false,
+      "accepted": true
     },
     {
       "name": "version 2.0",
@@ -397,7 +398,8 @@
       "value": {
         "id": "did:web:atumlabs.xyz"
       },
-      "refused": false
+      "refused": false,
+      "accepted": true
     },
     {
       "name": "credential issuanceDate a number",
@@ -439,6 +441,292 @@
       "at": "credential",
       "member": "",
       "whole": "urn:example:junk",
+      "refused": true
+    },
+    {
+      "name": "proof null",
+      "at": "envelope",
+      "member": "proof",
+      "value": null,
+      "refused": true
+    },
+    {
+      "name": "proof a string",
+      "at": "envelope",
+      "member": "proof",
+      "value": "proof",
+      "refused": true
+    },
+    {
+      "name": "proof a list",
+      "at": "envelope",
+      "member": "proof",
+      "value": [],
+      "refused": true
+    },
+    {
+      "name": "holder a number",
+      "at": "envelope",
+      "member": "holder",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "holder with a character outside the pattern",
+      "at": "envelope",
+      "member": "holder",
+      "value": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266!",
+      "refused": true
+    },
+    {
+      "name": "type null",
+      "at": "envelope",
+      "member": "type",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "Version, another letter case, a number",
+      "at": "envelope",
+      "member": "version",
+      "rename": "Version",
+      "value": 1,
+      "refused": true
+    },
+    {
+      "name": "version 1.",
+      "at": "envelope",
+      "member": "version",
+      "value": "1.",
+      "refused": true
+    },
+    {
+      "name": "version 1.x",
+      "at": "envelope",
+      "member": "version",
+      "value": "1.x",
+      "refused": true
+    },
+    {
+      "name": "proof JWS, another letter case",
+      "at": "proof",
+      "member": "jws",
+      "rename": "JWS",
+      "refused": false,
+      "accepted": true
+    },
+    {
+      "name": "proof jwſ, with a long s, a number",
+      "at": "proof",
+      "member": "jws",
+      "rename": "jwſ",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "proof created a date only",
+      "at": "proof",
+      "member": "created",
+      "value": "2026-04-01",
+      "refused": true
+    },
+    {
+      "name": "proof created without a zone",
+      "at": "proof",
+      "member": "created",
+      "value": "2026-04-01T00:00:00",
+      "refused": true
+    },
+    {
+      "name": "credential a number",
+      "at": "credential",
+      "member": "",
+      "whole": 5,
+      "refused": true
+    },
+    {
+      "name": "credential a list",
+      "at": "credential",
+      "member": "",
+      "whole": [],
+      "refused": true
+    },
+    {
+      "name": "credential credentialſtatus, with a long s, a string",
+      "at": "credential",
+      "member": "credentialStatus",
+      "rename": "credentialſtatus",
+      "value": "revoked",
+      "refused": true
+    },
+    {
+      "name": "credential ExpirationDate, another letter case, in the past",
+      "at": "credential",
+      "member": "expirationDate",
+      "rename": "ExpirationDate",
+      "value": "2020-01-01T00:00:00Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate a date only",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate without a zone",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate with a space for T",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01 00:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate with a lower-case t",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01t00:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate on 30 February",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-02-30T00:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate on 29 February of a leap year",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2024-02-29T00:00:00Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate in year 10000",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "+010000-01-01T00:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate with an offset",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T01:00:00+01:00",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate with nanoseconds",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00.123456789Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate empty",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "",
+      "refused": true
+    },
+    {
+      "name": "credential expirationDate a date only",
+      "at": "credential",
+      "member": "expirationDate",
+      "value": "2027-01-01",
+      "refused": true
+    },
+    {
+      "name": "credential expirationDate with a zone minute of 60",
+      "at": "credential",
+      "member": "expirationDate",
+      "value": "2027-01-01T00:00:00+01:60",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate with a one-digit hour",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T1:00:00Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate with a comma before the fraction",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00,5Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate with a zone of 24 hours",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00+24:00",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate with a zone of 25 hours",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00+25:00",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate with a zone minute of 61",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00+01:61",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate with twelve fraction digits",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:00.123456789123Z",
+      "refused": false
+    },
+    {
+      "name": "first credential gains ExpirationDate, another letter case, in the past",
+      "at": "first credential",
+      "member": "ExpirationDate",
+      "value": "2020-01-01T00:00:00Z",
+      "refused": false
+    },
+    {
+      "name": "first credential gains ExpirationDate, another letter case, in the future",
+      "at": "first credential",
+      "member": "ExpirationDate",
+      "value": "2030-01-01T00:00:00Z",
+      "refused": false,
+      "accepted": true
+    },
+    {
+      "name": "credential issuanceDate at hour 24",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T24:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate at minute 60",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:60:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate at second 60",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2026-01-01T00:00:60Z",
       "refused": true
     }
   ]

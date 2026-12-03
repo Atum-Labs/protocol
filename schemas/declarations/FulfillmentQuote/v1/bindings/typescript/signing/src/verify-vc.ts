@@ -100,7 +100,8 @@ export type VPVCProofErrorReason =
   | "malformedQuote" // ErrMalformedQuote — input shape errors
   | "missingSignatureMaterial" // ErrMissingSignatureMaterial
   | "malformedSignatureMaterial" // ErrMalformedSignatureMaterial
-  | "ambiguousMember"; // ErrAmbiguousMember — a member named twice
+  | "ambiguousMember" // ErrAmbiguousMember — a member named twice
+  | "issuerNotHolder"; // ErrVPVCIssuerNotHolder — a did:pkh issuer
 
 export class VPVCProofError extends Error {
   reason: VPVCProofErrorReason;
@@ -201,9 +202,13 @@ export async function verifyVCProof(
     );
   }
   // Refused as the Go client refuses it, which decodes the credential into the schema's binding.
-  const decodeProblem = vc === null ? "is not a JSON object" : credentialDecodeProblem(vc);
+  const decodeProblem = credentialDecodeProblem(vc);
   if (decodeProblem !== undefined) {
     throw new VPVCProofError("malformedQuote", `verifyVCProof: malformed credential: ${decodeProblem}`);
+  }
+  // Go decodes null to an empty credential, which its later checks refuse.
+  if (vc === null) {
+    throw new VPVCProofError("malformedQuote", "verifyVCProof: the credential is null");
   }
   if (!resolver) {
     throw new VPVCProofError(
@@ -226,6 +231,14 @@ export async function verifyVCProof(
   const proofObj = proof as Record<string, unknown>;
 
   const issuerDID = vcIssuerDID(vc);
+  // A did:pkh issuer is a wallet and publishes no keys. Go verifies one only against the
+  // presentation's holder, which this check does not take, and refuses it otherwise.
+  if (issuerDID.toLowerCase().startsWith("did:pkh:")) {
+    throw new VPVCProofError(
+      "issuerNotHolder",
+      `verifyVCProof: issuer ${JSON.stringify(issuerDID)} is a did:pkh account, which publishes no keys`
+    );
+  }
   let vmSet: VerificationMethodSet;
   try {
     vmSet = await resolver.resolve(issuerDID);

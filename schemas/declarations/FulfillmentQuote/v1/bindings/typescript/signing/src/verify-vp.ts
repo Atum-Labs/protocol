@@ -69,7 +69,7 @@ import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
 import { newReservedTypeMatcher } from "./reserved-types.js";
 import { isBundledContext } from "./credential-contexts.js";
-import { envelopeDecodeProblem } from "./envelope-decode.js";
+import { envelopeDecodeProblem, member, parseGoTime } from "./envelope-decode.js";
 import {
   assertDeclarationContextSupplied,
   fqLoader,
@@ -238,7 +238,7 @@ export interface VPResult {
   // "eip155:1", "tron:mainnet", "solana:devnet"). Caller-side chain-
   // canonical comparison reads this rather than re-parsing the holder.
   didNetwork: string;
-  // proof.created as parsed by the Date constructor.
+  // proof.created, to the millisecond.
   created: Date;
   // VCs that passed verifyVP's policy checks. See the top-of-file
   // SECURITY NOTE — when the caller supplied a `verifyVCProofs`
@@ -370,17 +370,19 @@ async function verifyVPInner(
   }
 
   const createdStr = stringField(proof, "created");
-  const created = new Date(createdStr);
-  if (Number.isNaN(created.getTime())) {
+  const createdAt = parseGoTime(createdStr);
+  if (createdAt === undefined) {
     throw new Error(`verifyVP: proof.created not parseable as a date: ${JSON.stringify(createdStr)}`);
   }
+  const created = new Date(createdAt.ms);
   const ageMs = options.now.getTime() - created.getTime();
   if ((options.maxProofAgeMs ?? 0) > 0 && ageMs > (options.maxProofAgeMs ?? 0)) {
     throw new Error(`verifyVP: proof.created ${created.toISOString()} older than maxProofAgeMs=${options.maxProofAgeMs}`);
   }
   // maxFutureSkewMs always fires — default 0 = strict (any future proof rejected).
   const skewMs = -ageMs;
-  if (skewMs > (options.maxFutureSkewMs ?? 0)) {
+  const maxSkewMs = options.maxFutureSkewMs ?? 0;
+  if (skewMs > maxSkewMs || (skewMs === maxSkewMs && createdAt.withinMs)) {
     throw new Error(`verifyVP: proof.created ${created.toISOString()} exceeds maxFutureSkewMs=${options.maxFutureSkewMs ?? 0}`);
   }
 
@@ -450,7 +452,7 @@ async function verifyVPSecp256k1(
   created: Date,
   options: VerifyVPOptions
 ): Promise<VPResult> {
-  const jws = stringField(proof, "jws");
+  const jws = optionalStringField(proof, "jws");
   const verificationMethod = stringField(proof, "verificationMethod");
 
   const hashes = await hashQuote(stripProof(doc), {
@@ -517,7 +519,7 @@ async function verifyVPEd25519(
   created: Date,
   options: VerifyVPOptions
 ): Promise<VPResult> {
-  const proofValue = stringField(proof, "proofValue");
+  const proofValue = optionalStringField(proof, "proofValue");
   const verificationMethod = stringField(proof, "verificationMethod");
 
   if (!proofValue.startsWith(multibaseBase58btcPrefix)) {
@@ -734,9 +736,8 @@ function checkExtraContexts(options: VerifyVPOptions): void {
 }
 
 // checkClockOptions refuses a `now` that is not a valid Date and a freshness
-// bound that is not a number. Every comparison against NaN is false, so either
-// would let expired, future-dated and stale proofs and credentials through.
-// Go can't express these: its fields are time.Time and time.Duration.
+// bound that is not a number: every date check compares against them, and a
+// comparison with NaN is never true. Go can't express these: its fields are time.Time and time.Duration.
 function checkClockOptions(options: VerifyVPOptions): void {
   const now: unknown = options.now;
   if (Object.prototype.toString.call(now) !== "[object Date]" || !Number.isFinite((now as Date).getTime())) {
@@ -758,33 +759,35 @@ const ZERO_INSTANT_MS = Date.parse("0001-01-01T00:00:00Z");
 function checkVCDateWindow(vc: Record<string, unknown>, idx: number, now: Date): void {
   // verifyVP refuses a now that is not a valid Date before reaching here.
   const issuanceStr = stringField(vc, "issuanceDate");
-  const issuance = new Date(issuanceStr);
-  if (Number.isNaN(issuance.getTime())) {
+  const issuanceAt = parseGoTime(issuanceStr);
+  if (issuanceAt === undefined) {
     throw new Error(`verifyVP: verifiableCredential[${idx}].issuanceDate not parseable: ${JSON.stringify(issuanceStr)}`);
   }
+  const issuance = new Date(issuanceAt.ms);
   // Go decodes a null issuanceDate to its zero time and so can't tell the
   // two apart; it refuses both. No credential is issued at that instant, so
   // refuse it here too, in any offset spelling, and the verifiers agree.
-  if (issuance.getTime() === ZERO_INSTANT_MS) {
+  if (issuance.getTime() === ZERO_INSTANT_MS && !issuanceAt.withinMs) {
     throw new Error(
       `verifyVP: verifiableCredential[${idx}].issuanceDate ${JSON.stringify(issuanceStr)} is the zero instant`
     );
   }
-  if (now.getTime() < issuance.getTime()) {
+  if (now.getTime() < issuance.getTime() || (now.getTime() === issuance.getTime() && issuanceAt.withinMs)) {
     throw new Error(`verifyVP: verifiableCredential[${idx}].issuanceDate ${issuance.toISOString()} is in the future`);
   }
   // expirationDate is optional: absent or null means no expiry. Any other
   // value must be a date string, as Go's decoder requires, so an empty
   // string or a number is refused rather than read as no expiry.
-  const expRaw = vc.expirationDate;
+  const expRaw = member(vc, "expirationDate").value;
   if (expRaw !== undefined && expRaw !== null) {
     if (typeof expRaw !== "string" || expRaw === "") {
       throw new Error(`verifyVP: verifiableCredential[${idx}].expirationDate is not a date string`);
     }
-    const exp = new Date(expRaw);
-    if (Number.isNaN(exp.getTime())) {
+    const expAt = parseGoTime(expRaw);
+    if (expAt === undefined) {
       throw new Error(`verifyVP: verifiableCredential[${idx}].expirationDate not parseable: ${JSON.stringify(expRaw)}`);
     }
+    const exp = new Date(expAt.ms);
     if (now.getTime() > exp.getTime()) {
       throw new Error(`verifyVP: verifiableCredential[${idx}] expired at ${exp.toISOString()}`);
     }
@@ -864,6 +867,15 @@ function stripProof(doc: Record<string, unknown>): Record<string, unknown> {
 
 function stringField(obj: Record<string, unknown>, key: string): string {
   const v = obj[key];
+  if (typeof v !== "string" || v === "") {
+    throw new Error(`verifyVP: missing or non-string field ${JSON.stringify(key)}`);
+  }
+  return v;
+}
+
+// An optional member, read as Go's decoder fills it: under case folding.
+function optionalStringField(obj: Record<string, unknown>, key: string): string {
+  const v = member(obj, key).value;
   if (typeof v !== "string" || v === "") {
     throw new Error(`verifyVP: missing or non-string field ${JSON.stringify(key)}`);
   }

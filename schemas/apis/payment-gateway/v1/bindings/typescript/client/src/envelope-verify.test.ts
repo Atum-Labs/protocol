@@ -12,6 +12,8 @@ import type {
   VerificationMethodSet as UpstreamVerificationMethodSet,
   VerifyVCProofOptions as UpstreamVerifyVCProofOptions,
   VPVCProofErrorReason as UpstreamVPVCProofErrorReason,
+  verifyVCProof as upstreamVerifyVCProof,
+  VPVCProofError as UpstreamVPVCProofError,
 } from '@atum-labs/ld-signing';
 import {
   buildEnvelopeForAccount,
@@ -72,6 +74,19 @@ export const _setAcceptsUpstream: VerificationMethodSet = [] as UpstreamVerifica
 export const _upstreamAcceptsSet: UpstreamVerificationMethodSet = [] as VerificationMethodSet;
 export const _optionsAcceptUpstream: VerifyVCProofOptions = {} as UpstreamVerifyVCProofOptions;
 export const _upstreamAcceptsOptions: UpstreamVerifyVCProofOptions = {} as VerifyVCProofOptions;
+type SameParameters<
+  A extends (...args: never[]) => unknown,
+  B extends (...args: never[]) => unknown,
+> = [Parameters<A>, Parameters<B>] extends [Parameters<B>, Parameters<A>] ? true : never;
+export const _sameVerifyVCProofParameters: SameParameters<
+  typeof verifyVCProof,
+  typeof upstreamVerifyVCProof
+> = true;
+export const _errorAcceptsUpstream: typeof VPVCProofError = {} as typeof UpstreamVPVCProofError;
+export const _sameErrorParameters: SameParameters<
+  (...args: ConstructorParameters<typeof VPVCProofError>) => void,
+  (...args: ConstructorParameters<typeof UpstreamVPVCProofError>) => void
+> = true;
 
 const VECTORS_PATH = resolve(
   __dirname,
@@ -158,6 +173,8 @@ interface Case {
   envelope: string;
   options: CaseOptions;
   accepted: boolean;
+  /** Words each SDK's refusal contains, so a case is refused for its own reason. */
+  refusedWith?: { ts: string; go: string };
 }
 
 interface Vectors {
@@ -250,6 +267,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...base, credentialContexts: false },
       accepted: false,
+      refusedWith: {
+        ts: 'unknown JSON-LD context: https://partner.example/credentials/v1',
+        go: 'unknown JSON-LD context: https://partner.example/credentials/v1',
+      },
     },
     {
       name: 'other-challenge',
@@ -257,13 +278,18 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...base, challenge: 'req-partner-envelope-2' },
       accepted: false,
+      refusedWith: {
+        ts: 'does not match ExpectedChallenge',
+        go: 'does not match ExpectedChallenge',
+      },
     },
     {
       name: 'other-domain',
       why: 'bound to another environment',
       envelope: 'partner',
-      options: { ...base, domain: 'did:web:staging.atum.network' },
+      options: { ...base, domain: 'did:web:other.example' },
       accepted: false,
+      refusedWith: { ts: 'does not match ExpectedDomain', go: 'does not match ExpectedDomain' },
     },
     {
       name: 'other-holder',
@@ -271,6 +297,7 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...base, holder: otherHolder },
       accepted: false,
+      refusedWith: { ts: 'does not match ExpectedHolder', go: 'does not match ExpectedHolder' },
     },
     {
       name: 'partner-claim-flipped',
@@ -278,6 +305,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'claimFlipped',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'does not match eip155 holder address',
+        go: 'does not match eip155 holder address',
+      },
     },
     {
       name: 'credential-about-another-wallet',
@@ -285,6 +316,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'aboutAnotherWallet',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'credentialSubject.id "did:pkh:eip155:1:0x70997970c51812dc3a010c7d01b50e0d17dc79c8" does not equal VP holder',
+        go: 'credentialSubject.id "did:pkh:eip155:1:0x70997970c51812dc3a010c7d01b50e0d17dc79c8" does not equal VP holder',
+      },
     },
     {
       name: 'credential-without-id',
@@ -292,6 +327,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'credentialWithoutId',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'malformed envelope: verifiableCredential[0] id is required',
+        go: 'failed to parse FulfillmentQuoteEnvelope',
+      },
     },
     {
       name: 'credential-context-as-a-string',
@@ -299,6 +338,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'contextAsAString',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'malformed envelope: verifiableCredential[0] @context has the wrong JSON type',
+        go: 'failed to parse FulfillmentQuoteEnvelope',
+      },
     },
     {
       name: 'partner-credential-expired',
@@ -306,6 +349,7 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...without('maxProofAgeMs'), now: '2027-06-01T00:00:00Z' },
       accepted: false,
+      refusedWith: { ts: 'expired at 2027-01-01', go: 'expired at 2027-01-01' },
     },
     {
       name: 'proof-older-than-max-age',
@@ -313,6 +357,7 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...base, now: at(600_000) },
       accepted: false,
+      refusedWith: { ts: 'older than maxProofAgeMs', go: 'older than MaxProofAge' },
     },
     {
       name: 'proof-created-after-now',
@@ -320,6 +365,7 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'partner',
       options: { ...base, now: at(-1_000) },
       accepted: false,
+      refusedWith: { ts: 'exceeds maxFutureSkewMs', go: 'exceeds MaxFutureSkew' },
     },
     {
       name: 'fulfillment-quote-envelope',
@@ -327,6 +373,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'fulfillmentQuoteEnvelope',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'does not contain expectedDeclarationType',
+        go: 'does not contain ExpectedDeclarationType',
+      },
     },
     {
       name: 'typed-holder-proof',
@@ -334,6 +384,10 @@ async function buildVectors(): Promise<Vectors> {
       envelope: 'typedProof',
       options: base,
       accepted: false,
+      refusedWith: {
+        ts: 'does not match eip155 holder address',
+        go: 'does not match eip155 holder address',
+      },
     },
   ];
 
@@ -392,7 +446,7 @@ describe('partner-envelope-sdk-vectors', () => {
       if (c.accepted) {
         await expect(verdict).resolves.toBeDefined();
       } else {
-        await expect(verdict).rejects.toThrow();
+        await expect(verdict).rejects.toThrow(c.refusedWith!.ts);
       }
     }
   });
@@ -483,8 +537,7 @@ describe('verifyEnvelope', () => {
 });
 
 describe('verifyVCProof', () => {
-  it('is the bundled verifier, and VPVCProofError its error', () => {
-    expect(verifyVCProof).toBe(ldSigning.verifyVCProof);
+  it("throws the bundled verifier's error", () => {
     expect(VPVCProofError).toBe(ldSigning.VPVCProofError);
   });
 
@@ -520,5 +573,33 @@ describe('verifyVCProof', () => {
       },
     });
     await expect(refusal).rejects.toMatchObject({ reason: 'malformedQuote' });
+  });
+
+  // The issuer's key, also pinned under another issuer's DID: a resolver that answers with its
+  // pinned keys whoever is asked would let that other issuer's proof stand for this issuer.
+  it('refuses a key of another issuer', async () => {
+    const otherKey = 'did:web:other-issuer.example#key-1';
+    const { proof: _proof, ...body } = partnerCredential();
+    const vc = await ldSigning.signVCProofSecp256k1(body, wallet.privateKey, {
+      verificationMethod: otherKey,
+      proofPurpose: 'assertionMethod',
+      created: '2026-01-01T00:00:00Z',
+      extraCredentialContexts: partnerContexts(),
+    });
+    const [key] = await issuerKeys.resolve('did:web:atumlabs.xyz');
+    const resolver: IssuerKeyResolver = { resolve: async () => [{ ...key, id: otherKey }, key] };
+    const refusal = verifyVCProof(vc, resolver, { extraCredentialContexts: partnerContexts() });
+    await expect(refusal).rejects.toMatchObject({ reason: 'issuerKeyMismatch' });
+    await expect(refusal).rejects.toThrow(/is not a key of issuer/);
+  });
+
+  it('refuses a credential issued by a did:pkh account', async () => {
+    const vc = {
+      ...partnerCredential(),
+      issuer: holder,
+      proof: { ...partnerCredential().proof, verificationMethod: `${holder}#blockchainAccountId` },
+    };
+    const refusal = verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() });
+    await expect(refusal).rejects.toMatchObject({ reason: 'issuerNotHolder' });
   });
 });

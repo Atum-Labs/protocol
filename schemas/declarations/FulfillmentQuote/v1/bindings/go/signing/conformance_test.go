@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	fqe "github.com/atum-labs/protocol/schemas/declarations/FulfillmentQuoteEnvelope/v1/bindings/go/generated"
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 )
 
@@ -1313,15 +1314,16 @@ func TestConformance_CredentialContextRefusals(t *testing.T) {
 
 // envelopeDecodeRow is one row of envelope-decode-refusals.json.
 type envelopeDecodeRow struct {
-	Name    string          `json:"name"`
-	At      string          `json:"at"`
-	Member  string          `json:"member"`
-	Value   json.RawMessage `json:"value"`
-	Absent  bool            `json:"absent"`
-	Rename  string          `json:"rename"`
-	Whole   json.RawMessage `json:"whole"`
-	Copies  int             `json:"copies"`
-	Refused bool            `json:"refused"`
+	Name     string          `json:"name"`
+	At       string          `json:"at"`
+	Member   string          `json:"member"`
+	Value    json.RawMessage `json:"value"`
+	Absent   bool            `json:"absent"`
+	Rename   string          `json:"rename"`
+	Whole    json.RawMessage `json:"whole"`
+	Copies   int             `json:"copies"`
+	Refused  bool            `json:"refused"`
+	Accepted bool            `json:"accepted"`
 }
 
 // applyEnvelopeDecodeRow changes the parsed envelope as the row says; the TS
@@ -1349,9 +1351,10 @@ func applyEnvelopeDecodeRow(t *testing.T, doc map[string]any, row envelopeDecode
 		return
 	}
 	target := map[string]map[string]any{
-		"envelope":   doc,
-		"proof":      doc["proof"].(map[string]any),
-		"credential": vcs[1].(map[string]any),
+		"envelope":         doc,
+		"proof":            doc["proof"].(map[string]any),
+		"credential":       vcs[1].(map[string]any),
+		"first credential": vcs[0].(map[string]any),
 	}[row.At]
 	switch {
 	case row.Absent:
@@ -1369,7 +1372,9 @@ func applyEnvelopeDecodeRow(t *testing.T, doc map[string]any, row envelopeDecode
 }
 
 // TestConformance_EnvelopeDecodeRefusals: Go refuses while decoding exactly the
-// rows the committed table marks refused; the TS suite asserts the same table.
+// rows the committed table marks refused, a credential row's credential on its
+// own too, and accepts exactly the rows marked accepted; the TS suite asserts
+// the same table.
 func TestConformance_EnvelopeDecodeRefusals(t *testing.T) {
 	var table struct {
 		Rows []envelopeDecodeRow `json:"rows"`
@@ -1398,6 +1403,20 @@ func TestConformance_EnvelopeDecodeRefusals(t *testing.T) {
 			refused := err != nil && strings.Contains(err.Error(), "failed to parse FulfillmentQuoteEnvelope")
 			if refused != row.Refused {
 				t.Errorf("refused while decoding = %v, want %v (err: %v)", refused, row.Refused, err)
+			}
+			if accepted := err == nil; accepted != row.Accepted {
+				t.Errorf("accepted = %v, want %v (err: %v)", accepted, row.Accepted, err)
+			}
+			if row.At != "credential" {
+				return
+			}
+			vc, err := json.Marshal(doc["verifiableCredential"].([]any)[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var typed fqe.VerifiableCredential
+			if alone := json.Unmarshal(vc, &typed) != nil; alone != row.Refused {
+				t.Errorf("credential on its own refused while decoding = %v, want %v", alone, row.Refused)
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	fqsigning "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/FulfillmentQuote/v1/bindings/go/signing"
@@ -124,8 +125,11 @@ var (
 	ErrVCSignatureInvalid = fqsigning.ErrVPVCSignatureInvalid
 	// ErrVCIssuerUnresolvable: the resolver returned an error or no keys.
 	ErrVCIssuerUnresolvable = fqsigning.ErrVPVCIssuerUnresolvable
-	// ErrVCIssuerKeyMismatch: the key the proof names is not one the issuer publishes.
+	// ErrVCIssuerKeyMismatch: the key the proof names is not one the issuer publishes, or is not
+	// under the issuer's DID.
 	ErrVCIssuerKeyMismatch = fqsigning.ErrVPVCIssuerKeyMismatch
+	// ErrVCIssuerNotHolder: the credential is issued by a did:pkh account, which publishes no keys.
+	ErrVCIssuerNotHolder = fqsigning.ErrVPVCIssuerNotHolder
 	// ErrVCUnsupportedProofType: the proof type is neither EcdsaSecp256k1RecoverySignature2020
 	// nor Ed25519Signature2020.
 	ErrVCUnsupportedProofType = fqsigning.ErrVPVCUnsupportedProofType
@@ -137,16 +141,37 @@ var (
 // VerifyVCProof checks a credential's proof against the key its issuer publishes, resolved
 // through resolver. It returns nil when the signature verifies.
 //
-// The signature covers only the terms the credential's contexts define: a member no context
-// defines can change without breaking it. Who the issuer is, and whether you trust it, is yours
-// to decide. A credential issued by a did:pkh account is refused.
+// The proof must name a key under the issuer's own DID ("<issuer>#…"), and a credential issued
+// by a did:pkh account is refused (ErrVCIssuerNotHolder). The signature covers only the terms the
+// credential's contexts define: a member no context defines can change without breaking it. Who
+// the issuer is, and whether you trust it, is yours to decide.
 func VerifyVCProof(ctx context.Context, rawVC json.RawMessage, resolver IssuerKeyResolver, opts VerifyVCProofOptions) error {
 	var vc fqe.VerifiableCredential
 	if err := json.Unmarshal(rawVC, &vc); err != nil {
 		return fmt.Errorf("pgclient: VerifyVCProof: the credential is not a W3C credential: %w", err)
 	}
-	return fqsigning.VerifyVCProof(vc, rawVC, resolver, fqsigning.VerifyVCProofOptions{
+	if err := fqsigning.VerifyVCProof(vc, rawVC, resolver, fqsigning.VerifyVCProofOptions{
 		Context:                 ctx,
 		ExtraCredentialContexts: opts.ExtraCredentialContexts,
-	})
+	}); err != nil {
+		return err
+	}
+	// A resolver over pinned keys may answer with keys of another issuer too, so the key must be
+	// the issuer's own. Both values are well formed once the proof has verified.
+	issuer, _ := vc.Issuer.(string)
+	if object, ok := vc.Issuer.(map[string]any); ok {
+		issuer, _ = object["id"].(string)
+	}
+	var proof struct {
+		Proof map[string]any `json:"proof"`
+	}
+	if err := json.Unmarshal(rawVC, &proof); err != nil {
+		return fmt.Errorf("pgclient: VerifyVCProof: %w", err)
+	}
+	method, _ := proof.Proof["verificationMethod"].(string)
+	if !strings.HasPrefix(method, issuer+"#") {
+		return fmt.Errorf("pgclient: VerifyVCProof: proof.verificationMethod %q is not a key of issuer %q: %w",
+			method, issuer, ErrVCIssuerKeyMismatch)
+	}
+	return nil
 }

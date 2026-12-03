@@ -743,3 +743,34 @@ describe("verifyVCProof: a credential the envelope schema refuses", () => {
     });
   });
 });
+
+// Mirror of Go's VerifyVCProof with no HolderDID: a did:pkh issuer is refused without asking the
+// resolver, even one that would answer for any DID.
+describe("verifyVCProof: a did:pkh issuer", () => {
+  it("is refused before the resolver is asked", async () => {
+    const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
+    const asked: string[] = [];
+    const resolver = {
+      resolve: async (did: string) => {
+        asked.push(did);
+        return [{ id: `${holder}#blockchainAccountId`, type: "JsonWebKey2020" }];
+      },
+    };
+    const vc: Record<string, unknown> = {
+      "@context": ["https://www.w3.org/2018/credentials/v1"],
+      id: "urn:uuid:holder-issued",
+      type: ["VerifiableCredential"],
+      issuer: holder,
+      issuanceDate: "2026-01-01T00:00:00Z",
+      credentialSubject: { id: holder },
+      proof: {
+        type: "EcdsaSecp256k1RecoverySignature2020",
+        created: "2026-01-01T00:00:00Z",
+        verificationMethod: `${holder}#blockchainAccountId`,
+        proofPurpose: "assertionMethod",
+      },
+    };
+    await expect(verifyVCProof(vc, resolver)).rejects.toMatchObject({ reason: "issuerNotHolder" });
+    expect(asked).toEqual([]);
+  });
+});

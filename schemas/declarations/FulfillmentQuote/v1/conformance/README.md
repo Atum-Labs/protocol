@@ -164,9 +164,10 @@ Its document must be the parsed context, an object with an `@context` member.
 ## Presentation shapes
 
 `envelope-decode-refusals.json` lists changes to
-`secp256k1-ts-pre-vp-partner.json` and whether `VerifyVP` / `verifyVP` refuse
-the result while reading it, before any signature or policy check. Both
-verifiers read a presentation as the envelope schema's types:
+`secp256k1-ts-pre-vp-partner.json`, whether `VerifyVP` / `verifyVP` refuse
+the result while reading it, before any signature or policy check, and whether
+they accept it. A credential row's `refused` holds for that credential checked on
+its own too. Both verifiers read a presentation as the envelope schema's types:
 
 - every member the schema requires is present under its exact name: on the
   presentation `@context`, `holder`, `proof`, `type` and
@@ -176,11 +177,16 @@ verifiers read a presentation as the envelope schema's types:
   `type`;
 - a member has the JSON type the schema gives it, found under any letter case;
   `null` leaves a string, list, object or date member empty;
+- a date (`issuanceDate`, `expirationDate`, the proof's `created`) is an RFC
+  3339 date-time as Go's `time.Time` reads it: a one- or two-digit hour, a
+  period or comma before the fraction, and a zone offset of at most 24 hours
+  and 60 minutes. `2026-04-01` and `2026-04-01T00:00:00` are refused;
 - `holder` is a `did:pkh` identifier, `version` (when present) is `1.<minor>`,
   the proof's `challenge` and `domain` are not empty, and there are 1 to 16
   credentials.
 
-A date's format is checked later, when the dates are compared.
+A date written with a JSON escape, such as `\u002d` for `-`, is the one
+difference: Go refuses it and the TypeScript verifier reads the unescaped date.
 
 ## Which credentials can ride along
 

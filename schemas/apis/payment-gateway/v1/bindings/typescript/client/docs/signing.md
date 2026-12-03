@@ -286,7 +286,9 @@ recovers to `holder`, bound to `challenge` and `domain`, and every credential in
 holder and within its dates at `now` (default: the current time). A proof created after `now` is
 refused, and one older than `maxProofAgeMs` too when you set it. It does not check the
 credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
-key its issuer publishes. When it refuses the proof or the issuer it throws a `VPVCProofError`
+key its issuer publishes. The proof must name a key under the issuer's own DID
+(`did:web:issuer.example#key-1` for `did:web:issuer.example`), and a credential issued by a
+`did:pkh` account is refused. When it refuses the proof or the issuer it throws a `VPVCProofError`
 whose `reason` says why, and another error when it cannot read the credential, for example under
 a context you did not supply. Whether you trust that issuer is yours to decide.
 

@@ -143,7 +143,8 @@ export type VPVCProofErrorReason =
   | 'malformedQuote'
   | 'missingSignatureMaterial'
   | 'malformedSignatureMaterial'
-  | 'ambiguousMember';
+  | 'ambiguousMember'
+  | 'issuerNotHolder';
 
 /** The error {@link verifyVCProof} throws when it refuses a proof or an issuer, with the reason. */
 export interface VPVCProofError extends Error {
@@ -162,12 +163,25 @@ export const VPVCProofError: {
  * `reason` says why, for a refused proof or issuer, and another error for a credential that cannot
  * be read, such as one under a context you did not supply.
  *
- * The signature covers only the terms the credential's contexts define: a member no context
- * defines can change without breaking it. Who the issuer is, and whether you trust it, is yours to
- * decide.
+ * The proof must name a key under the issuer's own DID (`<issuer>#…`), and a credential issued by
+ * a did:pkh account is refused (`issuerNotHolder`). The signature covers only the terms the
+ * credential's contexts define: a member no context defines can change without breaking it. Who
+ * the issuer is, and whether you trust it, is yours to decide.
  */
-export const verifyVCProof: (
+export async function verifyVCProof(
   vc: Record<string, unknown>,
   resolver: IssuerKeyResolver,
   options?: VerifyVCProofOptions,
-) => Promise<void> = vpSigning.verifyVCProof;
+): Promise<void> {
+  await vpSigning.verifyVCProof(vc, resolver, options);
+  // A resolver over pinned keys may answer with keys of another issuer too, so the key must be
+  // the issuer's own. Both values are well formed once the proof has verified.
+  const issuer = typeof vc.issuer === 'string' ? vc.issuer : (vc.issuer as { id: string }).id;
+  const method = (vc.proof as { verificationMethod: string }).verificationMethod;
+  if (!method.startsWith(`${issuer}#`)) {
+    throw new VPVCProofError(
+      'issuerKeyMismatch',
+      `verifyVCProof: proof.verificationMethod ${JSON.stringify(method)} is not a key of issuer ${JSON.stringify(issuer)}`,
+    );
+  }
+}

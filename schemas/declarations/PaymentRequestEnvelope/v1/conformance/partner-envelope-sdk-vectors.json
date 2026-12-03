@@ -597,7 +597,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": false
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "unknown JSON-LD context: https://partner.example/credentials/v1",
+        "go": "unknown JSON-LD context: https://partner.example/credentials/v1"
+      }
     },
     {
       "name": "other-challenge",
@@ -611,7 +615,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not match ExpectedChallenge",
+        "go": "does not match ExpectedChallenge"
+      }
     },
     {
       "name": "other-domain",
@@ -619,13 +627,17 @@
       "envelope": "partner",
       "options": {
         "challenge": "req-partner-envelope-1",
-        "domain": "did:web:staging.atum.network",
+        "domain": "did:web:other.example",
         "holder": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
         "now": "2026-04-01T00:00:30.000Z",
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not match ExpectedDomain",
+        "go": "does not match ExpectedDomain"
+      }
     },
     {
       "name": "other-holder",
@@ -639,7 +651,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not match ExpectedHolder",
+        "go": "does not match ExpectedHolder"
+      }
     },
     {
       "name": "partner-claim-flipped",
@@ -653,7 +669,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not match eip155 holder address",
+        "go": "does not match eip155 holder address"
+      }
     },
     {
       "name": "credential-about-another-wallet",
@@ -667,7 +687,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "credentialSubject.id \"did:pkh:eip155:1:0x70997970c51812dc3a010c7d01b50e0d17dc79c8\" does not equal VP holder",
+        "go": "credentialSubject.id \"did:pkh:eip155:1:0x70997970c51812dc3a010c7d01b50e0d17dc79c8\" does not equal VP holder"
+      }
     },
     {
       "name": "credential-without-id",
@@ -681,7 +705,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "malformed envelope: verifiableCredential[0] id is required",
+        "go": "failed to parse FulfillmentQuoteEnvelope"
+      }
     },
     {
       "name": "credential-context-as-a-string",
@@ -695,7 +723,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "malformed envelope: verifiableCredential[0] @context has the wrong JSON type",
+        "go": "failed to parse FulfillmentQuoteEnvelope"
+      }
     },
     {
       "name": "partner-credential-expired",
@@ -708,7 +740,11 @@
         "now": "2027-06-01T00:00:00Z",
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "expired at 2027-01-01",
+        "go": "expired at 2027-01-01"
+      }
     },
     {
       "name": "proof-older-than-max-age",
@@ -722,7 +758,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "older than maxProofAgeMs",
+        "go": "older than MaxProofAge"
+      }
     },
     {
       "name": "proof-created-after-now",
@@ -736,7 +776,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "exceeds maxFutureSkewMs",
+        "go": "exceeds MaxFutureSkew"
+      }
     },
     {
       "name": "fulfillment-quote-envelope",
@@ -750,7 +794,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not contain expectedDeclarationType",
+        "go": "does not contain ExpectedDeclarationType"
+      }
     },
     {
       "name": "typed-holder-proof",
@@ -764,7 +812,11 @@
         "maxProofAgeMs": 300000,
         "credentialContexts": true
       },
-      "accepted": false
+      "accepted": false,
+      "refusedWith": {
+        "ts": "does not match eip155 holder address",
+        "go": "does not match eip155 holder address"
+      }
     }
   ]
 }
