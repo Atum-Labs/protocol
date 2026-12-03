@@ -18,18 +18,70 @@
  */
 
 import { expect } from 'vitest';
-import type { PaymentRequirements } from '@x402/core/types';
+import type { Network, PaymentRequirements, Price } from '@x402/core/types';
 import {
   AtumEscrowConfigError,
   type AtumEscrowConfigErrorCode,
   type AtumEscrowServerScheme,
 } from './index';
 
+/** The route-level fields a merchant declares beside the price. */
+export interface RouteFields {
+  /** The route's own `extra`, merged over whatever the price resolved to, as core merges it. */
+  extra?: Record<string, unknown>;
+  payTo?: string;
+  maxTimeoutSeconds?: number;
+}
+
+/**
+ * The base requirement core hands `enhancePaymentRequirements` for a route: the scheme's own
+ * `parsePrice` result, with the route's `extra` spread over the price's, exactly as core's
+ * `buildPaymentRequirements` shapes it. The requirement hook only accepts a base its own
+ * `parsePrice` priced, so a test wanting an accept goes through here instead of writing the base
+ * by hand; a test that needs a malformed base alters this one afterwards.
+ *
+ * @param scheme - the server scheme that prices the route
+ * @param price - the route's price, as a merchant declares it
+ * @param network - the source network the route is offered on
+ * @param route - the route's own `extra`, `payTo` and timeout
+ * @returns the un-enhanced base requirement
+ */
+export async function pricedBase(
+  scheme: AtumEscrowServerScheme,
+  price: Price,
+  network: Network,
+  route: RouteFields = {},
+): Promise<PaymentRequirements> {
+  const parsed = await scheme.parsePrice(price, network);
+  return {
+    scheme: scheme.scheme,
+    network,
+    amount: parsed.amount,
+    asset: parsed.asset,
+    payTo: route.payTo ?? '',
+    maxTimeoutSeconds: route.maxTimeoutSeconds ?? 60,
+    extra: { ...parsed.extra, ...route.extra },
+  };
+}
+
+/**
+ * The requirement core builds for a route: {@link pricedBase} run through
+ * `enhancePaymentRequirements`.
+ */
+export async function pricedRequirement(
+  scheme: AtumEscrowServerScheme,
+  price: Price,
+  network: Network,
+  route: RouteFields = {},
+): Promise<PaymentRequirements> {
+  return scheme.enhancePaymentRequirements(await pricedBase(scheme, price, network, route));
+}
+
 /**
  * Build a complete requirement by running both server hooks in x402's order.
  *
  * @param scheme - the server scheme under test
- * @param base - the base requirement (as `parsePrice` would have shaped it)
+ * @param base - the base requirement, as {@link pricedBase} shapes it
  * @param url - the URL of the HTTP request the 402 answers
  * @returns the enriched requirement and the extensions the scheme declared on the 402
  */
