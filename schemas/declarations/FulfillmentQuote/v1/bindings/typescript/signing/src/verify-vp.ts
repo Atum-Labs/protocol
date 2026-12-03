@@ -108,19 +108,19 @@ export interface VerifyVPOptions {
   // did:pkh form).
   expectedHolder: string;
   // Freshness anchor — REQUIRED. Tests pin a fixed instant; production
-  // passes new Date(). verifyVP throws when this is undefined. The
-  // previous "undefined disables the check" semantic was a fail-open
-  // hazard: a caller forgetting `now` silently disabled freshness with
-  // no signal.
+  // passes new Date(). verifyVP throws when this is undefined or not a
+  // valid Date: every date and freshness check compares against it.
   now: Date;
-  // Upper bound on (now - proof.created) in ms. Zero or undefined
-  // disables the past-freshness check (audit-only callers may
-  // legitimately accept arbitrarily old proofs).
+  // Upper bound on (now - proof.created) in ms. Zero, a negative value or
+  // undefined disables the past-freshness check (audit-only callers may
+  // legitimately accept arbitrarily old proofs). Any other value that is
+  // not a number, or is NaN, is refused.
   maxProofAgeMs?: number;
   // Upper bound on (proof.created - now) in ms. Default 0 means
   // "reject any future-dated proof" — the safe posture for a forgery
   // indicator. Widening requires an explicit clock-skew budget.
-  // Asymmetric with maxProofAgeMs by design.
+  // Asymmetric with maxProofAgeMs by design. A value that is not a
+  // number, or is NaN, is refused.
   maxFutureSkewMs?: number;
   // VC types at least one verified VC must declare. Empty disables the
   // type check.
@@ -303,6 +303,7 @@ async function verifyVPInner(
   if (!options.expectedHolder) {
     throw new Error("verifyVP: options.expectedHolder is required");
   }
+  checkClockOptions(options);
   checkExtraContexts(options);
 
   // Refused before anything reads the envelope, as Go's VerifyVP refuses it.
@@ -363,11 +364,6 @@ async function verifyVPInner(
   const created = new Date(createdStr);
   if (Number.isNaN(created.getTime())) {
     throw new Error(`verifyVP: proof.created not parseable as a date: ${JSON.stringify(createdStr)}`);
-  }
-  // Now is REQUIRED — see the field doc. Previous `if (options.now)`
-  // skip-on-undefined was a fail-open hazard.
-  if (!options.now) {
-    throw new Error("verifyVP: options.now is required (fail-closed freshness)");
   }
   const ageMs = options.now.getTime() - created.getTime();
   if ((options.maxProofAgeMs ?? 0) > 0 && ageMs > (options.maxProofAgeMs ?? 0)) {
@@ -752,13 +748,30 @@ function checkExtraContexts(options: VerifyVPOptions): void {
   }
 }
 
+// checkClockOptions refuses a `now` that is not a valid Date and a freshness
+// bound that is not a number. Every comparison against NaN is false, so either
+// would let expired, future-dated and stale proofs and credentials through.
+// Go can't express these: its fields are time.Time and time.Duration.
+function checkClockOptions(options: VerifyVPOptions): void {
+  const now: unknown = options.now;
+  if (Object.prototype.toString.call(now) !== "[object Date]" || !Number.isFinite((now as Date).getTime())) {
+    throw new Error("verifyVP: options.now is required and must be a valid Date (fail-closed freshness)");
+  }
+  for (const name of ["maxProofAgeMs", "maxFutureSkewMs"] as const) {
+    const v: unknown = options[name];
+    if (v !== undefined && (typeof v !== "number" || Number.isNaN(v))) {
+      throw new Error(`verifyVP: options.${name} must be a number`);
+    }
+  }
+}
+
 // ZERO_INSTANT_MS is 0001-01-01T00:00:00Z, the instant Go's zero time.Time
 // stands for. Date.UTC(1, 0, 1) would not do: it maps a two-digit year to
 // 1901.
 const ZERO_INSTANT_MS = Date.parse("0001-01-01T00:00:00Z");
 
 function checkVCDateWindow(vc: Record<string, unknown>, idx: number, now: Date): void {
-  // verifyVP enforces options.now != undefined before reaching here.
+  // verifyVP refuses a now that is not a valid Date before reaching here.
   const issuanceStr = stringField(vc, "issuanceDate");
   const issuance = new Date(issuanceStr);
   if (Number.isNaN(issuance.getTime())) {

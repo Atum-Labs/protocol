@@ -823,6 +823,70 @@ describe("verifyVP: rejection paths", () => {
       verifyVP(signed, opts as VerifyVPOptions)
     ).rejects.toThrow(/options\.now is required/);
   });
+
+  describe("refuses a clock it can't compare against", () => {
+    it("refuses now = new Date(NaN) for an envelope whose credential has expired", async () => {
+      const wallet = Wallet.createRandom();
+      const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
+      const signed = await signVP(
+        [fixtureVC(holder, { expirationDate: "2026-05-19T00:00:00Z" } as Partial<VerifiableCredential>)],
+        wallet.privateKey,
+        {
+          holder,
+          verificationMethod: `${holder}#blockchainAccountId`,
+          challenge: FIXTURE_CHALLENGE,
+          domain: FIXTURE_DOMAIN,
+          created: FIXTURE_CREATED,
+        }
+      );
+      const opts = { ...happyOpts(holder), now: new Date(Number.NaN) };
+      await expect(
+        verifyVP(signed as unknown as Record<string, unknown>, opts)
+      ).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it.each([
+      ["a number", FIXTURE_NOW.getTime()],
+      ["an ISO string", FIXTURE_NOW.toISOString()],
+    ])("refuses now as %s", async (_label, now) => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: now as unknown as Date };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it("refuses maxFutureSkewMs = NaN for a future-dated proof", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("2026-05-19T23:00:00Z"), maxFutureSkewMs: Number.NaN };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxFutureSkewMs must be a number/);
+    });
+
+    it("refuses maxProofAgeMs = NaN for a stale proof", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("2026-05-20T01:00:00Z"), maxProofAgeMs: Number.NaN };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxProofAgeMs must be a number/);
+    });
+
+    it("refuses a freshness bound that is not a number", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), maxFutureSkewMs: "30000" as unknown as number };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxFutureSkewMs must be a number/);
+    });
+
+    it("recoverHolder refuses an invalid now too", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("not a date") };
+      await expect(recoverHolder(signed, opts)).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it("accepts a valid Date and unset freshness bounds", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts: VerifyVPOptions = { ...happyOpts(holder) };
+      delete opts.maxProofAgeMs;
+      delete opts.maxFutureSkewMs;
+      opts.now = new Date(FIXTURE_CREATED);
+      await expect(verifyVP(signed, opts)).resolves.toBeDefined();
+    });
+  });
 });
 
 describe("verifyVP: alternate issuer + multi-VC shapes", () => {
