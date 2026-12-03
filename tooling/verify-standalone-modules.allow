@@ -13,7 +13,6 @@ test contracts/tvm/bindings/go/escrow-encoding
 test schemas/apis/error/v1/bindings/go
 test schemas/apis/payment-gateway/v1/bindings/go/client
 test schemas/apis/veri-fill/v1/bindings/go
-test schemas/apis/x402/v1/bindings/go
 test schemas/declarations/BidAwardEnvelope/v1/bindings/go/signing
 test schemas/declarations/BidDecline/v1/bindings/go/signing
 test schemas/declarations/common/chain-address/go

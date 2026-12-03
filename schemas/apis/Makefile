@@ -553,6 +553,10 @@ generate-x402-go: init-x402-go-module
 	@cp x402/v1/request/schema.json x402/v1/bindings/go/request/schema.json
 	@# request references the extra schema; the request validator registers this copy instead of reading a file.
 	@cp x402/v1/extra/schema.json x402/v1/bindings/go/request/extra.schema.json
+	@# The validators' tests start from each example; copied so the module tests on its own.
+	@cp x402/v1/extra/example.json x402/v1/bindings/go/extra/testdata/base.json
+	@cp x402/v1/payload/example.json x402/v1/bindings/go/payload/testdata/base.json
+	@cp x402/v1/request/example.json x402/v1/bindings/go/request/testdata/base.json
 	@cd x402/v1/bindings/go && go mod tidy
 
 # Generate x402 atum-escrow scheme bindings. The scheme's Go + TypeScript types (extra +

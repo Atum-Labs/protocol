@@ -557,6 +557,9 @@ API_GO_BINDING_PATHS := \
 	apis/x402/v1/bindings/go/payload/schema.json \
 	apis/x402/v1/bindings/go/request/schema.json \
 	apis/x402/v1/bindings/go/request/extra.schema.json \
+	apis/x402/v1/bindings/go/extra/testdata/base.json \
+	apis/x402/v1/bindings/go/payload/testdata/base.json \
+	apis/x402/v1/bindings/go/request/testdata/base.json \
 	apis/x402/v1/bindings/go/go.mod \
 	apis/x402/v1/bindings/go/go.sum
 
@@ -566,9 +569,28 @@ test-payment-gateway-go-module:
 test-maintained-go-modules:
 	@bash apis/tests/test-maintained-go-modules.sh go
 
+# Each copy the x402 Go bindings embed or test from, as source:copy. Compared byte for byte, so a
+# copy step dropped from generate-x402-go fails here instead of leaving a stale copy that
+# regeneration cannot flag.
+X402_GO_COPIES := \
+	apis/x402/v1/extra/schema.json:apis/x402/v1/bindings/go/extra/schema.json \
+	apis/x402/v1/payload/schema.json:apis/x402/v1/bindings/go/payload/schema.json \
+	apis/x402/v1/request/schema.json:apis/x402/v1/bindings/go/request/schema.json \
+	apis/x402/v1/extra/schema.json:apis/x402/v1/bindings/go/request/extra.schema.json \
+	apis/x402/v1/extra/example.json:apis/x402/v1/bindings/go/extra/testdata/base.json \
+	apis/x402/v1/payload/example.json:apis/x402/v1/bindings/go/payload/testdata/base.json \
+	apis/x402/v1/request/example.json:apis/x402/v1/bindings/go/request/testdata/base.json
+
 check-api-bindings: test-maintained-go-modules test-payment-gateway-go-module
 	@echo "Checking if deterministic Go API bindings + payment-gateway embed are up to date..."
 	@$(MAKE) -C apis generate-go-bindings
+	@for pair in $(X402_GO_COPIES); do \
+		src=$${pair%%:*}; dst=$${pair#*:}; \
+		if ! cmp -s "$$src" "$$dst"; then \
+			echo "❌ $$dst is not a copy of $$src (is its copy step missing from generate-x402-go?)"; \
+			exit 1; \
+		fi; \
+	done
 	@if [ -n "$$(git status --porcelain $(API_GO_BINDING_PATHS))" ]; then \
 		echo "❌ Go API bindings / payment-gateway embed are out of date!"; \
 		echo "The following files have changed:"; \

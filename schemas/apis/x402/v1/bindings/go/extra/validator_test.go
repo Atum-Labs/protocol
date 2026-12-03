@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
+	"github.com/atum-labs/protocol/schemas/apis/x402/v1/bindings/go/internal/validation"
 	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
 )
 
@@ -98,6 +100,7 @@ func TestValidateFormatsASingleViolation(t *testing.T) {
 	if err.Error() != want {
 		t.Fatalf("error is %q, want %q", err.Error(), want)
 	}
+	requireInvalidDocument(t, err)
 }
 
 // Several violations are reported plural and each one appears, joined by "; ", so none is dropped.
@@ -109,6 +112,7 @@ func TestValidateFormatsSeveralViolations(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected two null members to fail extra validation")
 	}
+	requireInvalidDocument(t, err)
 	msg := err.Error()
 	const prefix = "validation errors: "
 	if !strings.HasPrefix(msg, prefix) {
@@ -152,12 +156,14 @@ func TestValidateRefusesWhatIsNotExactlyOneJSONValue(t *testing.T) {
 			if !errors.Is(err, jsonmembers.ErrInvalidJSON) {
 				t.Fatalf("error %v is not jsonmembers.ErrInvalidJSON", err)
 			}
+			requireInvalidDocument(t, err)
 		})
 	}
 }
 
 // Readers disagree on which of two folded-equal members wins, so every declared member, at every
-// level the schema reaches, refuses a twin that differs from it only in letter case.
+// level the schema reaches, refuses a twin that differs from it only in letter case: at the root the
+// pair is refused as ambiguous, and below it the spelling that is not the declared one is refused.
 func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 	sites := walkEmbeddedSchema(t)
 	if got, want := len(sites.declared), 15; got != want {
@@ -175,13 +181,17 @@ func TestValidateRefusesACaseTwinOfEveryDeclaredMember(t *testing.T) {
 			}
 			parent[twin] = value
 			raw := marshal(t, doc)
+			if len(member.parent) > 0 {
+				requireFolded(t, validateNoPanic(t, raw), jsonPath(member.parent, twin), member.name)
+				return
+			}
 			// json.Marshal sorts member names, so the later of the pair in byte order is the one
 			// the scan meets second and reports.
-			want := jsonPath(member.parent, max(member.name, twin))
-			if got, err := jsonmembers.FirstAmbiguousMember(raw); err != nil || got != want {
+			want := jsonPath(nil, max(member.name, twin))
+			if got, err := jsonmembers.FirstAmbiguousMemberIn(raw, nil); err != nil || got != want {
 				t.Fatalf("test document: scan reports %q (err %v), want %q", got, err, want)
 			}
-			requireAmbiguous(t, Validate(raw), want)
+			requireAmbiguous(t, validateNoPanic(t, raw), want)
 		})
 	}
 }
@@ -193,13 +203,15 @@ func TestValidateRefusesAnExactDuplicateMember(t *testing.T) {
 	requireAmbiguous(t, Validate(doc), "$.escrow")
 }
 
-// The refusal covers the whole document, not only the names the schema declares: two unlisted
-// members that fold together are reported as ambiguous, ahead of the closed object refusing them.
-func TestValidateRefusesFoldedUnlistedMembers(t *testing.T) {
+// Undeclared members below the root are not scanned for twins; in a closed object the schema
+// refuses each of them as unlisted.
+func TestValidateRejectsFoldedUnlistedMembersInAClosedObject(t *testing.T) {
 	doc := baseDoc(t)
 	setMember(t, doc, []string{"destination"}, "foo", 1)
 	setMember(t, doc, []string{"destination"}, "FOO", 2)
-	requireAmbiguous(t, Validate(marshal(t, doc)), "$.destination.foo")
+	err := validateNoPanic(t, marshal(t, doc))
+	requireViolation(t, err, "destination: Additional property foo is not allowed")
+	requireViolation(t, err, "destination: Additional property FOO is not allowed")
 }
 
 // The member refusal runs before the schema, so a document with both a twin and a schema violation
@@ -209,6 +221,23 @@ func TestValidateReportsAmbiguityBeforeSchemaViolations(t *testing.T) {
 	setMember(t, doc, []string{"destination"}, "network", nil)
 	setMember(t, doc, nil, "ESCROW", "0x938deF3968f2227dD44Dbd270C491F6CAC1F2e33")
 	requireAmbiguous(t, Validate(marshal(t, doc)), "$.escrow")
+}
+
+// The member rules run before the schema too, so a misspelled declared member or an out-of-range
+// number is what a document that also violates the schema reports.
+func TestValidateAppliesMemberRulesBeforeSchemaViolations(t *testing.T) {
+	t.Run("folded spelling", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"destination"}, "network", nil)
+		setMember(t, doc, []string{"destination"}, "ADDRESS", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+		requireFolded(t, validateNoPanic(t, marshal(t, doc)), "$.destination.ADDRESS", "address")
+	})
+	t.Run("number beyond float64 range", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"destination"}, "network", nil)
+		setMember(t, doc, []string{"destination"}, "asset", json.Number("1e309"))
+		requireNumber(t, validateNoPanic(t, marshal(t, doc)), "$.destination.asset")
+	})
 }
 
 // Every required member is checked by the schema's own walk, so a member added to the schema is
@@ -328,6 +357,277 @@ func TestValidateRejectsNullInEveryNullRejectingOptionalMember(t *testing.T) {
 	}
 }
 
+// The package's sentinel is the shared one, so a caller matches every refusal from any of these
+// packages with one errors.Is.
+func TestErrInvalidDocumentIsTheSharedSentinel(t *testing.T) {
+	if ErrInvalidDocument == nil {
+		t.Fatal("ErrInvalidDocument is nil")
+	}
+	if ErrInvalidDocument != validation.ErrInvalidDocument {
+		t.Fatal("ErrInvalidDocument is not validation.ErrInvalidDocument")
+	}
+}
+
+// encoding/json binds a member to a field by a case-insensitive match, so a declared member spelled
+// another way reaches the decoded type under the declared name. Every declared member, present
+// alone in a spelling that folds to its name, is refused at that spelling, and every spelling the
+// generated type binds to the field is among those refused. The declared spelling itself is never
+// refused.
+func TestValidateRefusesALoneFoldedSpellingOfEveryDeclaredMember(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	if got, want := len(sites.declared), 15; got != want {
+		t.Fatalf("schema walk found %d declared members, want %d: %v", got, want, sites.declared)
+	}
+	bound := 0
+	for _, member := range sites.declared {
+		value := memberValue(t, member)
+		t.Run(member.String()+"/declared spelling", func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, member.parent, member.name, value)
+			if err := validateNoPanic(t, marshal(t, doc)); err != nil {
+				t.Fatalf("the declared spelling must validate: %v", err)
+			}
+		})
+		for _, sp := range foldedSpellings(t, member.name) {
+			t.Run(member.String()+"/"+sp.label, func(t *testing.T) {
+				doc := baseDoc(t)
+				parent := objectAt(t, doc, member.parent)
+				delete(parent, member.name)
+				parent[sp.name] = value
+				raw := marshal(t, doc)
+				err := validateNoPanic(t, raw)
+				if bindsToDeclaredField(raw, member) {
+					bound++
+					if err == nil {
+						t.Fatalf("%q binds to the field of %s in the generated type, yet Validate accepted it", sp.name, member)
+					}
+				}
+				requireFolded(t, err, jsonPath(member.parent, sp.name), member.name)
+			})
+		}
+	}
+	if bound == 0 {
+		t.Fatal("no folded spelling bound to a field of the generated type, so the differential checked nothing")
+	}
+}
+
+// The decoded type of an open object carries a catch-all field named AdditionalProperties, which
+// encoding/json fills from a member of that name in any letter case. Such a member is refused in
+// every open object that declares properties; a closed object's schema refuses it as unlisted.
+func TestValidateRefusesTheReservedAdditionalPropertiesName(t *testing.T) {
+	sites := walkEmbeddedSchema(t)
+	var withProperties []objectSite
+	got := []string{}
+	for _, o := range sites.open {
+		if len(o.properties) > 0 {
+			withProperties = append(withProperties, o)
+			got = append(got, o.display())
+		}
+	}
+	want := []string{}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("schema walk found open objects with properties %v, want %v", got, want)
+	}
+	spellings := []string{"AdditionalProperties", "additionalProperties", "additionalproperties", "ADDITIONALPROPERTIES", "additionalpropertieſ"}
+	for _, obj := range withProperties {
+		for _, name := range spellings {
+			t.Run(obj.display()+"/"+name, func(t *testing.T) {
+				doc := baseDoc(t)
+				setMember(t, doc, obj.path, name, nil)
+				requireReserved(t, validateNoPanic(t, marshal(t, doc)), jsonPath(obj.path, name))
+			})
+		}
+	}
+	for _, obj := range sites.closed {
+		t.Run(obj.display()+"/closed", func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, obj.path, "AdditionalProperties", nil)
+			want := "Additional property AdditionalProperties is not allowed"
+			if len(obj.path) > 0 {
+				want = strings.Join(obj.path, ".") + ": " + want
+			}
+			requireViolation(t, validateNoPanic(t, marshal(t, doc)), want)
+		})
+	}
+}
+
+// A number beyond float64 range cannot be held by the decoded types, so it is refused wherever it
+// appears, before the schema runs.
+func TestValidateRefusesANumberBeyondFloat64Range(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(doc map[string]any)
+		path string
+	}{
+		{"unique-items array", func(doc map[string]any) {
+			setMember(t, doc, nil, "depositRequestHashVersions", []any{json.Number("1e400"), json.Number("1e400")})
+		}, "$.depositRequestHashVersions[0]"},
+		{"integer position", func(doc map[string]any) {
+			setMember(t, doc, nil, "quoteDeadlineSeconds", json.Number("1e309"))
+		}, "$.quoteDeadlineSeconds"},
+		{"string position below the root", func(doc map[string]any) {
+			setMember(t, doc, []string{"destination"}, "network", json.Number("1e309"))
+		}, "$.destination.network"},
+		{"unlisted member of a closed object", func(doc map[string]any) {
+			setMember(t, doc, nil, unlistedMember, json.Number("-1e309"))
+		}, "$.unlistedMember"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := baseDoc(t)
+			c.edit(doc)
+			requireNumber(t, validateNoPanic(t, marshal(t, doc)), c.path)
+		})
+	}
+}
+
+// validateNoPanic calls Validate and turns a panic into a test failure naming it.
+func validateNoPanic(t *testing.T, doc []byte) error {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Validate panicked: %v", r)
+		}
+	}()
+	return Validate(doc)
+}
+
+// requireInvalidDocument asserts that a refusal unwraps to the shared sentinel.
+func requireInvalidDocument(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrInvalidDocument) || !errors.Is(err, validation.ErrInvalidDocument) {
+		t.Fatalf("error %v does not unwrap to ErrInvalidDocument", err)
+	}
+}
+
+func requireExact(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected %q, got nil", want)
+	}
+	if err.Error() != want {
+		t.Fatalf("error is %q, want %q", err.Error(), want)
+	}
+	requireInvalidDocument(t, err)
+}
+
+func requireFolded(t *testing.T, err error, path, declared string) {
+	t.Helper()
+	requireExact(t, err, "member "+path+" folds to the declared member \""+declared+"\" but is spelled differently")
+}
+
+func requireReserved(t *testing.T, err error, path string) {
+	t.Helper()
+	requireExact(t, err, "member "+path+" folds to \"AdditionalProperties\", a field the decoded type reserves")
+}
+
+func requireNumber(t *testing.T, err error, path string) {
+	t.Helper()
+	requireExact(t, err, "number at "+path+" is outside the range a float64 can hold")
+}
+
+type spelling struct {
+	label string
+	name  string
+}
+
+// foldedSpellings returns the spellings of name that fold to it but differ from it: upper, lower
+// and title case, and the Kelvin sign for k and the long s for s where the name has those letters.
+func foldedSpellings(t *testing.T, name string) []spelling {
+	t.Helper()
+	runes := []rune(name)
+	title := string(unicode.ToUpper(runes[0])) + string(runes[1:])
+	candidates := []spelling{
+		{"upper", strings.ToUpper(name)},
+		{"lower", strings.ToLower(name)},
+		{"title", title},
+		{"kelvin sign", strings.NewReplacer("k", "K", "K", "K").Replace(name)},
+		{"long s", strings.NewReplacer("s", "ſ", "S", "ſ").Replace(name)},
+	}
+	seen := map[string]bool{name: true}
+	var out []spelling
+	for _, c := range candidates {
+		if seen[c.name] {
+			continue
+		}
+		seen[c.name] = true
+		if !strings.EqualFold(c.name, name) || jsonmembers.FoldMemberName(c.name) != jsonmembers.FoldMemberName(name) {
+			t.Fatalf("spelling %q does not fold to %q", c.name, name)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// memberValue is the base document's value of member, or a schema-valid sample when the base
+// leaves the member out.
+func memberValue(t *testing.T, member memberSite) any {
+	t.Helper()
+	if v, ok := objectAt(t, baseDoc(t), member.parent)[member.name]; ok {
+		return v
+	}
+	samples := map[string]any{
+		"depositRequestHashVersions": []any{json.Number("1")},
+		"svmSignatureClusterId":      "mainnet-beta",
+		"svmSignatureDomainVersion":  json.Number("1"),
+	}
+	v, ok := samples[member.String()]
+	if !ok {
+		t.Fatalf("base document has no %s and no sample value is defined for it", member)
+	}
+	return v
+}
+
+// bindsToDeclaredField reports whether decoding raw into the generated type fills the field of
+// member: the type re-encodes the field under its declared name with a non-empty value.
+func bindsToDeclaredField(raw []byte, member memberSite) bool {
+	var decoded SchemaJson
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return false
+	}
+	out, err := json.Marshal(decoded)
+	if err != nil {
+		return false
+	}
+	var node any
+	if err := json.Unmarshal(out, &node); err != nil {
+		return false
+	}
+	for _, seg := range append(clone(member.parent), member.name) {
+		switch n := node.(type) {
+		case map[string]any:
+			next, ok := n[seg]
+			if !ok {
+				return false
+			}
+			node = next
+		case []any:
+			idx, err := strconv.Atoi(seg)
+			if err != nil || idx < 0 || idx >= len(n) {
+				return false
+			}
+			node = n[idx]
+		default:
+			return false
+		}
+	}
+	switch v := node.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case float64:
+		return v != 0
+	case bool:
+		return v
+	case map[string]any:
+		return len(v) > 0
+	case []any:
+		return len(v) > 0
+	}
+	return true
+}
+
 // unlistedMember is a member name no schema object here lists, so adding it exercises additionalProperties.
 const unlistedMember = "unlistedMember"
 
@@ -341,6 +641,7 @@ func requireAmbiguous(t *testing.T, err error, path string) {
 	if err.Error() != want {
 		t.Fatalf("error is %q, want %q", err.Error(), want)
 	}
+	requireInvalidDocument(t, err)
 }
 
 // requireValidationError asserts that one of the reported violations is at field.
@@ -375,6 +676,7 @@ func requireViolation(t *testing.T, err error, want string) {
 // prefix: a root-level violation is reported by its description alone.
 func violations(t *testing.T, err error) []string {
 	t.Helper()
+	requireInvalidDocument(t, err)
 	msg := err.Error()
 	var rest string
 	switch {

@@ -9,10 +9,11 @@ import (
 )
 
 // FormatErrors renders gojsonschema results the way every Go validator in this repository does, so a
-// caller sees the same message shape whichever schema refused the document.
+// caller sees the same message shape whichever schema refused the document. The error unwraps to
+// ErrInvalidDocument.
 func FormatErrors(errors []gojsonschema.ResultError) error {
 	if len(errors) == 0 {
-		return fmt.Errorf("validation failed with unknown errors")
+		return Refused(fmt.Errorf("validation failed with unknown errors"))
 	}
 
 	messages := make([]string, 0, len(errors))
@@ -26,7 +27,7 @@ func FormatErrors(errors []gojsonschema.ResultError) error {
 	}
 
 	if len(messages) == 1 {
-		return fmt.Errorf("validation error: %s", messages[0])
+		return Refused(fmt.Errorf("validation error: %s", messages[0]))
 	}
-	return fmt.Errorf("validation errors: %s", strings.Join(messages, "; "))
+	return Refused(fmt.Errorf("validation errors: %s", strings.Join(messages, "; ")))
 }
