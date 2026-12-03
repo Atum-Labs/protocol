@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the payment is submitted. Ordinary wallet keys and signatures are unaffected; the program never
   accepted these.
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
-- The bundled signing library signs ed25519 presentations through a signer and refuses an ed25519 secret key whose public half does not match its seed, and the bundled BidAwardEnvelope schema describes an originator as a holder. This package signs no presentations, so its behavior is unchanged.
+- The bundled signing library signs ed25519 presentations through a signer and refuses an ed25519 secret key whose public half does not match its seed. This package signs no presentations, so its behavior is unchanged.
 
 ## [0.6.0] - 2026-11-03
 

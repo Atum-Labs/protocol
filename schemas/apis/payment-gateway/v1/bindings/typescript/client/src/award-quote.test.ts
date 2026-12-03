@@ -21,7 +21,11 @@ import { PaymentGatewayClient, createSenderSigner, getErrorResponse } from './in
 import type { AwardQuoteParams, AwardRequest, CreateQuoteRequest, SenderSigner } from './index';
 import { readAwardInputs, signAward } from './award-quote';
 import type { ChainDefaults } from './chain-adapters';
-import { computeAwardHash } from '@atum-labs/award-hash';
+import {
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+  computeAwardHash,
+} from '@atum-labs/award-hash';
 import {
   buildEnvelope,
   createAwardOriginator,
@@ -752,6 +756,29 @@ describe('awardQuote with an originator', () => {
     ).rejects.toThrow();
   });
 
+  const AWARD_REQUEST = {
+    type: AWARD_REQUEST_ENVELOPE_TYPE,
+    contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  };
+  /** The presentation with `type` appended after signing. */
+  const appended = (presentation: unknown, type: string) => {
+    const copy = structuredClone(presentation) as { type: string[] };
+    copy.type.push(type);
+    return copy;
+  };
+  /** The presentation relabelled from one kind to the other, its type and its context. */
+  const relabelled = (
+    presentation: unknown,
+    from: { type: string; contextUrl: string },
+    to: { type: string; contextUrl: string },
+  ) => {
+    const copy = structuredClone(presentation) as { type: string[]; '@context': string[] };
+    copy.type = copy.type.map((t) => (t === from.type ? to.type : t));
+    copy['@context'] = copy['@context'].map((c) => (c === from.contextUrl ? to.contextUrl : c));
+    return copy;
+  };
+  const SIGNATURE_REFUSED = /signer\/holder mismatch|signature verification failed/;
+
   it.each(CHAINS)(
     "$name: signs a presentation that cannot pass as the award authority's",
     async (chain) => {
@@ -765,41 +792,65 @@ describe('awardQuote with an originator', () => {
       };
 
       await expect(
-        verifyAuthorityAwardPresentation(request.presentation, expected),
-      ).rejects.toThrow();
-      await expect(
         verifyAwardPresentation(request.presentation, {
           ...expected,
           declarationType: BID_AWARD_ENVELOPE.type,
         }),
       ).rejects.toThrow(/declaration-type binding/);
+      await expect(
+        verifyAuthorityAwardPresentation(
+          appended(request.presentation, BID_AWARD_ENVELOPE.type),
+          expected,
+        ),
+      ).rejects.toThrow(/names a type its @context does not define/);
+      await expect(
+        verifyAuthorityAwardPresentation(
+          relabelled(request.presentation, AWARD_REQUEST, BID_AWARD_ENVELOPE),
+          expected,
+        ),
+      ).rejects.toThrow(SIGNATURE_REFUSED);
     },
   );
 
-  it("the award authority's envelope cannot pass as an originator's award presentation", async () => {
-    const chain = CHAINS[0];
-    const holder = didForAccount(chain.chainId, chain.depositor);
-    const challenge = computeAwardHash('0x' + '5a'.repeat(32), QUOTE_ID, chain.settler);
-    const authorityEnvelope = await signHolderEnvelope(
-      BID_AWARD_ENVELOPE,
-      {
-        holderVCs: [credentialFor(holder)],
-        signer: signerFromEthersWallet(depositorWallet),
-        holder,
-        verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
-        domain: ENVELOPE_DOMAIN,
-        challenge,
-      },
-      false,
-    );
+  it.each(CHAINS)(
+    "$name: the award authority's envelope cannot pass as an originator's award presentation",
+    async (chain) => {
+      const solana = chain.name === 'solana';
+      const holder = didForAccount(chain.chainId, chain.depositor);
+      const challenge = computeAwardHash('0x' + '5a'.repeat(32), QUOTE_ID, chain.settler);
+      const authorityEnvelope = await signHolderEnvelope(
+        BID_AWARD_ENVELOPE,
+        {
+          holderVCs: [credentialFor(holder, solana)],
+          signer: solana
+            ? ed25519SignerFromSecretKey(solanaDepositor.secretKey)
+            : signerFromEthersWallet(depositorWallet),
+          holder,
+          verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+          domain: ENVELOPE_DOMAIN,
+          challenge,
+        },
+        solana,
+      );
+      const expected = { holder, challenge };
 
-    await expect(
-      verifyAuthorityAwardPresentation(authorityEnvelope, { holder, challenge }),
-    ).resolves.toBeDefined();
-    await expect(
-      verifyAwardPresentation(authorityEnvelope, { holder, challenge }),
-    ).rejects.toThrow();
-  });
+      await expect(
+        verifyAuthorityAwardPresentation(authorityEnvelope, expected),
+      ).resolves.toBeDefined();
+      await expect(verifyAwardPresentation(authorityEnvelope, expected)).rejects.toThrow(
+        /declaration-type binding/,
+      );
+      await expect(
+        verifyAwardPresentation(appended(authorityEnvelope, AWARD_REQUEST.type), expected),
+      ).rejects.toThrow(/names a type its @context does not define/);
+      await expect(
+        verifyAwardPresentation(
+          relabelled(authorityEnvelope, BID_AWARD_ENVELOPE, AWARD_REQUEST),
+          expected,
+        ),
+      ).rejects.toThrow(SIGNATURE_REFUSED);
+    },
+  );
 
   it('a Solana holder presents a credential as Atum ID issues it, with a secp256k1 proof', async () => {
     const chain = CHAINS.find((c) => c.name === 'solana')!;

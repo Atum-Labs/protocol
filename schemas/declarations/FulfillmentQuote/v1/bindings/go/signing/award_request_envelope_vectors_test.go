@@ -93,6 +93,26 @@ func TestConformance_SDKAwardPresentationsAreAwardRequestEnvelopes(t *testing.T)
 			if _, err := VerifyVP(v.Award.Presentation, opts("BidAwardEnvelope")); !errors.Is(err, ErrVPDeclarationTypeMismatch) {
 				t.Fatalf("VerifyVP as BidAwardEnvelope = %v, want ErrVPDeclarationTypeMismatch", err)
 			}
+
+			var doc map[string]any
+			if err := json.Unmarshal(v.Award.Presentation, &doc); err != nil {
+				t.Fatalf("parse presentation: %v", err)
+			}
+			remarshaled, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := VerifyVP(remarshaled, opts("AwardRequestEnvelope")); err != nil {
+				t.Fatalf("VerifyVP re-marshaled as AwardRequestEnvelope: %v", err)
+			}
+			doc["type"] = append(doc["type"].([]any), "BidAwardEnvelope")
+			relabeled, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := VerifyVP(relabeled, opts("BidAwardEnvelope")); err == nil {
+				t.Fatalf("VerifyVP with BidAwardEnvelope appended to type verified")
+			}
 		})
 	}
 	if presented == 0 {

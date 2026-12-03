@@ -8,7 +8,7 @@
   "properties": {
     "version": {
       "type": "string",
-      "description": "Semver-shaped declaration version (MAJOR.MINOR). The major component is locked to this schema's parent directory (v1 → major must be 1). Producers MUST emit the canonical value exported by the bindings' Version constant; the canonical bumps on each additive minor evolution.",
+      "description": "Optional declaration version (MAJOR.MINOR). The major component is this schema's parent directory, so 1 here, e.g. 1.0.",
       "pattern": "^1\\.[0-9]+$",
       "examples": ["1.0"]
     },
@@ -48,7 +48,7 @@
     },
     "verifiableCredential": {
       "type": "array",
-      "description": "Array of issuer-signed credentials about the holder, e.g. a KnownToAtum credential naming the holder as its credentialSubject. The verifier's policy decides required types + trusted issuers. minItems 1; maxItems matches the verifier's defaultMaxVerifiableCredentials (an unauthenticated-DoS backstop mirroring the verifier default).",
+      "description": "Array of issuer-signed credentials about the holder, e.g. a KnownToAtum credential naming the holder as its credentialSubject. The verifier's policy decides required types + trusted issuers. At least 1 and at most 16 credentials.",
       "minItems": 1,
       "maxItems": 16,
       "items": {
@@ -57,7 +57,7 @@
     },
     "proof": {
       "$ref": "#/$defs/VPDataIntegrityProof",
-      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it; domain MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network`. The award_hash challenge + the AwardRequestEnvelope declaration-type binding keep a captured envelope from being replayed onto another award or as / against a BidAwardEnvelope, FQE or PRE verifier."
+      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it; domain MUST equal the identifier of the environment the award is sent to. The award_hash challenge + the AwardRequestEnvelope declaration-type binding keep a captured envelope from being replayed onto another award or as / against a BidAwardEnvelope, FQE or PRE verifier."
     }
   },
   "$defs": {
@@ -97,7 +97,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Proof type identifier. MUST be one of EcdsaSecp256k1RecoverySignature2020 (secp256k1) or Ed25519Signature2020 (ed25519), and MUST equal the inner declaration's proof.type so the holder-binding consistency check anchors both signatures to the same cryptosuite."
+          "description": "Proof type identifier: EcdsaSecp256k1RecoverySignature2020 for a secp256k1 holder (EVM, Tron) or Ed25519Signature2020 for an ed25519 holder (Solana, Stellar)."
         },
         "created": {
           "type": "string",
@@ -106,7 +106,7 @@
         },
         "verificationMethod": {
           "type": "string",
-          "description": "DID URL identifying the verification method, e.g., 'did:pkh:eip155:1:0x...#blockchainAccountId' for ECDSA or 'did:pkh:solana:<chain>:<addr>#SolanaMethod2021' for Ed25519 on Solana, or 'did:pkh:stellar:<network>:<G-account>#blockchainAccountId' for Ed25519 on Stellar. The recovered identity from this MUST match the holder field."
+          "description": "DID URL of the holder's key: the holder's did:pkh followed by #blockchainAccountId, e.g. did:pkh:eip155:1:0x...#blockchainAccountId, did:pkh:solana:<chain>:<address>#blockchainAccountId or did:pkh:stellar:<network>:<G-account>#blockchainAccountId. It MUST name the holder's own key."
         },
         "proofPurpose": {
           "type": "string",
@@ -120,7 +120,7 @@
         },
         "domain": {
           "type": "string",
-          "description": "Replay-binding domain. MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network` (e.g., did:web:devnet.atum.network). Distinct from FQE's settler-specific domain so a captured envelope can't be misrouted to FQE-shaped verifiers; without it, a staging envelope could be replayed against production.",
+          "description": "Replay-binding domain. MUST equal the identifier of the environment the award is sent to, e.g. did:web:atum.network on mainnet or did:web:testnet.atum.network on testnet, so an envelope signed for one environment is not accepted in another.",
           "minLength": 1
         },
         "jws": {

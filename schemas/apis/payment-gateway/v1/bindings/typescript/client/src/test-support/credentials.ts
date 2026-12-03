@@ -62,10 +62,17 @@ interface Expected {
   declarationType?: string;
 }
 
+interface Declaration {
+  type: string;
+  contextUrl: string;
+  context: Record<string, unknown>;
+}
+
 function verifyAs(
   presentation: unknown,
   expected: Expected,
-  declaration: { type: string; contextUrl: string; context: Record<string, unknown> },
+  declaration: Declaration,
+  known: Declaration[] = [declaration],
 ): Promise<unknown> {
   return verifyVP(presentation, {
     expectedChallenge: expected.challenge,
@@ -77,21 +84,18 @@ function verifyAs(
     maxFutureSkewMs: 30 * 1000,
     requiredVCTypes: ['KnownToAtumVerifiableCredential'],
     envelopeContextUrl: declaration.contextUrl,
-    extraEnvelopeContexts: { [declaration.contextUrl]: declaration.context },
+    extraEnvelopeContexts: Object.fromEntries(known.map((d) => [d.contextUrl, d.context])),
   });
 }
 
-/** Verifies an award presentation as an AwardRequestEnvelope for `holder` and `challenge`. */
-export function verifyAwardPresentation(presentation: unknown, expected: Expected) {
-  return verifyAs(presentation, expected, {
-    type: AWARD_REQUEST_ENVELOPE_TYPE,
-    contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
-    context: AWARD_REQUEST_ENVELOPE_CONTEXT,
-  });
-}
+const AWARD_REQUEST_ENVELOPE: Declaration = {
+  type: AWARD_REQUEST_ENVELOPE_TYPE,
+  contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  context: AWARD_REQUEST_ENVELOPE_CONTEXT,
+};
 
 /** The award authority's envelope, which an originator's award presentation must never pass as. */
-export const BID_AWARD_ENVELOPE = {
+export const BID_AWARD_ENVELOPE: Declaration = {
   type: 'BidAwardEnvelope',
   contextUrl: 'https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld',
   context: JSON.parse(
@@ -102,9 +106,17 @@ export const BID_AWARD_ENVELOPE = {
   ) as Record<string, unknown>,
 };
 
+// An award verifier that takes both kinds, as a settler does, knows both contexts.
+const AWARD_KINDS = [AWARD_REQUEST_ENVELOPE, BID_AWARD_ENVELOPE];
+
+/** Verifies an award presentation as an AwardRequestEnvelope for `holder` and `challenge`. */
+export function verifyAwardPresentation(presentation: unknown, expected: Expected) {
+  return verifyAs(presentation, expected, AWARD_REQUEST_ENVELOPE, AWARD_KINDS);
+}
+
 /** Verifies a presentation as the award authority's BidAwardEnvelope for `holder` and `challenge`. */
 export function verifyAuthorityAwardPresentation(presentation: unknown, expected: Expected) {
-  return verifyAs(presentation, expected, BID_AWARD_ENVELOPE);
+  return verifyAs(presentation, expected, BID_AWARD_ENVELOPE, AWARD_KINDS);
 }
 
 /** Verifies a request's presentation as a PaymentRequestEnvelope for `holder` and `challenge`. */

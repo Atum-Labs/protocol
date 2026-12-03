@@ -1,13 +1,13 @@
 // Package awardhash is the single cross-language source of the
-// BidAwardEnvelope award_hash binding. It is consumed by every producer
-// and verifier of an award-authority VP so the value can never drift:
+// award_hash binding. It is consumed by every producer and verifier of an
+// award VP so the value can never drift:
 //
 //   - The awarding party (Go) computes it as the proof.challenge it signs
 //     into the BidAwardEnvelope when awarding a bid.
-//   - The verifier (Go/TS) recomputes it from the award event to assert the
+//   - An originator's client SDK (TS) computes it as the proof.challenge of
+//     the AwardRequestEnvelope it sends with a quote award.
+//   - The verifier (Go/TS) recomputes it from the award to assert the
 //     holder-signed VP is bound to THIS award.
-//   - A client SDK (TS) computes it when signing the award-authority VP on the
-//     quote-award flow.
 //
 // The TS port (signing/typescript) and this Go implementation are pinned
 // byte-for-byte by the frozen vectors in
