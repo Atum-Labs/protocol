@@ -20,7 +20,7 @@ import { describe, it, expect } from 'vitest';
 import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentRequirements } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
-import { httpRequest } from './test-support';
+import { httpRequest, pricedRequirement } from './test-support';
 
 const SOURCE_NETWORK = 'eip155:8453';
 const SOURCE_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -63,16 +63,7 @@ function resourceServer(scheme: AtumEscrowServerScheme): x402ResourceServer {
 }
 
 async function baseRequirement(scheme: AtumEscrowServerScheme): Promise<PaymentRequirements> {
-  const priced = await scheme.parsePrice(atumEscrowPrice(config), SOURCE_NETWORK as never);
-  return scheme.enhancePaymentRequirements({
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK as never,
-    asset: priced.asset,
-    amount: priced.amount,
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  });
+  return pricedRequirement(scheme, atumEscrowPrice(config), SOURCE_NETWORK as never);
 }
 
 const atumOf = (r: PaymentRequirements) => (r.extra as { atum: Record<string, unknown> }).atum;
@@ -169,16 +160,11 @@ describe('enrichPaymentRequiredResponse under the real x402 mutation policy', ()
       },
     };
     const scheme = new AtumEscrowServerScheme(solanaConfig);
-    const priced = await scheme.parsePrice(atumEscrowPrice(solanaConfig), SOLANA_NETWORK as never);
-    const base = await scheme.enhancePaymentRequirements({
-      scheme: 'atum-escrow',
-      network: SOLANA_NETWORK as never,
-      asset: priced.asset,
-      amount: priced.amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    });
+    const base = await pricedRequirement(
+      scheme,
+      atumEscrowPrice(solanaConfig),
+      SOLANA_NETWORK as never,
+    );
     const response = await new x402ResourceServer()
       .register(SOLANA_NETWORK as never, scheme)
       .createPaymentRequiredResponse([base], RESOURCE);
@@ -189,15 +175,11 @@ describe('enrichPaymentRequiredResponse under the real x402 mutation policy', ()
     // Rebuilt under the same advancing clock, the block is byte-identical. This is the property
     // core's echo matcher depends on, asserted against the whole block rather than one field, so
     // any future clock-derived addition trips it.
-    const rebuilt = await scheme.enhancePaymentRequirements({
-      scheme: 'atum-escrow',
-      network: SOLANA_NETWORK as never,
-      asset: priced.asset,
-      amount: priced.amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    });
+    const rebuilt = await pricedRequirement(
+      scheme,
+      atumEscrowPrice(solanaConfig),
+      SOLANA_NETWORK as never,
+    );
     expect(atumOf(rebuilt)).toStrictEqual(atum);
   });
 
@@ -262,18 +244,8 @@ describe('enrichPaymentRequiredResponse under the real x402 mutation policy', ()
       },
     };
     const scheme = new AtumEscrowServerScheme(multi);
-    const build = async (network: string) => {
-      const priced = await scheme.parsePrice(atumEscrowPrice(multi), network as never);
-      return scheme.enhancePaymentRequirements({
-        scheme: 'atum-escrow',
-        network: network as never,
-        asset: priced.asset,
-        amount: priced.amount,
-        payTo: '',
-        maxTimeoutSeconds: 60,
-        extra: {},
-      });
-    };
+    const build = async (network: string) =>
+      pricedRequirement(scheme, atumEscrowPrice(multi), network as never);
     const foreign: PaymentRequirements = {
       scheme: 'exact',
       network: SOURCE_NETWORK as never,
