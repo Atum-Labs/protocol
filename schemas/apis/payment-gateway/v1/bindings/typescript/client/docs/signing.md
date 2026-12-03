@@ -263,7 +263,8 @@ These are refused before anything is signed:
 - an ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder;
 - with an ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar
   `did:pkh`, or one naming another chain or key than the holder's;
-- more than 16 credentials, the most the envelope schema allows.
+- a credential that is not a JSON object, or more than 16 credentials, the most the envelope
+  schema allows.
 
 Whether the signer holds the holder's key is checked by the verifier, not here.
 

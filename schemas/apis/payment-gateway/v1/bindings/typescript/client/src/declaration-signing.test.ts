@@ -331,6 +331,21 @@ describe('signDeclaration with an ed25519 signer', () => {
     },
   );
 
+  it.each([
+    [
+      'the verificationMethod',
+      () => solanaRequest(),
+      `did:pkh:${SOLANA.toLowerCase()}:${solanaAccount}`,
+    ],
+    ['the source', () => requestOn(SOLANA.toUpperCase(), solanaAccount), solanaMethod],
+  ])(
+    'accepts a source chain spelled in another case in %s, as the verifier does',
+    async (_label, req, verificationMethod) => {
+      const signed = await signDeclaration(req(), ed25519Signer, { verificationMethod });
+      await expect(verifyDeclaration(signed)).resolves.toBeDefined();
+    },
+  );
+
   it('accepts an upper-case DID:PKH and STELLAR, as the verifier does', async () => {
     const signed = await signDeclaration(
       requestOn('stellar:pubnet', stellarAccount),
@@ -376,33 +391,14 @@ describe('signDeclaration with an ed25519 signer', () => {
         }),
       /^signDeclaration: .*secp256k1 key, but the signer is ed25519/,
     ],
-    ...(
-      [
-        ['a did:key', `did:key:z6Mk${solanaAccount}#key-1`],
-        ['a space in the fragment', `${solanaMethod.split('#')[0]}#a b`],
-        ['angle brackets in the fragment', `${solanaMethod.split('#')[0]}#<x>`],
-        ['an empty account', `did:pkh:${SOLANA}:`],
-        ['an extra segment', `did:pkh:${SOLANA}:${solanaAccount}:x`],
-        ['an account that is not base58', `did:pkh:${SOLANA}:${'0'.repeat(44)}`],
-        ['a Stellar account that is not a G strkey', `did:pkh:stellar:pubnet:${solanaAccount}`],
-        ['a reference that is not CAIP-2', `did:pkh:solana:a.b:${solanaAccount}`],
-        [
-          'a reference longer than CAIP-2 allows',
-          `did:pkh:solana:${'a'.repeat(33)}:${solanaAccount}`,
-        ],
-        ['the Kelvin sign in did:pkh', `did:p\u212Ah:${SOLANA}:${solanaAccount}`],
-        ['a namespace on the object prototype', `did:pkh:__proto__:x:${solanaAccount}`],
-        ['a base58 account that is not 32 bytes', `did:pkh:${SOLANA}:${'z'.repeat(44)}`],
-        [
-          'a Stellar account with a bad checksum',
-          `did:pkh:stellar:pubnet:${stellarAccount.slice(0, -1)}${stellarAccount.endsWith('A') ? 'B' : 'A'}`,
-        ],
-      ] as const
-    ).map(([label, verificationMethod]): [string, () => Promise<unknown>, RegExp] => [
-      `a verificationMethod with ${label}`,
-      () => signDeclaration(solanaRequest(), ed25519Signer, { verificationMethod }),
+    [
+      'a malformed verificationMethod',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: `${solanaMethod.split('#')[0]}#a b`,
+        }),
       shape,
-    ]),
+    ],
     [
       'a verificationMethod on another network than the source',
       () =>

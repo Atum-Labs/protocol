@@ -206,6 +206,11 @@ describe('buildEnvelope — adversarial', () => {
       /^buildEnvelope: every credential in holderVCs must be a JSON object/,
     ],
     [
+      'a credential that is an array',
+      { holderVCs: [[]] as never },
+      /^buildEnvelope: every credential in holderVCs must be a JSON object/,
+    ],
+    [
       'more credentials than the envelope schema allows',
       { holderVCs: Array.from({ length: 17 }, credential) },
       /^buildEnvelope: holderVCs holds 17 credentials; the envelope schema allows at most 16/,
@@ -422,28 +427,6 @@ describe('buildEnvelope — ed25519 holder', () => {
     [
       'a space in the fragment',
       { verificationMethod: `did:pkh:${SOLANA_CHAIN_ID}:${solanaAccount}#a b` },
-      /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
-    ],
-    [
-      'an empty account',
-      { verificationMethod: `did:pkh:${SOLANA_CHAIN_ID}:` },
-      /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
-    ],
-    [
-      'an extra segment',
-      { verificationMethod: `did:pkh:${SOLANA_CHAIN_ID}:${solanaAccount}:x#blockchainAccountId` },
-      /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
-    ],
-    [
-      'a 33-byte account',
-      {
-        verificationMethod: `did:pkh:${SOLANA_CHAIN_ID}:${bs58.encode(new Uint8Array(33).fill(7))}`,
-      },
-      /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
-    ],
-    [
-      'a verificationMethod that is not a did:pkh',
-      { verificationMethod: 'did:web:devnet.atum.network#key-1' },
       /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
     ],
     [

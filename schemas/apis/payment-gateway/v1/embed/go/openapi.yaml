@@ -3158,9 +3158,11 @@ components:
             BidAwardEnvelope form (https://schemas.atum.network/declarations/BidAwardEnvelope/v1/schema.json).
             `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
             string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
-            `payment_id` is the id of the deposit in `sender_auth`, as the payment's `payment_id`
-            reports it, and `quote_id` (this body's) and `settler_address` (the quote's) are
-            exactly as sent.
+            `payment_id` is the id of the deposit this request's `sender_auth` signs, as `0x` and
+            64 lowercase hex digits, and `quote_id` (this body's) and `settler_address` (the
+            quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+            Stellar retry does, binds the new deposit's id, which differs from the `payment_id` of
+            the payment it replays.
             `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
             it was signed: parsing it into typed fields and serializing it again can change the
             spelling of `proof.created` and break the signature.
