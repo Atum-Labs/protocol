@@ -1168,3 +1168,145 @@ func TestConformance_VPSuppliedContextAliasIsChecked(t *testing.T) {
 		})
 	}
 }
+
+// The partner fixtures: a credential under a partner's own context, signed in
+// each language with that context supplied, alone and inside a
+// PaymentRequestEnvelope. The TS conformance suite asserts the same verdicts.
+const conformancePartnerContextURL = "https://partner.example/credentials/v1"
+
+var conformancePartnerSuites = []struct {
+	suite, sidecar, holder string
+}{
+	{"secp256k1", "vc-issuer-secp256k1.jwk.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+	{"ed25519", "vc-issuer-ed25519.jwk.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+}
+
+// TestConformance_PartnerVCProof: each language's partner credential verifies
+// in Go with the partner context and is refused without it, and its signature
+// covers riskScore, a term the partner context defines.
+func TestConformance_PartnerVCProof(t *testing.T) {
+	contexts := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, s := range conformancePartnerSuites {
+		for _, signer := range []string{"go", "ts"} {
+			file := s.suite + "-" + signer + "-vc-proof-partner.json"
+			t.Run(file, func(t *testing.T) {
+				raw := readFixture(t, file)
+				resolver := jwkSidecarResolver(t, s.sidecar)
+				opts := VerifyVCProofOptions{Context: testCtx(), ExtraCredentialContexts: contexts}
+				if err := VerifyVCProof(mustUnmarshalVC(t, raw), raw, resolver, opts); err != nil {
+					t.Fatalf("VerifyVCProof(%s) with the partner context: %v", file, err)
+				}
+				err := VerifyVCProof(mustUnmarshalVC(t, raw), raw, resolver, VerifyVCProofOptions{Context: testCtx()})
+				if err == nil || !strings.Contains(err.Error(), conformancePartnerContextURL) {
+					t.Fatalf("VerifyVCProof(%s) without the partner context = %v, want a refusal naming it", file, err)
+				}
+
+				var doc map[string]any
+				if err := json.Unmarshal(raw, &doc); err != nil {
+					t.Fatalf("unmarshal %s: %v", file, err)
+				}
+				if got := doc["credentialSubject"].(map[string]any)["riskScore"]; got != "low" {
+					t.Fatalf("%s carries riskScore %v, want low", file, got)
+				}
+				flipped := cloneJSONMap(t, doc)
+				flipped["credentialSubject"].(map[string]any)["riskScore"] = "high"
+				flippedRaw, err := json.Marshal(flipped)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				err = VerifyVCProof(mustUnmarshalVC(t, flippedRaw), flippedRaw, resolver, opts)
+				if !errors.Is(err, ErrVPVCSignatureInvalid) {
+					t.Errorf("VerifyVCProof with riskScore high = %v, want ErrVPVCSignatureInvalid", err)
+				}
+			})
+		}
+	}
+}
+
+// TestConformance_Ed25519PartnerFixturesAreByteIdentical: both languages sign
+// the ed25519 partner credential and the envelope carrying it to the same
+// bytes (RFC 8032).
+func TestConformance_Ed25519PartnerFixturesAreByteIdentical(t *testing.T) {
+	for _, s := range conformancePartnerSuites[1:] {
+		for _, kind := range []string{"vc-proof-partner", "pre-vp-partner"} {
+			goSigned := readFixture(t, s.suite+"-go-"+kind+".json")
+			tsSigned := readFixture(t, s.suite+"-ts-"+kind+".json")
+			if !bytes.Equal(goSigned, tsSigned) {
+				t.Errorf("%s %s fixtures byte-diverged:\n  go (first 200): %s\n  ts (first 200): %s",
+					s.suite, kind, prefix(goSigned, 200), prefix(tsSigned, 200))
+			}
+		}
+	}
+}
+
+// TestConformance_PartnerPREVP: a PaymentRequestEnvelope carrying the pinned
+// credential and a partner credential about the holder verifies with every
+// credential checked, and only with the partner context; the partner
+// credential's own proof verifies too.
+func TestConformance_PartnerPREVP(t *testing.T) {
+	contexts := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, s := range conformancePartnerSuites {
+		for _, signer := range []string{"go", "ts"} {
+			file := s.suite + "-" + signer + "-pre-vp-partner.json"
+			t.Run(file, func(t *testing.T) {
+				signed := readFixture(t, file)
+				opts := vpHappyOptsPRE(t, s.holder)
+				opts.ExtraCredentialContexts = contexts
+				res, err := VerifyVP(signed, opts)
+				if err != nil {
+					t.Fatalf("VerifyVP(%s) with the partner context: %v", file, err)
+				}
+				if res.Holder != s.holder || len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
+					t.Fatalf("VerifyVP(%s) = holder %s, %d attested, %d passed through; want %s, 2, 0",
+						file, res.Holder, len(res.AttestedClaims), len(res.PassThroughClaims), s.holder)
+				}
+				partner := res.AttestedClaims[1]
+				if !strings.Contains(string(partner), `"PartnerAttestationCredential"`) {
+					t.Fatalf("attested credential 1 is not the partner credential: %s", partner)
+				}
+				vcOpts := VerifyVCProofOptions{Context: testCtx(), ExtraCredentialContexts: contexts}
+				if err := VerifyVCProof(mustUnmarshalVC(t, partner), partner, jwkSidecarResolver(t, s.sidecar), vcOpts); err != nil {
+					t.Fatalf("VerifyVCProof(the partner credential in %s): %v", file, err)
+				}
+
+				without := opts
+				without.ExtraCredentialContexts = nil
+				if _, err := VerifyVP(signed, without); err == nil {
+					t.Errorf("VerifyVP(%s) accepted the envelope without the partner context", file)
+				}
+				otherChallenge := opts
+				otherChallenge.ExpectedChallenge = "req-fixture-2"
+				if _, err := VerifyVP(signed, otherChallenge); err == nil {
+					t.Errorf("VerifyVP(%s) accepted the envelope for another challenge", file)
+				}
+			})
+		}
+	}
+}
+
+// TestConformance_CredentialContextRefusals: Go gives every row of the
+// committed table its verdict; the TS suite asserts the same table.
+func TestConformance_CredentialContextRefusals(t *testing.T) {
+	var table struct {
+		URLs []struct {
+			URL     string `json:"url"`
+			Refused bool   `json:"refused"`
+			Why     string `json:"why"`
+		} `json:"urls"`
+	}
+	if err := json.Unmarshal(readFixture(t, "credential-context-refusals.json"), &table); err != nil {
+		t.Fatalf("parse the refusal table: %v", err)
+	}
+	document := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")[conformancePartnerContextURL]
+	for _, row := range table.URLs {
+		t.Run(row.URL, func(t *testing.T) {
+			err := CheckCredentialContexts(map[string]any{row.URL: document})
+			if row.Refused && !errors.Is(err, ErrCredentialContextRefused) {
+				t.Errorf("accepted, want refused (%s): %v", row.Why, err)
+			}
+			if !row.Refused && err != nil {
+				t.Errorf("refused, want accepted (%s): %v", row.Why, err)
+			}
+		})
+	}
+}

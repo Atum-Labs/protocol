@@ -22,6 +22,7 @@ import nacl from "tweetnacl";
 
 import { hashQuote } from "./hash.js";
 import { createDetachedJws } from "./jws.js";
+import { signVCProofEd25519, signVCProofSecp256k1 } from "./sign-vc.js";
 import {
   verifyVCProof,
   VPVCProofError,
@@ -379,6 +380,116 @@ describe("verifyVCProof — ed25519", () => {
     await expect(verifyVCProof(vc, resolver)).rejects.toMatchObject({
       reason: "malformedSignatureMaterial",
     });
+  });
+});
+
+describe("verifyVCProof — partner contexts", () => {
+  const partnerDoc = { "@context": { pt: "https://partner.example/credentials/v1#" } };
+
+  it("refuses a context under Atum's schemas host before resolving the issuer", async () => {
+    const { vc, vmSet } = await mintSignedVCSecp();
+    let resolved = 0;
+    const resolver: IssuerKeyResolver = {
+      resolve: async () => {
+        resolved++;
+        return vmSet;
+      },
+    };
+    const err = await verifyVCProof(vc, resolver, {
+      extraCredentialContexts: { "https://schemas.atum.xyz/credentials/partner/v1": partnerDoc },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(VPVCProofError);
+    expect((err as VPVCProofError).reason).toBe("malformedQuote");
+    expect((err as VPVCProofError).message).toMatch(/credential context refused/);
+    expect(resolved).toBe(0);
+  });
+
+  it("refuses a context given as a URL instead of a parsed document", async () => {
+    const { vc, vmSet } = await mintSignedVCSecp();
+    await expect(
+      verifyVCProof(vc, new MockResolver(vmSet), {
+        extraCredentialContexts: { "https://partner.example/credentials/v1": "https://partner.example/credentials/v1" },
+      })
+    ).rejects.toThrow(/credential context refused/);
+  });
+
+  it("an unused partner context changes nothing", async () => {
+    const { vc, vmSet } = await mintSignedVCSecp();
+    await expect(
+      verifyVCProof(vc, new MockResolver(vmSet), {
+        extraCredentialContexts: { "https://partner.example/credentials/v1": partnerDoc },
+      })
+    ).resolves.toBeUndefined();
+  });
+
+  const partnerURL = "https://partner.example/credentials/v1";
+  const partnerContexts = {
+    [partnerURL]: {
+      "@context": {
+        pt: `${partnerURL}#`,
+        PartnerAttestationCredential: "pt:PartnerAttestationCredential",
+        riskScore: "pt:riskScore",
+      },
+    },
+  };
+  const partnerBody = (): Record<string, unknown> => ({
+    "@context": [W3C_VC_V1, partnerURL],
+    id: "urn:uuid:vc-partner-round-trip",
+    type: ["VerifiableCredential", "PartnerAttestationCredential"],
+    issuer: ISSUER_DID,
+    issuanceDate: "2026-01-01T00:00:00Z",
+    credentialSubject: { id: "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266", riskScore: "low" },
+  });
+
+  it.each([
+    [
+      "secp256k1",
+      async () => (await mintSignedVCSecp()).vmSet,
+      (body: Record<string, unknown>) =>
+        signVCProofSecp256k1(body, HARDHAT_PRIV, {
+          verificationMethod: VM_URL_SECP,
+          proofPurpose: "assertionMethod",
+          created: "2026-01-01T00:00:00Z",
+          extraCredentialContexts: partnerContexts,
+        }),
+    ],
+    [
+      "ed25519",
+      async () => (await mintSignedVCEd25519()).vmSet,
+      (body: Record<string, unknown>) =>
+        signVCProofEd25519(body, rfc8032ZeroSeedKey().secretKey, {
+          verificationMethod: VM_URL_ED25519,
+          proofPurpose: "assertionMethod",
+          created: "2026-01-01T00:00:00Z",
+          extraCredentialContexts: partnerContexts,
+        }),
+    ],
+  ])("%s: a credential signed under a partner context verifies with it, and covers its terms", async (_suite, vmSet, sign) => {
+    const signed = await sign(partnerBody());
+    const resolver = new MockResolver(await vmSet());
+    await expect(verifyVCProof(signed, resolver, { extraCredentialContexts: partnerContexts })).resolves.toBeUndefined();
+    await expect(verifyVCProof(signed, resolver)).rejects.toThrow(partnerURL);
+    const flipped = structuredClone(signed);
+    (flipped.credentialSubject as Record<string, unknown>).riskScore = "high";
+    const err = await verifyVCProof(flipped, resolver, { extraCredentialContexts: partnerContexts }).catch((e: unknown) => e);
+    expect((err as VPVCProofError).reason).toBe("signatureInvalid");
+    expect(Object.isFrozen(partnerContexts[partnerURL]["@context"])).toBe(false);
+  });
+
+  it("the VC signers refuse a bundled context", async () => {
+    const body = { "@context": [W3C_VC_V1], type: ["VerifiableCredential"], issuer: ISSUER_DID };
+    const opts = {
+      verificationMethod: VM_URL_SECP,
+      proofPurpose: "assertionMethod",
+      created: "2026-01-01T00:00:00Z",
+      extraCredentialContexts: { [W3C_VC_V1]: partnerDoc },
+    };
+    await expect(signVCProofSecp256k1(body, HARDHAT_PRIV, opts)).rejects.toThrow(
+      /signVCProofSecp256k1: credential context refused: .* is a bundled context/
+    );
+    await expect(signVCProofEd25519(body, rfc8032ZeroSeedKey().secretKey, opts)).rejects.toThrow(
+      /signVCProofEd25519: credential context refused: .* is a bundled context/
+    );
   });
 });
 

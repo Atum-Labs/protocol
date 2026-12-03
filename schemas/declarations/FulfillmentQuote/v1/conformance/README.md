@@ -120,6 +120,47 @@ and `partner-type-alias-v1-context.jsonld`
 | `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: it is reserved |
 | `secp256k1-{go,ts}-vp-partner-type-alias.json` | a credential whose `type` declares only `VerifiableCredential` and whose `vctype` holds the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: JSON-LD gives it the Known-to-Atum type, so it is reserved |
 
+## Partner credential fixtures
+
+A credential under a partner's own context
+(`https://partner.example/credentials/v1`, read from
+`partner-credentials-v1-context.jsonld`), signed by the pinned issuer keys
+with that context supplied (`SignVCProof{Secp256k1,Ed25519}WithOptions` in Go,
+`signVCProof{Secp256k1,Ed25519}` with `extraCredentialContexts` in
+TypeScript). Its subject is the holder, it is valid at the conformance clock,
+and its `riskScore` is a term the partner context defines, so the signature
+covers it. Each language verifies the other's with `VerifyVCProof` /
+`verifyVCProof` and the context supplied, refuses it without the context, and
+refuses it on its signature once `riskScore` changes. The ed25519 pairs are
+byte-identical; the secp256k1 pairs are pinned by cross-language verification
+(see "Determinism invariants").
+
+| File | What it is | Signed by |
+|---|---|---|
+| `{secp256k1,ed25519}-{go,ts}-vc-proof-partner.json` | the partner credential alone | Go, TS |
+| `{secp256k1,ed25519}-{go,ts}-pre-vp-partner.json` | a PaymentRequestEnvelope carrying the pinned credential and the partner credential, signed with the PRE and partner contexts supplied | Go, TS |
+
+The envelopes verify with the PaymentRequestEnvelope settings, the partner
+context in `ExtraCredentialContexts` / `extraCredentialContexts` and no
+reserved set, so both credentials are checked; they are refused without the
+partner context and for any other challenge.
+
+## Supplied credential contexts
+
+`credential-context-refusals.json` lists context URLs and whether
+`VerifyVCProof` / `verifyVCProof` and the VC signers refuse them when a caller
+supplies them as a credential context.
+`CheckCredentialContexts` (Go) and `checkCredentialContexts` (TypeScript) must
+both give every row its verdict. A supplied context URL is accepted only when:
+
+- it is printable ASCII, starts with `https://`, names a host, and has no user
+  part, fragment, backslash or percent-encoded host;
+- its host is not `schemas.atum.xyz`, `schemas.atum.network` or a subdomain of
+  either, in any letter case, with or without a trailing dot or a port;
+- it is not a context the verifier already bundles.
+
+Its document must be the parsed context, an object with an `@context` member.
+
 ## Which credentials can ride along
 
 A verifier with a reserved set passes a credential through to the counterparties

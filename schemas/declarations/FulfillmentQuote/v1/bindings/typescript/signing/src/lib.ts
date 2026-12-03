@@ -32,6 +32,7 @@ export type {
   IsIssuerTrustedFunc,
 } from "./verify-vp.js";
 export { verifyVCProof, VPVCProofError } from "./verify-vc.js";
+export { checkCredentialContexts } from "./credential-contexts.js";
 export type {
   IssuerKeyResolver,
   VerificationMethod,

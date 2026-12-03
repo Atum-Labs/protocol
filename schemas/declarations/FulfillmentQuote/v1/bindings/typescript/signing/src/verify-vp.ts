@@ -68,6 +68,7 @@ import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
 import { newReservedTypeMatcher } from "./reserved-types.js";
+import { isBundledContext } from "./credential-contexts.js";
 import {
   assertDeclarationContextSupplied,
   fqLoader,
@@ -715,16 +716,6 @@ function verifyLoader(options: VerifyVPOptions): typeof fqLoader {
   const extra = verifyContexts(options);
   if (!extra || Object.keys(extra).length === 0) return fqLoader;
   return fqLoader.withExtraContexts(extra as Parameters<typeof fqLoader.withExtraContexts>[0]);
-}
-
-// isBundledContext reports whether the shared loader already holds url.
-function isBundledContext(url: string): boolean {
-  try {
-    fqLoader.load(url);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // checkExtraContexts refuses a supplied context, in extraEnvelopeContexts or
