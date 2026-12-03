@@ -65,7 +65,7 @@ export async function signVCProofSecp256k1(
   if (!opts.verificationMethod) {
     throw new Error("signVCProofSecp256k1: verificationMethod is required");
   }
-  checkCredentialContexts(opts.extraCredentialContexts, "signVCProofSecp256k1");
+  checkCredentialContexts(opts.extraCredentialContexts, signVCProofSecp256k1.name);
 
   const { signingInput } = await hashQuote(vcBody, {
     cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
@@ -116,7 +116,7 @@ export async function signVCProofEd25519(
   if (!opts.verificationMethod) {
     throw new Error("signVCProofEd25519: verificationMethod is required");
   }
-  checkCredentialContexts(opts.extraCredentialContexts, "signVCProofEd25519");
+  checkCredentialContexts(opts.extraCredentialContexts, signVCProofEd25519.name);
 
   const { signingInput } = await hashQuote(vcBody, {
     cryptosuite: "Ed25519Signature2020",
