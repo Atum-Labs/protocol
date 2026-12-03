@@ -142,7 +142,8 @@ explicit network list as the third argument to pin it.
 Built and tested against `@x402/core` 2.17.0: register the scheme on an `x402ResourceServer` from
 that version. It passes the `extra` of `parsePrice`'s result on to `enhancePaymentRequirements`,
 which is how the scheme learns what a route was priced at; a server that does not is refused on
-the route's first request.
+the route's first request. The same holds for a scheme wrapper: it must hand on `parsePrice`'s result
+object itself (or read its `extra` by name), since a copy made with a spread drops that `extra`.
 
 One registration serves every price. A route's price is what you receive for it, in atomic units
 of the destination token:

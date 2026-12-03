@@ -55,7 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   option, so a route table built at startup fails there.
 - `enhancePaymentRequirements` refuses, with `INVALID_CONFIG`, a requirement not built from this
   scheme's `parsePrice` the way `x402ResourceServer` builds it, and one whose token or amount differs
-  from what the route was priced at. Routes served through `x402ResourceServer` are unaffected; code
+  from what the route was priced at. Routes served through `x402ResourceServer` are unaffected when
+  `parsePrice`'s result reaches it as returned. A scheme wrapper that returns a copy instead, such as
+  `{ ...(await inner.parsePrice(price, network)) }`, drops the result's non-enumerable `extra`, and
+  then every route it serves, default-priced ones included, is refused with `INVALID_CONFIG`. Code
   that called `enhancePaymentRequirements` directly on a hand-made requirement must call `parsePrice`
   first and pass its result's `extra` through.
 - The client refuses a Solana escrow that signs text (`svm_message` `escrow-text-v1` in the trust
@@ -95,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AtumEscrowSource` must become a type alias.
 - Code that calls `enhancePaymentRequirements` itself must build the requirement from this scheme's
   `parsePrice` result, passing its `extra` through, as `x402ResourceServer` does.
+- A scheme wrapper around `parsePrice` must return the inner result object itself, or read its
+  `extra` by name and set it on what it returns: copying the result with a spread drops `extra`.
 - To offer several tokens on one chain, replace the source's `asset`, `symbol` and `decimals` with
   `assets: [{ asset, symbol, decimals }, …]` and give each route one accept per token, priced
   `atumEscrowPrice(config, { sourceAsset })`.
