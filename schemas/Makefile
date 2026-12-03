@@ -555,6 +555,8 @@ API_GO_BINDING_PATHS := \
 	apis/x402/v1/bindings/go/request/types.go \
 	apis/x402/v1/bindings/go/extra/schema.json \
 	apis/x402/v1/bindings/go/payload/schema.json \
+	apis/x402/v1/bindings/go/request/schema.json \
+	apis/x402/v1/bindings/go/request/extra.schema.json \
 	apis/x402/v1/bindings/go/go.mod \
 	apis/x402/v1/bindings/go/go.sum
 

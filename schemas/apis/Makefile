@@ -550,6 +550,9 @@ generate-x402-go: init-x402-go-module
 	@# Each validator embeds its schema, and go:embed cannot reach outside the package directory.
 	@cp x402/v1/extra/schema.json x402/v1/bindings/go/extra/schema.json
 	@cp x402/v1/payload/schema.json x402/v1/bindings/go/payload/schema.json
+	@cp x402/v1/request/schema.json x402/v1/bindings/go/request/schema.json
+	@# request references the extra schema; the request validator registers this copy instead of reading a file.
+	@cp x402/v1/extra/schema.json x402/v1/bindings/go/request/extra.schema.json
 	@cd x402/v1/bindings/go && go mod tidy
 
 # Generate x402 atum-escrow scheme bindings. The scheme's Go + TypeScript types (extra +
