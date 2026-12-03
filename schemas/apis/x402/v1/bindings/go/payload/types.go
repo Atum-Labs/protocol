@@ -16,13 +16,11 @@ import "time"
 // conforms to the canonical PaymentRequest declaration
 // (declarations/PaymentRequest/v1); only the scheme-critical fields the
 // facilitator checks are constrained here and the rest is permitted, so a full
-// PaymentRequest validates without being restated. The identity-binding
-// `presentation` (PaymentRequestEnvelope) is REQUIRED for atum-escrow conformance
-// but is optional at the schema level so a request may be validated before the
-// envelope is attached; the facilitator enforces its presence and re-verifies it.
-// Addresses are chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded
-// address (Solana/Tron), or a Stellar strkey (a `G...` account or `C...`
-// contract), per the field's CAIP-2 chain.
+// PaymentRequest validates without being restated. The optional `presentation`
+// carries the payer's credentials as a PaymentRequestEnvelope. Addresses are
+// chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded address
+// (Solana/Tron), or a Stellar strkey (a `G...` account or `C...` contract), per
+// the field's CAIP-2 chain.
 type SchemaJson struct {
 	// Echo of the selected 402 requirement, checked for equality against the
 	// separately-supplied requirement at verify time.
@@ -264,15 +262,12 @@ type SchemaJsonPayloadPaymentRequest struct {
 	// MaxSourceAmount corresponds to the JSON schema field "max_source_amount".
 	MaxSourceAmount string `json:"max_source_amount" yaml:"max_source_amount" mapstructure:"max_source_amount"`
 
-	// Identity binding — a holder-signed W3C VerifiablePresentation
-	// (PaymentRequestEnvelope; conforms to declarations/PaymentRequestEnvelope/v1)
-	// that binds this request to the payer. REQUIRED for atum-escrow conformance;
-	// optional at the schema level so a request may be validated before the envelope
-	// is attached. Only the binding-critical fields are constrained here; the full
-	// envelope validates against the canonical declaration. The facilitator
-	// re-verifies it: proofPurpose 'authentication', proof.challenge equals the
-	// request's request_hash (content hash of the request), proof.domain the
-	// network-wide verifier id, and holder equal to source.account.
+	// Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation
+	// in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1),
+	// bound to this request by proof.challenge (its request_hash) and to the
+	// environment by proof.domain. It travels with the payment so the business
+	// receiving it can check the credentials. Only its core fields are constrained
+	// here; the full envelope validates against the declaration.
 	Presentation *SchemaJsonPayloadPaymentRequestPresentation `json:"presentation,omitempty" yaml:"presentation,omitempty" mapstructure:"presentation,omitempty"`
 
 	// QuoteDeadline corresponds to the JSON schema field "quote_deadline".
@@ -335,17 +330,15 @@ func (j *SchemaJsonPayloadPaymentRequestDestinationElem) UnmarshalJSON(value []b
 	return nil
 }
 
-// Identity binding — a holder-signed W3C VerifiablePresentation
-// (PaymentRequestEnvelope; conforms to declarations/PaymentRequestEnvelope/v1)
-// that binds this request to the payer. REQUIRED for atum-escrow conformance;
-// optional at the schema level so a request may be validated before the envelope
-// is attached. Only the binding-critical fields are constrained here; the full
-// envelope validates against the canonical declaration. The facilitator
-// re-verifies it: proofPurpose 'authentication', proof.challenge equals the
-// request's request_hash (content hash of the request), proof.domain the
-// network-wide verifier id, and holder equal to source.account.
+// Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation
+// in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1),
+// bound to this request by proof.challenge (its request_hash) and to the
+// environment by proof.domain. It travels with the payment so the business
+// receiving it can check the credentials. Only its core fields are constrained
+// here; the full envelope validates against the declaration.
 type SchemaJsonPayloadPaymentRequestPresentation struct {
-	// did:pkh of the payer; MUST equal source.account.
+	// did:pkh of the account presenting the credentials and signing this
+	// presentation.
 	Holder string `json:"holder" yaml:"holder" mapstructure:"holder"`
 
 	// Proof corresponds to the JSON schema field "proof".
@@ -365,7 +358,7 @@ type SchemaJsonPayloadPaymentRequestPresentationProof struct {
 	// Equals the request's request_hash (content hash of the request).
 	Challenge string `json:"challenge" yaml:"challenge" mapstructure:"challenge"`
 
-	// Network-wide verifier identifier, did:web:<env>.atum.network.
+	// Names the environment the presentation is for, e.g. did:web:atum.network.
 	Domain string `json:"domain" yaml:"domain" mapstructure:"domain"`
 
 	// Always 'authentication' for a VerifiablePresentation proof.

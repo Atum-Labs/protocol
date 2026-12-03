@@ -2,8 +2,8 @@
  * Unit tests for the atum-escrow client scheme. The load-bearing assertion is that
  * the escrow-deposit signature recovers to the payer — proof the shared-encoder
  * typed data and the ethers signing round-trip agree. The emitted payload is also
- * validated against the published AtumEscrowPayload JSON Schema, and the
- * Milestone-A profile (no `presentation`) is checked.
+ * validated against the published AtumEscrowPayload JSON Schema, and the client is
+ * checked to attach no `presentation`.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -263,7 +263,7 @@ describe('AtumEscrowClientScheme', () => {
     expect(validatePayload(payload), JSON.stringify(ajv.errors)).toBe(true);
   });
 
-  it('omits presentation in the Milestone-A profile', async () => {
+  it('attaches no presentation', async () => {
     const result = await scheme.createPaymentPayload(2, requirement, named);
     const pr = (result.payload as { paymentRequest: Record<string, unknown> }).paymentRequest;
     expect(pr.presentation).toBeUndefined();

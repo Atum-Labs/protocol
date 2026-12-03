@@ -10,7 +10,7 @@
 // overlaid, so a PRE is distinguishable from a FulfillmentQuoteEnvelope by the declaration term bound
 // into the signature rather than by a field a document can simply claim.
 
-import type { PaymentRequest } from './generated/types.gen';
+import type { PaymentRequest, PaymentRequestEnvelope } from './generated/types.gen';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 
 // Loaded through require rather than a static import so no type edge to the upstream package
@@ -54,32 +54,14 @@ export interface EnvelopeSigner {
 }
 
 /**
- * A holder-signed PaymentRequestEnvelope.
+ * A holder-signed PaymentRequestEnvelope, the value a payment request carries as
+ * `presentation`.
  *
  * Typed rather than returned as `unknown`: a caller that has to cast cannot be told by the
- * compiler when a field it reads stops existing, and the fields below are the ones the gateway
+ * compiler when a field it reads stops existing, and the fields are the ones the gateway
  * checks — so getting them wrong is a rejected payment, not a type error at the call site.
  */
-export interface SignedPaymentRequestEnvelope {
-  '@context': string[];
-  type: string[];
-  holder: string;
-  verifiableCredential: unknown[];
-  proof: {
-    type: string;
-    created: string;
-    verificationMethod: string;
-    proofPurpose: string;
-    /** Binds the envelope to one request; the gateway recomputes it. */
-    challenge: string;
-    /** Binds the envelope to one environment. */
-    domain: string;
-    /** Present for secp256k1 proofs. */
-    jws?: string;
-    /** Present for ed25519 proofs. */
-    proofValue?: string;
-  };
-}
+export type SignedPaymentRequestEnvelope = PaymentRequestEnvelope;
 
 /** Inputs to {@link buildEnvelope}. Every field is required unless noted. */
 export interface BuildEnvelopeOptions {

@@ -190,6 +190,7 @@ export type PaymentRequest = {
          */
         blacklist?: Array<(string)>;
     };
+    presentation?: PaymentRequestEnvelope;
 };
 
 export type deposit = 'settler' | 'originator';
@@ -327,6 +328,7 @@ export type SubmitPaymentRequest = {
          */
         blacklist?: Array<(string)>;
     };
+    presentation?: PaymentRequestEnvelope;
 };
 
 /**
@@ -405,7 +407,6 @@ export type OwnedAsset = {
  */
 export type SenderAuth = {
     /**
-     * DEPRECATED: inner-document credential carrier. Credentials MUST ride ONLY in the holder-signed PaymentRequestEnvelope (PRE); the inner PaymentRequest carries no credential and its Data Integrity signature EXCLUDES this field (stripped before canonicalization on both producer and verifier). Populated only for one back-compat rollout cycle, then removed.
      * @deprecated
      */
     verifiable_credential?: VerifiableCredentialAuth;
@@ -454,10 +455,10 @@ export type SignedMessage = {
 /**
  * Optional identity verification using cryptographic credentials.
  *
- * DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
- * travels alongside a request rather than inside it. That envelope is not part of this
- * HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
- * carrier, and do not build a new integration on it.
+ * DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
+ * POST /v1/payments and /v1/payments/authorizations it is the payment request's
+ * `presentation`. Treat this as a legacy carrier, and do not build a new integration on
+ * it.
  */
 export type VerifiableCredentialAuth = {
     verifiable_credential: VerifiableCredential;
@@ -2046,6 +2047,93 @@ export type GetDefaultsResult = ChainDefaults | ChainDefaultsByChain;
 export type ChainDefaultsByChain = {
     [key: string]: ChainDefaults;
 };
+
+/**
+ * Optional. Credentials about the payer, presented with this payment: a W3C Verifiable
+ * Presentation that holds one or more issuer-signed credentials and is signed by its
+ * `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+ * `proof.challenge` binds it to this request and `proof.domain` to the environment.
+ * `buildEnvelope` from `@atum-labs/payment-gateway-client/signing` builds and signs it for
+ * a secp256k1 holder (EVM, Tron).
+ *
+ * Send it as it was signed: parsing it into typed fields and serializing it again can
+ * change the spelling of `proof.created` and break the signature.
+ */
+export type PaymentRequestEnvelope = {
+    /**
+     * Version of the PaymentRequestEnvelope format, e.g. `1.0`.
+     */
+    version?: string;
+    /**
+     * JSON-LD context URLs: the W3C credentials context, the PaymentRequestEnvelope
+     * context and the context of the proof's suite
+     * (https://w3id.org/security/suites/secp256k1recovery-2020/v2 or
+     * https://w3id.org/security/suites/ed25519-2020/v1). `buildEnvelope` adds all three.
+     */
+    '@context': Array<(string)>;
+    /**
+     * Must contain `VerifiablePresentation`.
+     */
+    type: Array<(string)>;
+    /**
+     * did:pkh of the account presenting the credentials and signing this presentation.
+     */
+    holder: string;
+    /**
+     * The issuer-signed credentials, 1 to 16.
+     */
+    verifiableCredential: Array<VerifiableCredential>;
+    proof: VPDataIntegrityProof;
+};
+
+/**
+ * The holder's signature over the presentation, a W3C Data Integrity proof with
+ * `challenge` and `domain`. It carries exactly one of `jws` or `proofValue`, as its `type`
+ * requires; that pairing is checked where the request is checked rather than by this
+ * schema.
+ */
+export type VPDataIntegrityProof = {
+    /**
+     * `EcdsaSecp256k1RecoverySignature2020` for a secp256k1 holder (EVM, Tron) or
+     * `Ed25519Signature2020` for an ed25519 holder (Solana, Stellar).
+     */
+    type: string;
+    /**
+     * When the holder signed, as an ISO 8601 date-time. It is part of the signed data:
+     * keep its spelling exactly as signed.
+     */
+    created: string;
+    /**
+     * DID URL of the holder's signing key. It names the `holder`'s account.
+     */
+    verificationMethod: string;
+    /**
+     * Always `authentication`.
+     */
+    proofPurpose: 'authentication';
+    /**
+     * The request's `request_hash`, the content hash of this payment request.
+     * `computeRequestHash` from `@atum-labs/payment-gateway-client/signing` derives it.
+     */
+    challenge: string;
+    /**
+     * Names the environment the presentation is for, e.g. `did:web:atum.network`.
+     */
+    domain: string;
+    /**
+     * Detached JWS signature in <base64url(header)>..<base64url(sig)> form, header {alg:ES256K-R, b64:false, crit:[b64]}. Used by the EcdsaSecp256k1RecoverySignature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.
+     */
+    jws?: string;
+    /**
+     * Multibase z-base58btc-encoded 64-byte signature. Used by the Ed25519Signature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.
+     */
+    proofValue?: string;
+};
+
+/**
+ * Always `authentication`.
+ */
+export type proofPurpose = 'authentication';
 
 export type SubmitPaymentData = {
     /**
