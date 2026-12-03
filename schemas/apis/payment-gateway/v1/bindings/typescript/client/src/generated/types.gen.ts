@@ -947,6 +947,7 @@ export type PaymentFailure = {
      * - `SERVICE_BUSY`: no capacity was available to start an auction
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
+     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
      * On a payment, an auction that closes without a usable quote fails it here, under
@@ -2280,6 +2281,11 @@ export type $OpenApiTs = {
                  * re-submitting the same `request_id` answers `200` with `status` `failed` and
                  * `idempotent_replay` `true`.
                  *
+                 * With `code` `QUOTE_NOT_HONORED`, the settler reported that it declined the payment
+                 * before making any deposit because it could no longer pay it out. Submit with a new
+                 * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
+                 * and `idempotent_replay` `true`.
+                 *
                  */
                 422: ErrorResponse;
                 /**
@@ -2593,6 +2599,11 @@ export type $OpenApiTs = {
                  * the chosen quote's `source_amount`. The quote request stays awarded, so fix the paying
                  * account, then open a new quote request; re-sending the same award answers `200` with
                  * `status` `failed` and `idempotent_replay` `true`.
+                 *
+                 * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
+                 * before making any deposit because it could no longer pay the chosen quote out. The quote
+                 * request stays awarded, so open a new quote request; re-sending the same award answers
+                 * `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;
