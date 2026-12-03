@@ -743,3 +743,50 @@ describe('enhancePaymentRequirements on a base moved to another token of equal d
     });
   }
 });
+
+/**
+ * `sources` is a plain object keyed by network, so every object already answers to the names it
+ * inherits from `Object.prototype`. A lookup that reads `sources[network]` without an own-key check
+ * would find a function (or the prototype itself) under those names and treat it as a source. Each
+ * hook must refuse such a name exactly as it refuses any other unconfigured network, on both the
+ * list form and the flat form, whose lookups could take different paths.
+ */
+describe('a network named after an inherited object property', () => {
+  const INHERITED_NAMES = ['constructor', 'toString', 'hasOwnProperty', 'valueOf', '__proto__'];
+  const FORMS: ReadonlyArray<[label: string, config: AtumEscrowServerConfig]> = [
+    ['a two-token list source', config6],
+    ['a flat single-token source', withSource({ ...TOKEN_1, escrow: ESCROW })],
+  ];
+
+  for (const [formLabel, serverConfig] of FORMS) {
+    // A price the scheme accepts on the configured network, so only the network name can fail it.
+    const validPrice = () =>
+      atumEscrowPrice(serverConfig, { fulfillmentAmount: X, sourceAsset: TOKEN_1.asset });
+
+    for (const name of INHERITED_NAMES) {
+      const network = name as Network;
+
+      it(`parsePrice on ${formLabel} refuses "${name}" as SOURCE_NOT_CONFIGURED naming it`, async () => {
+        const scheme = new AtumEscrowServerScheme(serverConfig);
+        // Guards the premise: the same price is accepted on the configured network.
+        await expect(scheme.parsePrice(validPrice(), SOURCE_NETWORK)).resolves.toBeDefined();
+        const err = await rejectionOf(scheme.parsePrice(validPrice(), network));
+        expectConfigError(err, 'SOURCE_NOT_CONFIGURED', name);
+      });
+
+      it(`enhancePaymentRequirements on ${formLabel} refuses a base moved to "${name}" as SOURCE_NOT_CONFIGURED naming it`, async () => {
+        const scheme = new AtumEscrowServerScheme(serverConfig);
+        const base = await pricedBase(scheme, validPrice(), SOURCE_NETWORK);
+        const err = await rejectionOf(scheme.enhancePaymentRequirements({ ...base, network }));
+        expectConfigError(err, 'SOURCE_NOT_CONFIGURED', name);
+      });
+
+      it(`getAssetDecimals on ${formLabel} refuses a configured token on "${name}"`, () => {
+        const scheme = new AtumEscrowServerScheme(serverConfig);
+        // Guards the premise: the token itself is known on the configured network.
+        expect(scheme.getAssetDecimals(TOKEN_1.asset, SOURCE_NETWORK)).toBe(TOKEN_1.decimals);
+        expect(() => scheme.getAssetDecimals(TOKEN_1.asset, network)).toThrow(Error);
+      });
+    }
+  }
+});

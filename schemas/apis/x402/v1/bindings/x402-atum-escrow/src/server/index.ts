@@ -254,21 +254,21 @@ const AMOUNT = /^[0-9]+$/;
 const ROUTE_AMOUNT = /^[1-9][0-9]*$/;
 const SYMBOL = z.string().min(1);
 const DECIMALS = z.number().int().min(0).max(MAX_TOKEN_DECIMALS);
-
-/**
- * Runtime validation of the corridor config: a misconfigured merchant fails loudly
- * at construction rather than emitting a malformed 402. Config is operator input,
- * not a wire type, so it has no JSON Schema — Zod is the right tool here. The type checks below
- * hold its shape to {@link AtumEscrowServerConfig}: every top-level field the interface declares is
- * one the schema reads, and every value the interface's types admit is one the schema's input types
- * admit. Value rules (patterns, ranges, the relationship checks) are runtime-only.
- */
 const SOURCE_ASSET = z.object({
   asset: z.string().regex(CHAIN_ADDRESS),
   symbol: SYMBOL,
   decimals: DECIMALS,
 });
 
+/**
+ * Runtime validation of the corridor config: a misconfigured merchant fails loudly
+ * at construction rather than emitting a malformed 402. Config is operator input,
+ * not a wire type, so it has no JSON Schema — Zod is the right tool here. Parsing ends by writing
+ * every source in the list form, so the rest of the scheme reads one shape. The type checks below
+ * hold the schema to {@link AtumEscrowServerConfig} both ways: every value the interface's types
+ * admit is one the schema accepts and keeps, and the parsed output is itself a valid config. Value
+ * rules (patterns, ranges, the relationship checks) are runtime-only.
+ */
 const ConfigSchema = z
   .object({
     destination: z.object({
@@ -382,10 +382,33 @@ const ConfigSchema = z
         });
       }
     }
-  });
+  })
+  .transform((c) => ({
+    ...c,
+    sources: Object.fromEntries(
+      Object.entries(c.sources).map(([network, { asset, symbol, decimals, assets, ...escrow }]) => [
+        network,
+        {
+          ...escrow,
+          // The relationship check above admits the flat form only with all three fields present.
+          assets: assets?.map((token) => ({ ...token })) ?? [
+            { asset: asset!, symbol: symbol!, decimals: decimals! },
+          ],
+        },
+      ]),
+    ),
+  }));
 
 type ParsedConfig = z.output<typeof ConfigSchema>;
 type ParsedSource = ParsedConfig['sources'][string];
+/**
+ * Fails to compile when the parsed config is not itself a valid {@link AtumEscrowServerConfig}:
+ * for instance a required field the interface declares, at any depth, that the schema does not
+ * produce.
+ */
+type OutputFitsInterface = ParsedConfig extends AtumEscrowServerConfig ? true : never;
+const outputFitsInterface: OutputFitsInterface = true;
+void outputFitsInterface;
 /**
  * Fails to compile when a field both declare has an interface type the schema's input refuses.
  * Structural, so it cannot see a field only the interface declares; the next check does that.
@@ -404,13 +427,6 @@ type FieldsTheSchemaDrops = Exclude<
 >;
 const noFieldDropped: [FieldsTheSchemaDrops] extends [never] ? true : never = true;
 void noFieldDropped;
-
-/** A source's tokens, whichever form the merchant wrote them in. */
-function tokensOf(source: ParsedSource): AtumEscrowSourceAsset[] {
-  if (source.assets !== undefined) return source.assets.map((token) => ({ ...token }));
-  // The schema admits the flat form only with all three fields present.
-  return [{ asset: source.asset!, symbol: source.symbol!, decimals: source.decimals! }];
-}
 
 /**
  * Why the server refused its config. `INVALID_CONFIG` is a malformed field (the message names its
@@ -670,8 +686,6 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
   readonly scheme = ATUM_ESCROW_SCHEME;
 
   private readonly config: ParsedConfig;
-  /** Each source network's tokens, in one form whichever the merchant wrote. */
-  private readonly tokens: ReadonlyMap<string, readonly AtumEscrowSourceAsset[]>;
   private readonly now: () => number;
 
   /**
@@ -692,11 +706,9 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
     }
     const pegGroups = result.data.pegGroups ?? DEFAULT_PEG_GROUPS;
     const destination = result.data.destination;
-    const tokens = new Map(
-      Object.entries(result.data.sources).map(([network, source]) => [network, tokensOf(source)]),
-    );
-    for (const [network, list] of tokens) {
-      for (const token of list) {
+    const sources = Object.entries(result.data.sources);
+    for (const [network, { assets }] of sources) {
+      for (const token of assets) {
         if (!comparable(token.symbol, destination.symbol, pegGroups)) {
           throw new AtumEscrowConfigError({
             code: 'ASSETS_NOT_COMPARABLE',
@@ -709,12 +721,11 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
     // A default fulfillment is checked at boot; a route's own amount is checked when it is priced.
     const fulfillmentAmount = result.data.fulfillmentAmount;
     if (fulfillmentAmount !== undefined) {
-      for (const [network, list] of tokens) {
-        for (const token of list) coveringCap(result.data, fulfillmentAmount, token, network);
+      for (const [network, { assets }] of sources) {
+        for (const token of assets) coveringCap(result.data, fulfillmentAmount, token, network);
       }
     }
     this.config = result.data;
-    this.tokens = tokens;
     // `now` is a function, not wire data, so it is captured here rather than through
     // ConfigSchema (which would strip it).
     this.now = config.now ?? (() => Date.now());
@@ -725,16 +736,18 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
     source: ParsedSource;
     tokens: readonly AtumEscrowSourceAsset[];
   } {
-    const source = this.config.sources[network];
-    const tokens = this.tokens.get(network);
-    if (!source || !tokens) {
+    // An own-key check: a plain object answers inherited names such as `constructor` too.
+    const source = Object.hasOwn(this.config.sources, network)
+      ? this.config.sources[network]
+      : undefined;
+    if (source === undefined) {
       throw new AtumEscrowConfigError({
         code: 'SOURCE_NOT_CONFIGURED',
         network,
         message: `atum-escrow: no source option configured for network ${network}`,
       });
     }
-    return { source, tokens };
+    return { source, tokens: source.assets };
   }
 
   /**
@@ -874,7 +887,9 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
    * @throws if no configured token matches, rather than guessing a unit
    */
   getAssetDecimals(asset: string, network: string): number {
-    const token = this.tokens.get(network)?.find((t) => caipEqual(network, t.asset, asset));
+    const token = Object.hasOwn(this.config.sources, network)
+      ? this.config.sources[network]?.assets.find((t) => caipEqual(network, t.asset, asset))
+      : undefined;
     if (token !== undefined) return token.decimals;
     // Core asks only about a requirement this scheme priced, whose asset is always a configured
     // source; the destination is answered for callers that use this method directly.
