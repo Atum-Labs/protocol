@@ -1310,3 +1310,95 @@ func TestConformance_CredentialContextRefusals(t *testing.T) {
 		})
 	}
 }
+
+// envelopeDecodeRow is one row of envelope-decode-refusals.json.
+type envelopeDecodeRow struct {
+	Name    string          `json:"name"`
+	At      string          `json:"at"`
+	Member  string          `json:"member"`
+	Value   json.RawMessage `json:"value"`
+	Absent  bool            `json:"absent"`
+	Rename  string          `json:"rename"`
+	Whole   json.RawMessage `json:"whole"`
+	Copies  int             `json:"copies"`
+	Refused bool            `json:"refused"`
+}
+
+// applyEnvelopeDecodeRow changes the parsed envelope as the row says; the TS
+// suite applies the same rules.
+func applyEnvelopeDecodeRow(t *testing.T, doc map[string]any, row envelopeDecodeRow) {
+	t.Helper()
+	decode := func(raw json.RawMessage) any {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatalf("row %q: %v", row.Name, err)
+		}
+		return v
+	}
+	vcs := doc["verifiableCredential"].([]any)
+	if row.Whole != nil {
+		vcs[1] = decode(row.Whole)
+		return
+	}
+	if row.Copies > 0 {
+		copies := make([]any, row.Copies)
+		for i := range copies {
+			copies[i] = vcs[1]
+		}
+		doc["verifiableCredential"] = copies
+		return
+	}
+	target := map[string]map[string]any{
+		"envelope":   doc,
+		"proof":      doc["proof"].(map[string]any),
+		"credential": vcs[1].(map[string]any),
+	}[row.At]
+	switch {
+	case row.Absent:
+		delete(target, row.Member)
+	case row.Rename != "":
+		value := target[row.Member]
+		if row.Value != nil {
+			value = decode(row.Value)
+		}
+		delete(target, row.Member)
+		target[row.Rename] = value
+	default:
+		target[row.Member] = decode(row.Value)
+	}
+}
+
+// TestConformance_EnvelopeDecodeRefusals: Go refuses while decoding exactly the
+// rows the committed table marks refused; the TS suite asserts the same table.
+func TestConformance_EnvelopeDecodeRefusals(t *testing.T) {
+	var table struct {
+		Rows []envelopeDecodeRow `json:"rows"`
+	}
+	if err := json.Unmarshal(readFixture(t, "envelope-decode-refusals.json"), &table); err != nil {
+		t.Fatalf("parse the table: %v", err)
+	}
+	if len(table.Rows) == 0 {
+		t.Fatal("the table has no rows")
+	}
+	base := readFixture(t, "secp256k1-ts-pre-vp-partner.json")
+	opts := vpHappyOptsPRE(t, conformancePartnerSuites[0].holder)
+	opts.ExtraCredentialContexts = partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, row := range table.Rows {
+		t.Run(row.Name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(base, &doc); err != nil {
+				t.Fatal(err)
+			}
+			applyEnvelopeDecodeRow(t, doc, row)
+			changed, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = VerifyVP(changed, opts)
+			refused := err != nil && strings.Contains(err.Error(), "failed to parse FulfillmentQuoteEnvelope")
+			if refused != row.Refused {
+				t.Errorf("refused while decoding = %v, want %v (err: %v)", refused, row.Refused, err)
+			}
+		})
+	}
+}

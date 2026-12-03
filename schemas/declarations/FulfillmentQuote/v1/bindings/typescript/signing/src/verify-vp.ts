@@ -69,6 +69,7 @@ import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
 import { newReservedTypeMatcher } from "./reserved-types.js";
 import { isBundledContext } from "./credential-contexts.js";
+import { envelopeDecodeProblem } from "./envelope-decode.js";
 import {
   assertDeclarationContextSupplied,
   fqLoader,
@@ -156,10 +157,10 @@ export interface VerifyVPOptions {
   // nested in it, or with a type its `type` member doesn't declare, is
   // checked too, as is one Go wouldn't decode. See reserved-types.ts.
   reservedVCTypes?: string[];
-  // Cap on envelope.verifiableCredential length. Schema enforces
-  // minItems: 1 but no maxItems; an attacker submitting a 10k-VC bid
-  // would amplify URDNA2015 cost into a DoS. Zero or undefined disables
-  // the bound (production callers SHOULD set this — recommend ~16).
+  // Cap on envelope.verifiableCredential length, checked before
+  // canonicalization, whose cost grows with every credential. Zero or
+  // undefined means 16, the envelope schema's maxItems; a presentation with
+  // more is refused whatever this is, as Go refuses it while decoding.
   maxVerifiableCredentials?: number;
   // Trust-anchor gate. Undefined disables the check (matches
   // trustedissuers.ModeDisabled). enforced=true rejects untrusted
@@ -324,6 +325,13 @@ async function verifyVPInner(
     typeof signedEnvelope === "string"
       ? (JSON.parse(signedEnvelope) as Record<string, unknown>)
       : signedEnvelope;
+  // Go decodes the envelope into the schema's binding before reading it, and refuses one that
+  // doesn't fit, such as a credential without an id; refusing the same here keeps the two
+  // verifiers on the same envelopes.
+  const decodeProblem = envelopeDecodeProblem(doc);
+  if (decodeProblem !== undefined) {
+    throw new Error(`verifyVP: malformed envelope: ${decodeProblem}`);
+  }
 
   const proof = doc.proof as Record<string, unknown> | undefined;
   if (!proof) {
@@ -381,9 +389,7 @@ async function verifyVPInner(
   // early.
   const vcs = doc.verifiableCredential;
   // Default cap when caller passes 0/undefined — mirrors the Go
-  // canonical's defaultMaxVerifiableCredentials = 16. Operators that
-  // genuinely need a higher cap raise this explicitly; the previous
-  // "zero = unlimited" posture was a fail-open foot-gun.
+  // canonical's defaultMaxVerifiableCredentials = 16.
   const maxVCs = (options.maxVerifiableCredentials ?? 0) > 0 ? options.maxVerifiableCredentials! : 16;
   if (Array.isArray(vcs) && vcs.length > maxVCs) {
     throw new Error(
@@ -391,18 +397,6 @@ async function verifyVPInner(
     );
   }
 
-  // `type` is an array of strings, or null. Go decodes it as a []string and refuses any other
-  // shape while decoding, a bare string included. JSON-LD reads a bare string like a one-element
-  // array, so both forms sign the same hash, but the declaration checks below and the choice of
-  // typed holder proof read only the array. Refusing the other shapes here keeps the two
-  // verifiers on the same envelopes.
-  if (
-    !("type" in doc) ||
-    (doc.type !== null &&
-      !(Array.isArray(doc.type) && (doc.type as unknown[]).every((t) => typeof t === "string")))
-  ) {
-    throw new Error("verifyVP: envelope.type must be an array of strings");
-  }
 
   // Declaration-type binding. When the caller expects a specific
   // envelope kind (e.g. "PaymentRequestEnvelope"), the signed `type` array

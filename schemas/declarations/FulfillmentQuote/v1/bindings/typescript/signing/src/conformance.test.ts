@@ -897,3 +897,58 @@ describe("conformance: content-addressed quote_hash parity (Go↔TS golden)", ()
     });
   }
 });
+
+// Mirror of conformance_test.go's TestConformance_EnvelopeDecodeRefusals: the
+// verifier refuses while decoding exactly the rows the committed table marks
+// refused, as Go does.
+describe("conformance: envelope decode refusals", () => {
+  type Row = {
+    name: string;
+    at: "envelope" | "proof" | "credential";
+    member: string;
+    value?: unknown;
+    absent?: boolean;
+    rename?: string;
+    whole?: unknown;
+    copies?: number;
+    refused: boolean;
+  };
+  const table = JSON.parse(readFixture("envelope-decode-refusals.json").toString("utf-8")) as { rows: Row[] };
+  const base = readFixture("secp256k1-ts-pre-vp-partner.json").toString("utf-8");
+  const opts: VerifyVPOptions = { ...vpHappyOptsPRE(PARTNER_SUITES[0].holder), extraCredentialContexts: partnerContexts() };
+
+  function apply(doc: Record<string, any>, row: Row): void {
+    const vcs = doc.verifiableCredential as unknown[];
+    if ("whole" in row) {
+      vcs[1] = row.whole;
+      return;
+    }
+    if (row.copies) {
+      doc.verifiableCredential = Array.from({ length: row.copies }, () => vcs[1]);
+      return;
+    }
+    const target = { envelope: doc, proof: doc.proof, credential: vcs[1] as Record<string, unknown> }[row.at];
+    if (row.absent) {
+      delete target[row.member];
+    } else if (row.rename) {
+      const value = "value" in row ? row.value : target[row.member];
+      delete target[row.member];
+      target[row.rename] = value;
+    } else {
+      target[row.member] = row.value;
+    }
+  }
+
+  it("has rows", () => expect(table.rows.length).toBeGreaterThan(0));
+  for (const row of table.rows) {
+    it(`${row.name}: ${row.refused ? "refused" : "decodes"}`, async () => {
+      const doc = JSON.parse(base) as Record<string, any>;
+      apply(doc, row);
+      const message = await verifyVP(JSON.stringify(doc), opts).then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e))
+      );
+      expect(message.startsWith("verifyVP: malformed envelope: ")).toBe(row.refused);
+    });
+  }
+});

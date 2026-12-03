@@ -402,7 +402,7 @@ describe("verifyVP: rejection paths", () => {
         });
         await expect(
           verifyVP(signed as unknown as Record<string, unknown>, happyOpts(holder))
-        ).rejects.toThrow(/missing or non-string field "issuanceDate"/);
+        ).rejects.toThrow(/missing or non-string field "issuanceDate"|issuanceDate is required/);
       });
       it(`${name} (ed25519)`, async () => {
         const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9));
@@ -418,7 +418,7 @@ describe("verifyVP: rejection paths", () => {
         });
         await expect(
           verifyVP(signed as unknown as Record<string, unknown>, happyOpts(holder))
-        ).rejects.toThrow(/missing or non-string field "issuanceDate"/);
+        ).rejects.toThrow(/missing or non-string field "issuanceDate"|issuanceDate is required/);
       });
     }
   });
@@ -493,7 +493,7 @@ describe("verifyVP: rejection paths", () => {
             vc.expirationDate = value;
           });
           await expect(verifyVP(signed, happyOpts(holder))).rejects.toThrow(
-            /verifiableCredential\[0\]\.expirationDate is not a date string/
+            /verifiableCredential\[0\]\.expirationDate is not a date string|verifiableCredential\[0\] expirationDate has the wrong JSON type/
           );
         });
       }

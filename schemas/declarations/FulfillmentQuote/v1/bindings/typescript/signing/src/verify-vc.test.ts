@@ -711,3 +711,35 @@ describe("loadOverridesFromEnv", () => {
 
 // Re-export to silence unused-import warnings when typescript is strict.
 void DIDWebResolverError;
+
+// The Go client decodes a credential into the envelope schema's binding before
+// checking its proof, and refuses one that doesn't fit; so does verifyVCProof.
+describe("verifyVCProof: a credential the envelope schema refuses", () => {
+  const resolver = { resolve: async () => [] };
+  for (const [name, change] of [
+    ["without an id", (vc: Record<string, unknown>) => delete vc.id],
+    ["with a string @context", (vc: Record<string, unknown>) => (vc["@context"] = "https://www.w3.org/2018/credentials/v1")],
+    ["with a credentialSubject list", (vc: Record<string, unknown>) => (vc.credentialSubject = [])],
+  ] as const) {
+    it(`refuses one ${name}, before resolving its issuer`, async () => {
+      const vc: Record<string, unknown> = {
+        "@context": ["https://www.w3.org/2018/credentials/v1"],
+        id: "urn:uuid:vc-1",
+        type: ["VerifiableCredential"],
+        issuer: "did:web:issuer.example",
+        issuanceDate: "2026-01-01T00:00:00Z",
+        credentialSubject: { id: "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266" },
+        proof: { type: "EcdsaSecp256k1RecoverySignature2020" },
+      };
+      change(vc);
+      const refusal = verifyVCProof(vc, resolver);
+      await expect(refusal).rejects.toMatchObject({ reason: "malformedQuote" });
+      await expect(refusal).rejects.toThrow(/^verifyVCProof: malformed credential: /);
+    });
+  }
+  it("refuses null", async () => {
+    await expect(verifyVCProof(null as unknown as Record<string, unknown>, resolver)).rejects.toMatchObject({
+      reason: "malformedQuote",
+    });
+  });
+});

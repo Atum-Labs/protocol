@@ -1,0 +1,445 @@
+{
+  "$comment": "Presentation shapes and whether the verifier refuses them while decoding, before any signature or policy check. Each row changes secp256k1-ts-pre-vp-partner.json: `at` names the envelope, its proof or its second credential; `member` is set to `value`, removed (`absent`), renamed to `rename` (keeping its value unless `value` is given), the credential replaced (`whole`) or verifiableCredential filled with `copies` of the second credential. Read by the Go and TypeScript conformance suites.",
+  "rows": [
+    {
+      "name": "envelope without @context",
+      "at": "envelope",
+      "member": "@context",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "envelope without holder",
+      "at": "envelope",
+      "member": "holder",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "envelope without proof",
+      "at": "envelope",
+      "member": "proof",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "envelope without type",
+      "at": "envelope",
+      "member": "type",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "envelope without verifiableCredential",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "holder null",
+      "at": "envelope",
+      "member": "holder",
+      "value": null,
+      "refused": true
+    },
+    {
+      "name": "holder not did:pkh",
+      "at": "envelope",
+      "member": "holder",
+      "value": "did:web:partner.example",
+      "refused": true
+    },
+    {
+      "name": "holder with an upper-case namespace",
+      "at": "envelope",
+      "member": "holder",
+      "value": "did:pkh:EIP155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "refused": true
+    },
+    {
+      "name": "type a bare string",
+      "at": "envelope",
+      "member": "type",
+      "value": "VerifiablePresentation",
+      "refused": true
+    },
+    {
+      "name": "type with a number",
+      "at": "envelope",
+      "member": "type",
+      "value": [
+        "VerifiablePresentation",
+        5
+      ],
+      "refused": true
+    },
+    {
+      "name": "version 1.0",
+      "at": "envelope",
+      "member": "version",
+      "value": "1.0",
+      "refused": false
+    },
+    {
+      "name": "version null",
+      "at": "envelope",
+      "member": "version",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "version 2.0",
+      "at": "envelope",
+      "member": "version",
+      "value": "2.0",
+      "refused": true
+    },
+    {
+      "name": "version a number",
+      "at": "envelope",
+      "member": "version",
+      "value": 1,
+      "refused": true
+    },
+    {
+      "name": "@context a number",
+      "at": "envelope",
+      "member": "@context",
+      "value": 5,
+      "refused": false
+    },
+    {
+      "name": "verifiableCredential null",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "verifiableCredential an object",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "value": {},
+      "refused": true
+    },
+    {
+      "name": "verifiableCredential empty",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "value": [],
+      "refused": true
+    },
+    {
+      "name": "seventeen credentials",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "copies": 17,
+      "refused": true
+    },
+    {
+      "name": "sixteen credentials",
+      "at": "envelope",
+      "member": "verifiableCredential",
+      "copies": 16,
+      "refused": false
+    },
+    {
+      "name": "proof without challenge",
+      "at": "proof",
+      "member": "challenge",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof without created",
+      "at": "proof",
+      "member": "created",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof without domain",
+      "at": "proof",
+      "member": "domain",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof without proofPurpose",
+      "at": "proof",
+      "member": "proofPurpose",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof without type",
+      "at": "proof",
+      "member": "type",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof without verificationMethod",
+      "at": "proof",
+      "member": "verificationMethod",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "proof challenge empty",
+      "at": "proof",
+      "member": "challenge",
+      "value": "",
+      "refused": true
+    },
+    {
+      "name": "proof challenge null",
+      "at": "proof",
+      "member": "challenge",
+      "value": null,
+      "refused": true
+    },
+    {
+      "name": "proof domain empty",
+      "at": "proof",
+      "member": "domain",
+      "value": "",
+      "refused": true
+    },
+    {
+      "name": "proof created a number",
+      "at": "proof",
+      "member": "created",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "proof created null",
+      "at": "proof",
+      "member": "created",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "proof jws a number",
+      "at": "proof",
+      "member": "jws",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "proof jws null",
+      "at": "proof",
+      "member": "jws",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "proof proofValue a number",
+      "at": "proof",
+      "member": "proofValue",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "proof type a number",
+      "at": "proof",
+      "member": "type",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "proof JWS, another letter case, a number",
+      "at": "proof",
+      "member": "jws",
+      "rename": "JWS",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "credential without @context",
+      "at": "credential",
+      "member": "@context",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without credentialSubject",
+      "at": "credential",
+      "member": "credentialSubject",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without id",
+      "at": "credential",
+      "member": "id",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without issuanceDate",
+      "at": "credential",
+      "member": "issuanceDate",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without issuer",
+      "at": "credential",
+      "member": "issuer",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without proof",
+      "at": "credential",
+      "member": "proof",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential without type",
+      "at": "credential",
+      "member": "type",
+      "absent": true,
+      "refused": true
+    },
+    {
+      "name": "credential ID instead of id",
+      "at": "credential",
+      "member": "id",
+      "rename": "ID",
+      "refused": true
+    },
+    {
+      "name": "credential id null",
+      "at": "credential",
+      "member": "id",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "credential id a number",
+      "at": "credential",
+      "member": "id",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "credential @context a bare string",
+      "at": "credential",
+      "member": "@context",
+      "value": "https://www.w3.org/2018/credentials/v1",
+      "refused": true
+    },
+    {
+      "name": "credential type a bare string",
+      "at": "credential",
+      "member": "type",
+      "value": "VerifiableCredential",
+      "refused": true
+    },
+    {
+      "name": "credential credentialSubject a list",
+      "at": "credential",
+      "member": "credentialSubject",
+      "value": [],
+      "refused": true
+    },
+    {
+      "name": "credential credentialSubject null",
+      "at": "credential",
+      "member": "credentialSubject",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "credential proof a string",
+      "at": "credential",
+      "member": "proof",
+      "value": "proof",
+      "refused": true
+    },
+    {
+      "name": "credential credentialStatus a string",
+      "at": "credential",
+      "member": "credentialStatus",
+      "value": "revoked",
+      "refused": true
+    },
+    {
+      "name": "credential credentialStatus an object",
+      "at": "credential",
+      "member": "credentialStatus",
+      "value": {},
+      "refused": false
+    },
+    {
+      "name": "credential CredentialStatus, another letter case, a string",
+      "at": "credential",
+      "member": "CredentialStatus",
+      "value": "revoked",
+      "refused": true
+    },
+    {
+      "name": "credential issuer a number",
+      "at": "credential",
+      "member": "issuer",
+      "value": 5,
+      "refused": false
+    },
+    {
+      "name": "credential issuer an object",
+      "at": "credential",
+      "member": "issuer",
+      "value": {
+        "id": "did:web:atumlabs.xyz"
+      },
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate a number",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate null",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "credential expirationDate a number",
+      "at": "credential",
+      "member": "expirationDate",
+      "value": 5,
+      "refused": true
+    },
+    {
+      "name": "credential expirationDate null",
+      "at": "credential",
+      "member": "expirationDate",
+      "value": null,
+      "refused": false
+    },
+    {
+      "name": "credential null",
+      "at": "credential",
+      "member": "",
+      "whole": null,
+      "refused": false
+    },
+    {
+      "name": "credential a string",
+      "at": "credential",
+      "member": "",
+      "whole": "urn:example:junk",
+      "refused": true
+    }
+  ]
+}

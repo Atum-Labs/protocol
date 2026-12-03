@@ -41,6 +41,17 @@ export type {
   EnvelopeSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
+// Checking an identity envelope someone presents to you, and the credentials in it.
+export { verifyEnvelope, verifyVCProof, VPVCProofError } from './envelope-verify';
+export type {
+  VerifyEnvelopeOptions,
+  VerifiedEnvelope,
+  IssuerKeyResolver,
+  VerificationMethod,
+  VerificationMethodSet,
+  VerifyVCProofOptions,
+  VPVCProofErrorReason,
+} from './envelope-verify';
 export type {
   SignedDeclaration,
   SignDeclarationOptions,

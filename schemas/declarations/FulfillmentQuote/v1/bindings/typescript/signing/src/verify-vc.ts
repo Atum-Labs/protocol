@@ -40,6 +40,7 @@ import {
 import { firstAmbiguousMember } from "@atum-labs/payment-request-sender-auth";
 
 import { credentialContextsProblem } from "./credential-contexts.js";
+import { credentialDecodeProblem } from "./envelope-decode.js";
 import { hashQuote } from "./hash.js";
 import { parseDetachedJws } from "./jws.js";
 
@@ -198,6 +199,11 @@ export async function verifyVCProof(
       "ambiguousMember",
       `verifyVCProof: the credential names a member twice, differing only in letter case, at ${ambiguous}`
     );
+  }
+  // Refused as the Go client refuses it, which decodes the credential into the schema's binding.
+  const decodeProblem = vc === null ? "is not a JSON object" : credentialDecodeProblem(vc);
+  if (decodeProblem !== undefined) {
+    throw new VPVCProofError("malformedQuote", `verifyVCProof: malformed credential: ${decodeProblem}`);
   }
   if (!resolver) {
     throw new VPVCProofError(

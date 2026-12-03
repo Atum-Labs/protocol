@@ -292,13 +292,13 @@ describe("verifyVP: reserved and pass-through credentials", () => {
   // Go refuses any other shape while decoding the envelope; here it walks
   // every check, so a bare-string reserved type from an untrusted issuer is
   // refused on its issuer, and a non-object entry on its missing subject.
-  it("checks a credential whose type is a bare string, as Go refuses it", async () => {
+  it("refuses a credential whose type is a bare string, as Go refuses it", async () => {
     const { wallet, holder } = newHolder();
     const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
     const bare = { ...spelledVC(IMPOSTOR, holder, [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL], []), type: KTA };
     const signed = await signPresentation(wallet, holder, [kta, bare]);
     await expect(verifyVP(signed, strictOpts(holder))).rejects.toThrow(
-      /verifiableCredential\[1\] issuer .* not in trust anchors/
+      /malformed envelope: verifiableCredential\[1\] type has the wrong JSON type/
     );
   });
 

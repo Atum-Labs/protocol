@@ -1,0 +1,524 @@
+// verifyEnvelope and verifyVCProof, and the envelopes this SDK builds with a partner credential,
+// frozen in PaymentRequestEnvelope/v1/conformance/partner-envelope-sdk-vectors.json for the Go SDK
+// to check. The vector suite fails when the SDK builds anything else; REGEN_VECTORS=1 rewrites
+// the file.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { ethers } from 'ethers';
+
+import type {
+  IssuerKeyResolver as UpstreamIssuerKeyResolver,
+  VerificationMethod as UpstreamVerificationMethod,
+  VerificationMethodSet as UpstreamVerificationMethodSet,
+  VerifyVCProofOptions as UpstreamVerifyVCProofOptions,
+  VPVCProofErrorReason as UpstreamVPVCProofErrorReason,
+} from '@atum-labs/ld-signing';
+import {
+  buildEnvelopeForAccount,
+  didForAccount,
+  signerFromEthersWallet,
+  verifyEnvelope,
+  verifyVCProof,
+  VPVCProofError,
+  PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+  PAYMENT_REQUEST_ENVELOPE_TYPE,
+} from './signing';
+import type {
+  IssuerKeyResolver,
+  VerificationMethod,
+  VerificationMethodSet,
+  VerifyEnvelopeOptions,
+  VerifyVCProofOptions,
+  VPVCProofErrorReason,
+} from './signing';
+import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const ldSigning = require('@atum-labs/ld-signing');
+
+// The mirrored types, pinned against the upstream ones in both directions: a key either side
+// gains that the other lacks fails `typecheck:tests`, and so does a member whose type changed.
+type MissingKeys<Upstream, Mirror> = Exclude<keyof Upstream, keyof Mirror>;
+type AssertNever<T extends never> = T;
+export type _NoMissingResolverKeys = AssertNever<
+  MissingKeys<UpstreamIssuerKeyResolver, IssuerKeyResolver>
+>;
+export type _NoExtraResolverKeys = AssertNever<
+  MissingKeys<IssuerKeyResolver, UpstreamIssuerKeyResolver>
+>;
+export type _NoMissingMethodKeys = AssertNever<
+  MissingKeys<UpstreamVerificationMethod, VerificationMethod>
+>;
+export type _NoExtraMethodKeys = AssertNever<
+  MissingKeys<VerificationMethod, UpstreamVerificationMethod>
+>;
+export type _NoMissingOptionKeys = AssertNever<
+  MissingKeys<UpstreamVerifyVCProofOptions, VerifyVCProofOptions>
+>;
+export type _NoExtraOptionKeys = AssertNever<
+  MissingKeys<VerifyVCProofOptions, UpstreamVerifyVCProofOptions>
+>;
+export type _NoMissingReasons = AssertNever<
+  Exclude<UpstreamVPVCProofErrorReason, VPVCProofErrorReason>
+>;
+export type _NoExtraReasons = AssertNever<
+  Exclude<VPVCProofErrorReason, UpstreamVPVCProofErrorReason>
+>;
+export const _resolverAcceptsUpstream: IssuerKeyResolver = {} as UpstreamIssuerKeyResolver;
+export const _upstreamAcceptsResolver: UpstreamIssuerKeyResolver = {} as IssuerKeyResolver;
+export const _methodAcceptsUpstream: VerificationMethod = {} as UpstreamVerificationMethod;
+export const _upstreamAcceptsMethod: UpstreamVerificationMethod = {} as VerificationMethod;
+export const _setAcceptsUpstream: VerificationMethodSet = [] as UpstreamVerificationMethodSet;
+export const _upstreamAcceptsSet: UpstreamVerificationMethodSet = [] as VerificationMethodSet;
+export const _optionsAcceptUpstream: VerifyVCProofOptions = {} as UpstreamVerifyVCProofOptions;
+export const _upstreamAcceptsOptions: UpstreamVerifyVCProofOptions = {} as VerifyVCProofOptions;
+
+const VECTORS_PATH = resolve(
+  __dirname,
+  '../../../../../../../declarations/PaymentRequestEnvelope/v1/conformance/partner-envelope-sdk-vectors.json',
+);
+const FIXTURES = resolve(
+  __dirname,
+  '../../../../../../../declarations/FulfillmentQuote/v1/conformance/fixtures',
+);
+const fixture = (name: string) => JSON.parse(readFileSync(resolve(FIXTURES, name), 'utf8'));
+
+const PARTNER_CONTEXT_URL = 'https://partner.example/credentials/v1';
+const partnerContexts = (): Record<string, unknown> => ({
+  [PARTNER_CONTEXT_URL]: fixture('partner-credentials-v1-context.jsonld'),
+});
+// A partner's credential about the holder, signed by the conformance issuer key.
+const partnerCredential = () => fixture('secp256k1-ts-vc-proof-partner.json');
+const issuerKeys: IssuerKeyResolver = {
+  resolve: async () => fixture('vc-issuer-secp256k1.jwk.json').vmSet,
+};
+
+const CHAIN_ID = 'eip155:1';
+const wallet = new ethers.Wallet(
+  '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+);
+const account = wallet.address.toLowerCase();
+const holder = didForAccount(CHAIN_ID, account);
+const otherHolder = didForAccount(CHAIN_ID, '0x70997970c51812dc3a010c7d01b50e0d17dc79c8');
+// Millisecond precision, the form the Go SDK writes, so both SDKs sign the same proof.created.
+const CREATED = '2026-04-01T00:00:00.000Z';
+const CHALLENGE = 'req-partner-envelope-1';
+const DOMAIN = 'did:web:devnet.atum.network';
+
+const at = (offsetMs: number) => new Date(Date.parse(CREATED) + offsetMs).toISOString();
+
+// A Known to Atum credential with a structural proof: the envelope checks do not verify a
+// credential's own proof, but the block must exist and match the holder's cryptosuite.
+function knownToAtumCredential(subject: string) {
+  return {
+    '@context': [
+      'https://www.w3.org/2018/credentials/v1',
+      'https://schemas.atum.xyz/credentials/known-to-atum/v1',
+    ],
+    id: 'urn:uuid:1f1c1b3a-0000-4000-8000-00000000acce',
+    type: ['VerifiableCredential', 'KnownToAtumVerifiableCredential'],
+    issuer: 'did:web:devnet.atum.network',
+    issuanceDate: CREATED,
+    credentialSubject: { id: subject, role: 'originator' },
+    proof: {
+      type: 'EcdsaSecp256k1RecoverySignature2020',
+      created: CREATED,
+      verificationMethod: 'did:web:devnet.atum.network#key-1',
+      proofPurpose: 'assertionMethod',
+    },
+  };
+}
+
+const holderVCs = () => [knownToAtumCredential(holder), partnerCredential()];
+
+const build = (vcs: unknown[], extra: Record<string, unknown> = {}) =>
+  buildEnvelopeForAccount(CHAIN_ID, account, {
+    holderVCs: vcs,
+    signer: signerFromEthersWallet(wallet),
+    challenge: CHALLENGE,
+    domain: DOMAIN,
+    created: CREATED,
+    extraCredentialContexts: partnerContexts(),
+    ...extra,
+  });
+
+interface CaseOptions {
+  challenge: string;
+  domain: string;
+  holder: string;
+  now: string;
+  maxProofAgeMs?: number;
+  /** Whether the partner context is supplied. */
+  credentialContexts: boolean;
+}
+
+interface Case {
+  name: string;
+  why: string;
+  envelope: string;
+  options: CaseOptions;
+  accepted: boolean;
+}
+
+interface Vectors {
+  _comment: string;
+  build: {
+    chainId: string;
+    account: string;
+    challenge: string;
+    domain: string;
+    created: string;
+    holderVCs: unknown[];
+  };
+  credentialContexts: Record<string, unknown>;
+  envelopes: Record<string, unknown>;
+  cases: Case[];
+}
+
+const COMMENT =
+  'Envelopes built by payment-gateway-client buildEnvelopeForAccount with a partner credential ' +
+  'and its context, and the verdict verifyEnvelope gives each case: `build` holds the inputs, ' +
+  '`envelopes` what was built from them or from a changed copy, and each case names an envelope, ' +
+  'the verifyEnvelope options (with or without the partner context) and whether it is accepted. ' +
+  'Read by the Go client suite, which builds the same envelope and must give every case the same ' +
+  'verdict. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec ' +
+  'jest src/envelope-verify.test.ts';
+
+async function buildVectors(): Promise<Vectors> {
+  const partner = await build(holderVCs());
+
+  const claimFlipped = structuredClone(partner);
+  (
+    claimFlipped.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
+  ).credentialSubject.riskScore = 'high';
+
+  const aboutAnotherWallet = await build([knownToAtumCredential(otherHolder), partnerCredential()]);
+
+  const { id: _id, ...withoutId } = knownToAtumCredential(holder);
+  const credentialWithoutId = await build([withoutId, partnerCredential()]);
+  const contextAsAString = await build([
+    { ...knownToAtumCredential(holder), '@context': 'https://www.w3.org/2018/credentials/v1' },
+    partnerCredential(),
+  ]);
+
+  const signOptions = {
+    holder,
+    verificationMethod: `${holder}#blockchainAccountId`,
+    challenge: CHALLENGE,
+    domain: DOMAIN,
+    created: CREATED,
+  };
+  const fulfillmentQuoteEnvelope = await ldSigning.signVPWithSigner(
+    holderVCs(),
+    signerFromEthersWallet(wallet),
+    { ...signOptions, extraEnvelopeContexts: partnerContexts() },
+  );
+  const typedProof = await ldSigning.signVPWithTypedDataSigner(holderVCs(), wallet, {
+    ...signOptions,
+    declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
+    envelopeContextUrl: PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
+    extraEnvelopeContexts: {
+      ...partnerContexts(),
+      [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: structuredClone(PAYMENT_REQUEST_ENVELOPE_CONTEXT),
+    },
+  });
+
+  const base: CaseOptions = {
+    challenge: CHALLENGE,
+    domain: DOMAIN,
+    holder,
+    now: at(30_000),
+    maxProofAgeMs: 300_000,
+    credentialContexts: true,
+  };
+  const without = (key: keyof CaseOptions): CaseOptions => {
+    const options = { ...base };
+    delete options[key];
+    return options;
+  };
+  const cases: Case[] = [
+    {
+      name: 'accepted',
+      why: 'built by buildEnvelopeForAccount, checked with the same partner context',
+      envelope: 'partner',
+      options: base,
+      accepted: true,
+    },
+    {
+      name: 'no-partner-context',
+      why: 'the partner credential cannot be canonicalized without its context',
+      envelope: 'partner',
+      options: { ...base, credentialContexts: false },
+      accepted: false,
+    },
+    {
+      name: 'other-challenge',
+      why: 'bound to another request',
+      envelope: 'partner',
+      options: { ...base, challenge: 'req-partner-envelope-2' },
+      accepted: false,
+    },
+    {
+      name: 'other-domain',
+      why: 'bound to another environment',
+      envelope: 'partner',
+      options: { ...base, domain: 'did:web:staging.atum.network' },
+      accepted: false,
+    },
+    {
+      name: 'other-holder',
+      why: 'the signature recovers a holder other than the one expected',
+      envelope: 'partner',
+      options: { ...base, holder: otherHolder },
+      accepted: false,
+    },
+    {
+      name: 'partner-claim-flipped',
+      why: 'riskScore, which the partner context defines, changed after signing',
+      envelope: 'claimFlipped',
+      options: base,
+      accepted: false,
+    },
+    {
+      name: 'credential-about-another-wallet',
+      why: 'a credential whose subject is not the holder',
+      envelope: 'aboutAnotherWallet',
+      options: base,
+      accepted: false,
+    },
+    {
+      name: 'credential-without-id',
+      why: 'a credential without the id the envelope schema requires',
+      envelope: 'credentialWithoutId',
+      options: base,
+      accepted: false,
+    },
+    {
+      name: 'credential-context-as-a-string',
+      why: 'a credential whose @context is a string, where the envelope schema requires a list',
+      envelope: 'contextAsAString',
+      options: base,
+      accepted: false,
+    },
+    {
+      name: 'partner-credential-expired',
+      why: 'now is after the partner credential expirationDate; the proof age is not checked',
+      envelope: 'partner',
+      options: { ...without('maxProofAgeMs'), now: '2027-06-01T00:00:00Z' },
+      accepted: false,
+    },
+    {
+      name: 'proof-older-than-max-age',
+      why: 'proof.created is ten minutes before now, max age five',
+      envelope: 'partner',
+      options: { ...base, now: at(600_000) },
+      accepted: false,
+    },
+    {
+      name: 'proof-created-after-now',
+      why: 'a proof created after now is refused',
+      envelope: 'partner',
+      options: { ...base, now: at(-1_000) },
+      accepted: false,
+    },
+    {
+      name: 'fulfillment-quote-envelope',
+      why: 'the same holder and credentials, signed as a FulfillmentQuoteEnvelope',
+      envelope: 'fulfillmentQuoteEnvelope',
+      options: base,
+      accepted: false,
+    },
+    {
+      name: 'typed-holder-proof',
+      why: "the holder proof in the EIP-712 form a payer's wallet signs, which is not accepted",
+      envelope: 'typedProof',
+      options: base,
+      accepted: false,
+    },
+  ];
+
+  return {
+    _comment: COMMENT,
+    build: {
+      chainId: CHAIN_ID,
+      account,
+      challenge: CHALLENGE,
+      domain: DOMAIN,
+      created: CREATED,
+      holderVCs: holderVCs(),
+    },
+    credentialContexts: partnerContexts(),
+    envelopes: {
+      partner,
+      claimFlipped,
+      aboutAnotherWallet,
+      credentialWithoutId,
+      contextAsAString,
+      fulfillmentQuoteEnvelope,
+      typedProof,
+    },
+    cases,
+  };
+}
+
+function optionsOf(c: CaseOptions): VerifyEnvelopeOptions {
+  return {
+    challenge: c.challenge,
+    domain: c.domain,
+    holder: c.holder,
+    now: new Date(c.now),
+    maxProofAgeMs: c.maxProofAgeMs,
+    extraCredentialContexts: c.credentialContexts ? partnerContexts() : undefined,
+  };
+}
+
+describe('partner-envelope-sdk-vectors', () => {
+  let built: Vectors;
+
+  beforeAll(async () => {
+    built = await buildVectors();
+    if (process.env.REGEN_VECTORS === '1') {
+      writeFileSync(VECTORS_PATH, JSON.stringify(built, null, 2) + '\n');
+    }
+  });
+
+  it('the committed file is what the SDK builds today', () => {
+    expect(JSON.parse(readFileSync(VECTORS_PATH, 'utf8'))).toEqual(built);
+  });
+
+  it('every case gets its verdict', async () => {
+    for (const c of built.cases) {
+      const verdict = verifyEnvelope(built.envelopes[c.envelope] as object, optionsOf(c.options));
+      if (c.accepted) {
+        await expect(verdict).resolves.toBeDefined();
+      } else {
+        await expect(verdict).rejects.toThrow();
+      }
+    }
+  });
+
+  // Without the control, every refusal above could come from one broken input.
+  it('each refused case differs from the accepted one in one respect', async () => {
+    const accepted = built.cases.find((c) => c.accepted)!;
+    for (const c of built.cases.filter((c) => !c.accepted)) {
+      const sameEnvelope = c.envelope === accepted.envelope;
+      const sameOptions = JSON.stringify(c.options) === JSON.stringify(accepted.options);
+      expect([c.name, sameEnvelope !== sameOptions]).toEqual([c.name, true]);
+    }
+  });
+});
+
+describe('verifyEnvelope', () => {
+  const options = (overrides: Partial<VerifyEnvelopeOptions> = {}): VerifyEnvelopeOptions => ({
+    challenge: CHALLENGE,
+    domain: DOMAIN,
+    holder,
+    now: new Date(at(30_000)),
+    extraCredentialContexts: partnerContexts(),
+    ...overrides,
+  });
+
+  it('returns the holder, the cryptosuite and every credential', async () => {
+    const envelope = await build(holderVCs());
+    await expect(verifyEnvelope(envelope, options())).resolves.toEqual({
+      holder,
+      cryptosuite: 'EcdsaSecp256k1RecoverySignature2020',
+      credentials: holderVCs(),
+    });
+  });
+
+  it('takes the envelope as JSON text', async () => {
+    const envelope = await build(holderVCs());
+    await expect(verifyEnvelope(JSON.stringify(envelope), options())).resolves.toBeDefined();
+  });
+
+  it('checks the dates against the current time when now is absent', async () => {
+    const created = new Date(Date.now() - 1_000).toISOString();
+    const envelope = await build(holderVCs(), { created, challenge: 'req-now' });
+    await expect(
+      verifyEnvelope(envelope, options({ challenge: 'req-now', now: undefined })),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['an invalid Date', new Date(NaN)],
+    ['null', null],
+    ['an ISO string', '2026-04-01T00:00:30Z'],
+  ])('refuses now as %s', async (_label, now) => {
+    const envelope = await build(holderVCs());
+    await expect(
+      verifyEnvelope(envelope, options({ now: now as unknown as Date })),
+    ).rejects.toThrow(/options\.now is required and must be a valid Date/);
+  });
+
+  it.each([['challenge'], ['domain'], ['holder']] as const)('requires %s', async (key) => {
+    const envelope = await build(holderVCs());
+    await expect(verifyEnvelope(envelope, options({ [key]: '' }))).rejects.toThrow(
+      `verifyEnvelope: ${key} is required`,
+    );
+  });
+
+  it.each([
+    ['the PaymentRequestEnvelope context', PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL],
+    ['a URL under schemas.atum.xyz', 'https://schemas.atum.xyz/credentials/partner/v1'],
+    ['a context this library bundles', 'https://www.w3.org/2018/credentials/v1'],
+    ['a URL that is not https', 'http://partner.example/credentials/v1'],
+  ])('refuses %s as a credential context', async (_label, url) => {
+    const envelope = await build(holderVCs());
+    const document = partnerContexts()[PARTNER_CONTEXT_URL];
+    await expect(
+      verifyEnvelope(envelope, options({ extraCredentialContexts: { [url]: document } })),
+    ).rejects.toThrow(/^verifyEnvelope: credential context refused/);
+  });
+
+  it("leaves the caller's context documents as they were", async () => {
+    const envelope = await build(holderVCs());
+    const contexts = partnerContexts();
+    const before = structuredClone(contexts);
+    await verifyEnvelope(envelope, options({ extraCredentialContexts: contexts }));
+
+    expect(contexts).toEqual(before);
+    expect(Object.isFrozen(contexts[PARTNER_CONTEXT_URL])).toBe(false);
+  });
+});
+
+describe('verifyVCProof', () => {
+  it('is the bundled verifier, and VPVCProofError its error', () => {
+    expect(verifyVCProof).toBe(ldSigning.verifyVCProof);
+    expect(VPVCProofError).toBe(ldSigning.VPVCProofError);
+  });
+
+  it("verifies a partner credential against its issuer's key with the partner context", async () => {
+    await expect(
+      verifyVCProof(partnerCredential(), issuerKeys, {
+        extraCredentialContexts: partnerContexts(),
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses a claim the partner context defines, changed after signing', async () => {
+    const vc = partnerCredential();
+    vc.credentialSubject.riskScore = 'high';
+    const refusal = verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() });
+    await expect(refusal).rejects.toBeInstanceOf(VPVCProofError);
+    await expect(refusal).rejects.toMatchObject({ reason: 'signatureInvalid' });
+  });
+
+  it('refuses a credential without the id the envelope schema requires', async () => {
+    const { id: _id, ...withoutId } = partnerCredential();
+    const refusal = verifyVCProof(withoutId, issuerKeys, {
+      extraCredentialContexts: partnerContexts(),
+    });
+    await expect(refusal).rejects.toBeInstanceOf(VPVCProofError);
+    await expect(refusal).rejects.toThrow(/malformed credential: id is required/);
+  });
+
+  it('refuses a credential context under schemas.atum.xyz', async () => {
+    const refusal = verifyVCProof(partnerCredential(), issuerKeys, {
+      extraCredentialContexts: {
+        'https://schemas.atum.xyz/credentials/partner/v1': partnerContexts()[PARTNER_CONTEXT_URL],
+      },
+    });
+    await expect(refusal).rejects.toMatchObject({ reason: 'malformedQuote' });
+  });
+});

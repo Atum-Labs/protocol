@@ -33,6 +33,10 @@ import {
   signerFromEthersWallet,
   buildEnvelopeForAccount,
   computeRequestHash,
+  didForAccount,
+  verifyEnvelope,
+  verifyVCProof,
+  type IssuerKeyResolver,
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
@@ -43,6 +47,12 @@ const wallet = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae7
 const gateway = 'https://payment-gw.production-testnet.atum.xyz';
 declare const request: PaymentRequest;
 declare const knownToAtumCredential: unknown;
+declare const partnerCredential: unknown;
+declare const partnerContext: unknown;
+declare const payerAddress: string;
+declare function keysYouTrustFor(
+  issuerDID: string,
+): Promise<{ id: string; type: string; publicKeyJwk?: Record<string, unknown> }[]>;
 declare const agreedTokenAddress: string;
 declare const agreedMaxAmount: string;
 
@@ -118,6 +128,38 @@ export async function buildIdentityEnvelope() {
   });
 
   return envelope;
+}
+
+// --- Partner credentials ----------------------------------------------------------
+export async function attachPartnerCredential() {
+  const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+    holderVCs: [knownToAtumCredential, partnerCredential],
+    extraCredentialContexts: { 'https://partner.example/credentials/v1': partnerContext },
+    signer: signerFromEthersWallet(wallet),
+    challenge: await computeRequestHash(request),
+    domain: 'did:web:devnet.atum.network',
+  });
+
+  return envelope;
+}
+
+export async function checkPartnerCredential(envelope: unknown) {
+  const contexts = { 'https://partner.example/credentials/v1': partnerContext };
+
+  const { credentials } = await verifyEnvelope(envelope as object, {
+    challenge: await computeRequestHash(request),
+    domain: 'did:web:devnet.atum.network',
+    holder: didForAccount('eip155:1', payerAddress),
+    extraCredentialContexts: contexts,
+    maxProofAgeMs: 5 * 60 * 1000,
+  });
+
+  const issuerKeys: IssuerKeyResolver = {
+    resolve: async (issuerDID) => keysYouTrustFor(issuerDID),
+  };
+  await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
+    extraCredentialContexts: contexts,
+  });
 }
 
 // --- Session tokens ---------------------------------------------------------------

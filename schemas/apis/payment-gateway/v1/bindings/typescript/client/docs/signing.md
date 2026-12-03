@@ -232,6 +232,77 @@ Three things the verifier enforces, so they are not optional:
 Sign the inner document with the **same key**: the gateway asserts the document's signer is
 the envelope's holder, and rejects the pair otherwise.
 
+## Partner credentials
+
+A partner can issue a credential about your wallet, for example a card network attesting its
+risk score. That credential is signed under the partner's own JSON-LD context, which this
+library does not bundle and never fetches, so you pass the context document you hold.
+
+**Attach one** by adding the credential to `holderVCs` and its context to
+`extraCredentialContexts`:
+
+```ts
+const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+  holderVCs: [knownToAtumCredential, partnerCredential],
+  extraCredentialContexts: { 'https://partner.example/credentials/v1': partnerContext },
+  signer: signerFromEthersWallet(wallet),
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+});
+```
+
+Without the context, `buildEnvelope` fails with `unknown JSON-LD context`.
+
+**Check one you are given** with `verifyEnvelope`, then check each credential you rely on with
+`verifyVCProof`:
+
+```ts
+import {
+  didForAccount,
+  verifyEnvelope,
+  verifyVCProof,
+  type IssuerKeyResolver,
+} from '@atum-labs/payment-gateway-client/signing';
+
+const contexts = { 'https://partner.example/credentials/v1': partnerContext };
+
+const { credentials } = await verifyEnvelope(envelope, {
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+  holder: didForAccount('eip155:1', payerAddress),
+  extraCredentialContexts: contexts,
+  maxProofAgeMs: 5 * 60 * 1000,
+});
+
+// The keys of the issuers you trust, from DID documents you fetched and cached or keys you pinned.
+const issuerKeys: IssuerKeyResolver = { resolve: async (issuerDID) => keysYouTrustFor(issuerDID) };
+await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
+  extraCredentialContexts: contexts,
+});
+```
+
+`verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope whose holder signature
+recovers to `holder`, bound to `challenge` and `domain`, and every credential in it is about the
+holder and within its dates at `now` (default: the current time). A proof created after `now` is
+refused, and one older than `maxProofAgeMs` too when you set it. It does not check the
+credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
+key its issuer publishes. When it refuses the proof or the issuer it throws a `VPVCProofError`
+whose `reason` says why, and another error when it cannot read the credential, for example under
+a context you did not supply. Whether you trust that issuer is yours to decide.
+
+The rules for a supplied context, the same on every call that takes one:
+
+- **Each URL is a plain `https://` URL** in printable ASCII, with no user part, fragment,
+  backslash or percent-encoded host, outside `schemas.atum.xyz` and `schemas.atum.network`, and
+  not a context this library already bundles. Each document is an object with an `@context`
+  member. Anything else is refused before anything is signed or checked.
+- **Only the terms the context defines are signed.** Canonicalization drops a claim the context
+  does not define, so it can change without breaking the partner's signature or yours. Rely only
+  on claims the partner's context defines.
+
+The Go client has the same three calls: `EnvelopeOptions.ExtraCredentialContexts`,
+`VerifyEnvelope` and `VerifyVCProof`.
+
 ## Session tokens
 
 A session token identifies your wallet to the Payment Gateway. It is not a signature on a

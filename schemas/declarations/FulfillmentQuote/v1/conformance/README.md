@@ -161,6 +161,27 @@ both give every row its verdict. A supplied context URL is accepted only when:
 
 Its document must be the parsed context, an object with an `@context` member.
 
+## Presentation shapes
+
+`envelope-decode-refusals.json` lists changes to
+`secp256k1-ts-pre-vp-partner.json` and whether `VerifyVP` / `verifyVP` refuse
+the result while reading it, before any signature or policy check. Both
+verifiers read a presentation as the envelope schema's types:
+
+- every member the schema requires is present under its exact name: on the
+  presentation `@context`, `holder`, `proof`, `type` and
+  `verifiableCredential`; on its proof `challenge`, `created`, `domain`,
+  `proofPurpose`, `type` and `verificationMethod`; on each credential
+  `@context`, `credentialSubject`, `id`, `issuanceDate`, `issuer`, `proof` and
+  `type`;
+- a member has the JSON type the schema gives it, found under any letter case;
+  `null` leaves a string, list, object or date member empty;
+- `holder` is a `did:pkh` identifier, `version` (when present) is `1.<minor>`,
+  the proof's `challenge` and `domain` are not empty, and there are 1 to 16
+  credentials.
+
+A date's format is checked later, when the dates are compared.
+
 ## Which credentials can ride along
 
 A verifier with a reserved set passes a credential through to the counterparties
