@@ -539,9 +539,9 @@ export class AtumEscrowClientScheme implements SchemeNetworkClient {
         message: `atum-escrow: the trust source failed for ${network}: ${describeFailure(err)}`,
       });
     }
-    // A custom resolver is not checked at run time: it can answer `undefined` for a chain it has no
-    // entry for, or roles with a field missing, and neither is the same as vouching for nothing. A
-    // getter or iterator on the answer that throws makes it just as unusable.
+    // A custom resolver's answer is typed but arrives unchecked: it can be `undefined` for a chain
+    // the resolver has no entry for, or roles with a field missing, and neither is the same as
+    // vouching for nothing. A getter or iterator on the answer that throws makes it just as unusable.
     let roles: TrustedRoles | undefined;
     let readFailure: unknown;
     try {

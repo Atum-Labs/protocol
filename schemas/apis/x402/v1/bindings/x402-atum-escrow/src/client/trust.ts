@@ -349,7 +349,7 @@ const TRUST_ERROR_CODES: Record<AtumEscrowTrustErrorCode, true> = {
 };
 
 /** The fields of a trust refusal read from another copy of {@link AtumEscrowTrustError}. */
-export interface TrustRefusal {
+interface TrustRefusal {
   code: AtumEscrowTrustErrorCode;
   message: string;
   field?: string;
@@ -389,9 +389,9 @@ export function readTrustRefusal(err: unknown): TrustRefusal | undefined {
 
 /**
  * Read a resolver's answer as trusted roles, or `undefined` when it is not well formed. A custom
- * resolver is typed but not checked at run time, and every field of the answer is used somewhere:
- * a role the client compares on one chain is the same field it ignores on another, and the token
- * decimals feed the cap arithmetic, so a malformed answer is refused whole rather than in part.
+ * resolver's answer is typed but arrives unchecked, and a role the client compares on one chain is
+ * the same field it ignores on another, so a malformed role or token entry refuses the answer
+ * whole rather than in part. Token decimals are checked where the token is looked up.
  */
 export function readTrustedRoles(value: unknown): TrustedRoles | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
@@ -433,8 +433,8 @@ function nonEmptyString(value: unknown): value is string {
 /**
  * A resolver's token list, copied entry by entry. Decimals are copied as read but not checked
  * here: a token listed with decimals the cap arithmetic cannot use is refused where it is looked
- * up, as `UNTRUSTED_ASSET` naming that asset, because the payer's own resolver will answer the
- * same way on every retry.
+ * up, as `UNTRUSTED_ASSET` naming the asset the payment uses, which is the documented outcome for
+ * a custom resolver's unusable decimals.
  */
 function readResolverTokens(value: unknown): TrustedToken[] | undefined {
   if (!Array.isArray(value)) return undefined;
