@@ -387,11 +387,13 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(description).toContain("payment-identifier");
     });
 
-    it("/settle 500 description does not promise that re-presenting resolves onto a payment", () => {
+    // A class-level ban rather than one exact phrase, so a reworded promise that
+    // re-presenting recovers the payment is still caught.
+    it("/settle 500 description mentions neither the same idempotency key nor re-presenting", () => {
       const description: string = operation("settle").responses["500"].description ?? "";
       // A missing description would satisfy the negative check vacuously.
       expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("resolves onto");
+      expect(description).not.toMatch(/same idempotency key|re-present/i);
     });
 
     it("retryClassification description says it is absent from a 5xx and that a response may omit it", () => {
@@ -423,20 +425,21 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(description).not.toContain("Do not ask the payer for a new payment until");
     });
 
-    it("errorReason description points at extensions.atum.paymentId rather than asking the payer to pay again", () => {
+    // The bare field name also appears in another reason's paragraph, so only the
+    // local phrase proves the pending-settlement pointer is present.
+    it("errorReason description says the pending answer names the payment in extensions.atum.paymentId rather than asking the payer to pay again", () => {
       const description: string =
         responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("extensions.atum.paymentId");
+      expect(description).toContain("names the payment in extensions.atum.paymentId");
       expect(description).toContain("rather than asking the payer to pay again");
     });
 
-    it("errorReason description neither promises re-presenting resolves onto a payment nor says to collect the result by re-presenting", () => {
+    it("errorReason description mentions neither the same idempotency key nor re-presenting", () => {
       const description: string =
         responseSchema("settle", "200").properties.errorReason.description ?? "";
-      // A missing description would satisfy the negative checks vacuously.
+      // A missing description would satisfy the negative check vacuously.
       expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("resolves onto");
-      expect(description).not.toContain("Collect the result by re-presenting");
+      expect(description).not.toMatch(/same idempotency key|re-present/i);
     });
 
     it("errorReason description notes the SDK also exports the settlement_failed string", () => {
@@ -500,10 +503,11 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(description).toContain("which a caller should read as false");
     });
 
-    it("SettleResponse transaction description says Atum's facilitator leaves it empty", () => {
+    it("SettleResponse transaction description says Atum's facilitator leaves it empty whenever success is false, including on settlement_pending", () => {
       const description: string =
         responseSchema("settle", "200").properties.transaction.description ?? "";
       expect(description).toContain("Atum's facilitator leaves it empty");
+      expect(description).toContain("whenever success is false, including on settlement_pending");
     });
   });
 });
