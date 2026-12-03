@@ -82,7 +82,10 @@ export async function verifySettlerIdentity(
   if (!response.quote_id) {
     return { valid: false, reason: 'the response names no quote_id to bind the presentation to' };
   }
-  const presentation = identity.presentation as { proof?: { created?: string } };
+  const presentation = identity.presentation as { proof?: { created?: string } } | null;
+  if (!presentation || typeof presentation !== 'object') {
+    return { valid: false, reason: 'the settler_identity names no presentation' };
+  }
   const created = presentation.proof?.created ? new Date(presentation.proof.created) : undefined;
   const now = options.now ?? (created && !Number.isNaN(created.getTime()) ? created : new Date());
   let result: { holder: string; attestedClaims: unknown[]; passThroughClaims: unknown[] };

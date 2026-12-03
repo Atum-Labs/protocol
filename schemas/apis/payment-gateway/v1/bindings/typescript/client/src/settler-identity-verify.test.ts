@@ -186,6 +186,7 @@ describe('verifySettlerIdentity', () => {
     });
 
     expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/holder/);
   });
 
   it("refuses another credential with a member no context defines, which the signature can't cover", async () => {
@@ -235,6 +236,20 @@ describe('verifySettlerIdentity', () => {
     expect(asPresented.valid).toBe(true);
     expect(afterExpiry.valid).toBe(false);
   });
+
+  it.each([null, 'a presentation', 7])(
+    'answers invalid when settler_identity names no presentation (%p)',
+    async (bad) => {
+      const response = {
+        quote_id: QUOTE_ID,
+        settler_identity: { did: HOLDER, presentation: bad as unknown as Record<string, unknown> },
+      };
+
+      const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+      expect(got).toEqual({ valid: false, reason: 'the settler_identity names no presentation' });
+    },
+  );
 
   it('answers invalid when the response names no settler', async () => {
     const got = await verifySettlerIdentity({ quote_id: QUOTE_ID }, { expectedDomain: DOMAIN });
