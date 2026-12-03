@@ -164,21 +164,14 @@ Keep each page's price stable. x402 prices the route again when the paid request
 accepts the payment only if the rebuilt 402 matches the one the payer was shown, so a price that
 moved in between refuses the payment.
 
-A re-attempt collects an earlier attempt's result only when it is the same purchase on the same
-terms: the same `paymentIdentifier`, page and paying account, and the same option, with the same
-token, price and cap. The gateway refuses one that changed its terms (see
-[Reusing a key for different terms](#reusing-a-key-for-different-terms)), and one from another
-account or chain is a different payment altogether, so it pays again. So:
+A re-attempt collects an earlier attempt's result only when it repeats the purchase exactly: the
+same `paymentIdentifier`, page and paying account, and the same option. One on another page or from
+another account is a new purchase and pays again; one that changes the token, price or cap is
+refused (see [Reusing a key for different terms](#reusing-a-key-for-different-terms)). Keep each
+route's accepts in a stable order, since a payer's default choice is the first it accepts, and keep
+a page's terms unchanged while purchases on it may still be settling: a re-attempt made across a
+change cannot both match the new 402 and carry the old terms.
 
-- keep each route's accepts in a stable order, since a payer's default choice is the first it
-  accepts, and have payers keep their choice of option and account for a purchase across attempts
-  (a policy that filters by balance can switch token after the first deposit);
-- change a page's terms (price, `markupBps`, tokens, destination or anything else its 402
-  publishes) only once every payment made at the old terms has completed or been refunded. A
-  re-attempt made across the change cannot both match the new 402 and carry the old terms, and
-  passing the fulfillment deadline is not enough: an undelivered payment then turns
-  `refund_available`, and its payer still needs to reach it. The `paymentId` and `statusUrl` your
-  own settlement responses returned are how you reconcile such a payment.
 If `price` is a function, compute the amount from your own data for the page, never from the
 request: a price read from a query parameter or header is a price the payer chooses. Any positive amount is accepted, so check the units: `'10'` is ten atomic units
 (0.00001 of a 6-decimal token), not ten dollars, and writing a cap where the fulfillment belongs
@@ -596,7 +589,8 @@ payment_, so both are served the _same receipt_ — the same `payment_id` and th
 `destination_tx_hash`. A merchant that keys fulfilment on the receipt rather than on the request
 therefore fulfils once and recognises the second as already-fulfilled, instead of shipping twice
 against a single payment. Treat receipt-keyed fulfilment as a merchant responsibility: the scheme
-guarantees you will not be paid twice for one identifier, and this is how you avoid _delivering_
+guarantees you will not be paid twice for one identifier on one page from one paying account, and
+this is how you avoid _delivering_
 twice for one.
 
 A natural per-purchase reference — an order id, a cart id, an invoice number — is the right value.
@@ -718,7 +712,7 @@ a **402**. That single flag covers three situations that call for three differen
 | `errorReason`                                       | What happened                                                                                | What the payer should do                                                                                                                                                                 |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | _(none — `success: true`)_                          | Payout on chain: `state` is `finalizing` (not yet final, the default) or `completed` (final) | Nothing; the resource is served                                                                                                                                                          |
-| `settlement_pending`                                | Accepted, still settling                                                                     | **Re-attempt under the SAME identifier** — it resolves to this payment                                                                                                                   |
+| `settlement_pending`                                | Accepted, still settling                                                                     | **Re-attempt under the SAME identifier**, from the same account with the same option — it resolves to this payment                                                                       |
 | `settlement_pending`, `state` is `refund_available` | Not delivered; the deposit is still in escrow                                                | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier: a late delivery can still complete it |
 | `settlement_failed`                                 | Terminal failure, or `refunded`: not delivered and the funds were returned                   | **Start a new purchase under a NEW identifier** — this one can never settle                                                                                                              |
 | `payment_expired`                                   | Refused before relay; nothing charged                                                        | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                              |
@@ -763,7 +757,8 @@ to a stricter finality rule. The fulfillment verifier publishes the current esti
 A pending payment is real and may already be moving funds. Do not release the goods, and **do not
 pay again under a new identifier**.
 
-Re-attempting the same purchase — the same `paymentIdentifier` on the same page — is how you
+Re-attempting the same purchase — the same `paymentIdentifier` on the same page, from the same
+account with the same option — is how you
 collect the result. The gateway resolves the re-attempt onto the same payment and replays its
 receipt once it has one, so re-attempting costs nothing. `statusUrl` is there for out-of-band
 reconciliation (dashboards, support, a ledger job); it is not a step the payment flow has to take,
