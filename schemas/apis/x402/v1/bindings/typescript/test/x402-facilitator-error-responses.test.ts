@@ -379,10 +379,19 @@ describe("x402-facilitator OpenAPI error responses", () => {
   });
 
   describe("descriptions state the client-facing rules", () => {
-    it("/settle 500 description names the same idempotency key and payment-identifier", () => {
+    it("/settle 500 description says to confirm the first attempt's outcome before asking the payer again, naming payment-identifier", () => {
       const description: string = operation("settle").responses["500"].description ?? "";
-      expect(description).toContain("same idempotency key");
+      expect(description).toContain(
+        "Confirm the first attempt's outcome before the payer is asked to pay again",
+      );
       expect(description).toContain("payment-identifier");
+    });
+
+    it("/settle 500 description does not promise that re-presenting resolves onto a payment", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      // A missing description would satisfy the negative check vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("resolves onto");
     });
 
     it("retryClassification description says it is absent from a 5xx and that a response may omit it", () => {
@@ -407,12 +416,6 @@ describe("x402-facilitator OpenAPI error responses", () => {
   });
 
   describe("descriptions give the client a safe next step", () => {
-    it("/settle 500 description names the signed authorization and an outcome confirmed before a new payment", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      expect(description).toContain("signed authorization");
-      expect(description).toContain("outcome confirmed before");
-    });
-
     it("/settle 500 description does not tell the client to hold off asking the payer for a new payment", () => {
       const description: string = operation("settle").responses["500"].description ?? "";
       // A missing description would satisfy the negative check vacuously.
@@ -420,11 +423,20 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(description).not.toContain("Do not ask the payer for a new payment until");
     });
 
-    it("errorReason description says to collect the result by re-presenting the signed authorization", () => {
+    it("errorReason description points at extensions.atum.paymentId rather than asking the payer to pay again", () => {
       const description: string =
         responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("Collect the result by re-presenting");
-      expect(description).toContain("signed authorization");
+      expect(description).toContain("extensions.atum.paymentId");
+      expect(description).toContain("rather than asking the payer to pay again");
+    });
+
+    it("errorReason description neither promises re-presenting resolves onto a payment nor says to collect the result by re-presenting", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.errorReason.description ?? "";
+      // A missing description would satisfy the negative checks vacuously.
+      expect(description.length).toBeGreaterThan(0);
+      expect(description).not.toContain("resolves onto");
+      expect(description).not.toContain("Collect the result by re-presenting");
     });
 
     it("errorReason description notes the SDK also exports the settlement_failed string", () => {
@@ -433,12 +445,28 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(description).toContain("also exports this string");
     });
 
-    it("invalidReason description does not name an ErrCode identifier", () => {
-      const description: string =
-        responseSchema("verify", "200").properties.invalidReason.description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("ErrCode");
+    // SDK identifiers are an implementation detail of one client library; the
+    // published contract names wire strings only.
+    it("no description in the document names an SDK Err* identifier", () => {
+      const descriptions: Array<{ at: string; text: string }> = [];
+      const seen = new Set<object>();
+      const walk = (node: unknown, path: string[]): void => {
+        if (node === null || typeof node !== "object" || seen.has(node)) return;
+        seen.add(node);
+        for (const [key, value] of Object.entries(node)) {
+          if (key === "description" && typeof value === "string") {
+            descriptions.push({ at: path.join("/"), text: value });
+          } else {
+            walk(value, [...path, key]);
+          }
+        }
+      };
+      walk(api, []);
+      expect(descriptions.length).toBeGreaterThan(0);
+      const offending = descriptions
+        .filter(({ text }) => /\bErr[A-Z][A-Za-z]*/.test(text))
+        .map(({ at, text }) => ({ at, match: text.match(/\bErr[A-Z][A-Za-z]*/)![0] }));
+      expect(offending).toEqual([]);
     });
 
     it("invalidReason description does not list AUTHORIZATION_UNAVAILABLE, a no-verdict code", () => {
@@ -461,6 +489,21 @@ describe("x402-facilitator OpenAPI error responses", () => {
       // A missing description would satisfy the negative check vacuously.
       expect(description.length).toBeGreaterThan(0);
       expect(description).not.toContain("sent again unchanged");
+    });
+  });
+
+  describe("descriptions pin the polarity of their claims", () => {
+    it("request_id_reusable description says true means no payment was created and absence reads as false", () => {
+      const description: string =
+        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
+      expect(description).toContain("True means no payment was created for it");
+      expect(description).toContain("which a caller should read as false");
+    });
+
+    it("SettleResponse transaction description says Atum's facilitator leaves it empty", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.transaction.description ?? "";
+      expect(description).toContain("Atum's facilitator leaves it empty");
     });
   });
 });

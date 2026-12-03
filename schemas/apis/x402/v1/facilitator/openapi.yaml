@@ -135,14 +135,10 @@ paths:
             x402 clients parse this route as one: success is false, errorReason is
             unexpected_settle_error, and transaction and network are empty. It is
             not a settlement outcome, and it says nothing about whether a payment was
-            created. It names no payment, so there is nothing to look up.
-            While the payer's signed authorization is still valid, re-presenting
-            the same purchase under the same idempotency key (the
-            payment-identifier extension of the payment payload) is safe: it
-            resolves onto any payment the first attempt created rather than starting
-            a second. A purchase that keeps answering 500, or whose authorization
-            has expired, needs its outcome confirmed before the payer is asked to
-            pay again under a new key.
+            created. It names no payment, so there is nothing to look up. Confirm
+            the first attempt's outcome before the payer is asked to pay again
+            under a new idempotency key (the payment-identifier extension of the
+            payment payload).
           content:
             application/json:
               schema:
@@ -401,10 +397,10 @@ components:
             payment may still settle); unexpected_settle_error (500, and on a 200
             when a refusal named no reason). Atum's facilitator answers
             settlement_pending with an empty transaction, so a client whose automatic
-            pending retry waits for a transaction hash does not retry. Collect the
-            result by re-presenting the purchase under the same idempotency key (the
-            payment-identifier extension of the payment payload) while the payer's
-            signed authorization is still valid, which resolves onto this payment.
+            pending retry waits for a transaction hash does not retry. The answer
+            names the payment in extensions.atum.paymentId, with a statusUrl to poll
+            where one is configured; follow those for the outcome rather than asking
+            the payer to pay again.
 
 
             Atum codes: settlement_failed (200, terminal; a terminal settlement does
