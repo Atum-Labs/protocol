@@ -512,6 +512,48 @@ func TestConformance_VerifyPREDeclarationTypeRequired(t *testing.T) {
 	}
 }
 
+// A type name the envelope's contexts do not define, appended after signing, is refused on
+// each cryptosuite, whether or not the verifier expects that name. The TypeScript verifier
+// runs the same cases.
+func TestConformance_VerifyPREWithUndefinedTypeAppended(t *testing.T) {
+	for _, tc := range []struct{ fixture, holder string }{
+		{"secp256k1-go-pre-vp.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+		{"ed25519-go-pre-vp.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+	} {
+		var parsed map[string]any
+		if err := json.Unmarshal(readFixture(t, tc.fixture), &parsed); err != nil {
+			t.Fatalf("parse %s: %v", tc.fixture, err)
+		}
+		signed, err := json.Marshal(parsed)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if _, err := VerifyVP(signed, vpHappyOptsPRE(t, tc.holder)); err != nil {
+			t.Fatalf("%s as signed: %v", tc.fixture, err)
+		}
+		for _, c := range []struct{ appended, expected string }{
+			{"FulfillmentQuoteEnvelope", "FulfillmentQuoteEnvelope"},
+			{"FulfillmentQuoteEnvelope", "PaymentRequestEnvelope"},
+			{"Unknown", "PaymentRequestEnvelope"},
+		} {
+			var doc map[string]any
+			if err := json.Unmarshal(signed, &doc); err != nil {
+				t.Fatalf("parse %s: %v", tc.fixture, err)
+			}
+			doc["type"] = append(doc["type"].([]any), c.appended)
+			relabeled, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			opts := vpHappyOptsPRE(t, tc.holder)
+			opts.ExpectedDeclarationType = c.expected
+			if _, err := VerifyVP(relabeled, opts); err == nil {
+				t.Fatalf("%s with %q appended, expecting %q: verified", tc.fixture, c.appended, c.expected)
+			}
+		}
+	}
+}
+
 // TestConformance_Ed25519PREVPFixturesAreByteIdentical mirrors the FQE-side
 // byte-identity pin for the declarationType-set path: the PRE envelope's
 // ed25519 signature is RFC 8032 deterministic, so the Go-signed and TS-signed

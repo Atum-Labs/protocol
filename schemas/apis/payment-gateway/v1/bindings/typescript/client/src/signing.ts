@@ -31,6 +31,7 @@ export {
 export {
   buildEnvelope,
   buildEnvelopeForAccount,
+  ed25519SignerFromSecretKey,
   didForAccount,
   verificationMethodForAccount,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
@@ -39,6 +40,8 @@ export {
 export type {
   BuildEnvelopeOptions,
   EnvelopeSigner,
+  Ed25519EnvelopeSigner,
+  HolderSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
 // Checking an identity envelope someone presents to you, and the credentials in it.
@@ -52,6 +55,17 @@ export type {
   VerifyVCProofOptions,
   VPVCProofErrorReason,
 } from './envelope-verify';
+// The originator's identity on an award, bound to the award awardQuote signs.
+export {
+  createAwardOriginator,
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+} from './award-envelope';
+export type {
+  AwardOriginator,
+  AwardOriginatorOptions,
+  SignedAwardRequestEnvelope,
+} from './award-envelope';
 export type {
   SignedDeclaration,
   SignDeclarationOptions,

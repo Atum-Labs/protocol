@@ -67,7 +67,7 @@ import { hashQuote, type Cryptosuite } from "./hash.js";
 import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
-import { newReservedTypeMatcher } from "./reserved-types.js";
+import { expandForTypes, isAbsoluteIRI, newReservedTypeMatcher } from "./reserved-types.js";
 import { credentialContextsProblem, isBundledContext } from "./credential-contexts.js";
 import { envelopeDecodeProblem, member, parseGoTime } from "./envelope-decode.js";
 import {
@@ -423,6 +423,7 @@ async function verifyVPInner(
       options.extraEnvelopeContexts,
     );
   }
+  await assertEnvelopeTypesDefined(doc, options);
 
   const proofType = stringField(proof, "type");
   if (proofType === "EcdsaSecp256k1RecoverySignature2020") {
@@ -432,6 +433,29 @@ async function verifyVPInner(
     return await verifyVPEd25519(doc, proof, holder, created, options);
   }
   throw new Error(`verifyVP: unsupported proof.type ${JSON.stringify(proofType)}`);
+}
+
+// Each `type` entry must name a type the envelope's contexts define. Canonicalization drops a
+// name they do not define, so the signature would not cover it while the declaration checks
+// read it. Go's canonicalization keeps such a name and the signature check refuses the
+// envelope; refusing it here keeps both verifiers on the same envelopes.
+async function assertEnvelopeTypesDefined(
+  doc: Record<string, unknown>,
+  options: VerifyVPOptions,
+): Promise<void> {
+  const types = Array.isArray(doc.type) ? (doc.type as string[]) : [];
+  if (types.length === 0) return;
+  const expanded = await expandForTypes(
+    { "@context": doc["@context"], "@type": types },
+    verifyLoader(options).toJsonldLoader(),
+  );
+  const node = expanded[0] as Record<string, unknown> | undefined;
+  const iris = Array.isArray(node?.["@type"]) ? (node["@type"] as unknown[]) : [];
+  if (!types.every((_, i) => typeof iris[i] === "string" && isAbsoluteIRI(iris[i] as string))) {
+    throw new Error(
+      `verifyVP: envelope.type ${JSON.stringify(doc.type)} names a type its @context does not define`,
+    );
+  }
 }
 
 // recoverHolder is the thin convenience wrapper for callers that only

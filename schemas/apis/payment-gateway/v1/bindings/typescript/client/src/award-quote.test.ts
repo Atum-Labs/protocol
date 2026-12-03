@@ -21,8 +21,33 @@ import { PaymentGatewayClient, createSenderSigner, getErrorResponse } from './in
 import type { AwardQuoteParams, AwardRequest, CreateQuoteRequest, SenderSigner } from './index';
 import { readAwardInputs, signAward } from './award-quote';
 import type { ChainDefaults } from './chain-adapters';
+import {
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+  computeAwardHash,
+} from '@atum-labs/award-hash';
+import {
+  buildEnvelope,
+  createAwardOriginator,
+  didForAccount,
+  ed25519SignerFromSecretKey,
+  PAYMENT_REQUEST_ENVELOPE_TYPE,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from './signing';
+import type { AwardOriginator, AwardOriginatorOptions } from './signing';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
+import { signHolderEnvelope } from './envelope-signing';
 import { startFakeGateway, type FakeGateway, type Responder } from './test-support/fake-gateway';
 import { quoteFor as settlerQuote, tronBase58 } from './test-support/quotes';
+import {
+  atumIdCredentialFor,
+  BID_AWARD_ENVELOPE,
+  credentialFor,
+  ENVELOPE_DOMAIN,
+  verifyAuthorityAwardPresentation,
+  verifyAwardPresentation,
+} from './test-support/credentials';
 
 const depositorWallet = new ethers.Wallet(ethers.id('award-quote test depositor'));
 const selectorWallet = new ethers.Wallet(ethers.id('award-quote test selector'));
@@ -454,7 +479,12 @@ describe('awardQuote', () => {
       [
         'a malformed quote_id',
         (q) => ({ quote: { ...quoteFor(chain, q), quote_id: '0x1234' } }),
-        'quote_id is not a 0x-prefixed 32-byte hex value',
+        'quote_id is not a 0x-prefixed 32-byte lower-case hex value',
+      ],
+      [
+        'an upper-case quote_id',
+        (q) => ({ quote: { ...quoteFor(chain, q), quote_id: '0x' + 'CD'.repeat(32) } }),
+        'quote_id is not a 0x-prefixed 32-byte lower-case hex value',
       ],
       [
         'an award request_id outside the pattern',
@@ -647,6 +677,389 @@ describe('awardQuote', () => {
       .catch((e: unknown) => e);
 
     expect(getErrorResponse(error)?.code).toBe('QUOTE_REQUEST_ALREADY_AWARDED');
+  });
+});
+
+describe('awardQuote with an originator', () => {
+  beforeEach(() => startGateway());
+
+  /** The depositor as the originator: its own credential, signed with its own key. */
+  function originatorFor(chain: Chain, overrides: Partial<AwardOriginatorOptions> = {}) {
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const solana = chain.name === 'solana';
+    return createAwardOriginator({
+      holderVCs: [credentialFor(holder, solana)],
+      signer: solana
+        ? ed25519SignerFromSecretKey(solanaDepositor.secretKey)
+        : signerFromEthersWallet(depositorWallet),
+      holder,
+      verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+      domain: ENVELOPE_DOMAIN,
+      ...overrides,
+    });
+  }
+
+  const challengeOf = (request: AwardRequest) =>
+    (request.presentation as { proof: { challenge: string } }).proof.challenge;
+
+  it.each(CHAINS)('$name: sends no presentation without an originator', async (chain) => {
+    const quoteRequest = await quoteRequestFor(chain);
+    const { request } = await client.awardQuote(awardParams(chain, quoteRequest));
+
+    const [posted] = gateway.received('POST', '/v1/payments/awards');
+    expect(posted.body).toEqual(request);
+    expect(Object.keys(posted.body as object)).not.toContain('presentation');
+  });
+
+  it("an originator's only public method is check; awardQuote signs through its own key", () => {
+    expect(Reflect.ownKeys(originatorFor(CHAINS[0]))).toEqual(['check', SIGN_AWARD_PRESENTATION]);
+  });
+
+  it.each(CHAINS)(
+    '$name: presents the credentials, bound to the award by its hash',
+    async (chain) => {
+      const quoteRequest = await quoteRequestFor(chain);
+      const { paymentId, request } = await client.awardQuote(
+        awardParams(chain, quoteRequest, { originator: originatorFor(chain) }),
+      );
+
+      const [posted] = gateway.received('POST', '/v1/payments/awards');
+      expect(posted.violation).toBeUndefined();
+      expect(posted.body).toEqual(request);
+      // The preimage spelled out, so a change of field order fails here, not only at a verifier.
+      const challenge = ethers.keccak256(
+        ethers.toUtf8Bytes(['atum:award_hash:v1', paymentId, QUOTE_ID, chain.settler].join('\n')),
+      );
+      expect(challengeOf(request)).toBe(challenge);
+      await expect(
+        verifyAwardPresentation(request.presentation, {
+          holder: didForAccount(chain.chainId, chain.depositor),
+          challenge,
+        }),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it('signs a presentation that cannot pass as a payment envelope', async () => {
+    const chain = CHAINS[0];
+    const quoteRequest = await quoteRequestFor(chain);
+    const { request } = await client.awardQuote(
+      awardParams(chain, quoteRequest, { originator: originatorFor(chain) }),
+    );
+
+    await expect(
+      verifyAwardPresentation(request.presentation, {
+        holder: didForAccount(chain.chainId, chain.depositor),
+        challenge: challengeOf(request),
+        declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
+      }),
+    ).rejects.toThrow();
+  });
+
+  const AWARD_REQUEST = {
+    type: AWARD_REQUEST_ENVELOPE_TYPE,
+    contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  };
+  /** The presentation with `type` appended after signing. */
+  const appended = (presentation: unknown, type: string) => {
+    const copy = structuredClone(presentation) as { type: string[] };
+    copy.type.push(type);
+    return copy;
+  };
+  /** The presentation relabelled from one kind to the other, its type and its context. */
+  const relabelled = (
+    presentation: unknown,
+    from: { type: string; contextUrl: string },
+    to: { type: string; contextUrl: string },
+  ) => {
+    const copy = structuredClone(presentation) as { type: string[]; '@context': string[] };
+    copy.type = copy.type.map((t) => (t === from.type ? to.type : t));
+    copy['@context'] = copy['@context'].map((c) => (c === from.contextUrl ? to.contextUrl : c));
+    return copy;
+  };
+  const SIGNATURE_REFUSED = /signer\/holder mismatch|signature verification failed/;
+
+  it.each(CHAINS)(
+    "$name: signs a presentation that cannot pass as the award authority's",
+    async (chain) => {
+      const quoteRequest = await quoteRequestFor(chain);
+      const { request } = await client.awardQuote(
+        awardParams(chain, quoteRequest, { originator: originatorFor(chain) }),
+      );
+      const expected = {
+        holder: didForAccount(chain.chainId, chain.depositor),
+        challenge: challengeOf(request),
+      };
+
+      await expect(
+        verifyAwardPresentation(request.presentation, {
+          ...expected,
+          declarationType: BID_AWARD_ENVELOPE.type,
+        }),
+      ).rejects.toThrow(/declaration-type binding/);
+      await expect(
+        verifyAuthorityAwardPresentation(
+          appended(request.presentation, BID_AWARD_ENVELOPE.type),
+          expected,
+        ),
+      ).rejects.toThrow(/names a type its @context does not define/);
+      await expect(
+        verifyAuthorityAwardPresentation(
+          relabelled(request.presentation, AWARD_REQUEST, BID_AWARD_ENVELOPE),
+          expected,
+        ),
+      ).rejects.toThrow(SIGNATURE_REFUSED);
+    },
+  );
+
+  it.each(CHAINS)(
+    "$name: the award authority's envelope cannot pass as an originator's award presentation",
+    async (chain) => {
+      const solana = chain.name === 'solana';
+      const holder = didForAccount(chain.chainId, chain.depositor);
+      const challenge = computeAwardHash('0x' + '5a'.repeat(32), QUOTE_ID, chain.settler);
+      const authorityEnvelope = await signHolderEnvelope(
+        BID_AWARD_ENVELOPE,
+        {
+          holderVCs: [credentialFor(holder, solana)],
+          signer: solana
+            ? ed25519SignerFromSecretKey(solanaDepositor.secretKey)
+            : signerFromEthersWallet(depositorWallet),
+          holder,
+          verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+          domain: ENVELOPE_DOMAIN,
+          challenge,
+        },
+        solana,
+      );
+      const expected = { holder, challenge };
+
+      await expect(
+        verifyAuthorityAwardPresentation(authorityEnvelope, expected),
+      ).resolves.toBeDefined();
+      await expect(verifyAwardPresentation(authorityEnvelope, expected)).rejects.toThrow(
+        /declaration-type binding/,
+      );
+      await expect(
+        verifyAwardPresentation(appended(authorityEnvelope, AWARD_REQUEST.type), expected),
+      ).rejects.toThrow(/names a type its @context does not define/);
+      await expect(
+        verifyAwardPresentation(
+          relabelled(authorityEnvelope, BID_AWARD_ENVELOPE, AWARD_REQUEST),
+          expected,
+        ),
+      ).rejects.toThrow(SIGNATURE_REFUSED);
+    },
+  );
+
+  it('a Solana holder presents a credential as Atum ID issues it, with a secp256k1 proof', async () => {
+    const chain = CHAINS.find((c) => c.name === 'solana')!;
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const quoteRequest = await quoteRequestFor(chain);
+    const { paymentId, request } = await client.awardQuote(
+      awardParams(chain, quoteRequest, {
+        originator: originatorFor(chain, { holderVCs: [atumIdCredentialFor(holder)] }),
+      }),
+    );
+
+    await expect(
+      verifyAwardPresentation(request.presentation, {
+        holder,
+        challenge: computeAwardHash(paymentId, QUOTE_ID, chain.settler),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('a payment envelope cannot pass as an award presentation', async () => {
+    const chain = CHAINS[0];
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const challenge = '0x' + '5a'.repeat(32);
+    const paymentEnvelope = await buildEnvelope({
+      holderVCs: [credentialFor(holder)],
+      signer: signerFromEthersWallet(depositorWallet),
+      holder,
+      verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+      domain: ENVELOPE_DOMAIN,
+      challenge,
+    });
+
+    await expect(verifyAwardPresentation(paymentEnvelope, { holder, challenge })).rejects.toThrow();
+    await expect(
+      verifyAwardPresentation(paymentEnvelope, {
+        holder,
+        challenge,
+        declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('a holder other than source.account presents only its own credential', async () => {
+    const chain = CHAINS[0];
+    const psp = new ethers.Wallet(ethers.id('award-quote test psp'));
+    const holder = didForAccount(chain.chainId, psp.address);
+    const quoteRequest = await quoteRequestFor(chain);
+    const { paymentId, request } = await client.awardQuote(
+      awardParams(chain, quoteRequest, {
+        originator: createAwardOriginator({
+          holderVCs: [credentialFor(holder)],
+          signer: signerFromEthersWallet(psp),
+          holder,
+          verificationMethod: verificationMethodForAccount(chain.chainId, psp.address),
+          domain: ENVELOPE_DOMAIN,
+        }),
+      }),
+    );
+
+    const presentation = request.presentation as {
+      holder: string;
+      verifiableCredential: unknown[];
+    };
+    expect(presentation.holder).toBe(holder);
+    expect(presentation.verifiableCredential).toHaveLength(1);
+    await expect(
+      verifyAwardPresentation(presentation, {
+        holder,
+        challenge: computeAwardHash(paymentId, QUOTE_ID, chain.settler),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it("hashes the quote's settler_address as the quote spells it", async () => {
+    const chain = CHAINS[0];
+    const settler = ethers.getAddress('0x' + 'ab'.repeat(20));
+    expect(settler).not.toBe(settler.toLowerCase());
+    const quoteRequest = await quoteRequestFor(chain);
+    const quote = settlerQuote(quoteRequest, {
+      quoteId: QUOTE_ID,
+      sourceAmount: QUOTE_AMOUNT,
+      settlerAddress: settler,
+    });
+    const { paymentId, request } = await client.awardQuote(
+      awardParams(chain, quoteRequest, { quote, originator: originatorFor(chain) }),
+    );
+
+    expect(challengeOf(request)).toBe(computeAwardHash(paymentId, QUOTE_ID, settler));
+    expect(challengeOf(request)).not.toBe(
+      computeAwardHash(paymentId, QUOTE_ID, settler.toLowerCase()),
+    );
+  });
+
+  it.each<[string, unknown]>([
+    ['an object without its signing key', {}],
+    [
+      'an object with check and signAwardPresentation',
+      { check: async () => undefined, signAwardPresentation: async () => ({}) },
+    ],
+    ['an object without check', { [SIGN_AWARD_PRESENTATION]: async () => ({}) }],
+    ['null', null],
+  ])('refuses %s as the originator before the depositor signs', async (_label, originator) => {
+    const chain = CHAINS[0];
+    const quoteRequest = await quoteRequestFor(chain);
+    const sign = jest.fn();
+    await expect(
+      client.awardQuote(
+        awardParams(chain, quoteRequest, {
+          depositorSigner: { sign },
+          originator: originator as AwardOriginator,
+        }),
+      ),
+    ).rejects.toThrow('originator must be made with createAwardOriginator');
+    expect(sign).not.toHaveBeenCalled();
+    expect(gateway.received('POST', '/v1/payments/awards')).toHaveLength(0);
+  });
+
+  it('refuses a presentation bound to another challenge, and sends nothing', async () => {
+    const chain = CHAINS[0];
+    const quoteRequest = await quoteRequestFor(chain);
+    const real = originatorFor(chain);
+    const originator: AwardOriginator = {
+      check: real.check,
+      [SIGN_AWARD_PRESENTATION]: () => real[SIGN_AWARD_PRESENTATION]('0x' + '00'.repeat(32)),
+    };
+
+    await expect(
+      client.awardQuote(awardParams(chain, quoteRequest, { originator })),
+    ).rejects.toThrow("the originator's presentation is not bound to this award");
+    expect(gateway.received('POST', '/v1/payments/awards')).toHaveLength(0);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['a challenge', { challenge: '0x01' }, 'challenge is not an input'],
+    ['a created time', { created: '2026-04-01T00:00:00.000Z' }, 'created is not an input'],
+    [
+      'partner credential contexts',
+      { extraCredentialContexts: { 'https://partner.example/credentials/v1': { '@context': {} } } },
+      'extraCredentialContexts is not an input',
+    ],
+    [
+      'a holder that is not a did:pkh',
+      { holder: 'did:web:example.com' },
+      'holder must be a did:pkh',
+    ],
+  ])('createAwardOriginator refuses %s', (_label, overrides, message) => {
+    const create = () => originatorFor(CHAINS[0], overrides as Partial<AwardOriginatorOptions>);
+    expect(create).toThrow(/^createAwardOriginator: /);
+    expect(create).toThrow(message);
+  });
+
+  it('presents the credentials as they were when the originator was made', async () => {
+    const chain = CHAINS[0];
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const credential = credentialFor(holder);
+    const holderVCs = [credential];
+    const originator = originatorFor(chain, { holderVCs });
+    holderVCs.push({});
+    (credential.credentialSubject as { role: string }).role = 'settler';
+
+    const presentation = await originator[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32));
+
+    expect(presentation.verifiableCredential).toEqual([credentialFor(holder)]);
+  });
+
+  it.each([
+    ['a challenge in upper case', '0x' + 'AB'.repeat(32)],
+    ['a challenge that is not a hash', 'anything\nat all'],
+  ])('the originator refuses to sign %s', async (_label, challenge) => {
+    await expect(originatorFor(CHAINS[0])[SIGN_AWARD_PRESENTATION](challenge)).rejects.toThrow(
+      'challenge must be an award hash',
+    );
+  });
+
+  it('refuses a credential naming a context this package does not bundle before the depositor signs', async () => {
+    const chain = CHAINS[0];
+    const quoteRequest = await quoteRequestFor(chain);
+    const sign = jest.fn();
+    const credential = {
+      ...credentialFor(didForAccount(chain.chainId, chain.depositor)),
+      '@context': ['https://www.w3.org/2018/credentials/v1', 'https://issuer.example/kyc/v1'],
+    };
+    const originator = originatorFor(chain, { holderVCs: [credential] });
+
+    await expect(
+      client.awardQuote(
+        awardParams(chain, quoteRequest, { depositorSigner: { sign }, originator }),
+      ),
+    ).rejects.toThrow("the originator's credentials cannot be presented");
+    expect(sign).not.toHaveBeenCalled();
+    expect(gateway.received('POST', '/v1/payments/awards')).toHaveLength(0);
+  });
+
+  it('checks the credentials once per originator', () => {
+    const originator = originatorFor(CHAINS[0]);
+    expect(originator.check()).toBe(originator.check());
+  });
+
+  it("checks the credentials without the originator's signer", async () => {
+    const chain = CHAINS[0];
+    const quoteRequest = await quoteRequestFor(chain);
+    const real = signerFromEthersWallet(depositorWallet);
+    const signDigest = jest.fn((digest: Uint8Array) => real.signDigest(digest));
+    const originator = originatorFor(chain, { signer: { signDigest } });
+
+    await client.awardQuote(awardParams(chain, quoteRequest, { originator }));
+    await client.awardQuote(awardParams(chain, quoteRequest, { originator, requestId: 'again' }));
+
+    expect(signDigest).toHaveBeenCalledTimes(2);
   });
 });
 

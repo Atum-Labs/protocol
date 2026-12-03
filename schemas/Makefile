@@ -390,6 +390,7 @@ CANONICAL_SHAPE_MANIFESTS := \
 	declarations/FulfillmentQuoteEnvelope/v1/canonical-shapes.yaml \
 	declarations/BidAward/v1/canonical-shapes.yaml \
 	declarations/BidAwardEnvelope/v1/canonical-shapes.yaml \
+	declarations/AwardRequestEnvelope/v1/canonical-shapes.yaml \
 	declarations/AuthorizationResponse/v1/canonical-shapes.yaml \
 	declarations/AuthorizationResponseEnvelope/v1/canonical-shapes.yaml \
 	declarations/FulfillmentAuthorization/v1/canonical-shapes.yaml \

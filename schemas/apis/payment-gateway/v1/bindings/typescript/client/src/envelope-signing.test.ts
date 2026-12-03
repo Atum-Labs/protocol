@@ -1,16 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ethers } from 'ethers';
+import nacl from 'tweetnacl';
+import bs58 from 'bs58';
+import { Address } from '@atum-labs/stellar-escrow-encoding';
 import {
   buildEnvelope,
   buildEnvelopeForAccount,
+  ed25519SignerFromSecretKey,
   didForAccount,
   verificationMethodForAccount,
   signerFromEthersWallet,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
 } from './signing';
-import type { EnvelopeSigner } from './signing';
+import type { Ed25519EnvelopeSigner, EnvelopeSigner } from './signing';
+import { HOLDER_DID, MAX_HOLDER_VCS } from './envelope-signing';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 
 // The verifier the gateway runs. Asserting against it is what makes these tests
@@ -32,8 +37,7 @@ const holder = didForAccount(CHAIN_ID, account);
 const signer = signerFromEthersWallet(wallet);
 
 // A KnownToAtum credential shaped the way the verifier expects. Its proof is structural: the VP
-// path does not verify embedded VC signatures unless the caller opts in, but the block must
-// exist and its type must match the OUTER cryptosuite or URDNA2015 cannot resolve the alias.
+// path does not verify embedded VC signatures unless the caller opts in, but the block must exist.
 function credential() {
   return {
     '@context': [
@@ -90,6 +94,22 @@ function verifyOptions(overrides: Record<string, unknown> = {}) {
 }
 
 describe('buildEnvelope — positive', () => {
+  it('accepts the 16 credentials the envelope schema allows', async () => {
+    // Distinct ids and proofs: identical credentials are refused as indistinguishable.
+    const holderVCs = Array.from({ length: 16 }, (_, i) => {
+      const vc = credential();
+      const n = String(i).padStart(2, '0');
+      return {
+        ...vc,
+        id: `urn:uuid:1f1c1b3a-0000-4000-8000-0000000000${n}`,
+        proof: { ...vc.proof, created: `2026-04-01T00:00:${n}.000Z` },
+      };
+    });
+    const envelope = await buildEnvelope(options({ holderVCs }));
+    expect(envelope.verifiableCredential).toHaveLength(16);
+    await expect(verifyVP(envelope, verifyOptions())).resolves.toBeDefined();
+  });
+
   it('produces a holder-signed presentation', async () => {
     const envelope = await buildEnvelope(options());
 
@@ -151,14 +171,65 @@ describe('buildEnvelope — positive', () => {
 
 describe('buildEnvelope — adversarial', () => {
   it.each([
-    ['no credentials', { holderVCs: [] }, /at least one credential/],
-    ['credentials not an array', { holderVCs: null }, /at least one credential/],
-    ['no signer', { signer: null }, /must implement signDigest/],
-    ['a key where a signer belongs', { signer: PRIVATE_KEY }, /must implement signDigest/],
-    ['no holder', { holder: '' }, /holder is required/],
-    ['no verification method', { verificationMethod: '' }, /verificationMethod is required/],
-    ['no challenge', { challenge: '' }, /challenge is required/],
-    ['no domain', { domain: '' }, /domain is required/],
+    [
+      'no credentials',
+      { holderVCs: [] },
+      /^buildEnvelope: holderVCs must contain at least one credential/,
+    ],
+    [
+      'credentials not an array',
+      { holderVCs: null },
+      /^buildEnvelope: holderVCs must contain at least one credential/,
+    ],
+    ['no signer', { signer: null }, /^buildEnvelope: signer must implement signDigest/],
+    [
+      'a key where a signer belongs',
+      { signer: PRIVATE_KEY },
+      /^buildEnvelope: signer must implement signDigest/,
+    ],
+    [
+      'an ed25519 signer without signMessage',
+      { signer: { keyType: 'ed25519' } },
+      /^buildEnvelope: signer must implement signDigest/,
+    ],
+    ['no holder', { holder: '' }, /^buildEnvelope: holder is required/],
+    [
+      'no verification method',
+      { verificationMethod: '' },
+      /^buildEnvelope: verificationMethod is required/,
+    ],
+    ['no challenge', { challenge: '' }, /^buildEnvelope: challenge is required/],
+    ['no domain', { domain: '' }, /^buildEnvelope: domain is required/],
+    [
+      'a credential that is not an object',
+      { holderVCs: [null] },
+      /^buildEnvelope: every credential in holderVCs must be a JSON object/,
+    ],
+    [
+      'a credential that is an array',
+      { holderVCs: [[]] as never },
+      /^buildEnvelope: every credential in holderVCs must be a JSON object/,
+    ],
+    [
+      'more credentials than the envelope schema allows',
+      { holderVCs: Array.from({ length: 17 }, credential) },
+      /^buildEnvelope: holderVCs holds 17 credentials; the envelope schema allows at most 16/,
+    ],
+    [
+      'a holder that is not a did:pkh',
+      { holder: 'did:web:devnet.atum.network' },
+      /^buildEnvelope: holder must be a did:pkh/,
+    ],
+    [
+      'a holder spelled in upper case',
+      { holder: holder.replace('did:pkh:', 'DID:PKH:') },
+      /^buildEnvelope: holder must be a did:pkh/,
+    ],
+    [
+      'a holder with a fragment',
+      { holder: `${holder}#blockchainAccountId` },
+      /^buildEnvelope: holder must be a did:pkh/,
+    ],
   ])('refuses %s', async (_label, override, match) => {
     await expect(buildEnvelope(options(override as Record<string, unknown>))).rejects.toThrow(
       match as RegExp,
@@ -330,5 +401,223 @@ describe('buildEnvelope — partner credentials', () => {
     await expect(
       buildEnvelope(partnerOptions({ extraCredentialContexts: contexts })),
     ).rejects.toThrow(/^buildEnvelope: credential context refused/);
+  });
+});
+
+// A Solana holder signs the same PaymentRequestEnvelope that quote-create and /v1/payments verify,
+// with its ed25519 key.
+describe('the holder checks match the envelope schemas', () => {
+  it.each(['PaymentRequestEnvelope', 'AwardRequestEnvelope'])('%s', (declaration) => {
+    const schema = JSON.parse(
+      readFileSync(
+        resolve(__dirname, `../../../../../../../declarations/${declaration}/v1/schema.json`),
+        'utf8',
+      ),
+    ) as {
+      properties: { holder: { pattern: string }; verifiableCredential: { maxItems: number } };
+    };
+    expect(MAX_HOLDER_VCS).toBe(schema.properties.verifiableCredential.maxItems);
+    expect(HOLDER_DID.source).toBe(schema.properties.holder.pattern);
+  });
+});
+
+describe('buildEnvelope — ed25519 holder', () => {
+  const SOLANA_CHAIN_ID = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+  const keyPair = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(7));
+  const solanaAccount = bs58.encode(keyPair.publicKey);
+  const solanaHolder = didForAccount(SOLANA_CHAIN_ID, solanaAccount);
+
+  function solanaCredential() {
+    return {
+      ...credential(),
+      credentialSubject: { id: solanaHolder, role: 'psp' },
+      proof: {
+        type: 'Ed25519Signature2020',
+        created: CREATED,
+        verificationMethod: 'did:web:devnet.atum.network#key-1',
+        proofPurpose: 'assertionMethod',
+      },
+    };
+  }
+
+  function solanaOptions(overrides: Record<string, unknown> = {}) {
+    return options({
+      holderVCs: [solanaCredential()],
+      signer: ed25519SignerFromSecretKey(keyPair.secretKey),
+      holder: solanaHolder,
+      verificationMethod: verificationMethodForAccount(SOLANA_CHAIN_ID, solanaAccount),
+      ...overrides,
+    });
+  }
+
+  it('signs an envelope the verifier the gateway runs accepts', async () => {
+    const envelope = await buildEnvelope(solanaOptions());
+
+    expect(envelope.proof.type).toBe('Ed25519Signature2020');
+    expect(envelope.proof.proofValue).toMatch(/^z/);
+    expect(envelope.proof.jws).toBeUndefined();
+    expect(JSON.stringify(envelope.type)).toContain(PAYMENT_REQUEST_ENVELOPE_TYPE);
+    const verified = await verifyVP(envelope, verifyOptions({ expectedHolder: solanaHolder }));
+    expect(verified.holder).toBe(solanaHolder);
+    expect(verified.cryptosuite).toBe('Ed25519Signature2020');
+  });
+
+  it('signs the same bytes through a custodial-style async signer', async () => {
+    const remote: Ed25519EnvelopeSigner = {
+      keyType: 'ed25519',
+      signMessage: async (message) => {
+        await new Promise((r) => setTimeout(r, 1));
+        return nacl.sign.detached(message, keyPair.secretKey);
+      },
+    };
+    const local = await buildEnvelope(solanaOptions());
+    const custodial = await buildEnvelope(solanaOptions({ signer: remote }));
+    expect(custodial).toEqual(local);
+  });
+
+  it('the verifier refuses it for another holder or challenge', async () => {
+    const envelope = await buildEnvelope(solanaOptions());
+    const other = didForAccount(SOLANA_CHAIN_ID, bs58.encode(new Uint8Array(32).fill(9)));
+    await expect(verifyVP(envelope, verifyOptions({ expectedHolder: other }))).rejects.toThrow();
+    await expect(
+      verifyVP(
+        envelope,
+        verifyOptions({ expectedHolder: solanaHolder, expectedChallenge: 'req-other' }),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('signs for a Stellar holder too', async () => {
+    const stellarHolder = didForAccount(
+      'stellar:pubnet',
+      Address.account(keyPair.publicKey).toString(),
+    );
+    const envelope = await buildEnvelope(
+      solanaOptions({
+        holderVCs: [
+          { ...solanaCredential(), credentialSubject: { id: stellarHolder, role: 'psp' } },
+        ],
+        holder: stellarHolder,
+        verificationMethod: `${stellarHolder}#blockchainAccountId`,
+      }),
+    );
+    const verified = await verifyVP(envelope, verifyOptions({ expectedHolder: stellarHolder }));
+    expect(verified.holder).toBe(stellarHolder);
+  });
+
+  it.each<[string, (account: string) => string]>([
+    ['no fragment', (a) => `did:pkh:${SOLANA_CHAIN_ID}:${a}`],
+    ['another fragment', (a) => `did:pkh:${SOLANA_CHAIN_ID}:${a}#key-1`],
+    ['an upper-case DID:PKH:SOLANA', (a) => `DID:PKH:SOLANA:${SOLANA_CHAIN_ID.split(':')[1]}:${a}`],
+    [
+      'the network in another case',
+      (a) => `did:pkh:solana:${SOLANA_CHAIN_ID.split(':')[1].toLowerCase()}:${a}`,
+    ],
+  ])('signs with a verificationMethod the verifier accepts: %s', async (_label, method) => {
+    const envelope = await buildEnvelope(
+      solanaOptions({ verificationMethod: method(solanaAccount) }),
+    );
+    const verified = await verifyVP(envelope, verifyOptions({ expectedHolder: solanaHolder }));
+    expect(verified.holder).toBe(solanaHolder);
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    [
+      'a space in the fragment',
+      { verificationMethod: `did:pkh:${SOLANA_CHAIN_ID}:${solanaAccount}#a b` },
+      /^buildEnvelope: an ed25519 verificationMethod is a Solana or Stellar did:pkh/,
+    ],
+    [
+      'a verificationMethod naming another key',
+      {
+        verificationMethod: verificationMethodForAccount(
+          SOLANA_CHAIN_ID,
+          bs58.encode(new Uint8Array(32).fill(9)),
+        ),
+      },
+      /^buildEnvelope: verificationMethod names a key other than the holder's/,
+    ],
+    [
+      'a verificationMethod on another network',
+      { verificationMethod: `did:pkh:solana:devnet:${solanaAccount}#blockchainAccountId` },
+      /^buildEnvelope: verificationMethod names solana:devnet, but the holder is on solana:/,
+    ],
+    [
+      'a Stellar verificationMethod for a Solana holder over the same key',
+      {
+        verificationMethod: verificationMethodForAccount(
+          'stellar:pubnet',
+          Address.account(keyPair.publicKey).toString(),
+        ),
+      },
+      /^buildEnvelope: verificationMethod names stellar:pubnet, but the holder is on solana:/,
+    ],
+    [
+      'a holder on a chain without ed25519 accounts',
+      { holder: `did:pkh:cosmos:cosmoshub-4:${solanaAccount}` },
+      /^buildEnvelope: an ed25519 signer's holder is a Solana or Stellar did:pkh/,
+    ],
+  ])('refuses %s before signing', async (_label, override, match) => {
+    const signMessage = jest.fn(() => new Uint8Array(64));
+    await expect(
+      buildEnvelope(solanaOptions({ signer: { keyType: 'ed25519', signMessage }, ...override })),
+    ).rejects.toThrow(match);
+    expect(signMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses an ed25519 signer for an EVM holder', async () => {
+    await expect(
+      buildEnvelope(options({ signer: ed25519SignerFromSecretKey(keyPair.secretKey) })),
+    ).rejects.toThrow(/secp256k1 key, but the signer is ed25519/);
+  });
+
+  it('refuses a secp256k1 signer for a Solana holder', async () => {
+    await expect(buildEnvelope(solanaOptions({ signer }))).rejects.toThrow(
+      /ed25519 key: pass an ed25519 signer/,
+    );
+  });
+
+  it('ed25519SignerFromSecretKey refuses a 32-byte seed', () => {
+    expect(() => ed25519SignerFromSecretKey(new Uint8Array(32).fill(7))).toThrow(/64-byte/);
+  });
+
+  it("ed25519SignerFromSecretKey refuses a public half that is not its seed's", () => {
+    const other = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey;
+    const mismatched = Uint8Array.from([...keyPair.secretKey.subarray(0, 32), ...other]);
+    expect(() => ed25519SignerFromSecretKey(mismatched)).toThrow(
+      /^ed25519SignerFromSecretKey: .*not the public key of its seed/,
+    );
+  });
+
+  it('carries a partner credential under its supplied context', async () => {
+    const holderVCs = [solanaCredential(), partnerCredential()];
+    await expect(buildEnvelope(solanaOptions({ holderVCs }))).rejects.toThrow(
+      /partner\.example\/credentials\/v1/,
+    );
+
+    const envelope = await buildEnvelope(
+      solanaOptions({ holderVCs, extraCredentialContexts: partnerContexts() }),
+    );
+    expect(envelope.proof.type).toBe('Ed25519Signature2020');
+    const verified = await verifyVP(
+      envelope,
+      verifyOptions({
+        expectedHolder: solanaHolder,
+        extraEnvelopeContexts: {
+          [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
+          ...partnerContexts(),
+        },
+      }),
+    );
+    expect(verified.holder).toBe(solanaHolder);
+  });
+
+  it('ed25519SignerFromSecretKey keeps signing with the key it was given', async () => {
+    const secret = Uint8Array.from(keyPair.secretKey);
+    const fromCopy = ed25519SignerFromSecretKey(secret);
+    const before = await buildEnvelope(solanaOptions({ signer: fromCopy }));
+    secret.fill(0);
+    const after = await buildEnvelope(solanaOptions({ signer: fromCopy }));
+    expect(after.proof.proofValue).toBe(before.proof.proofValue);
   });
 });

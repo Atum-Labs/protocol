@@ -468,7 +468,9 @@ them.
 Signing (`PRIVATE_KEY`, the prompt, or `--provider turnkey`), `--wait` and the exit codes are those
 of `send-payment`. Running the same award again resolves to the payment the first run made, and a
 quote request is awarded once. Awarding for another account, when the quote request names a
-different `quote_selector`, needs the SDK. See [docs/awarding.md](docs/awarding.md).
+different `quote_selector`, needs the SDK. `--credential <file> --envelope-domain <did>` adds your
+identity, a presentation of your credentials bound to the award. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Removing the command-line tools
 
