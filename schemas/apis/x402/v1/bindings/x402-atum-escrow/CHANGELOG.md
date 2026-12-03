@@ -56,7 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compare on that chain, such as the escrow of a chain used only as the destination, so a resolver
   that worked with 0.6.0 can now be refused. `tokens: []` is still valid, and a token the payment
   uses whose decimals are unusable is still refused as `UNTRUSTED_ASSET`. Before upgrading, make
-  every role your resolver returns, on every chain it answers, a real address.
+  every role your resolver returns, on every chain it answers, a real address, and every entry in
+  `tokens` an object whose `symbol` and `address` are non-blank strings, including tokens a payment
+  does not use.
 - **`atumGatewayTrust` refuses a malformed gateway list when it is built.** It throws for `gateways`
   that is not an array (`null` included: leave the option out to use the default gateways), and for
   an entry that is not a string (a hole in a sparse array included) or that is empty once its
@@ -78,10 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **Upgrade if you pass a custom `TrustResolver`.** The 402 chooses the chains the client asks the
-  resolver about. In 0.6.0, when the resolver answered `undefined` for the destination chain, the
-  client checked the destination's fulfillment proxy against the source chain's roles instead of
-  refusing. The client now refuses such an answer before anything is signed, as described under
-  Changed. Payers using the default trust source, `atumGatewayTrust()`, were not affected.
+  resolver about, so with 0.6.0 a resolver that had no answer for one of them could let the client
+  sign against roles that were never vouched for on that chain. The client now refuses such an
+  answer before anything is signed, as described under Changed. Payers using the default trust
+  source, `atumGatewayTrust()`, were not affected.
 
 ## [0.6.0] - 2026-11-03
 
