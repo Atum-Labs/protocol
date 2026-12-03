@@ -756,51 +756,6 @@ describe('atumGatewayTrust — concurrent lookups', () => {
 });
 
 describe('atumGatewayTrust — gateway URL normalisation', () => {
-  it('strips only the trailing slash from a gateway with a path prefix', async () => {
-    // Only trailing slashes go: the path prefix is part of the gateway's address, and dropping
-    // or doubling a slash inside it would name a different resource.
-    const { fetch, requests } = fakeFetch(() => json(baseDefaults));
-    await atumGatewayTrust({ gateways: ['https://gw.example/base/'], fetch, now: fixedNow })(BASE);
-    expect(requests.map((r) => r.url)).toEqual([defaultsUrl('https://gw.example/base', BASE)]);
-  });
-
-  it('leaves a long run of non-trailing slashes intact and completes', async () => {
-    // A long slash run followed by another character has nothing trailing to strip. A
-    // backtracking normaliser rescans the run from every offset before concluding so, which is
-    // quadratic and takes seconds at this size; a linear scan takes well under a millisecond.
-    // The explicit per-test timeout is what catches the former, since the default would not.
-    const gateway = `${'/'.repeat(100_000)}x`;
-    // Recorded without URL parsing: the gateway is not an absolute URL, and only the string the
-    // resolver hands to fetch matters here.
-    const urls: string[] = [];
-    const recording = vi.fn(async (input: string | URL | Request): Promise<Response> => {
-      urls.push(urlOf(input));
-      return notFound();
-    });
-    const err = await trustFailure(
-      atumGatewayTrust({
-        gateways: [gateway],
-        fetch: recording as unknown as typeof fetch,
-        now: fixedNow,
-      })(BASE),
-    );
-    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
-    expect(urls).toEqual([defaultsUrl(gateway, BASE)]);
-  }, 500);
-
-  it('trims a long run of trailing slashes', async () => {
-    // Checks only that a long trailing run is removed in full. A backtracking pattern matches an
-    // all-trailing run in one pass, so this cannot tell linear from quadratic; the non-trailing
-    // test above is the one that does.
-    const { fetch, requests } = fakeFetch(() => json(baseDefaults));
-    await atumGatewayTrust({
-      gateways: [`https://gw.example${'/'.repeat(100_000)}`],
-      fetch,
-      now: fixedNow,
-    })(BASE);
-    expect(requests.map((r) => r.url)).toEqual([defaultsUrl('https://gw.example', BASE)]);
-  }, 500);
-
   /** Records the exact string handed to fetch, without URL parsing, and answers 404. */
   function recordingFetch() {
     const urls: string[] = [];
@@ -811,23 +766,48 @@ describe('atumGatewayTrust — gateway URL normalisation', () => {
     return { fetch: fn as unknown as typeof fetch, urls };
   }
 
+  // Outer whitespace and control characters go first, then trailing slashes: whitespace left
+  // after a slash would shield the slash from trimming, and whitespace or a doubled slash carried
+  // into the request names a different resource from the one the gateway serves. A path prefix
+  // is part of the gateway's address and is kept. The long trailing run checks only that the run
+  // is removed in full: a backtracking pattern matches an all-trailing run in one pass, so it
+  // cannot tell linear from quadratic; the two linear-time tests below are the ones that do.
   it.each([
-    ['a leading space', ' https://gw.example'],
-    ['a trailing slash then a space', 'https://gw.example/ '],
-    ['a trailing slash then a newline', 'https://gw.example/\n'],
-    ['control characters at both ends', '\u0001https://gw.example/\u001f'],
+    ['a path prefix with a trailing slash', 'https://gw.example/base/', 'https://gw.example/base'],
+    [
+      'a long run of trailing slashes',
+      `https://gw.example${'/'.repeat(100_000)}`,
+      'https://gw.example',
+    ],
+    ['a leading space', ' https://gw.example', 'https://gw.example'],
+    ['a trailing slash then a space', 'https://gw.example/ ', 'https://gw.example'],
+    ['a trailing slash then a newline', 'https://gw.example/\n', 'https://gw.example'],
+    ['control characters at both ends', '\u0001https://gw.example/\u001f', 'https://gw.example'],
   ])(
-    'removes outer whitespace before trailing slashes from a gateway with %s',
-    async (_label, configured) => {
-      // Whitespace left after the slash would shield the slash from trimming, and whitespace
-      // carried into the request is a different string from the one the gateway serves.
+    'normalises a gateway with %s before building the request URL',
+    async (_label, configured, expectedBase) => {
       const { fetch, requests } = fakeFetch(() => json(baseDefaults));
       await atumGatewayTrust({ gateways: [configured], fetch, now: fixedNow })(BASE);
-      expect(requests.map((r) => r.url)).toEqual([
-        'https://gw.example/v1/defaults?chain_id=eip155%3A8453',
-      ]);
+      expect(requests.map((r) => r.url)).toEqual([defaultsUrl(expectedBase, BASE)]);
     },
+    500,
   );
+
+  it('leaves a long run of non-trailing slashes intact and completes', async () => {
+    // A long slash run followed by another character has nothing trailing to strip. A
+    // backtracking normaliser rescans the run from every offset before concluding so, which is
+    // quadratic and takes seconds at this size; a linear scan takes well under a millisecond.
+    // The explicit per-test timeout is what catches the former, since the default would not.
+    // Recorded without URL parsing: the gateway is not an absolute URL, and only the string the
+    // resolver hands to fetch matters here.
+    const { fetch, urls } = recordingFetch();
+    const gateway = `${'/'.repeat(100_000)}x`;
+    const err = await trustFailure(
+      atumGatewayTrust({ gateways: [gateway], fetch, now: fixedNow })(BASE),
+    );
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual([defaultsUrl(gateway, BASE)]);
+  }, 500);
 
   it('accepts a relative path prefix and requests the defaults beneath it', async () => {
     // A same-origin reverse proxy in a browser is a legitimate deployment: a relative prefix that

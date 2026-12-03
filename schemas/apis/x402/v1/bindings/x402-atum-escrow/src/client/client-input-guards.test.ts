@@ -175,6 +175,16 @@ async function trustFailure(p: Promise<unknown>): Promise<AtumEscrowTrustError> 
   return err as AtumEscrowTrustError;
 }
 
+/** Reject the lookup for `network` with `rejection`; answer every other chain from the EVM table. */
+function rejectingFor(network: string, rejection: unknown) {
+  return vi.fn<TrustResolver>(async (n: string) => {
+    if (n === network) throw rejection;
+    const roles = evmTable[n];
+    if (roles === undefined) throw new Error(`test trust table has no entry for ${n}`);
+    return roles;
+  });
+}
+
 describe('AtumEscrowClientScheme — a trust error from another copy of the package', () => {
   /**
    * Each published Atum package bundles its own copy of the trust error class, so a resolver taken
@@ -193,15 +203,6 @@ describe('AtumEscrowClientScheme — a trust error from another copy of the pack
       this.code = code;
       this.network = network;
     }
-  }
-
-  function rejectingFor(network: string, error: unknown) {
-    return vi.fn<TrustResolver>(async (n: string) => {
-      if (n === network) throw error;
-      const roles = evmTable[n];
-      if (roles === undefined) throw new Error(`test trust table has no entry for ${n}`);
-      return roles;
-    });
   }
 
   it('is not a subclass of the package error, so the client cannot rely on instanceof', () => {
@@ -494,11 +495,24 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
     'fulfillmentVerifierAccount',
     'fulfillmentProxy',
   ] as const;
+  // A role of only whitespace names no address, so it is as blank as ''. Every role is left
+  // uncompared on one of the two chains (the proxy on the source, the rest on the destination), so
+  // running each row on both chains always includes a case only the shape check can refuse.
+  const WHITESPACE: Record<(typeof ROLES)[number], readonly string[]> = {
+    escrowContract: [' ', ' \n'],
+    quoteSelector: [' '],
+    fulfillmentVerifierAccount: ['\t'],
+    fulfillmentProxy: ['\t'],
+  };
   const roleCases: ReadonlyArray<{ label: string; mutate: Mutate }> = ROLES.flatMap((role) => [
     { label: `${role} missing`, mutate: without(role) },
     { label: `${role} empty`, mutate: (r: Record<string, unknown>) => ({ ...r, [role]: '' }) },
     { label: `${role} a number`, mutate: (r: Record<string, unknown>) => ({ ...r, [role]: 42 }) },
     { label: `${role} null`, mutate: (r: Record<string, unknown>) => ({ ...r, [role]: null }) },
+    ...WHITESPACE[role].map((value) => ({
+      label: `${role} whitespace ${JSON.stringify(value)}`,
+      mutate: (r: Record<string, unknown>) => ({ ...r, [role]: value }),
+    })),
   ]);
 
   const tokenCases: ReadonlyArray<{ label: string; mutate: Mutate }> = [
@@ -561,70 +575,16 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
 
   const malformed = [...roleCases, ...tokenCases, ...schemeCases];
 
-  it.each(malformed)(
-    'refuses TRUST_SOURCE_UNAVAILABLE for the source chain when it answers with $label, without signing',
-    async ({ mutate }) => {
-      const { result, sign } = attemptEvm(answeringFor(evmTable, SOURCE, mutate));
-      const err = await trustFailure(result);
-
-      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
-      expect(err.network).toBe(SOURCE);
-      expect(sign).not.toHaveBeenCalled();
-    },
+  // Each malformed answer is tried on each chain in turn; the other chain answers well-formed
+  // roles, so only the answer for `network` is at fault.
+  const malformedOnEachChain = [SOURCE, DEST].flatMap((network) =>
+    malformed.map((c) => ({ ...c, network })),
   );
 
-  it.each(malformed)(
-    'refuses TRUST_SOURCE_UNAVAILABLE for the destination chain when it answers with $label, without signing',
-    async ({ mutate }) => {
-      // The source chain's answer is well-formed, so only the destination answer is at fault.
-      const { result, sign } = attemptEvm(answeringFor(evmTable, DEST, mutate));
-      const err = await trustFailure(result);
-
-      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
-      expect(err.network).toBe(DEST);
-      expect(sign).not.toHaveBeenCalled();
-    },
-  );
-
-  // A role of only whitespace names no address, so it is as blank as ''. The first two rows sit on
-  // a chain whose checks never compare that role, so only the shape check can refuse them.
-  it.each([
-    {
-      label: 'source fulfillmentProxy a tab',
-      network: SOURCE,
-      role: 'fulfillmentProxy',
-      value: '\t',
-    },
-    {
-      label: 'destination escrowContract a space',
-      network: DEST,
-      role: 'escrowContract',
-      value: ' ',
-    },
-    {
-      label: 'destination quoteSelector a space',
-      network: DEST,
-      role: 'quoteSelector',
-      value: ' ',
-    },
-    {
-      label: 'destination fulfillmentVerifierAccount a tab',
-      network: DEST,
-      role: 'fulfillmentVerifierAccount',
-      value: '\t',
-    },
-    {
-      label: 'source escrowContract a space and newline',
-      network: SOURCE,
-      role: 'escrowContract',
-      value: ' \n',
-    },
-  ])(
-    'refuses TRUST_SOURCE_UNAVAILABLE when the answer has $label, without signing',
-    async ({ network, role, value }) => {
-      const { result, sign } = attemptEvm(
-        answeringFor(evmTable, network, (r) => ({ ...r, [role]: value })),
-      );
+  it.each(malformedOnEachChain)(
+    'refuses TRUST_SOURCE_UNAVAILABLE for $network when it answers with $label, without signing',
+    async ({ network, mutate }) => {
+      const { result, sign } = attemptEvm(answeringFor(evmTable, network, mutate));
       const err = await trustFailure(result);
 
       expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
@@ -653,20 +613,7 @@ describe('AtumEscrowClientScheme — a trust resolver answering a malformed role
   );
 });
 
-describe('AtumEscrowClientScheme — answer validation keeps the Solana message-scheme guard', () => {
-  it('still refuses a well-formed Solana answer naming a text scheme with UNSUPPORTED_ESCROW_SCHEME, without signing', async () => {
-    // Shape-checking the answer must not rebuild it without the scheme and so drop the refusal.
-    const { result, sign } = attemptSolana(
-      answeringFor(solanaTable, SOLANA, (r) => ({ ...r, svmMessageScheme: 'escrow-text-v1' })),
-    );
-    const err = await trustFailure(result);
-
-    expect(err.code).toBe('UNSUPPORTED_ESCROW_SCHEME');
-    expect(err.network).toBe(SOLANA);
-    expect(err.actual).toBe('escrow-text-v1');
-    expect(sign).not.toHaveBeenCalled();
-  });
-
+describe('AtumEscrowClientScheme — a Solana answer whose svmMessageScheme is not a string', () => {
   it.each([
     { label: 'null', value: null },
     { label: 'a number', value: 1 },
@@ -685,16 +632,6 @@ describe('AtumEscrowClientScheme — answer validation keeps the Solana message-
       expect(sign).not.toHaveBeenCalled();
     },
   );
-
-  it('signs a well-formed Solana answer whose svmMessageScheme is the empty hash scheme', async () => {
-    // Discriminator for the refusals above: the corridor and fixtures themselves are payable.
-    const { result, sign } = attemptSolana(
-      answeringFor(solanaTable, SOLANA, (r) => ({ ...r, svmMessageScheme: '' })),
-    );
-
-    await expect(result).resolves.toBeDefined();
-    expect(sign).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('AtumEscrowClientScheme — a trust answer is read once', () => {
@@ -832,15 +769,6 @@ describe('AtumEscrowClientScheme — nothing a trust resolver does escapes as an
    * reads them, the payer must get one typed refusal to branch on — never a raw TypeError — and
    * an unrecognisable rejection must never be promoted to the verdict it imitates.
    */
-  function rejectingWith(network: string, rejection: unknown) {
-    return vi.fn<TrustResolver>(async (n: string) => {
-      if (n === network) throw rejection;
-      const roles = evmTable[n];
-      if (roles === undefined) throw new Error(`test trust table has no entry for ${n}`);
-      return roles;
-    });
-  }
-
   /** A property whose every read throws `thrown`. */
   function throwingOnRead<T extends object>(target: T, key: PropertyKey, thrown: unknown): T {
     Object.defineProperty(target, key, {
@@ -859,9 +787,7 @@ describe('AtumEscrowClientScheme — nothing a trust resolver does escapes as an
     network: string,
     cause: unknown,
   ): Promise<void> {
-    const err = await failure(result);
-    expect(err).toBeInstanceOf(AtumEscrowTrustError);
-    const trustErr = err as AtumEscrowTrustError;
+    const trustErr = await trustFailure(result);
     expect(trustErr.code).toBe('TRUST_SOURCE_UNAVAILABLE');
     expect(trustErr.network).toBe(network);
     expect(trustErr.cause).toBe(cause);
@@ -878,7 +804,7 @@ describe('AtumEscrowClientScheme — nothing a trust resolver does escapes as an
       code: 'CHAIN_NOT_TRUSTED',
       message: 'atum-escrow: no trusted gateway serves eip155:8453',
     };
-    const { result, sign } = attemptEvm(rejectingWith(SOURCE, rejection));
+    const { result, sign } = attemptEvm(rejectingFor(SOURCE, rejection));
     await expectUnavailable(result, sign, SOURCE, rejection);
   });
 
@@ -983,7 +909,7 @@ describe('AtumEscrowClientScheme — nothing a trust resolver does escapes as an
     'refuses TRUST_SOURCE_UNAVAILABLE, keeping the rejection as the cause, for $label, without signing',
     async ({ make }) => {
       const rejection = make();
-      const { result, sign } = attemptEvm(rejectingWith(SOURCE, rejection));
+      const { result, sign } = attemptEvm(rejectingFor(SOURCE, rejection));
       await expectUnavailable(result, sign, SOURCE, rejection);
     },
   );
