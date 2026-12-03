@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::sysvar::instructions;
 use anchor_lang::AccountDeserialize;
@@ -16,7 +17,7 @@ use crate::events::{Deposited, Refunded, Released, Reserved};
 use crate::state::{DepositInfo, EscrowDelegate, MintFeeConfig, ProtocolConfig, ReplayBucket};
 use crate::utils::{
     fees::{compute_fee, rescale_reserved_fee},
-    mint::{accepts_plain_credit, check_escrowable_mint},
+    mint::{accepts_plain_credit, check_escrowable_mint, check_pinned_delegate},
     replay::check_replay,
     signatures::*,
     transfer,
@@ -383,9 +384,9 @@ pub fn deposit<'a>(
         delegate.allowed_mint,
         ErrorCode::InvalidMint
     );
-    // Catches an extension outside the accepted set, a permanent delegate, and a fee scheduled for a
-    // later epoch, which NonExactTransfer below cannot see yet
-    check_escrowable_mint(&ctx.accounts.mint.to_account_info())?;
+    // Catches an extension outside the accepted set and a fee scheduled for a later epoch, which
+    // NonExactTransfer below cannot see yet. The live delegate is compared with the pin in step 5.
+    let live_delegate = check_escrowable_mint(&ctx.accounts.mint.to_account_info())?;
 
     // 3. Replay Check (time window, deadline gating, and duplicate)
     check_replay(
@@ -430,6 +431,8 @@ pub fn deposit<'a>(
     let mint_fee_config_data = mint_fee_config_info.try_borrow_data()?;
     let mint_fee_config = MintFeeConfig::try_deserialize(&mut &mint_fee_config_data[..])
         .map_err(|_| ErrorCode::MintNotAllowed)?;
+    // After the allowlist check, so an unlisted mint still reports MintNotAllowed.
+    check_pinned_delegate(live_delegate, &mint_fee_config.permanent_delegate)?;
     let mint_decimals = ctx.accounts.mint.decimals;
     let fee_amount = compute_fee(
         amount,
@@ -775,18 +778,22 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
     let signer_seeds = [&deposit_seeds[..]];
     let deposit_authority_info = ctx.accounts.deposit.to_account_info();
 
-    memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
-    transfer::transfer_checked(
-        ctx.accounts.token_program.to_account_info(),
-        ctx.accounts.escrow_ata.to_account_info(),
-        ctx.accounts.mint.to_account_info(),
-        ctx.accounts.depositor_ata.to_account_info(),
-        deposit_authority_info.clone(),
-        ctx.remaining_accounts,
-        deposit_amount,
-        ctx.accounts.mint.decimals,
-        &signer_seeds,
-    )?;
+    // An account a permanent delegate emptied sends nothing: a 0 transfer would still run a
+    // transfer hook, and a hook that refuses it would leave the deposit open.
+    if deposit_amount > 0 {
+        memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
+        transfer::transfer_checked(
+            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.escrow_ata.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.depositor_ata.to_account_info(),
+            deposit_authority_info.clone(),
+            ctx.remaining_accounts,
+            deposit_amount,
+            ctx.accounts.mint.decimals,
+            &signer_seeds,
+        )?;
+    }
 
     // Close Escrow ATA
     token::close_account(CpiContext::new_with_signer(

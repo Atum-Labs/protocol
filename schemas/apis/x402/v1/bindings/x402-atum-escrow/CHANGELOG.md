@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admits.
 
 ### Changed
+- The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The client refuses a Solana escrow that signs text (`svm_message` `escrow-text-v1` in the trust
   source's `escrows`) with `UNSUPPORTED_ESCROW_SCHEME` before signing, since x402 signs only the
   32-byte hash and such an escrow refuses it on chain. `TrustedRoles` gains `svmMessageScheme`.
@@ -39,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `zod` dependency moves from 3 to 4 (`^4.6.6`) and `zod-validation-error` from 3 to 5. A malformed server config is still refused with `INVALID_CONFIG` and a message that ends with the field's path. Messages from the config rules (deadlines, Solana signature domain, Stellar deadline, repeated hash versions) read as before; for a field of the wrong shape, zod's wording changes, for example `Invalid URL` instead of `Invalid url`.
 - The server config publishes `fulfillmentVerifierEndpoint` without surrounding whitespace and without tabs or newlines inside it, so `" https://verifier.example/v1\n"` is published, and signed by the payer, as `"https://verifier.example/v1"`. A config without such characters publishes the same value as before. While servers on an earlier version and on this one both serve payments, a payment whose 402 came from one and whose paid request reaches the other is refused if the configured endpoint has such characters; remove them from the config before upgrading.
 - The server config refuses an integer above 2^53−1 (9007199254740991) in an integer field, such as `quoteDeadlineSeconds` or `fulfillmentDeadlineSeconds`.
+- The workspace declarations package gains an optional `min_source_amount` on BidDecline. This package does not read settler declines, so its code and payments are unchanged.
 - The bundled signing libraries can verify a payer's wallet-signed (EIP-712) payment request and payment request envelope where the verifier asks, and no longer accept the settler identity typed form on a payment request envelope. The facilitator verifies neither, so payments behave as before.
 - The bundled PaymentRequest schema describes `quote_selector` as the account that picks the settler and signs the reserve. Only the description changed: payments are validated as before.
 - The facilitator verifies a Solana deposit signature the way the Solana ed25519 program does, so a
