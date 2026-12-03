@@ -50,13 +50,20 @@ type VerifiedEnvelope struct {
 	Cryptosuite string
 
 	// Credentials is every credential in the envelope, as it arrived. Each is about the holder
-	// and within its dates; its own proof is not checked here: check it with VerifyVCProof.
+	// and within its dates, and one under a context in ExtraCredentialContexts has every member
+	// covered by the signatures; its own proof is not checked here: check it with VerifyVCProof.
 	Credentials []json.RawMessage
 }
 
 // VerifyEnvelope checks a PaymentRequestEnvelope: that it is one, that Holder's key signed it
 // (secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), that it is bound to Challenge and Domain, and that every credential in it
 // is about the holder and within its dates. It returns an error on any failure.
+//
+// Every credential must be about the holder: an envelope carrying a credential about another
+// party, such as a SenderComplianceCredential the holder issued about a client it pays for, is
+// refused. A credential under a context in ExtraCredentialContexts is refused when canonicalization
+// would drop one of its members, so that no signature covers it (ErrCredentialMemberUnsigned): a
+// member no context defines, a null or an empty list, or an id or type that is not an absolute IRI.
 //
 // It does not check the credentials' own proofs or who issued them: run VerifyVCProof on each
 // credential you rely on, and decide which issuers you trust.
@@ -94,6 +101,11 @@ func VerifyEnvelope(envelope []byte, opts VerifyEnvelopeOptions) (VerifiedEnvelo
 	})
 	if err != nil {
 		return VerifiedEnvelope{}, fmt.Errorf("pgclient: VerifyEnvelope: %w", err)
+	}
+	for _, vc := range res.AttestedClaims {
+		if err := fqsigning.CheckCredentialMembersSigned(vc, opts.ExtraCredentialContexts); err != nil {
+			return VerifiedEnvelope{}, fmt.Errorf("pgclient: VerifyEnvelope: %w", err)
+		}
 	}
 	return VerifiedEnvelope{
 		Holder:      res.Holder,
@@ -140,15 +152,20 @@ var (
 	// ErrCredentialContextRefused: a supplied context breaks the rules
 	// EnvelopeOptions.ExtraCredentialContexts documents. BuildEnvelope and VerifyEnvelope wrap it too.
 	ErrCredentialContextRefused = fqsigning.ErrCredentialContextRefused
+	// ErrCredentialMemberUnsigned: a credential under a context in ExtraCredentialContexts has a
+	// member no signature covers. VerifyVCProof and VerifyEnvelope wrap it.
+	ErrCredentialMemberUnsigned = fqsigning.ErrCredentialMemberUnsigned
 )
 
 // VerifyVCProof checks a credential's proof against the key its issuer publishes, resolved
 // through resolver. It returns nil when the signature verifies.
 //
 // The proof must name a key under the issuer's own DID ("<issuer>#…"), and a credential issued
-// by a did:pkh account is refused (ErrVCIssuerNotHolder). The signature covers only the terms the
-// credential's contexts define: a member no context defines can change without breaking it. Who
-// the issuer is, and whether you trust it, is yours to decide.
+// by a did:pkh account is refused (ErrVCIssuerNotHolder). The signature covers only what
+// canonicalization keeps, so a credential under a context in ExtraCredentialContexts is refused
+// when it would drop one of its members (ErrCredentialMemberUnsigned): a member no context
+// defines, a null or an empty list, or an id or type that is not an absolute IRI. Who the issuer
+// is, and whether you trust it, is yours to decide.
 func VerifyVCProof(ctx context.Context, rawVC json.RawMessage, resolver IssuerKeyResolver, opts VerifyVCProofOptions) error {
 	var vc fqe.VerifiableCredential
 	if err := json.Unmarshal(rawVC, &vc); err != nil {
@@ -180,6 +197,9 @@ func VerifyVCProof(ctx context.Context, rawVC json.RawMessage, resolver IssuerKe
 	if !strings.HasPrefix(method, issuer+"#") {
 		return fmt.Errorf("pgclient: VerifyVCProof: proof.verificationMethod %q is not a key of issuer %q: %w",
 			method, issuer, ErrVCIssuerKeyMismatch)
+	}
+	if err := fqsigning.CheckCredentialMembersSigned(rawVC, opts.ExtraCredentialContexts); err != nil {
+		return fmt.Errorf("pgclient: VerifyVCProof: %w", err)
 	}
 	return nil
 }

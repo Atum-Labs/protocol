@@ -181,6 +181,17 @@ included) sets no keyword but `@version`, `@protected`, `@propagate`,
 So a supplied context adds a partner's terms and never renames a W3C or Atum
 term.
 
+`credential-member-refusals.json` lists changes to the credential in
+`secp256k1-ts-vc-proof-partner.json` and the reason `CheckCredentialMembersSigned` /
+`checkCredentialMembersSigned` refuse the result, checked under
+`partner-credentials-v1-context.jsonld`. A credential whose `@context` names a
+supplied context is refused when canonicalization would drop one of its members,
+so that no signature covers it: a null or an empty list (reported first), a
+member no context defines or named like a keyword, or an id or type that is not
+an absolute IRI. Its `proof` member is not read, and a credential that names no
+supplied context is not checked. The payment gateway client's `verifyEnvelope` and
+`verifyVCProof` run it on every credential they accept.
+
 ## Presentation shapes
 
 `envelope-decode-refusals.json` lists changes to

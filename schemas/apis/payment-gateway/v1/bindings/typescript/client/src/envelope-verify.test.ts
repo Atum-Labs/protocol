@@ -225,6 +225,12 @@ async function buildVectors(): Promise<Vectors> {
 
   const aboutAnotherWallet = await build([knownToAtumCredential(otherHolder), partnerCredential()]);
 
+  // A claim the partner context does not define, added after the partner signed: canonicalization
+  // drops it, so both signatures still verify.
+  const withUndefinedMember = partnerCredential();
+  (withUndefinedMember.credentialSubject as Record<string, unknown>).riskTier = 'low';
+  const undefinedMember = await build([knownToAtumCredential(holder), withUndefinedMember]);
+
   const { id: _id, ...withoutId } = knownToAtumCredential(holder);
   const credentialWithoutId = await build([withoutId, partnerCredential()]);
   const contextAsAString = await build([
@@ -353,6 +359,14 @@ async function buildVectors(): Promise<Vectors> {
       },
     },
     {
+      name: 'partner-member-undefined',
+      why: 'riskTier, which no context defines, so no signature covers it',
+      envelope: 'undefinedMember',
+      options: base,
+      accepted: false,
+      refusedWith: { ts: 'credential member not signed', go: 'credential member not signed' },
+    },
+    {
       name: 'credential-about-another-wallet',
       why: 'a credential whose subject is not the holder',
       envelope: 'aboutAnotherWallet',
@@ -477,6 +491,7 @@ async function buildVectors(): Promise<Vectors> {
     envelopes: {
       partner,
       claimFlipped,
+      undefinedMember,
       aboutAnotherWallet,
       credentialWithoutId,
       contextAsAString,
@@ -554,6 +569,14 @@ describe('verifyEnvelope', () => {
       cryptosuite: 'EcdsaSecp256k1RecoverySignature2020',
       credentials: holderVCs(),
     });
+  });
+
+  // Only a credential under a supplied context is checked: Atum's own credentials are read as
+  // before.
+  it('does not check the members of a credential under bundled contexts only', async () => {
+    const known = { ...knownToAtumCredential(holder), note: 'not in any context' };
+    const envelope = await build([known, partnerCredential()]);
+    await expect(verifyEnvelope(envelope, options())).resolves.toBeDefined();
   });
 
   it('takes the envelope as JSON text', async () => {
@@ -654,6 +677,16 @@ describe('verifyVCProof', () => {
     const refusal = verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() });
     await expect(refusal).rejects.toBeInstanceOf(VPVCProofError);
     await expect(refusal).rejects.toMatchObject({ reason: 'signatureInvalid' });
+  });
+
+  it('refuses a member the partner context does not define, added after signing', async () => {
+    const vc = partnerCredential();
+    (vc.credentialSubject as Record<string, unknown>).riskTier = 'low';
+    await expect(
+      verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() }),
+    ).rejects.toThrow(
+      'verifyVCProof: credential member not signed: a member no context defines, which no signature covers',
+    );
   });
 
   it('refuses a credential without the id the envelope schema requires', async () => {

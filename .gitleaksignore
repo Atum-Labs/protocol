@@ -18,6 +18,8 @@
 1d11a479060c8999cb72c7f1650868f062944f69:contracts/evm/docker/accounts.sh:hex-64-assigned:11
 
 # A function's name passed as the label in its own error messages, on a line that also names
-# credentials, read as a generic API key. The lines now pass the function's .name instead.
+# credentials, read as a generic API key. The lines now pass the function's .name instead. The
+# commit below is on a pull request branch only: it lets that branch's scan pass, and once the
+# branch is squash-merged it matches no commit on main and these two lines can be removed.
 58b295176b1133cc2f8321d5b44b9d6e167e65ff:schemas/declarations/FulfillmentQuote/v1/bindings/typescript/signing/src/sign-vc.ts:generic-api-key:68
 58b295176b1133cc2f8321d5b44b9d6e167e65ff:schemas/declarations/FulfillmentQuote/v1/bindings/typescript/signing/src/sign-vc.ts:generic-api-key:119

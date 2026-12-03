@@ -26,7 +26,8 @@
 // An envelope can carry a partner's credential about the originator, signed under the partner's
 // own JSON-LD context: BuildEnvelope takes that context in EnvelopeOptions.ExtraCredentialContexts.
 // A party the envelope is presented to checks it with VerifyEnvelope, and each credential it
-// relies on with VerifyVCProof. Only the terms a context defines are signed.
+// relies on with VerifyVCProof. Only the terms a context defines are signed, and both checks refuse
+// a credential with a member no signature covers.
 //
 // # Cryptography
 //

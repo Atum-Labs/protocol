@@ -309,7 +309,7 @@ import {
   verifyEnvelope,
   verifyVCProof,
   type IssuerKeyResolver,
-} from '@atum-labs/payment-gateway-client/signing';
+} from '@atumlabs/payment-gateway-client/signing';
 
 const contexts = { 'https://partner.example/credentials/v1': partnerContext };
 
@@ -331,7 +331,9 @@ await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
 `verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope that `holder`'s key signed
 (secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), bound to `challenge` and `domain`, and every credential in it is about the
 holder and within its dates at `now` (default: the current time). A proof created after `now` is
-refused, and one older than `maxProofAgeMs` too when you set it. It does not check the
+refused, and one older than `maxProofAgeMs` too when you set it. Because every credential must be
+about the holder, an envelope carrying a credential about another party, such as a
+`SenderComplianceCredential` the holder issued about a client it pays for, is refused. It does not check the
 credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
 key its issuer publishes. The proof must name a key under the issuer's own DID
 (`did:web:issuer.example#key-1` for `did:web:issuer.example`), and a credential issued by a
@@ -356,9 +358,13 @@ The rules for a supplied context, the same on every call that takes one:
   itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So
   `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base` and
   `@import` are refused.
-- **Only the terms the context defines are signed.** Canonicalization drops a claim the context
-  does not define, so it can change without breaking the partner's signature or yours. Rely only
-  on claims the partner's context defines.
+
+**Every member of a partner credential must be signed.** Canonicalization drops a member no
+context defines, a null, an empty list and an id or type that is not an absolute IRI, so no
+signature covers it and anyone could change it. `verifyEnvelope` and `verifyVCProof` refuse a
+credential under a supplied context that has one, for example `"riskTier": "low"` when the
+partner's context defines only `riskScore`. `buildEnvelope` does not check this, so ask the partner
+to define every claim in its context before it issues credentials that carry it.
 
 The Go client has the same three calls: `EnvelopeOptions.ExtraCredentialContexts`,
 `VerifyEnvelope` and `VerifyVCProof`.

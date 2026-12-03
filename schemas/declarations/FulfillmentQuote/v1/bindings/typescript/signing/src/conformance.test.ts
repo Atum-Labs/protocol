@@ -32,6 +32,7 @@ import {
 } from "./verify-vc.js";
 import { canonicalize, FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL } from "./canonicalize.js";
 import { checkCredentialContexts } from "./credential-contexts.js";
+import { checkCredentialMembersSigned } from "./credential-members.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Walk up out of src/ to the package dir, then up to the
@@ -937,6 +938,28 @@ describe("conformance: credential context document refusals", () => {
       const check = () => checkCredentialContexts({ [PARTNER_CONTEXT_URL]: document }, "test");
       if (row.refused) expect(check).toThrow(/^test: credential context refused: /);
       else expect(check).not.toThrow();
+    });
+  }
+});
+
+// Mirror of credential_members_test.go's TestConformance_CredentialMemberRefusals: both languages
+// give every row of the committed table its verdict and reason.
+describe("conformance: credential member refusals", () => {
+  const table = JSON.parse(readFixture("credential-member-refusals.json").toString("utf-8")) as {
+    rows: { name: string; edits: { path: string[]; value: unknown }[]; refused: string | null }[];
+  };
+  it("has rows", () => expect(table.rows.length).toBeGreaterThan(0));
+  for (const row of table.rows) {
+    it(`${row.name}: ${row.refused ?? "accepted"}`, async () => {
+      const vc = JSON.parse(readFixture("secp256k1-ts-vc-proof-partner.json").toString("utf-8")) as Record<string, unknown>;
+      for (const edit of row.edits) {
+        let node = vc;
+        for (const key of edit.path.slice(0, -1)) node = node[key] as Record<string, unknown>;
+        node[edit.path[edit.path.length - 1]] = edit.value;
+      }
+      const check = checkCredentialMembersSigned(vc, partnerContexts(), "test");
+      if (row.refused === null) await expect(check).resolves.toBeUndefined();
+      else await expect(check).rejects.toThrow(`test: credential member not signed: ${row.refused}, which no signature covers`);
     });
   }
 });

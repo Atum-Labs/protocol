@@ -203,6 +203,79 @@
         "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..E4G25mzo9m_sMAQjDRv4jJDdXy3uBe0tZ_PcaK4V8sNR-2a-csEFglmZ_3bA3yaWRRBXhFtTO3eE7usj6RXumRw"
       }
     },
+    "undefinedMember": {
+      "@context": [
+        "https://www.w3.org/2018/credentials/v1",
+        "https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld",
+        "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+      ],
+      "type": [
+        "VerifiablePresentation",
+        "PaymentRequestEnvelope"
+      ],
+      "holder": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "verifiableCredential": [
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+          ],
+          "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000acce",
+          "type": [
+            "VerifiableCredential",
+            "KnownToAtumVerifiableCredential"
+          ],
+          "issuer": "did:web:devnet.atum.network",
+          "issuanceDate": "2026-04-01T00:00:00.000Z",
+          "credentialSubject": {
+            "id": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "role": "originator"
+          },
+          "proof": {
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "created": "2026-04-01T00:00:00.000Z",
+            "verificationMethod": "did:web:devnet.atum.network#key-1",
+            "proofPurpose": "assertionMethod"
+          }
+        },
+        {
+          "@context": [
+            "https://www.w3.org/2018/credentials/v1",
+            "https://partner.example/credentials/v1"
+          ],
+          "credentialSubject": {
+            "id": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "riskScore": "low",
+            "riskTier": "low"
+          },
+          "expirationDate": "2027-01-01T00:00:00Z",
+          "id": "urn:uuid:vc-partner-conformance",
+          "issuanceDate": "2026-01-01T00:00:00Z",
+          "issuer": "did:web:atumlabs.xyz",
+          "proof": {
+            "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+            "created": "2026-01-01T00:00:00Z",
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..3xnXR2EDZPu8cIfnN0G56u_a6P3ZeCMIzaRUgOGGMxwyjZ5gpUrxvt9tG_LRY09Soxjur66MkHXC_3Aq1GUQABw",
+            "proofPurpose": "assertionMethod",
+            "type": "EcdsaSecp256k1RecoverySignature2020",
+            "verificationMethod": "did:web:atumlabs.xyz#key-1"
+          },
+          "type": [
+            "VerifiableCredential",
+            "PartnerAttestationCredential"
+          ]
+        }
+      ],
+      "proof": {
+        "type": "EcdsaSecp256k1RecoverySignature2020",
+        "created": "2026-04-01T00:00:00.000Z",
+        "verificationMethod": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266#blockchainAccountId",
+        "proofPurpose": "authentication",
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..E4G25mzo9m_sMAQjDRv4jJDdXy3uBe0tZ_PcaK4V8sNR-2a-csEFglmZ_3bA3yaWRRBXhFtTO3eE7usj6RXumRw"
+      }
+    },
     "aboutAnotherWallet": {
       "@context": [
         "https://www.w3.org/2018/credentials/v1",
@@ -806,6 +879,24 @@
       "refusedWith": {
         "ts": "does not match eip155 holder address",
         "go": "does not match eip155 holder address"
+      }
+    },
+    {
+      "name": "partner-member-undefined",
+      "why": "riskTier, which no context defines, so no signature covers it",
+      "envelope": "undefinedMember",
+      "options": {
+        "challenge": "req-partner-envelope-1",
+        "domain": "did:web:devnet.atum.network",
+        "holder": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+        "now": "2026-04-01T00:00:30.000Z",
+        "maxProofAgeMs": 300000,
+        "credentialContexts": true
+      },
+      "accepted": false,
+      "refusedWith": {
+        "ts": "credential member not signed",
+        "go": "credential member not signed"
       }
     },
     {

@@ -55,7 +55,8 @@ export interface VerifiedEnvelope {
   cryptosuite: string;
   /**
    * Every credential in the envelope, as it arrived. Each is about the holder and within its
-   * dates; its own proof is not checked here: check it with {@link verifyVCProof}.
+   * dates, and one under a context in `extraCredentialContexts` has every member covered by the
+   * signatures; its own proof is not checked here: check it with {@link verifyVCProof}.
    */
   credentials: unknown[];
 }
@@ -64,6 +65,12 @@ export interface VerifiedEnvelope {
  * Checks a PaymentRequestEnvelope: that it is one, that `holder`'s key signed it (secp256k1 for
  * an EVM or Tron holder, ed25519 for a Solana or Stellar holder), that it is bound to `challenge` and `domain`, and that every credential in it is
  * about the holder and within its dates. Throws on any failure.
+ *
+ * Every credential must be about the holder: an envelope carrying a credential about another
+ * party, such as a `SenderComplianceCredential` the holder issued about a client it pays for, is
+ * refused. A credential under a context in `extraCredentialContexts` is refused when
+ * canonicalization would drop one of its members, so that no signature covers it: a member no
+ * context defines, a null or an empty list, or an id or type that is not an absolute IRI.
  *
  * It does not check the credentials' own proofs or who issued them: run {@link verifyVCProof} on
  * each credential you rely on, and decide which issuers you trust.
@@ -93,6 +100,9 @@ export async function verifyEnvelope(
     now: options.now === undefined ? new Date() : options.now,
     maxProofAgeMs,
   });
+  for (const vc of result.attestedClaims as unknown[]) {
+    await vpSigning.checkCredentialMembersSigned(vc, extraCredentialContexts, 'verifyEnvelope');
+  }
   return {
     holder: result.holder,
     cryptosuite: result.cryptosuite,
@@ -164,9 +174,11 @@ export const VPVCProofError: {
  * be read, such as one under a context you did not supply.
  *
  * The proof must name a key under the issuer's own DID (`<issuer>#…`), and a credential issued by
- * a did:pkh account is refused (`issuerNotHolder`). The signature covers only the terms the
- * credential's contexts define: a member no context defines can change without breaking it. Who
- * the issuer is, and whether you trust it, is yours to decide.
+ * a did:pkh account is refused (`issuerNotHolder`). The signature covers only what
+ * canonicalization keeps, so a credential under a context in `extraCredentialContexts` is refused
+ * when it would drop one of its members: a member no context defines, a null or an empty list, or
+ * an id or type that is not an absolute IRI. Who the issuer is, and whether you trust it, is yours
+ * to decide.
  */
 export async function verifyVCProof(
   vc: Record<string, unknown>,
@@ -184,4 +196,9 @@ export async function verifyVCProof(
       `verifyVCProof: proof.verificationMethod ${JSON.stringify(method)} is not a key of issuer ${JSON.stringify(issuer)}`,
     );
   }
+  await vpSigning.checkCredentialMembersSigned(
+    vc,
+    options?.extraCredentialContexts,
+    'verifyVCProof',
+  );
 }

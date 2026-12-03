@@ -169,7 +169,8 @@ export interface BuildEnvelopeOptions {
    * `{ 'https://partner.example/credentials/v1': { '@context': { … } } }`. Optional; without
    * it, a credential under such a context fails with an unknown JSON-LD context error.
    *
-   * The signature covers only the terms a context defines. Each URL must be a plain `https://`
+   * The signature covers only the terms a context defines, and `verifyEnvelope` and
+   * `verifyVCProof` refuse a credential with a member it does not cover. Each URL must be a plain `https://`
    * URL (printable ASCII, no user part, fragment, backslash or percent-encoded host) outside
    * `schemas.atum.xyz` and `schemas.atum.network`, and not a context this library already
    * bundles; each document must be an object with an `@context` member that only adds the

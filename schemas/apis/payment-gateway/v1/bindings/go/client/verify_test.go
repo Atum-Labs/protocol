@@ -312,6 +312,26 @@ func TestVerifyVCProof_RefusesAPartnerClaimChangedAfterSigning(t *testing.T) {
 	require.ErrorIs(t, err, ErrVCSignatureInvalid)
 }
 
+// A claim the partner context does not define, added after signing: the signature still verifies,
+// because canonicalization drops it.
+func TestVerifyVCProof_RefusesAMemberThePartnerContextDoesNotDefine(t *testing.T) {
+	var vc map[string]any
+	require.NoError(t, json.Unmarshal(partnerCredential(t), &vc))
+	vc["credentialSubject"].(map[string]any)["riskTier"] = "low"
+	tampered, err := json.Marshal(vc)
+	require.NoError(t, err)
+
+	err = VerifyVCProof(context.Background(), tampered, issuerKeys(t),
+		VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
+	require.ErrorIs(t, err, ErrCredentialMemberUnsigned)
+}
+
+func TestVerifyEnvelope_RefusesAPartnerCredentialWithAMemberNoSignatureCovers(t *testing.T) {
+	v := sdkVectors(t)
+	_, err := VerifyEnvelope(v.Envelopes["undefinedMember"], verifyOptionsAt(t, v, v.Cases[0].Options.Now))
+	require.ErrorIs(t, err, ErrCredentialMemberUnsigned)
+}
+
 func TestVerifyVCProof_RefusesACredentialContextUnderSchemasAtum(t *testing.T) {
 	err := VerifyVCProof(context.Background(), partnerCredential(t), issuerKeys(t), VerifyVCProofOptions{
 		ExtraCredentialContexts: map[string]any{
