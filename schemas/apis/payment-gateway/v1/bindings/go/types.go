@@ -658,6 +658,11 @@ type GetPaymentStatusResponse struct {
 	// unknown, never zero.
 	RequestedCount *int `json:"requested_count,omitempty"`
 
+	// SettlerIdentity The winning settler, as it presented itself on its quote. Present once a quote has been
+	// awarded and the settler presented credentials the gateway verified; absent when it
+	// presented none, or the gateway does not serve it. See `SettlerIdentity`.
+	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
+
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
 	// about it.
 	//
@@ -1071,6 +1076,11 @@ type PaymentResponse struct {
 	// absence rule as on GET /v1/payments/{paymentId}/status: absent means unknown, never
 	// zero.
 	RequestedCount *int `json:"requested_count,omitempty"`
+
+	// SettlerIdentity The winning settler, as it presented itself on its quote. Present when `status` is
+	// `completed` and the settler presented credentials the gateway verified; absent when it
+	// presented none, or the gateway does not serve it. See `SettlerIdentity`.
+	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
 	// about it.
@@ -1763,6 +1773,34 @@ type SenderAuth struct {
 // - `TRON`: Tron transaction signatures
 // - `STELLAR`: Stellar transaction signatures
 type SenderAuthMessageScheme string
+
+// SettlerIdentity Who settled the payment, as the winning settler presented itself on its quote.
+//
+// `did` is the holder whose signature over `presentation` the gateway verified when the
+// quote arrived; it is also the key that signed the quote. `roles` lists the Known to Atum
+// roles the gateway could vouch for: those of Known to Atum credentials whose signature it
+// verified and whose issuer it trusts. It is absent when the gateway checked neither in
+// that environment. `presentation` is the settler's signed presentation: its Known to Atum
+// credential and any other credentials the settler chose to present. The gateway does not
+// check those other credentials; verify them, and the presentation, yourself.
+type SettlerIdentity struct {
+	// Did The settler's DID, the presentation's verified holder.
+	Did string `json:"did"`
+
+	// Presentation A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
+	// it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+	// settler domain of the network: `did:web:settler.atum.network` on mainnet and
+	// `did:web:settler.testnet.atum.network` on testnet.
+	//
+	// Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
+	// escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+	// unaffected by either. Never re-serialized through a typed representation.
+	Presentation json.RawMessage `json:"presentation"`
+
+	// Roles The Known to Atum roles the gateway vouches for, such as `settler`. Absent when the
+	// gateway did not verify the credentials' signatures and issuers.
+	Roles *[]string `json:"roles,omitempty"`
+}
 
 // SignedMessage A message that has been cryptographically signed to prove authorization. The signature proves you control the wallet that's sending funds.
 type SignedMessage struct {
