@@ -98,12 +98,12 @@
         "presentation": {
           "@context": [
             "https://www.w3.org/2018/credentials/v1",
-            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/context.jsonld",
             "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
           ],
           "type": [
             "VerifiablePresentation",
-            "BidAwardEnvelope"
+            "AwardRequestEnvelope"
           ],
           "holder": "did:pkh:eip155:1:0x2D08E5Fb0C4EBdfbB227E888E8c9305f8F7A9d39",
           "verifiableCredential": [
@@ -138,7 +138,7 @@
             "proofPurpose": "authentication",
             "challenge": "0xe69969e9d664e77d03263552e9af23b24c481b68685c403d16d690df6fe663a7",
             "domain": "did:web:devnet.atum.network",
-            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..duK19dThe47ZquP3z2N6a7Lm8vl4g2th4oRqh2uNYwkUULOeAdFdogHiJ8Fha3DBl21v-908zmEuRlRcqW8LxBs"
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..d79lv_by19mIaF5-XwoVf8-GotHZ1q7VHigM6lJHLO4OOzHbvKDtmlasjkcygYlWIlMYX1E1KPc-1h8wwbxUdRw"
           }
         }
       },
@@ -535,12 +535,12 @@
         "presentation": {
           "@context": [
             "https://www.w3.org/2018/credentials/v1",
-            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/context.jsonld",
             "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
           ],
           "type": [
             "VerifiablePresentation",
-            "BidAwardEnvelope"
+            "AwardRequestEnvelope"
           ],
           "holder": "did:pkh:tron:mainnet:TE5L4xf2DZ1FHVUNP7qFS45X82msebTFv9",
           "verifiableCredential": [
@@ -575,7 +575,7 @@
             "proofPurpose": "authentication",
             "challenge": "0x35dc4d2f033ed77d1de534ed254c662d647e981d4fbf2b0417fb222c6dff41bc",
             "domain": "did:web:devnet.atum.network",
-            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..W3jAH53wZ5o9B1FYz0c4D8p6dbUgDT9RGM2iwTppKi1ZNPleTiWLeRZceN38uP3COHjKZJOUJV3E9osJPnaHnBw"
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..S5n0YhY2Ski7-6a94EGSSCnjLkxjcKigYpBBlH27taEcbeTkO-9GTqC8CTp4FYJDOQhsMYpD55QJeE2gEEIU9xw"
           }
         }
       },
@@ -846,12 +846,12 @@
         "presentation": {
           "@context": [
             "https://www.w3.org/2018/credentials/v1",
-            "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld",
+            "https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/context.jsonld",
             "https://w3id.org/security/suites/ed25519-2020/v1"
           ],
           "type": [
             "VerifiablePresentation",
-            "BidAwardEnvelope"
+            "AwardRequestEnvelope"
           ],
           "holder": "did:pkh:solana:devnet:FfYFBgDPgWF6xB3GFF5M3zTuDPRUcBAiRvpxfPer25Aa",
           "verifiableCredential": [
@@ -886,7 +886,7 @@
             "proofPurpose": "authentication",
             "challenge": "0xdcf60efc79b33deadcc7dbb4e1515767a99338f7eb66bbf66651417e1e885385",
             "domain": "did:web:devnet.atum.network",
-            "proofValue": "zpJffVUut2ZoYWTWf13jvusigvKArNDcQyx3rWNhxLWxKEsyMvKp9uMSZ9pTbYA67UsghY2xPdCnCK6PByjHeSVe"
+            "proofValue": "z56vdd4ZhfoxJvsBWGxL5kwubBTv4fM3VKoKNAFM1avPQTY9hWdLXQ4sJHoreyKzLVrdB2dyHXiJvrDcwAKMEitPp"
           }
         }
       },

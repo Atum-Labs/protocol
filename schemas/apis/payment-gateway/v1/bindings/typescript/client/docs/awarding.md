@@ -155,7 +155,9 @@ refused with `409 QUOTE_REQUEST_ALREADY_AWARDED`.
 ### Presenting your identity
 
 An award can carry the originator's identity: a presentation of its issuer-signed credentials,
-signed by the holder it names. `awardQuote` binds it to the award it signs: its `proof.challenge`
+signed by the holder it names, in the
+[AwardRequestEnvelope](https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json)
+form. `awardQuote` binds it to the award it signs: its `proof.challenge`
 is the award hash of `paymentId` (the deposit this call signed), the `quote_id` and the quote's
 `settler_address`, so it cannot be presented on another award. On a retry that signs a new deposit,
 it binds the new deposit's id, not the `response.payment_id` of the payment the gateway replays. Make the originator with `createAwardOriginator` from

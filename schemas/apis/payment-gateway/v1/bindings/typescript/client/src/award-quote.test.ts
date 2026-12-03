@@ -33,12 +33,15 @@ import {
 } from './signing';
 import type { AwardOriginator, AwardOriginatorOptions } from './signing';
 import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
+import { signHolderEnvelope } from './envelope-signing';
 import { startFakeGateway, type FakeGateway, type Responder } from './test-support/fake-gateway';
 import { quoteFor as settlerQuote, tronBase58 } from './test-support/quotes';
 import {
   atumIdCredentialFor,
+  BID_AWARD_ENVELOPE,
   credentialFor,
   ENVELOPE_DOMAIN,
+  verifyAuthorityAwardPresentation,
   verifyAwardPresentation,
 } from './test-support/credentials';
 
@@ -746,6 +749,55 @@ describe('awardQuote with an originator', () => {
         challenge: challengeOf(request),
         declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
       }),
+    ).rejects.toThrow();
+  });
+
+  it.each(CHAINS)(
+    "$name: signs a presentation that cannot pass as the award authority's",
+    async (chain) => {
+      const quoteRequest = await quoteRequestFor(chain);
+      const { request } = await client.awardQuote(
+        awardParams(chain, quoteRequest, { originator: originatorFor(chain) }),
+      );
+      const expected = {
+        holder: didForAccount(chain.chainId, chain.depositor),
+        challenge: challengeOf(request),
+      };
+
+      await expect(
+        verifyAuthorityAwardPresentation(request.presentation, expected),
+      ).rejects.toThrow();
+      await expect(
+        verifyAwardPresentation(request.presentation, {
+          ...expected,
+          declarationType: BID_AWARD_ENVELOPE.type,
+        }),
+      ).rejects.toThrow(/declaration-type binding/);
+    },
+  );
+
+  it("the award authority's envelope cannot pass as an originator's award presentation", async () => {
+    const chain = CHAINS[0];
+    const holder = didForAccount(chain.chainId, chain.depositor);
+    const challenge = computeAwardHash('0x' + '5a'.repeat(32), QUOTE_ID, chain.settler);
+    const authorityEnvelope = await signHolderEnvelope(
+      BID_AWARD_ENVELOPE,
+      {
+        holderVCs: [credentialFor(holder)],
+        signer: signerFromEthersWallet(depositorWallet),
+        holder,
+        verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+        domain: ENVELOPE_DOMAIN,
+        challenge,
+      },
+      false,
+    );
+
+    await expect(
+      verifyAuthorityAwardPresentation(authorityEnvelope, { holder, challenge }),
+    ).resolves.toBeDefined();
+    await expect(
+      verifyAwardPresentation(authorityEnvelope, { holder, challenge }),
     ).rejects.toThrow();
   });
 

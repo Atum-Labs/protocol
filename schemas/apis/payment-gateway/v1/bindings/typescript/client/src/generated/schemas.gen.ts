@@ -2408,7 +2408,7 @@ request's \`quote_selector\`.
             type: 'object',
             description: `Optional. The originator's identity for this award: a W3C VerifiablePresentation
 holding the originator's own credentials, signed by the holder it names, in the
-BidAwardEnvelope form (https://schemas.atum.network/declarations/BidAwardEnvelope/v1/schema.json).
+AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
 \`proof.challenge\` binds it to this award: \`0x\` and the hex keccak256 of the UTF-8
 string \`atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>\`, where
 \`payment_id\` is the id of the deposit this request's \`sender_auth\` signs, as \`0x\` and

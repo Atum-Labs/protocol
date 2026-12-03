@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Inlines the envelope JSON-LD @contexts this client signs under: the PaymentRequestEnvelope
-// context into src/pre-context.generated.ts and the BidAwardEnvelope context into
+// context into src/pre-context.generated.ts and the AwardRequestEnvelope context into
 // src/award-envelope-context.generated.ts.
 //
 // The signer must be handed these contexts: they are deliberately NOT registered on the
@@ -79,7 +79,7 @@ function frozenContext(name, source) {
 }
 
 const PRE_SRC = 'schemas/declarations/PaymentRequestEnvelope/v1/context.jsonld';
-const AWARD_SRC = 'schemas/declarations/BidAwardEnvelope/v1/context.jsonld';
+const AWARD_SRC = 'schemas/declarations/AwardRequestEnvelope/v1/context.jsonld';
 
 const OUTPUTS = [
   {
@@ -101,9 +101,11 @@ const OUTPUTS = [
     // Its URL and type come from the award-hash binding, which pins them to this file.
     out: resolve(scriptDir, '../src/award-envelope-context.generated.ts'),
     render: () =>
-      [...header(AWARD_SRC), ...frozenContext('BID_AWARD_ENVELOPE_CONTEXT', AWARD_SRC), ''].join(
-        '\n',
-      ),
+      [
+        ...header(AWARD_SRC),
+        ...frozenContext('AWARD_REQUEST_ENVELOPE_CONTEXT', AWARD_SRC),
+        '',
+      ].join('\n'),
   },
 ];
 
@@ -125,4 +127,4 @@ if (process.argv.includes('--check')) {
 }
 
 for (const { out, render } of OUTPUTS) writeFileSync(out, render());
-process.stdout.write('✅ inlined the PaymentRequestEnvelope and BidAwardEnvelope contexts\n');
+process.stdout.write('✅ inlined the PaymentRequestEnvelope and AwardRequestEnvelope contexts\n');

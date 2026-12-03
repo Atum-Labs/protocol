@@ -1,12 +1,15 @@
-// The originator's identity on an award: a holder-signed BidAwardEnvelope, bound to one award by
+// The originator's identity on an award: a holder-signed AwardRequestEnvelope, bound to one award by
 // its challenge. awardQuote computes the challenge from the award it signs and hands it to the
 // originator, so the presentation can only be for that award.
 //
 // Lives in the /signing entry because it loads the JSON-LD stack; the main entry imports only its
 // types.
 
-import { BID_AWARD_ENVELOPE_CONTEXT_URL, BID_AWARD_ENVELOPE_TYPE } from '@atum-labs/award-hash';
-import { BID_AWARD_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
+import {
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+} from '@atum-labs/award-hash';
+import { AWARD_REQUEST_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
 import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import {
   assertHolderOptions,
@@ -18,14 +21,14 @@ import {
 } from './envelope-signing';
 
 export {
-  /** The BidAwardEnvelope declaration context IRI. Bound into the presentation. */
-  BID_AWARD_ENVELOPE_CONTEXT_URL,
+  /** The AwardRequestEnvelope declaration context IRI. Bound into the presentation. */
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
   /** The declaration term bound into the holder signature. */
-  BID_AWARD_ENVELOPE_TYPE,
+  AWARD_REQUEST_ENVELOPE_TYPE,
 };
 
-/** A holder-signed BidAwardEnvelope. It has the shape of a PaymentRequestEnvelope. */
-export type SignedBidAwardEnvelope = SignedPaymentRequestEnvelope;
+/** A holder-signed AwardRequestEnvelope. It has the shape of a PaymentRequestEnvelope. */
+export type SignedAwardRequestEnvelope = SignedPaymentRequestEnvelope;
 
 /**
  * Signs the originator's presentation for an award. Make one with
@@ -41,7 +44,7 @@ export interface AwardOriginator {
    * Signs the presentation with `challenge`, the award hash, as its `proof.challenge`.
    * `awardQuote` calls it once the deposit and the reserve are signed.
    */
-  readonly [SIGN_AWARD_PRESENTATION]: (challenge: string) => Promise<SignedBidAwardEnvelope>;
+  readonly [SIGN_AWARD_PRESENTATION]: (challenge: string) => Promise<SignedAwardRequestEnvelope>;
 }
 
 /**
@@ -50,10 +53,10 @@ export interface AwardOriginator {
  */
 export type AwardOriginatorOptions = Omit<BuildEnvelopeOptions, 'challenge' | 'created'>;
 
-const BID_AWARD_ENVELOPE: EnvelopeDeclaration = {
-  type: BID_AWARD_ENVELOPE_TYPE,
-  contextUrl: BID_AWARD_ENVELOPE_CONTEXT_URL,
-  context: BID_AWARD_ENVELOPE_CONTEXT,
+const AWARD_REQUEST_ENVELOPE: EnvelopeDeclaration = {
+  type: AWARD_REQUEST_ENVELOPE_TYPE,
+  contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  context: AWARD_REQUEST_ENVELOPE_CONTEXT,
 };
 
 /**
@@ -87,7 +90,7 @@ export function createAwardOriginator(options: AwardOriginatorOptions): AwardOri
   }
   const sign = (envelopeSigner: HolderSigner, challenge: string) =>
     signHolderEnvelope(
-      BID_AWARD_ENVELOPE,
+      AWARD_REQUEST_ENVELOPE,
       {
         holderVCs: credentials,
         signer: envelopeSigner,

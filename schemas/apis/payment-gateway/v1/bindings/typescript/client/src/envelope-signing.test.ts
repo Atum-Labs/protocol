@@ -309,7 +309,7 @@ describe('buildEnvelope — adversarial', () => {
 // A Solana holder signs the same PaymentRequestEnvelope that quote-create and /v1/payments verify,
 // with its ed25519 key.
 describe('the holder checks match the envelope schemas', () => {
-  it.each(['PaymentRequestEnvelope', 'BidAwardEnvelope'])('%s', (declaration) => {
+  it.each(['PaymentRequestEnvelope', 'AwardRequestEnvelope'])('%s', (declaration) => {
     const schema = JSON.parse(
       readFileSync(
         resolve(__dirname, `../../../../../../../declarations/${declaration}/v1/schema.json`),

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/schema.json",
   "title": "BidAwardEnvelope",
-  "description": "W3C VerifiablePresentation envelope carrying the credentials of the party that awards a quote, bound to one award via proof.challenge = award_hash(payment_id, quote_hash, settler_id). Two parties sign one: the Atum award AUTHORITY, which selects the winning quote of a payment and presents its quoteAwarder credential (published as BidAwardEnvelope.presentation_json, then forwarded to the settler); and an originator awarding a quote of its own quote request, which presents its own credentials as the `presentation` of POST /v1/payments/awards. Mirror of FulfillmentQuoteEnvelope / PaymentRequestEnvelope, with one key difference: the holder is NOT the signer of any inner document, so the binding to the award is proof.challenge, not holder==inner-signer. A verifier checks the holder is one it trusts to award, the embedded credentials + their issuers, and the award_hash binding.",
+  "description": "W3C VerifiablePresentation envelope carrying the Atum award authority's credential, signed over a BidAward and propagated alongside it (published as BidAwardEnvelope.presentation_json, then forwarded to the settler). Mirror of FulfillmentQuoteEnvelope / PaymentRequestEnvelope, with one key difference: the holder is NOT the signer of any inner document — it is the Atum award AUTHORITY (a did:pkh service identity authorized to select/award quotes), and the envelope is bound to a specific award via proof.challenge = award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it (not holder==inner-signer). The settler verifies the holder is a trusted awarder, the embedded quoteAwarder credential + its issuer, and the award_hash binding.",
   "type": "object",
   "required": ["@context", "type", "holder", "verifiableCredential", "proof"],
   "properties": {
@@ -43,12 +43,12 @@
     },
     "holder": {
       "type": "string",
-      "description": "did:pkh URI of the party awarding the quote: the Atum award AUTHORITY presenting the quoteAwarder credential (the service identity that selected the winning quote and signed the BidAward), or the originator awarding a quote of its own quote request. UNLIKE FulfillmentQuoteEnvelope / PaymentRequestEnvelope (where holder == the inner-document signer), this holder is independent of the awarded quote's signer; the award binding is carried by proof.challenge (award_hash), not by holder equality. For the award authority, the settler asserts holder ∈ its configured trusted-awarder list, and the chain namespace is a convention (e.g. eip155:1) shared with that list. An originator's holder names its own account, e.g. did:pkh:solana:<chain>:<address>. did:pkh form keeps the holder anchored to a key the proof recovers to.",
+      "description": "did:pkh URI of the Atum award AUTHORITY presenting the quoteAwarder credential — the service identity that selected the winning quote and signed the BidAward. UNLIKE FulfillmentQuoteEnvelope / PaymentRequestEnvelope (where holder == the inner-document signer), this holder is independent of the awarded quote's signer; the award binding is carried by proof.challenge (award_hash), not by holder equality. The settler asserts holder ∈ its configured trusted-awarder list. did:pkh form keeps the authority anchored to a key the proof recovers to; the chain namespace is a convention (e.g. eip155:1) shared with the settler's trust list.",
       "pattern": "^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$"
     },
     "verifiableCredential": {
       "type": "array",
-      "description": "Array of issuer-signed credentials about the holder. The award authority carries exactly the quoteAwarder KnownToAtum credential (issuer did:web:atumlabs.xyz) asserting the holder is authorized to award bids; an originator carries its own credentials. The verifier's policy decides required types + trusted issuers. minItems 1; maxItems matches the verifier's defaultMaxVerifiableCredentials (an unauthenticated-DoS backstop mirroring the verifier default).",
+      "description": "Array of issuer-signed credentials about the award authority. For MVP this carries exactly the quoteAwarder KnownToAtum credential (issuer did:web:atumlabs.xyz) asserting the holder is authorized to award bids. The verifier's policy decides required types + trusted issuers. minItems 1; maxItems matches the verifier's defaultMaxVerifiableCredentials (an unauthenticated-DoS backstop mirroring the verifier default).",
       "minItems": 1,
       "maxItems": 16,
       "items": {
@@ -57,7 +57,7 @@
     },
     "proof": {
       "$ref": "#/$defs/VPDataIntegrityProof",
-      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id) — the content-addressed identifier binding this envelope to a specific award decision, recomputed by the settler; domain MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network`. Distinct challenge value-space (award_hash) + the BidAwardEnvelope declaration-type binding keep a captured envelope from being replayed as / against an FQE or PRE verifier."
+      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — the content-addressed identifier binding this envelope to a specific award decision, recomputed by the settler; domain MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network`. Distinct challenge value-space (award_hash) + the BidAwardEnvelope declaration-type binding keep a captured envelope from being replayed as / against an FQE or PRE verifier."
     }
   },
   "$defs": {
@@ -115,7 +115,7 @@
         },
         "challenge": {
           "type": "string",
-          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id) — the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
+          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
           "minLength": 1
         },
         "domain": {

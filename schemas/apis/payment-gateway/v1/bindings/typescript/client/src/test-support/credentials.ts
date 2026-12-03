@@ -1,6 +1,11 @@
 // Originator credentials for tests, and the award presentation checked with the reference verifier.
-import { BID_AWARD_ENVELOPE_CONTEXT_URL, BID_AWARD_ENVELOPE_TYPE } from '@atum-labs/award-hash';
-import { BID_AWARD_ENVELOPE_CONTEXT } from '../award-envelope-context.generated';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+} from '@atum-labs/award-hash';
+import { AWARD_REQUEST_ENVELOPE_CONTEXT } from '../award-envelope-context.generated';
 import {
   PAYMENT_REQUEST_ENVELOPE_CONTEXT,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
@@ -76,13 +81,30 @@ function verifyAs(
   });
 }
 
-/** Verifies an award presentation as a BidAwardEnvelope for `holder` and `challenge`. */
+/** Verifies an award presentation as an AwardRequestEnvelope for `holder` and `challenge`. */
 export function verifyAwardPresentation(presentation: unknown, expected: Expected) {
   return verifyAs(presentation, expected, {
-    type: BID_AWARD_ENVELOPE_TYPE,
-    contextUrl: BID_AWARD_ENVELOPE_CONTEXT_URL,
-    context: BID_AWARD_ENVELOPE_CONTEXT,
+    type: AWARD_REQUEST_ENVELOPE_TYPE,
+    contextUrl: AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+    context: AWARD_REQUEST_ENVELOPE_CONTEXT,
   });
+}
+
+/** The award authority's envelope, which an originator's award presentation must never pass as. */
+export const BID_AWARD_ENVELOPE = {
+  type: 'BidAwardEnvelope',
+  contextUrl: 'https://schemas.atum.network/declarations/BidAwardEnvelope/v1/context.jsonld',
+  context: JSON.parse(
+    readFileSync(
+      resolve(__dirname, '../../../../../../../../declarations/BidAwardEnvelope/v1/context.jsonld'),
+      'utf8',
+    ),
+  ) as Record<string, unknown>,
+};
+
+/** Verifies a presentation as the award authority's BidAwardEnvelope for `holder` and `challenge`. */
+export function verifyAuthorityAwardPresentation(presentation: unknown, expected: Expected) {
+  return verifyAs(presentation, expected, BID_AWARD_ENVELOPE);
 }
 
 /** Verifies a request's presentation as a PaymentRequestEnvelope for `holder` and `challenge`. */

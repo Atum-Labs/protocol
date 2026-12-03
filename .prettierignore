@@ -8,7 +8,7 @@
 schemas/apis/payment-gateway/v1/bindings/typescript/client/src/generated/
 
 # Same reason, different generator: written by scripts/gen-pre-context.mjs from the canonical
-# PaymentRequestEnvelope and BidAwardEnvelope contexts, and check:pre-context compares the files
+# PaymentRequestEnvelope and AwardRequestEnvelope contexts, and check:pre-context compares the files
 # byte-for-byte against what that script renders. A reformat here would fail that guard and be
 # erased by the next `pnpm run prebuild`.
 schemas/apis/payment-gateway/v1/bindings/typescript/client/src/pre-context.generated.ts

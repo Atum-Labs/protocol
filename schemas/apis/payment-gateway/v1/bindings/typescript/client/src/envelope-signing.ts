@@ -192,7 +192,7 @@ export async function buildEnvelope(
   return signHolderEnvelope(PAYMENT_REQUEST_ENVELOPE, options, ed25519);
 }
 
-/** The declaration an envelope is signed under: what tells a PRE from a BidAwardEnvelope. */
+/** The declaration an envelope is signed under: what tells a PRE from an AwardRequestEnvelope. */
 export interface EnvelopeDeclaration {
   type: string;
   contextUrl: string;
@@ -205,7 +205,7 @@ const PAYMENT_REQUEST_ENVELOPE: EnvelopeDeclaration = {
   context: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
 };
 
-// The PaymentRequestEnvelope and BidAwardEnvelope schemas' verifiableCredential maxItems and
+// The PaymentRequestEnvelope and AwardRequestEnvelope schemas' verifiableCredential maxItems and
 // holder pattern.
 export const MAX_HOLDER_VCS = 16;
 export const HOLDER_DID = /^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$/;
@@ -298,7 +298,7 @@ export async function signHolderEnvelope(
     challenge,
     domain,
     created,
-    // These three are what make the result a PRE or a BidAwardEnvelope rather than a
+    // These three are what make the result a PRE or an AwardRequestEnvelope rather than a
     // FulfillmentQuoteEnvelope. The declaration type is bound into the holder signature, and the
     // overlay is what lets the signer resolve the declaration context offline — it is
     // deliberately absent from the shared loader, so omitting it fails rather than silently

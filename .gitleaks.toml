@@ -234,7 +234,9 @@ regexes = [
   # The Solana originator presentation's ed25519 proofValue in
   # schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json, signed with the test
   # key seeded by keccak256("award-sdk solana depositor") in award-sdk-vectors.test.ts. Its 64 bytes
-  # are not a keypair: the last 32 are not the public key of the first 32. By value, as above.
+  # are not a keypair: the last 32 are not the public key of the first 32. By value, as above. The
+  # current value, then the one an earlier version of the file carried.
+  '''z56vdd4ZhfoxJvsBWGxL5kwubBTv4fM3VKoKNAFM1avPQTY9hWdLXQ4sJHoreyKzLVrdB2dyHXiJvrDcwAKMEitPp''',
   '''zpJffVUut2ZoYWTWf13jvusigvKArNDcQyx3rWNhxLWxKEsyMvKp9uMSZ9pTbYA67UsghY2xPdCnCK6PByjHeSVe''',
   # The six mainnet transactions committed as fixtures for the deployed-events value checks
   # (contracts/svm/bindings/typescript/escrow-encoding/testdata/), each its own transaction's signature.

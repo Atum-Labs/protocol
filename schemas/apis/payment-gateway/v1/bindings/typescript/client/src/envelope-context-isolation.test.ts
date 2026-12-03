@@ -1,6 +1,6 @@
 import { buildEnvelope, createAwardOriginator, signerFromEthersWallet } from './signing';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
-import { BID_AWARD_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
+import { AWARD_REQUEST_ENVELOPE_CONTEXT } from './award-envelope-context.generated';
 import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
 import { ethers } from 'ethers';
 
@@ -82,21 +82,21 @@ it('the award context is frozen and handed to the signer as a clone', async () =
     verificationMethod: `${holder}#blockchainAccountId`,
     domain: 'did:web:devnet.atum.network',
   });
-  const inner = BID_AWARD_ENVELOPE_CONTEXT['@context'] as Record<string, unknown>;
+  const inner = AWARD_REQUEST_ENVELOPE_CONTEXT['@context'] as Record<string, unknown>;
   expect(() => {
     inner.challenge = { '@id': 'https://attacker.example/#challenge' };
   }).toThrow();
 
-  const snapshot = JSON.stringify(BID_AWARD_ENVELOPE_CONTEXT);
+  const snapshot = JSON.stringify(AWARD_REQUEST_ENVELOPE_CONTEXT);
   await originator[SIGN_AWARD_PRESENTATION]('0x' + '01'.repeat(32));
-  expect(JSON.stringify(BID_AWARD_ENVELOPE_CONTEXT)).toBe(snapshot);
+  expect(JSON.stringify(AWARD_REQUEST_ENVELOPE_CONTEXT)).toBe(snapshot);
 });
 
 it.each([
   ['payment', PAYMENT_REQUEST_ENVELOPE_CONTEXT, () => buildEnvelope(opts())],
   [
     'award',
-    BID_AWARD_ENVELOPE_CONTEXT,
+    AWARD_REQUEST_ENVELOPE_CONTEXT,
     () =>
       createAwardOriginator({
         holderVCs: opts().holderVCs,

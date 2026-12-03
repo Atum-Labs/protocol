@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT.
 //
 // Written by scripts/gen-pre-context.mjs from
-// schemas/declarations/BidAwardEnvelope/v1/context.jsonld. Run `pnpm run prebuild`
+// schemas/declarations/AwardRequestEnvelope/v1/context.jsonld. Run `pnpm run prebuild`
 // to regenerate; `pnpm run check:pre-context` fails if it has drifted.
 
 // Deep-frozen at module load. This object is shared by every call, so a caller (or a
@@ -21,9 +21,9 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-export const BID_AWARD_ENVELOPE_CONTEXT: Record<string, unknown> = deepFreeze(
+export const AWARD_REQUEST_ENVELOPE_CONTEXT: Record<string, unknown> = deepFreeze(
   {
-    "$comment": "BidAward authority: the Atum-signed authority envelope wrapping a quoteAwarder VC, mirroring FulfillmentQuoteEnvelope/v1 and PaymentRequestEnvelope/v1. The term definitions here are byte-identical to those two declaration contexts EXCEPT the envelope-type term (BidAwardEnvelope) — they differ only in that term name, which is the only thing that distinguishes the three envelope kinds once the declaration type is bound into the signed `type` array (see SignVPOptions.DeclarationType). `verifiableCredential` uses `@container: @graph` so each VC is its own RDF graph: URDNA2015 normalizes graphs order-independently AND deduplicates by node id, so reordering the verifiableCredential array yields the same signature and identical-id VCs collapse. MVP policy is set-based (RequiredVCTypes) + per-VC (IsIssuerTrusted), so order is immaterial; a future ordered-VC policy would swap `@graph` for `@list` here AND in the design doc (a different canonicalization contract).",
+    "$comment": "Originator award: the envelope an originator sends as the `presentation` of POST /v1/payments/awards, carrying its own credentials and bound to that award by proof.challenge = award_hash. The term definitions here are byte-identical to those of the BidAwardEnvelope, FulfillmentQuoteEnvelope and PaymentRequestEnvelope declaration contexts EXCEPT the envelope-type term (AwardRequestEnvelope), which is the only thing that distinguishes the envelope kinds once the declaration type is bound into the signed `type` array. In particular it tells an originator's award presentation from the award authority's BidAwardEnvelope over the same award_hash. `verifiableCredential` uses `@container: @graph` so each VC is its own RDF graph: URDNA2015 normalizes graphs order-independently AND deduplicates by node id, so reordering the verifiableCredential array yields the same signature and identical-id VCs collapse.",
     "@context": {
       "@version": 1.1,
       "@protected": true,
@@ -32,8 +32,8 @@ export const BID_AWARD_ENVELOPE_CONTEXT: Record<string, unknown> = deepFreeze(
       "sec": "https://w3id.org/security#",
       "dc": "http://purl.org/dc/terms/",
       "cred": "https://www.w3.org/2018/credentials#",
-      "BidAwardEnvelope": {
-        "@id": "atum:BidAwardEnvelope",
+      "AwardRequestEnvelope": {
+        "@id": "atum:AwardRequestEnvelope",
         "@type": "@id"
       },
       "VerifiablePresentation": {
