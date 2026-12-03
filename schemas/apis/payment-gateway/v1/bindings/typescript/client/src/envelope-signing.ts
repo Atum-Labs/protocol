@@ -120,6 +120,20 @@ export interface BuildEnvelopeOptions {
    * reproducible.
    */
   created?: string;
+
+  /**
+   * The JSON-LD contexts of credentials in `holderVCs` that this library does not bundle, such as
+   * a partner's own credential: context URL → the parsed context document, e.g.
+   * `{ 'https://partner.example/credentials/v1': { '@context': { … } } }`. Optional; without
+   * it, a credential under such a context fails with an unknown JSON-LD context error.
+   *
+   * The signature covers only the terms a context defines. Each URL must be a plain `https://`
+   * URL (printable ASCII, no user part, fragment, backslash or percent-encoded host) outside
+   * `schemas.atum.xyz` and `schemas.atum.network`, and not a context this library already
+   * bundles; each document must be an object with an `@context` member. Anything else is
+   * refused before signing.
+   */
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 /** Builds the did:pkh identifier for a wallet account on a CAIP-2 chain. */
@@ -143,7 +157,16 @@ export function verificationMethodForAccount(chainId: string, account: string): 
 export async function buildEnvelope(
   options: BuildEnvelopeOptions,
 ): Promise<SignedPaymentRequestEnvelope> {
-  const { holderVCs, signer, holder, verificationMethod, challenge, domain, created } = options;
+  const {
+    holderVCs,
+    signer,
+    holder,
+    verificationMethod,
+    challenge,
+    domain,
+    created,
+    extraCredentialContexts,
+  } = options;
 
   if (!Array.isArray(holderVCs) || holderVCs.length === 0) {
     throw new Error(
@@ -162,6 +185,7 @@ export async function buildEnvelope(
   if (!domain) {
     throw new Error('buildEnvelope: domain is required (the environment replay binding)');
   }
+  vpSigning.checkCredentialContexts(extraCredentialContexts, 'buildEnvelope');
 
   return vpSigning.signVPWithSigner(holderVCs, signer, {
     holder,
@@ -176,6 +200,8 @@ export async function buildEnvelope(
     declarationType: PAYMENT_REQUEST_ENVELOPE_TYPE,
     envelopeContextUrl: PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
     extraEnvelopeContexts: {
+      // Cloned: the loader freezes what it is given, and these are the caller's objects.
+      ...(extraCredentialContexts && structuredClone(extraCredentialContexts)),
       // Cloned, not passed by reference. The generated context is module state shared by
       // every call, so handing the live object to the signer means anything that mutates it
       // — a caller, or a library reaching into it — changes what this package signs for the

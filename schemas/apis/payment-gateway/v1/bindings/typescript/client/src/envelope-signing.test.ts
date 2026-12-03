@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ethers } from 'ethers';
 import {
   buildEnvelope,
@@ -230,5 +232,103 @@ describe('buildEnvelope — adversarial', () => {
     await expect(
       verifyVP(envelope, verifyOptions({ extraEnvelopeContexts: undefined })),
     ).rejects.toThrow();
+  });
+});
+
+// A partner's credential about this holder, signed under the partner's own context, from the
+// FulfillmentQuote conformance fixtures the Go and TypeScript verifiers both check.
+const FIXTURES = resolve(
+  __dirname,
+  '../../../../../../../declarations/FulfillmentQuote/v1/conformance/fixtures',
+);
+const PARTNER_CONTEXT_URL = 'https://partner.example/credentials/v1';
+const fixture = (name: string) => JSON.parse(readFileSync(resolve(FIXTURES, name), 'utf8'));
+const partnerCredential = () => fixture('secp256k1-ts-vc-proof-partner.json');
+const partnerContexts = () => ({
+  [PARTNER_CONTEXT_URL]: fixture('partner-credentials-v1-context.jsonld'),
+});
+
+function partnerOptions(overrides: Record<string, unknown> = {}) {
+  return options({
+    holderVCs: [credential(), partnerCredential()],
+    extraCredentialContexts: partnerContexts(),
+    ...overrides,
+  });
+}
+
+function partnerVerifyOptions() {
+  return verifyOptions({
+    extraEnvelopeContexts: {
+      [PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL]: PAYMENT_REQUEST_ENVELOPE_CONTEXT,
+      ...partnerContexts(),
+    },
+  });
+}
+
+describe('buildEnvelope — partner credentials', () => {
+  it('carries a partner credential, which the verifier accepts with the same context', async () => {
+    const envelope = await buildEnvelope(partnerOptions());
+
+    expect(envelope.verifiableCredential).toEqual([credential(), partnerCredential()]);
+    await expect(verifyVP(envelope, partnerVerifyOptions())).resolves.toBeDefined();
+  });
+
+  it('is passed through by buildEnvelopeForAccount', async () => {
+    const { holder: _h, verificationMethod: _v, ...rest } = partnerOptions();
+    const envelope = await buildEnvelopeForAccount(CHAIN_ID, account, rest);
+    await expect(verifyVP(envelope, partnerVerifyOptions())).resolves.toBeDefined();
+  });
+
+  it('fails without the partner context', async () => {
+    await expect(
+      buildEnvelope(partnerOptions({ extraCredentialContexts: undefined })),
+    ).rejects.toThrow(/partner\.example\/credentials\/v1/);
+  });
+
+  it('binds a claim the partner context defines into the holder signature', async () => {
+    const envelope = await buildEnvelope(partnerOptions());
+    const tampered = structuredClone(envelope);
+    (
+      tampered.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
+    ).credentialSubject.riskScore = 'high';
+
+    // A secp256k1 proof over other bytes recovers some other signer.
+    await expect(verifyVP(tampered, partnerVerifyOptions())).rejects.toThrow(
+      /signer\/holder mismatch/,
+    );
+  });
+
+  it('signs the same envelope when a supplied context is not used', async () => {
+    const without = await buildEnvelope(options());
+    const withUnused = await buildEnvelope(options({ extraCredentialContexts: partnerContexts() }));
+    expect(withUnused).toEqual(without);
+  });
+
+  it("leaves the caller's context documents as they were", async () => {
+    const contexts = partnerContexts();
+    const before = structuredClone(contexts);
+    await buildEnvelope(partnerOptions({ extraCredentialContexts: contexts }));
+
+    expect(contexts).toEqual(before);
+    expect(Object.isFrozen(contexts[PARTNER_CONTEXT_URL])).toBe(false);
+  });
+
+  it.each([
+    ['the PaymentRequestEnvelope context', PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL],
+    ['a URL under schemas.atum.xyz', 'https://schemas.atum.xyz/credentials/partner/v1'],
+    ['a context the library bundles', 'https://www.w3.org/2018/credentials/v1'],
+    ['a URL that is not https', 'http://partner.example/credentials/v1'],
+  ])('refuses %s as a credential context', async (_label, url) => {
+    const contexts = { [url]: fixture('partner-credentials-v1-context.jsonld') };
+    await expect(
+      buildEnvelope(partnerOptions({ extraCredentialContexts: contexts })),
+    ).rejects.toThrow(/^buildEnvelope: credential context refused/);
+  });
+
+  it('refuses a context URL given where its document belongs', async () => {
+    const contexts = { [PARTNER_CONTEXT_URL]: PARTNER_CONTEXT_URL };
+    await expect(
+      buildEnvelope(partnerOptions({ extraCredentialContexts: contexts })),
+    ).rejects.toThrow(/^buildEnvelope: credential context refused/);
   });
 });
