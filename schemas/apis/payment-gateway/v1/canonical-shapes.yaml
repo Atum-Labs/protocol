@@ -253,7 +253,9 @@ shapes:
 
         DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
         travels alongside a request rather than inside it. On POST /v1/payments/awards it is
-        `presentation`. Treat this as a legacy carrier, and do not build a new integration on
+        `presentation`. On other requests it binds to the request through its content hash
+        (`request_hash` in the prepare response), and this contract does not describe that
+        envelope yet. Treat this as a legacy carrier, and do not build a new integration on
         it.
 
   - name: VerifiableCredential
