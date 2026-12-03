@@ -790,3 +790,137 @@ describe('a network named after an inherited object property', () => {
     }
   }
 });
+
+/**
+ * Token addresses compare by their chain's rules. EVM hex is case-insensitive, but a Solana mint is
+ * base58, where letter case is part of the value: two mints that differ only in the case of one
+ * character are two different tokens. A Solana list source naming two such mints must keep them
+ * apart at every step (construction, selection, decimals, the requirement hook); a case-folding
+ * compare would merge them and price one in the other's decimals.
+ */
+describe('a Solana list source with two mints that differ only in letter case', () => {
+  const SOLANA_NETWORK: Network = 'solana:localnet';
+  // Both are valid base58 (k and K are both in the alphabet) and decode to 32 bytes.
+  const MINT_A: AtumEscrowSourceAsset = {
+    asset: 'CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8',
+    symbol: 'USDC',
+    decimals: 6,
+  };
+  const MINT_B: AtumEscrowSourceAsset = {
+    asset: 'CKtRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8',
+    symbol: 'USDC',
+    decimals: 9,
+  };
+  // A third spelling of the same letters, configured as neither mint.
+  const MINT_C = 'CktruQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8';
+
+  const solanaListed = (tokens: ReadonlyArray<AtumEscrowSourceAsset>): AtumEscrowServerConfig => ({
+    ...BASE_CONFIG,
+    reserver: 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq',
+    releaser: 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY',
+    sources: {
+      [SOLANA_NETWORK]: {
+        assets: tokens.map((t) => ({ ...t })),
+        escrow: '8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR',
+        svmSignatureClusterId: 'localnet',
+        svmSignatureDomainVersion: 5,
+      },
+    },
+  });
+  const both = solanaListed([MINT_A, MINT_B]);
+  const onlyA = solanaListed([MINT_A]);
+
+  it('has mints that differ only in letter case, with different decimals and caps', () => {
+    // Guards the premise: a case-folding compare would treat these three spellings as one token.
+    expect(MINT_A.asset).not.toBe(MINT_B.asset);
+    expect(MINT_C).not.toBe(MINT_A.asset);
+    expect(MINT_C).not.toBe(MINT_B.asset);
+    expect(MINT_A.asset.toLowerCase()).toBe(MINT_B.asset.toLowerCase());
+    expect(MINT_C.toLowerCase()).toBe(MINT_A.asset.toLowerCase());
+    expect(MINT_A.decimals).not.toBe(MINT_B.decimals);
+    expect(capOf(X, MINT_A)).not.toBe(capOf(X, MINT_B));
+  });
+
+  it('constructs, because the two mints are distinct tokens and not a duplicate', () => {
+    expect(thrownBy(() => new AtumEscrowServerScheme(both))).toBeUndefined();
+  });
+
+  for (const [name, token] of [
+    ['the first mint', MINT_A],
+    ['the second mint', MINT_B],
+  ] as const) {
+    it(`prices a route selecting ${name} in exactly that mint, at its own decimals`, async () => {
+      const { asset, amount } = await new AtumEscrowServerScheme(both).parsePrice(
+        { asset: DEST_ASSET, amount: X, extra: { sourceAsset: token.asset } },
+        SOLANA_NETWORK,
+      );
+      expect(asset).toBe(token.asset);
+      expect(amount).toBe(capOf(X, token));
+    });
+  }
+
+  it('refuses a selector that is a third casing of the mints as SOURCE_NOT_CONFIGURED naming the network', async () => {
+    const err = await rejectionOf(
+      new AtumEscrowServerScheme(both).parsePrice(
+        { asset: DEST_ASSET, amount: X, extra: { sourceAsset: MINT_C } },
+        SOLANA_NETWORK,
+      ),
+    );
+    expectConfigError(err, 'SOURCE_NOT_CONFIGURED', SOLANA_NETWORK);
+  });
+
+  it('refuses, on a one-mint list, a selector differing from that mint only in case as SOURCE_NOT_CONFIGURED naming the network', async () => {
+    const scheme = new AtumEscrowServerScheme(onlyA);
+    // Guards the premise: the exact spelling is accepted, so only the case change can fail it.
+    const exact = await scheme.parsePrice(
+      { asset: DEST_ASSET, amount: X, extra: { sourceAsset: MINT_A.asset } },
+      SOLANA_NETWORK,
+    );
+    expect(exact.asset).toBe(MINT_A.asset);
+    const err = await rejectionOf(
+      scheme.parsePrice(
+        { asset: DEST_ASSET, amount: X, extra: { sourceAsset: MINT_B.asset } },
+        SOLANA_NETWORK,
+      ),
+    );
+    expectConfigError(err, 'SOURCE_NOT_CONFIGURED', SOLANA_NETWORK);
+  });
+
+  it('reports each mint’s own decimals', () => {
+    const scheme = new AtumEscrowServerScheme(both);
+    expect(scheme.getAssetDecimals(MINT_A.asset, SOLANA_NETWORK)).toBe(MINT_A.decimals);
+    expect(scheme.getAssetDecimals(MINT_B.asset, SOLANA_NETWORK)).toBe(MINT_B.decimals);
+  });
+
+  it('refuses a base priced in the first mint and moved to the second as INVALID_CONFIG naming the network', async () => {
+    const scheme = new AtumEscrowServerScheme(both);
+    const priced = await pricedBase(
+      scheme,
+      atumEscrowPrice(both, { fulfillmentAmount: X, sourceAsset: MINT_A.asset }),
+      SOLANA_NETWORK,
+    );
+    expect(priced.asset).toBe(MINT_A.asset);
+    expect(priced.amount).toBe(capOf(X, MINT_A));
+    // Guards the premise: the unmoved base is accepted, so only the move can fail it.
+    await expect(scheme.enhancePaymentRequirements(priced)).resolves.toBeDefined();
+    const err = await rejectionOf(
+      scheme.enhancePaymentRequirements({ ...priced, asset: MINT_B.asset }),
+    );
+    expectConfigError(err, 'INVALID_CONFIG', SOLANA_NETWORK);
+  });
+
+  // The second mint is listed after the first, so a lookup that folded case would land on the
+  // first mint's decimals and refuse this honest base as mispriced.
+  it('accepts the unmoved base for the second mint, in that mint at its own cap', async () => {
+    const scheme = new AtumEscrowServerScheme(both);
+    const priced = await pricedBase(
+      scheme,
+      atumEscrowPrice(both, { fulfillmentAmount: X, sourceAsset: MINT_B.asset }),
+      SOLANA_NETWORK,
+    );
+    const enhanced = await scheme.enhancePaymentRequirements(priced);
+    expect(enhanced.asset).toBe(MINT_B.asset);
+    expect(enhanced.amount).toBe(capOf(X, MINT_B));
+    expect(atumOf(enhanced).fulfillmentAmount).toBe(X);
+  });
+});
