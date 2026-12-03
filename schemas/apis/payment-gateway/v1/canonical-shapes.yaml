@@ -252,9 +252,10 @@ shapes:
         Optional identity verification using cryptographic credentials.
 
         DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-        travels alongside a request rather than inside it. That envelope is not part of this
-        HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
-        carrier, and do not build a new integration on it.
+        travels alongside a request rather than inside it, and binds to it through the
+        request's content hash (`request_hash` in the prepare response). This contract does
+        not describe that envelope yet, so there is nothing here to move them to: treat this
+        as a legacy carrier, and do not build a new integration on it.
 
   - name: VerifiableCredential
     from: $defs/VerifiableCredential

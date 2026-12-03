@@ -9,12 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The bundled payment gateway client verifies Ed25519 proofs over the raw signing input or the `atum ld-proof v1` text, and knows the optional `ChainDefaults.escrows` list. Solana payments made through this package still sign the raw hash, as every v4 escrow requires.
 - Supports `mppx` up to 0.21.2 (peer range `>=0.8.12 <0.21.3`), so `npm install` in a new project resolves without pinning `viem`. Projects on `mppx` 0.8.x keep working unchanged.
 - The bundled Solana escrow encoding keeps a frozen copy of the v4 escrow IDL and names the raw 32 byte hash signing scheme its v4 deposits use. What is signed and sent is unchanged.
 - The bundled payment gateway client's signing library changed how it verifies a presentation. This package does not verify presentations, so its payments are unchanged.
 - The bundled signing-policy library moves to zod 4, matching this package's existing `zod` peer (`^4.4.3`, unchanged). The API and payment behavior do not change.
 - The bundled payment-gateway client types the optional `min_source_amount` on a `decline_summary` entry for the new `SOURCE_AMOUNT_BELOW_FEE_MINIMUM` decline reason. This package does not read `decline_summary`, so its payments are unchanged.
+- The bundled payment-gateway client types the new required `request_hash`, `next_steps`, `submit_endpoint` and `funds_moved` members of `PreparePaymentResponse`, with the new `PrepareNextStep`, `PrepareSubmitEndpoint` and `PrepareSubmitMethod` types, and the `413`, `500` and `503` answers of `preparePayment`. Payments made through this package never call `preparePayment`, so they behave as before.
 - The bundled payment-gateway client's quote-request response types gain an optional `error`. Payments made through this package never create a quote request, so they behave as before.
 - The package moved within the protocol repository, from `schemas/apis/payment-gateway/v1/bindings/mppx-atum-escrow/` to `schemas/apis/payment-gateway/v1/bindings/typescript/mppx-atum-escrow/`, beside the other payment-gateway bindings split by language. Only the manifest `homepage` and `repository.directory` change; the published name, entry points and behavior do not.
 - The bundled payment-gateway client knows the `MISSING_QUOTE_SELECTOR` code, and the `QUOTE_SELECTOR_NOT_ALLOWED` and `RESERVER_MISMATCH` messages no longer describe leaving `quote_selector` out. Payments made through this package never create a quote request, so they behave as before.
