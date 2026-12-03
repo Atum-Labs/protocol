@@ -48,13 +48,20 @@ function credentialContextURLProblem(url: string): string | undefined {
     const colon = authority.indexOf(":");
     host = colon === -1 ? authority : authority.slice(0, colon);
   }
-  host = host.toLowerCase().replace(/\.+$/, "");
+  host = trimTrailingDots(host.toLowerCase());
   if (host === "") return "must name a host";
   for (const atum of ATUM_SCHEMAS_HOSTS) {
     if (host === atum || host.endsWith(`.${atum}`)) return "is in Atum's own context namespace";
   }
   if (isBundledContext(url)) return "is a bundled context and can't be replaced";
   return undefined;
+}
+
+// A loop, not /\.+$/, which backtracks quadratically on a long run of dots.
+function trimTrailingDots(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === ".") end--;
+  return s.slice(0, end);
 }
 
 function credentialContextDocumentProblem(doc: unknown): string | undefined {
@@ -206,7 +213,7 @@ function reservedIRI(iri: string): boolean {
     let host = end === -1 ? rest : rest.slice(0, end);
     const colon = host.indexOf(":");
     if (colon !== -1) host = host.slice(0, colon);
-    host = host.replace(/\.+$/, "");
+    host = trimTrailingDots(host);
     if (ATUM_SCHEMAS_HOSTS.some((atum) => host === atum || host.endsWith(`.${atum}`))) return true;
   }
   return false;

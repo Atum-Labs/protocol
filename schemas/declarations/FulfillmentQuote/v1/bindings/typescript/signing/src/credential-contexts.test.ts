@@ -20,6 +20,14 @@ describe("checkCredentialContexts: context documents", () => {
     else expect(check).not.toThrow();
   });
 
+  it("reads a host with a long run of dots quickly", () => {
+    const host = `a${".".repeat(200_000)}b`;
+    const contexts = { [`https://${host}/v1`]: { "@context": { note: `https://${host}/vocab#note` } } };
+    const started = Date.now();
+    expect(() => checkCredentialContexts(contexts, "test")).not.toThrow();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it("undefined and empty pass", () => {
     expect(() => checkCredentialContexts(undefined, "test")).not.toThrow();
     expect(() => checkCredentialContexts({}, "test")).not.toThrow();
