@@ -130,8 +130,10 @@ export interface BuildEnvelopeOptions {
    * The signature covers only the terms a context defines. Each URL must be a plain `https://`
    * URL (printable ASCII, no user part, fragment, backslash or percent-encoded host) outside
    * `schemas.atum.xyz` and `schemas.atum.network`, and not a context this library already
-   * bundles; each document must be an object with an `@context` member. Anything else is
-   * refused before signing.
+   * bundles; each document must be an object with an `@context` member that only adds the
+   * partner's own terms, none mapped into the W3C credentials, security or RDF namespaces or
+   * under Atum's hosts (see docs/signing.md, "Partner credentials"). Anything else is refused
+   * before signing.
    */
   extraCredentialContexts?: Record<string, unknown>;
 }

@@ -482,6 +482,21 @@ describe("verifyVP: rejection paths", () => {
     }
   });
 
+  // Mirror of Go's TestVerifyVP_AcceptsAnIssuanceDateJustAfterTheZeroInstant: only the zero
+  // instant itself stands for a missing issuanceDate.
+  describe("verifies an issuanceDate just after the zero instant", () => {
+    for (const value of ["0001-01-01T00:00:00.5Z", "0001-01-01T00:00:00.0000005Z"]) {
+      for (const [suite, sign] of signers) {
+        it(`${value} (${suite})`, async () => {
+          const { signed, holder } = await sign((vc) => {
+            vc.issuanceDate = value;
+          });
+          await expect(verifyVP(signed, happyOpts(holder))).resolves.toBeDefined();
+        });
+      }
+    }
+  });
+
   // An expirationDate that is present must be a date string, as Go's decoder
   // requires. Null still means no expiry, and the zero instant is a past
   // expiry, as in Go's TestVerifyVP_ZeroInstantExpirationDateIsExpired.

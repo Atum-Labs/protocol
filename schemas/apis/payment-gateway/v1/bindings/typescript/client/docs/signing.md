@@ -298,6 +298,16 @@ The rules for a supplied context, the same on every call that takes one:
   backslash or percent-encoded host, outside `schemas.atum.xyz` and `schemas.atum.network`, and
   not a context this library already bundles. Each document is an object with an `@context`
   member. Anything else is refused before anything is signed or checked.
+- **Each document only adds the partner's own terms.** Its `@context` is an object, a URL or a
+  list of them. A term maps to an IRI outside the W3C credentials, security and RDF namespaces
+  and outside `schemas.atum.xyz` and `schemas.atum.network`, written in full
+  (`"riskScore": "https://partner.example/vocab#riskScore"`) or as a compact IRI whose prefix a
+  term of the same context object defines, or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
+  `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
+  under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
+  itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So
+  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base` and
+  `@import` are refused.
 - **Only the terms the context defines are signed.** Canonicalization drops a claim the context
   does not define, so it can change without breaking the partner's signature or yours. Rely only
   on claims the partner's context defines.

@@ -133,6 +133,9 @@ var (
 	// ErrVCUnsupportedProofType: the proof type is neither EcdsaSecp256k1RecoverySignature2020
 	// nor Ed25519Signature2020.
 	ErrVCUnsupportedProofType = fqsigning.ErrVPVCUnsupportedProofType
+	// ErrVCMalformed: the credential can't be read as one to check, such as a credential with an
+	// empty issuer or an issuer that is neither a string nor an object with an id.
+	ErrVCMalformed = fqsigning.ErrMalformedQuote
 	// ErrCredentialContextRefused: a supplied context breaks the rules
 	// EnvelopeOptions.ExtraCredentialContexts documents. BuildEnvelope and VerifyEnvelope wrap it too.
 	ErrCredentialContextRefused = fqsigning.ErrCredentialContextRefused
@@ -149,6 +152,10 @@ func VerifyVCProof(ctx context.Context, rawVC json.RawMessage, resolver IssuerKe
 	var vc fqe.VerifiableCredential
 	if err := json.Unmarshal(rawVC, &vc); err != nil {
 		return fmt.Errorf("pgclient: VerifyVCProof: the credential is not a W3C credential: %w", err)
+	}
+	// The library would ask the resolver for the keys of an empty issuer.
+	if issuer, ok := vc.Issuer.(string); ok && issuer == "" {
+		return fmt.Errorf("pgclient: VerifyVCProof: the credential's issuer is empty: %w", ErrVCMalformed)
 	}
 	if err := fqsigning.VerifyVCProof(vc, rawVC, resolver, fqsigning.VerifyVCProofOptions{
 		Context:                 ctx,

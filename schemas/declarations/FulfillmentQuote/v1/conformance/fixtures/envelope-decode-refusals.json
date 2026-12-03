@@ -728,6 +728,41 @@
       "member": "issuanceDate",
       "value": "2026-01-01T00:00:60Z",
       "refused": true
+    },
+    {
+      "name": "credential issuanceDate on 29 February 2100, not a leap year",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2100-02-29T00:00:00Z",
+      "refused": true
+    },
+    {
+      "name": "credential issuanceDate on 29 February 2000, a leap year",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "2000-02-29T00:00:00Z",
+      "refused": false
+    },
+    {
+      "name": "credential issuanceDate half a second into year 1",
+      "at": "credential",
+      "member": "issuanceDate",
+      "value": "0001-01-01T00:00:00.5Z",
+      "refused": false
+    },
+    {
+      "name": "holder with an empty account",
+      "at": "envelope",
+      "member": "holder",
+      "value": "did:pkh:eip155:",
+      "refused": true
+    },
+    {
+      "name": "version 1.0x",
+      "at": "envelope",
+      "member": "version",
+      "value": "1.0x",
+      "refused": true
     }
   ]
 }

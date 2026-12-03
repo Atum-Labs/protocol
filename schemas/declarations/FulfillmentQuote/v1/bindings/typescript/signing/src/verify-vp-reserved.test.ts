@@ -414,14 +414,68 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     await expect(verifyVP(signed, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
   });
 
-  it("checks a credential whose supplied context aliases the reserved type's IRI", async () => {
+  // Mirror of Go's TestVerifyVP_SuppliedContextAliasingReservedType_IsRefused.
+  it("refuses a supplied context that aliases the reserved type's IRI, under trust of every issuer", async () => {
     const { wallet, holder } = newHolder();
     const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
     const aliased = partnerVC(IMPOSTOR, holder, PARTNER_MEMBERSHIP_CONTEXT_URL, "PartnerMembershipCredential", false);
     const contexts = { [PARTNER_MEMBERSHIP_CONTEXT_URL]: PARTNER_MEMBERSHIP_CONTEXT };
     const signed = await signWithContexts(wallet, holder, [kta, aliased], contexts);
 
-    await expectCheckedNotPassedThrough(signed, strictOpts(holder, { extraCredentialContexts: contexts }));
+    const opts = strictOpts(holder, {
+      extraCredentialContexts: contexts,
+      isIssuerTrusted: () => ({ allowed: true, enforced: true }),
+    });
+    await expect(verifyVP(signed, opts)).rejects.toThrow(
+      /extraCredentialContexts: credential context refused: .* must not map the term "PartnerMembershipCredential" into a W3C, security, RDF or Atum namespace/
+    );
+  });
+
+  // Mirror of Go's TestVerifyVP_SuppliedContextRenamingAW3CTerm_IsRefused: an expired
+  // Known-to-Atum credential whose expirationDate is written as "until", a term a supplied
+  // context maps to the W3C expiry: the context is refused before anything is verified. The
+  // control: the credential as issued is refused as expired.
+  it("refuses a supplied context that renames the W3C expiry of an expired credential", async () => {
+    const untilContextURL = "https://partner.example/until/v1";
+    const { wallet, holder } = newHolder();
+    const body: Record<string, unknown> = {
+      "@context": [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL],
+      id: "urn:uuid:vc-expired-renamed",
+      type: ["VerifiableCredential", KTA],
+      issuer: TRUSTED_ISSUER,
+      issuanceDate: "2026-01-01T00:00:00Z",
+      expirationDate: "2026-03-01T00:00:00Z",
+      credentialSubject: { id: holder, role: "settler" },
+    };
+    const issued = await signVCProofSecp256k1(body, ISSUER_KEY, {
+      verificationMethod: `${TRUSTED_ISSUER}#issuer-key-1`,
+      proofPurpose: "assertionMethod",
+      created: "2026-01-01T00:00:00Z",
+    });
+    const { expirationDate, ...rest } = issued as Record<string, unknown>;
+    const renamed = {
+      ...rest,
+      "@context": [W3C_VC_V1_CONTEXT_URL, KNOWN_TO_ATUM_V1_CONTEXT_URL, untilContextURL],
+      until: expirationDate,
+    };
+    const contexts = {
+      [untilContextURL]: {
+        "@context": {
+          until: {
+            "@id": "https://www.w3.org/2018/credentials#expirationDate",
+            "@type": "http://www.w3.org/2001/XMLSchema#dateTime",
+          },
+        },
+      },
+    };
+    const { vmSet } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
+    const opts = strictOpts(holder, { verifyVCProofs: { resolve: async () => vmSet } });
+
+    await expect(verifyVP(await signPresentation(wallet, holder, [issued]), opts)).rejects.toThrow(/expired/);
+    const signed = await signWithContexts(wallet, holder, [renamed], contexts);
+    await expect(verifyVP(signed, { ...opts, extraCredentialContexts: contexts })).rejects.toThrow(
+      /extraCredentialContexts: credential context refused: .* must not map the term "until" into a W3C, security, RDF or Atum namespace/
+    );
   });
 
   it("refuses a supplied context that would replace a bundled or envelope context, in either option", async () => {
@@ -429,7 +483,7 @@ describe("verifyVP: partner credentials under their own contexts", () => {
     const { vc: kta } = await signedKnownToAtumVC(ISSUER_KEY, TRUSTED_ISSUER, holder);
     const signed = await signPresentation(wallet, holder, [kta]);
     await expect(
-      verifyVP(signed, strictOpts(holder, { extraCredentialContexts: { [KNOWN_TO_ATUM_V1_CONTEXT_URL]: PARTNER_MEMBERSHIP_CONTEXT } }))
+      verifyVP(signed, strictOpts(holder, { extraCredentialContexts: { [W3C_VC_V1_CONTEXT_URL]: PARTNER_CONTEXT } }))
     ).rejects.toThrow(/extraCredentialContexts: .* is a bundled context/);
     await expect(
       verifyVP(

@@ -549,6 +549,30 @@ describe('verifyVCProof', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('verifies an issuer written as an object with an id: the same issuer, under the same signature', async () => {
+    const vc = { ...partnerCredential(), issuer: { id: partnerCredential().issuer } };
+    await expect(
+      verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() }),
+    ).resolves.toBeUndefined();
+  });
+
+  // A credential with an empty issuer, signed with a key its resolver answers for under a relative
+  // id: the key check would read "<issuer>#" as "#".
+  it('refuses an empty issuer', async () => {
+    const relativeKey = '#key-1';
+    const { proof: _proof, ...body } = partnerCredential();
+    const vc = await ldSigning.signVCProofSecp256k1({ ...body, issuer: '' }, wallet.privateKey, {
+      verificationMethod: relativeKey,
+      proofPurpose: 'assertionMethod',
+      created: '2026-01-01T00:00:00Z',
+      extraCredentialContexts: partnerContexts(),
+    });
+    const [key] = await issuerKeys.resolve('did:web:atumlabs.xyz');
+    const resolver: IssuerKeyResolver = { resolve: async () => [{ ...key, id: relativeKey }] };
+    const refusal = verifyVCProof(vc, resolver, { extraCredentialContexts: partnerContexts() });
+    await expect(refusal).rejects.toMatchObject({ reason: 'malformedQuote' });
+  });
+
   it('refuses a claim the partner context defines, changed after signing', async () => {
     const vc = partnerCredential();
     vc.credentialSubject.riskScore = 'high';
@@ -576,30 +600,39 @@ describe('verifyVCProof', () => {
   });
 
   // The issuer's key, also pinned under another issuer's DID: a resolver that answers with its
-  // pinned keys whoever is asked would let that other issuer's proof stand for this issuer.
-  it('refuses a key of another issuer', async () => {
-    const otherKey = 'did:web:other-issuer.example#key-1';
-    const { proof: _proof, ...body } = partnerCredential();
-    const vc = await ldSigning.signVCProofSecp256k1(body, wallet.privateKey, {
-      verificationMethod: otherKey,
-      proofPurpose: 'assertionMethod',
-      created: '2026-01-01T00:00:00Z',
-      extraCredentialContexts: partnerContexts(),
-    });
-    const [key] = await issuerKeys.resolve('did:web:atumlabs.xyz');
-    const resolver: IssuerKeyResolver = { resolve: async () => [{ ...key, id: otherKey }, key] };
-    const refusal = verifyVCProof(vc, resolver, { extraCredentialContexts: partnerContexts() });
-    await expect(refusal).rejects.toMatchObject({ reason: 'issuerKeyMismatch' });
-    await expect(refusal).rejects.toThrow(/is not a key of issuer/);
-  });
+  // pinned keys whoever is asked would let that other issuer's proof stand for this issuer. One DID
+  // starts with the issuer's own, so only the "#" after it tells them apart.
+  it.each(['did:web:other-issuer.example#key-1', 'did:web:atumlabs.xyz.evil.example#key-1'])(
+    'refuses a key of another issuer: %s',
+    async (otherKey) => {
+      const { proof: _proof, ...body } = partnerCredential();
+      const vc = await ldSigning.signVCProofSecp256k1(body, wallet.privateKey, {
+        verificationMethod: otherKey,
+        proofPurpose: 'assertionMethod',
+        created: '2026-01-01T00:00:00Z',
+        extraCredentialContexts: partnerContexts(),
+      });
+      const [key] = await issuerKeys.resolve('did:web:atumlabs.xyz');
+      const resolver: IssuerKeyResolver = { resolve: async () => [{ ...key, id: otherKey }, key] };
+      const refusal = verifyVCProof(vc, resolver, { extraCredentialContexts: partnerContexts() });
+      await expect(refusal).rejects.toMatchObject({ reason: 'issuerKeyMismatch' });
+      await expect(refusal).rejects.toThrow(/is not a key of issuer/);
+    },
+  );
 
-  it('refuses a credential issued by a did:pkh account', async () => {
-    const vc = {
-      ...partnerCredential(),
-      issuer: holder,
-      proof: { ...partnerCredential().proof, verificationMethod: `${holder}#blockchainAccountId` },
-    };
-    const refusal = verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() });
-    await expect(refusal).rejects.toMatchObject({ reason: 'issuerNotHolder' });
-  });
+  it.each([holder, holder.replace(/^did:pkh:/, 'DID:PKH:')])(
+    'refuses a credential issued by a did:pkh account: %s',
+    async (issuer) => {
+      const vc = {
+        ...partnerCredential(),
+        issuer,
+        proof: {
+          ...partnerCredential().proof,
+          verificationMethod: `${issuer}#blockchainAccountId`,
+        },
+      };
+      const refusal = verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() });
+      await expect(refusal).rejects.toMatchObject({ reason: 'issuerNotHolder' });
+    },
+  );
 });

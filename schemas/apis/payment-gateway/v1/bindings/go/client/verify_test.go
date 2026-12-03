@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,6 +266,17 @@ func TestVerifyVCProof_VerifiesAPartnerCredentialWithItsContext(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// An issuer written as an object with an id names the same issuer, under the same signature.
+func TestVerifyVCProof_VerifiesAnIssuerWrittenAsAnObject(t *testing.T) {
+	var vc map[string]any
+	require.NoError(t, json.Unmarshal(partnerCredential(t), &vc))
+	vc["issuer"] = map[string]any{"id": vc["issuer"]}
+	raw, err := json.Marshal(vc)
+	require.NoError(t, err)
+	err = VerifyVCProof(context.Background(), raw, issuerKeys(t), VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
+	require.NoError(t, err)
+}
+
 func TestVerifyVCProof_RefusesAPartnerClaimChangedAfterSigning(t *testing.T) {
 	var vc map[string]any
 	require.NoError(t, json.Unmarshal(partnerCredential(t), &vc))
@@ -292,37 +304,42 @@ func TestVerifyVCProof_RefusesBytesThatAreNotACredential(t *testing.T) {
 }
 
 func TestVerifyVCProof_RefusesACredentialIssuedByADIDPKHAccount(t *testing.T) {
-	holder := DIDForAccount(fixtureChainID, fixtureAccount)
-	vc := json.RawMessage(`{
-		"@context": ["https://www.w3.org/2018/credentials/v1"],
-		"id": "urn:uuid:holder-issued",
-		"type": ["VerifiableCredential"],
-		"issuer": "` + holder + `",
-		"issuanceDate": "2026-04-01T00:00:00Z",
-		"credentialSubject": {"id": "` + holder + `"},
-		"proof": {
-			"type": "EcdsaSecp256k1RecoverySignature2020",
-			"created": "2026-04-01T00:00:00Z",
-			"verificationMethod": "` + holder + `#blockchainAccountId",
-			"proofPurpose": "assertionMethod",
-			"jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..AA"
-		}
-	}`)
-	err := VerifyVCProof(context.Background(), vc, issuerKeys(t), VerifyVCProofOptions{})
-	require.ErrorIs(t, err, ErrVCIssuerNotHolder)
+	account := DIDForAccount(fixtureChainID, fixtureAccount)
+	for _, holder := range []string{account, "DID:PKH:" + strings.TrimPrefix(account, "did:pkh:")} {
+		t.Run(holder, func(t *testing.T) {
+			vc := json.RawMessage(`{
+				"@context": ["https://www.w3.org/2018/credentials/v1"],
+				"id": "urn:uuid:holder-issued",
+				"type": ["VerifiableCredential"],
+				"issuer": "` + holder + `",
+				"issuanceDate": "2026-04-01T00:00:00Z",
+				"credentialSubject": {"id": "` + holder + `"},
+				"proof": {
+					"type": "EcdsaSecp256k1RecoverySignature2020",
+					"created": "2026-04-01T00:00:00Z",
+					"verificationMethod": "` + holder + `#blockchainAccountId",
+					"proofPurpose": "assertionMethod",
+					"jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..AA"
+				}
+			}`)
+			err := VerifyVCProof(context.Background(), vc, issuerKeys(t), VerifyVCProofOptions{})
+			require.ErrorIs(t, err, ErrVCIssuerNotHolder)
+		})
+	}
 }
 
-// The issuer's key, also pinned under another issuer's DID: a resolver that answers with its
-// pinned keys whoever is asked would let that other issuer's proof stand for this issuer.
-func TestVerifyVCProof_RefusesAKeyOfAnotherIssuer(t *testing.T) {
-	const otherKey = "did:web:other-issuer.example#key-1"
+// A credential with an empty issuer, signed with a key its resolver answers for under a relative
+// id: the key check would read "<issuer>#" as "#".
+func TestVerifyVCProof_RefusesAnEmptyIssuer(t *testing.T) {
+	const relativeKey = "#key-1"
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(partnerCredential(t), &body))
 	delete(body, "proof")
+	body["issuer"] = ""
 	priv, err := crypto.HexToECDSA(fixtureKey)
 	require.NoError(t, err)
 	signed, err := fqsigning.SignVCProofSecp256k1WithOptions(body, priv, fqsigning.SignVCProofOptions{
-		VerificationMethod:      otherKey,
+		VerificationMethod:      relativeKey,
 		ProofPurpose:            "assertionMethod",
 		Created:                 "2026-01-01T00:00:00Z",
 		ExtraCredentialContexts: partnerContexts(t),
@@ -331,11 +348,45 @@ func TestVerifyVCProof_RefusesAKeyOfAnotherIssuer(t *testing.T) {
 	vc, err := json.Marshal(signed)
 	require.NoError(t, err)
 
-	keys := issuerKeys(t).(pinnedIssuerKeys).keys
-	other := keys[0]
-	other.ID = otherKey
-	resolver := pinnedIssuerKeys{keys: append(VerificationMethodSet{other}, keys...)}
-	err = VerifyVCProof(context.Background(), vc, resolver, VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
-	require.ErrorIs(t, err, ErrVCIssuerKeyMismatch)
-	require.ErrorContains(t, err, "is not a key of issuer")
+	key := issuerKeys(t).(pinnedIssuerKeys).keys[0]
+	key.ID = relativeKey
+	err = VerifyVCProof(context.Background(), vc, pinnedIssuerKeys{keys: VerificationMethodSet{key}},
+		VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
+	require.ErrorIs(t, err, ErrVCMalformed)
+	require.ErrorContains(t, err, "the credential's issuer is empty")
+}
+
+// The issuer's key, also pinned under another issuer's DID: a resolver that answers with its
+// pinned keys whoever is asked would let that other issuer's proof stand for this issuer. One DID
+// starts with the issuer's own, so only the "#" after it tells them apart.
+func TestVerifyVCProof_RefusesAKeyOfAnotherIssuer(t *testing.T) {
+	for _, otherKey := range []string{
+		"did:web:other-issuer.example#key-1",
+		"did:web:atumlabs.xyz.evil.example#key-1",
+	} {
+		t.Run(otherKey, func(t *testing.T) {
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(partnerCredential(t), &body))
+			delete(body, "proof")
+			priv, err := crypto.HexToECDSA(fixtureKey)
+			require.NoError(t, err)
+			signed, err := fqsigning.SignVCProofSecp256k1WithOptions(body, priv, fqsigning.SignVCProofOptions{
+				VerificationMethod:      otherKey,
+				ProofPurpose:            "assertionMethod",
+				Created:                 "2026-01-01T00:00:00Z",
+				ExtraCredentialContexts: partnerContexts(t),
+			})
+			require.NoError(t, err)
+			vc, err := json.Marshal(signed)
+			require.NoError(t, err)
+
+			keys := issuerKeys(t).(pinnedIssuerKeys).keys
+			other := keys[0]
+			other.ID = otherKey
+			resolver := pinnedIssuerKeys{keys: append(VerificationMethodSet{other}, keys...)}
+			err = VerifyVCProof(context.Background(), vc, resolver, VerifyVCProofOptions{ExtraCredentialContexts: partnerContexts(t)})
+			require.ErrorIs(t, err, ErrVCIssuerKeyMismatch)
+			require.ErrorContains(t, err, "is not a key of issuer")
+		})
+	}
 }

@@ -68,7 +68,7 @@ import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
 import { newReservedTypeMatcher } from "./reserved-types.js";
-import { isBundledContext } from "./credential-contexts.js";
+import { credentialContextsProblem, isBundledContext } from "./credential-contexts.js";
 import { envelopeDecodeProblem, member, parseGoTime } from "./envelope-decode.js";
 import {
   assertDeclarationContextSupplied,
@@ -205,11 +205,12 @@ export interface VerifyVPOptions {
   // document as content it holds and pins, never as a URL to fetch.
   //
   // Overlaid on the per-call loader together with extraEnvelopeContexts, for
-  // the holder signature and for reserved-type matching. A key that equals a
-  // bundled context URL or an extraEnvelopeContexts key is refused before
-  // anything is verified, so a supplied context can never replace one of
-  // Atum's; a term it defines that stands for a reserved type's IRI makes the
-  // credential reserved. Mirror of Go VerifyVPOptions.ExtraCredentialContexts.
+  // the holder signature and for reserved-type matching, and on the loader of each credential's
+  // own proof check (verifyVCProofs). An entry checkCredentialContexts
+  // refuses, or a key that is also an extraEnvelopeContexts key, is refused
+  // before anything is verified, so a supplied context can never replace one
+  // of Atum's contexts or give a W3C, security or Atum term a second name.
+  // Mirror of Go VerifyVPOptions.ExtraCredentialContexts.
   extraCredentialContexts?: Record<string, unknown>;
   // Also accept a secp256k1 holder proof in the typed form a payer's wallet signs: a signature
   // over the EIP-712 digest of PaymentRequestEnvelopeProof{proofHash, docHash}, the same two
@@ -664,7 +665,7 @@ async function applyVCPolicies(
       // Surface the resolver's error verbatim — VPVCProofError
       // already carries the reason tag the perimeter taxonomy
       // routes to a per-reason metric.
-      await verifyVCProof(vc, options.verifyVCProofs);
+      await verifyVCProof(vc, options.verifyVCProofs, { extraCredentialContexts: options.extraCredentialContexts });
       vcProofsVerifiedCount++;
     }
     if (!matchedRequired && vcSatisfiesRequiredTypes(vc, options.requiredVCTypes!)) {
@@ -714,21 +715,20 @@ function verifyLoader(options: VerifyVPOptions): typeof fqLoader {
   return fqLoader.withExtraContexts(extra as Parameters<typeof fqLoader.withExtraContexts>[0]);
 }
 
-// checkExtraContexts refuses a supplied context, in extraEnvelopeContexts or
-// extraCredentialContexts, whose URL is a bundled context, and an
-// extraCredentialContexts key that is also an extraEnvelopeContexts key: a
-// caller may add a vocabulary, never replace one of Atum's. Mirror of the Go
-// canonical's checkExtraContexts.
+// checkExtraContexts refuses an extraEnvelopeContexts URL that is a bundled
+// context, an extraCredentialContexts entry checkCredentialContexts refuses, and
+// an extraCredentialContexts key that is also an extraEnvelopeContexts key: a
+// caller may add a vocabulary, never replace or rename one of Atum's. Mirror of
+// the Go canonical's checkExtraContexts.
 function checkExtraContexts(options: VerifyVPOptions): void {
   for (const url of Object.keys(options.extraEnvelopeContexts ?? {})) {
     if (isBundledContext(url)) {
       throw new Error(`verifyVP: extraEnvelopeContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
     }
   }
+  const problem = credentialContextsProblem(options.extraCredentialContexts);
+  if (problem !== undefined) throw new Error(`verifyVP: extraCredentialContexts: ${problem}`);
   for (const url of Object.keys(options.extraCredentialContexts ?? {})) {
-    if (isBundledContext(url)) {
-      throw new Error(`verifyVP: extraCredentialContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
-    }
     if (options.extraEnvelopeContexts && Object.prototype.hasOwnProperty.call(options.extraEnvelopeContexts, url)) {
       throw new Error(`verifyVP: extraCredentialContexts: ${JSON.stringify(url)} is also an extraEnvelopeContexts key`);
     }

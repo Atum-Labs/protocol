@@ -374,14 +374,14 @@ describe("conformance: partner credentials under their own contexts", () => {
 
   for (const signer of ["go", "ts"]) {
     const file = `secp256k1-${signer}-vp-partner-alias.json`;
-    it(`${file}: a supplied term for the reserved type's IRI is checked`, async () => {
+    it(`${file}: a supplied term for the reserved type's IRI is refused`, async () => {
       const text = readFixture(file).toString("utf-8");
       const base: VerifyVPOptions = {
         ...vpHappyOpts(holder),
         requiredVCTypes: ["KnownToAtumVerifiableCredential"],
         extraCredentialContexts: contexts("https://partner.example/membership/v1", "partner-membership-v1-context.jsonld"),
       };
-      await expectCheckedNotPassedThrough(text, base);
+      await expect(verifyVP(text, base)).rejects.toThrow(/credential context refused/);
     });
   }
 });
@@ -823,6 +823,23 @@ describe("conformance: a partner credential signed under its own context", () =>
     }
   }
 
+  // Mirror of conformance_test.go's TestConformance_Ed25519ProofValueIsReadByItsExactName.
+  it("an ed25519 proofValue under another letter case is no proofValue", async () => {
+    for (const signer of ["go", "ts"]) {
+      const vc = JSON.parse(readFixture(`ed25519-${signer}-vc-proof-partner.json`).toString("utf-8")) as Record<
+        string,
+        unknown
+      >;
+      const { proofValue, ...proof } = vc.proof as Record<string, unknown>;
+      const renamed = { ...vc, proof: { ...proof, ProofValue: proofValue } };
+      await expect(
+        verifyVCProof(renamed, jwkSidecarResolver("vc-issuer-ed25519.jwk.json"), {
+          extraCredentialContexts: partnerContexts(),
+        })
+      ).rejects.toThrow(/"proofValue" is missing/);
+    }
+  });
+
   it("ed25519 partner fixtures are byte-identical across languages", () => {
     for (const s of PARTNER_SUITES.filter((p) => p.suite === "ed25519")) {
       for (const kind of ["vc-proof-partner", "pre-vp-partner"]) {
@@ -852,10 +869,45 @@ describe("conformance: a PaymentRequestEnvelope carrying a partner credential", 
           verifyVCProof(partner, jwkSidecarResolver(s.sidecar), { extraCredentialContexts: partnerContexts() })
         ).resolves.toBeUndefined();
 
+        // A partner credential declaring a required type has its proof checked under the same
+        // contexts.
+        const checked = await verifyVP(text, {
+          ...opts,
+          requiredVCTypes: ["PartnerAttestationCredential"],
+          verifyVCProofs: jwkSidecarResolver(s.sidecar),
+        });
+        expect(checked.vcProofsVerifiedCount).toBe(1);
+        expect(checked.attestedClaims).toHaveLength(1);
+        expect(checked.passThroughClaims).toHaveLength(1);
+
+        // verifyVP refuses what checkCredentialContexts refuses.
+        const httpURL = { "http://partner.example/credentials/v1": partnerContexts()[PARTNER_CONTEXT_URL] };
+        await expect(verifyVP(text, { ...opts, extraCredentialContexts: httpURL })).rejects.toThrow(
+          /credential context refused: .* must be an https URL/
+        );
+
         await expect(verifyVP(text, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
         await expect(verifyVP(text, { ...opts, expectedChallenge: "req-fixture-2" })).rejects.toThrow();
       });
     }
+  }
+});
+
+// Mirror of conformance_test.go's TestConformance_CredentialContextDocumentRefusals: both
+// languages give every row of the committed table its verdict. Each row's context is JSON text,
+// the @context of a document supplied under a partner URL.
+describe("conformance: credential context document refusals", () => {
+  const table = JSON.parse(readFixture("credential-context-document-refusals.json").toString("utf-8")) as {
+    contexts: { name: string; context: string; refused: boolean }[];
+  };
+  it("has rows", () => expect(table.contexts.length).toBeGreaterThan(0));
+  for (const row of table.contexts) {
+    it(`${row.name}: ${row.refused ? "refused" : "accepted"}`, () => {
+      const document = { "@context": JSON.parse(row.context) as unknown };
+      const check = () => checkCredentialContexts({ [PARTNER_CONTEXT_URL]: document }, "test");
+      if (row.refused) expect(check).toThrow(/^test: credential context refused: /);
+      else expect(check).not.toThrow();
+    });
   }
 });
 

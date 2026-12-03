@@ -117,7 +117,7 @@ and `partner-type-alias-v1-context.jsonld`
 | File | The second credential | Both verifiers |
 |---|---|---|
 | `secp256k1-{go,ts}-vp-partner-context.json` | a `PartnerAttestationCredential` from an unlisted issuer, expired, about another account | pass it through, byte-identical, with the context supplied; refuse the presentation without it |
-| `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: it is reserved |
+| `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse its context before verifying: the term maps under Atum's schemas host |
 | `secp256k1-{go,ts}-vp-partner-type-alias.json` | a credential whose `type` declares only `VerifiableCredential` and whose `vctype` holds the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: JSON-LD gives it the Known-to-Atum type, so it is reserved |
 
 ## Partner credential fixtures
@@ -160,6 +160,25 @@ both give every row its verdict. A supplied context URL is accepted only when:
 - it is not a context the verifier already bundles.
 
 Its document must be the parsed context, an object with an `@context` member.
+
+`credential-context-document-refusals.json` lists context documents, each as
+JSON text, and whether the same checks refuse them. A document is accepted only
+when its `@context` (an object, a URL or a list of them, scoped contexts
+included) sets no keyword but `@version`, `@protected`, `@propagate`,
+`@language` and `@direction`, and every term:
+
+- has a name that is not empty and has no colon;
+- maps to an IRI, written in full or as a compact IRI whose prefix a term of
+  the same context object defines, that is outside the W3C credentials, security and RDF
+  namespaces (in any letter case) and outside Atum's schemas hosts, or aliases
+  `@id` or `@type`;
+- as an expanded definition, has `@id` or `@reverse` and sets nothing but
+  `@id`, `@reverse`, `@type` (an IRI or `@id`), `@container` (`@set`, `@list`
+  or `@language`), a scoped `@context`, `@protected` and `@prefix` (booleans),
+  `@language` and `@direction`.
+
+So a supplied context adds a partner's terms and never renames a W3C or Atum
+term.
 
 ## Presentation shapes
 
