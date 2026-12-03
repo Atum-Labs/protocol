@@ -124,6 +124,14 @@ or with the error that actually applies. Returning `SERVICE_PAUSED` for such a
 request would tell the caller that nothing happened when something did, which is
 the one mistake this code exists to prevent.
 
+### A settlement provider that declines an award
+
+`QUOTE_NOT_HONORED` means the settlement provider chosen for the payment reported
+that it declined the payment before making any deposit, because it could no longer
+pay it out. The payment is spent: a quote award starts again from a new quote
+request, and a payment from a new `request_id`. If a deposit for the payment ever
+appears, contact support with the `payment_id`.
+
 ### Limit refusals
 
 A payment refused for a dollar limit names the limit, so a caller can tell it from any

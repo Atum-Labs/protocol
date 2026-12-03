@@ -16,11 +16,11 @@ import { ethers } from 'ethers';
 import { x402Client } from '@x402/core/client';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
 import { x402ResourceServer } from '@x402/core/server';
-import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
-import { AtumEscrowServerScheme, type AtumEscrowServerConfig } from '../server';
+import type { PaymentPayload, PaymentRequired } from '@x402/core/types';
+import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import { atumEscrowRequestId } from '../request-id';
-import { httpRequest } from '../server/test-support';
+import { httpRequest, pricedRequirement } from '../server/test-support';
 import { PAYMENT_IDENTIFIER, toPaymentIdentifier } from '../payment-identifier';
 import { wrapFetchWithAtumPayment } from './index';
 
@@ -105,15 +105,7 @@ async function paymentRequired(
   server.register(SOURCE_NETWORK, scheme);
   // The scheme shapes each accept first, as x402's middleware would, so the 402 carries the
   // corridor data a payer needs.
-  const accept = await scheme.enhancePaymentRequirements({
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: SOURCE_ASSET,
-    amount: '10300000',
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  } as PaymentRequirements);
+  const accept = await pricedRequirement(scheme, atumEscrowPrice(serverConfig), SOURCE_NETWORK);
   return server.createPaymentRequiredResponse(
     [accept],
     { url: RESOURCE, method: 'GET' } as never,

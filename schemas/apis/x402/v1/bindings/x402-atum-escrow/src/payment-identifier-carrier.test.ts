@@ -17,11 +17,11 @@ import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
 import { x402Client } from '@x402/core/client';
 import { x402ResourceServer } from '@x402/core/server';
-import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402/core/types';
-import { AtumEscrowServerScheme, type AtumEscrowServerConfig } from './server';
+import type { PaymentPayload, PaymentRequired } from '@x402/core/types';
+import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './server';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from './client';
 import { atumEscrowRequestId } from './request-id';
-import { httpRequest } from './server/test-support';
+import { httpRequest, pricedRequirement } from './server/test-support';
 import {
   PAYMENT_IDENTIFIER,
   declarePaymentIdentifier,
@@ -101,16 +101,6 @@ const ID = 'pay_order_4711_a1b2c3d4';
 /** A second purchase, for the "two purchases stay distinct" property. */
 const OTHER_ID = 'pay_order_4712_a1b2c3d4';
 
-const baseOption = {
-  scheme: 'atum-escrow',
-  network: SOURCE_NETWORK,
-  asset: SOURCE_ASSET,
-  amount: '10300000',
-  payTo: '',
-  maxTimeoutSeconds: 60,
-  extra: {},
-} as const;
-
 /**
  * Build a 402 the way the real resource server does: the scheme shapes each accept first
  * (`enhancePaymentRequirements`, as x402's middleware would), then core assembles the response.
@@ -122,7 +112,7 @@ async function build402(
   const server = new x402ResourceServer();
   server.register(SOURCE_NETWORK, scheme);
   const paymentRequired = await server.createPaymentRequiredResponse(
-    [await scheme.enhancePaymentRequirements({ ...baseOption } as PaymentRequirements)],
+    [await pricedRequirement(scheme, atumEscrowPrice(config), SOURCE_NETWORK)],
     { url: 'https://api.example.com/report', method: 'GET' } as never,
     undefined,
     declaredExtensions,

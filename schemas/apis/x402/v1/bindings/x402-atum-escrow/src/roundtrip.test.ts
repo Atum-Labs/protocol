@@ -17,17 +17,32 @@ import Ajv2020 from 'ajv/dist/2020';
 import addFormats from 'ajv-formats';
 import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentPayload, PaymentRequirements } from '@x402/core/types';
-import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './server';
-import { buildRequirement } from './server/test-support';
+import {
+  AtumEscrowServerScheme,
+  atumEscrowPrice,
+  type AtumEscrowServerConfig,
+  type AtumEscrowSourceAsset,
+  type AtumEscrowSourceEscrow,
+} from './server';
+import { buildRequirement, pricedBase } from './server/test-support';
 import { PAYMENT_IDENTIFIER } from './payment-identifier';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from './client';
 import type { SolanaSigner } from './chain-adapters';
 import { AtumEscrowFacilitatorScheme, type PaymentSubmitter } from './facilitator';
+import { maxSourceAmount } from './source-cap';
 
 const SOURCE_NETWORK = 'eip155:8453';
 const SOURCE_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 
-const serverConfig: AtumEscrowServerConfig = {
+/**
+ * A config whose every source names a single token, so a test reads that token's fields straight
+ * off the fixture; still assignable to the config type, which also admits a source listing several.
+ */
+type SingleTokenConfig = Omit<AtumEscrowServerConfig, 'sources'> & {
+  sources: Record<string, AtumEscrowSourceEscrow & AtumEscrowSourceAsset>;
+};
+
+const serverConfig: SingleTokenConfig = {
   destination: {
     network: 'eip155:42161',
     asset: '0x52e52f345139e57b87d288c9ea794bb3fbe591c3',
@@ -123,19 +138,7 @@ describe('atum-escrow server→client round-trip', () => {
     });
 
     // Server side: price the source cap, then build the full requirement.
-    const { asset, amount } = await server.parsePrice(
-      atumEscrowPrice(serverConfig),
-      SOURCE_NETWORK,
-    );
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset,
-      amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK);
     const { requirement } = await buildRequirement(server, base);
 
     // Client side: consume exactly that requirement (nothing hand-written in between).
@@ -162,11 +165,150 @@ describe('atum-escrow server→client round-trip', () => {
 
     // Amount property: the client signs the full advertised cap (fulfillmentAmount + markup),
     // and it never exceeds the requirement's amount (the facilitator's accept condition).
-    expect(pr.max_source_amount).toBe(amount);
+    expect(pr.max_source_amount).toBe(base.amount);
     expect(BigInt(pr.max_source_amount) <= BigInt(requirement.amount)).toBe(true);
 
     // The deposit signature recovers to the payer over the exact typed data
     // (message_prehash is a JSON string of the typed data).
+    const { domain, types, message } = JSON.parse(
+      pr.sender_auth.signed_messages[0].message_prehash,
+    );
+    expect(
+      ethers.verifyTypedData(domain, types, message, pr.sender_auth.signed_messages[0].signature),
+    ).toBe(wallet.address);
+  });
+
+  it('server-built requirement for a per-route price drives a valid payment for that fulfillment', async () => {
+    const routeFulfillment = '5000000';
+    // Guards the premise: the configured default would let the default path pass for this route.
+    expect(routeFulfillment).not.toBe(serverConfig.fulfillmentAmount);
+
+    const server = new AtumEscrowServerScheme(serverConfig);
+    const client = new AtumEscrowClientScheme({
+      signer: wallet,
+      now: () => Date.parse('2026-07-08T12:00:00Z'),
+      trust,
+    });
+
+    const priced = await server.parsePrice(
+      { asset: serverConfig.destination.asset, amount: routeFulfillment },
+      SOURCE_NETWORK,
+    );
+    // Shaped as core shapes it: whatever extra the price resolved to seeds the requirement's.
+    const base: PaymentRequirements = {
+      scheme: 'atum-escrow',
+      network: SOURCE_NETWORK,
+      asset: priced.asset,
+      amount: priced.amount,
+      payTo: '',
+      maxTimeoutSeconds: 60,
+      extra: { ...priced.extra },
+    };
+    const { requirement } = await buildRequirement(server, base);
+    const expectedCap = maxSourceAmount({
+      fulfillmentAmount: routeFulfillment,
+      markupBps: serverConfig.markupBps,
+      sourceDecimals: serverConfig.sources[SOURCE_NETWORK]!.decimals,
+      destinationDecimals: serverConfig.destination.decimals,
+    }).toString();
+    expect(requirement.amount).toBe(expectedCap);
+
+    const result = await client.createPaymentPayload(2, requirement, naming(PURCHASE_ID));
+    const payload = {
+      x402Version: result.x402Version,
+      accepted: requirement,
+      payload: result.payload,
+      extensions: result.extensions,
+    };
+    expect(validatePayload(payload), JSON.stringify(ajv.errors)).toBe(true);
+
+    const pr = (result.payload as { paymentRequest: any }).paymentRequest;
+    expect(pr.fulfillment_amount).toBe(routeFulfillment);
+    expect(pr.max_source_amount).toBe(expectedCap);
+
+    const { domain, types, message } = JSON.parse(
+      pr.sender_auth.signed_messages[0].message_prehash,
+    );
+    expect(
+      ethers.verifyTypedData(domain, types, message, pr.sender_auth.signed_messages[0].signature),
+    ).toBe(wallet.address);
+  });
+
+  it('server-built requirement for the second token of a multi-token source drives a valid payment in that token', async () => {
+    // An 18-decimal token of the same money, so a cap computed in the first token's decimals
+    // would be off by 10^12 and could not pass for this one.
+    const second: AtumEscrowSourceAsset = {
+      asset: '0x55d398326f99059fF775485246999027B3197955',
+      symbol: 'USDT',
+      decimals: 18,
+    };
+    const {
+      asset: _asset,
+      symbol: _symbol,
+      decimals: _decimals,
+      ...shared
+    } = serverConfig.sources[SOURCE_NETWORK]!;
+    const multiConfig: AtumEscrowServerConfig = {
+      ...serverConfig,
+      sources: {
+        [SOURCE_NETWORK]: {
+          ...shared,
+          assets: [{ asset: SOURCE_ASSET, symbol: 'USDC', decimals: 6 }, second],
+        },
+      },
+    };
+    const multiTrust: TrustResolver = async (network) => {
+      const roles = await trust(network);
+      if (network !== SOURCE_NETWORK) return roles;
+      return {
+        ...roles,
+        tokens: [
+          ...roles.tokens,
+          { symbol: second.symbol, address: second.asset, decimals: second.decimals },
+        ],
+      };
+    };
+
+    const routeFulfillment = '5000000';
+    const server = new AtumEscrowServerScheme(multiConfig);
+    const client = new AtumEscrowClientScheme({
+      signer: wallet,
+      now: () => Date.parse('2026-07-08T12:00:00Z'),
+      trust: multiTrust,
+    });
+
+    const base = await pricedBase(
+      server,
+      atumEscrowPrice(multiConfig, {
+        fulfillmentAmount: routeFulfillment,
+        sourceAsset: second.asset,
+      }),
+      SOURCE_NETWORK,
+    );
+    const { requirement } = await buildRequirement(server, base);
+    const expectedCap = maxSourceAmount({
+      fulfillmentAmount: routeFulfillment,
+      markupBps: serverConfig.markupBps,
+      sourceDecimals: second.decimals,
+      destinationDecimals: serverConfig.destination.decimals,
+    }).toString();
+    expect(requirement.asset).toBe(second.asset);
+    expect(requirement.amount).toBe(expectedCap);
+
+    const result = await client.createPaymentPayload(2, requirement, naming(PURCHASE_ID));
+    const payload = {
+      x402Version: result.x402Version,
+      accepted: requirement,
+      payload: result.payload,
+      extensions: result.extensions,
+    };
+    expect(validatePayload(payload), JSON.stringify(ajv.errors)).toBe(true);
+
+    const pr = (result.payload as { paymentRequest: any }).paymentRequest;
+    expect(pr.source.asset_identifier).toBe(`${SOURCE_NETWORK}/erc20:${second.asset}`);
+    expect(pr.fulfillment_amount).toBe(routeFulfillment);
+    expect(pr.max_source_amount).toBe(expectedCap);
+
     const { domain, types, message } = JSON.parse(
       pr.sender_auth.signed_messages[0].message_prehash,
     );
@@ -225,19 +367,7 @@ describe('atum-escrow server→client round-trip (Solana source)', () => {
       trust,
     });
 
-    const { asset, amount } = await server.parsePrice(
-      atumEscrowPrice(solServerConfig),
-      SOLANA_NETWORK,
-    );
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOLANA_NETWORK,
-      asset,
-      amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(server, atumEscrowPrice(solServerConfig), SOLANA_NETWORK);
     const { requirement } = await buildRequirement(server, base);
 
     const result = await client.createPaymentPayload(2, requirement, naming(PURCHASE_ID));
@@ -252,7 +382,7 @@ describe('atum-escrow server→client round-trip (Solana source)', () => {
     const pr = (result.payload as { paymentRequest: any }).paymentRequest;
     expect(pr.sender_auth.message_scheme).toBe('SOLANA');
     expect(pr.source.account).toBe(solPubkey);
-    expect(pr.source.asset_identifier).toBe(`${SOLANA_NETWORK}/spl:${asset}`);
+    expect(pr.source.asset_identifier).toBe(`${SOLANA_NETWORK}/spl:${base.asset}`);
     // Ed25519 is not recoverable, so the payer key rides as delegate_signer.
     expect(pr.sender_auth.signed_messages[0].payload.delegate_signer).toBe(solPubkey);
   });
@@ -290,19 +420,7 @@ describe('atum-escrow cross-route replay', () => {
 
   /** Route A and route B: same price, same payTo, different pages. */
   async function routes(): Promise<[PaymentRequirements, PaymentRequirements]> {
-    const { asset, amount } = await server.parsePrice(
-      atumEscrowPrice(serverConfig),
-      SOURCE_NETWORK,
-    );
-    const base: PaymentRequirements = {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset,
-      amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    };
+    const base = await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK);
     const a = (await buildRequirement(server, base, 'https://shop.test/reports/a')).requirement;
     const b = (await buildRequirement(server, base, 'https://shop.test/reports/b')).requirement;
     expect(a.amount).toBe(b.amount);
