@@ -572,7 +572,7 @@ a digest that already has the destination hashed into it, so no field-level poli
   verdict cannot pass for one;
 - `allowEd25519RawPayload` (HEXADECIMAL only), scoped with `wallet_account.address` to the
   verifier's Solana account in `solanaSigners`, emitted only when the sub-org holds a Solana chain.
-  It covers the release and refund hashes and the Solana verdict preimages;
+  It covers the release and refund hashes and the Solana fulfillment verdict preimages;
 - `denyNonTypedDataHashFunctions`, `denyAccountDelegationEncoding`, `denyBatchRawPayloads`,
   `denySignTransaction` (the verifier never signs a transaction) and `denyCredentialChanges`.
 

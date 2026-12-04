@@ -675,7 +675,7 @@ func TestKeyBackend_SolanaRefusesNon32ByteMessage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := b.Sign(context.Background(), msg, solanaKeyID, "solana:x")
-			assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a verdict preimage")
+			assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage")
 		})
 	}
 	assert.Empty(t, f.recorded())
@@ -772,7 +772,7 @@ func TestKeyBackend_SolanaRefusesPayloadsThatAreNeitherHashNorEscrowText(t *test
 		f := newFakeRawPayloadTurnkey(t)
 		b := newTestKeyBackend(t, f)
 		_, err := b.Sign(context.Background(), msg, solanaKeyID, "solana:x")
-		assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a verdict preimage", name)
+		assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage", name)
 		assert.Empty(t, f.recorded(), name)
 	}
 }

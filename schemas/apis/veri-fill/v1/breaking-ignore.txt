@@ -100,7 +100,7 @@ POST /v1/refund added the new `RELEASE_ALREADY_SIGNED` enum value to the `error`
 # A reader that required it must stop requiring it.
 GET /v1/finality-config removed the required property `chains/items/finality_model` from the response with the `200` status
 #
-# CORE-5298 (Tron and Solana verdicts) (2026-12-02) — tron verdicts are signed as TIP-712 typed
+# Tron and Solana verdicts (2026-12-02) — tron verdicts are signed as TIP-712 typed
 # data under the `tip712-secp256k1` scheme, the EIP-712 encoding under the cluster's TVM
 # chainId with Tron addresses as their 20 account bytes, because the signing policy admits
 # verdicts by primary type and domain. `tip191-secp256k1` is removed from the enum. No

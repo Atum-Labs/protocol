@@ -9,7 +9,8 @@
 //     EIP-712 or TIP-712 under the `Atum Verdict` domain, a name no witness or Permit2 shares so it
 //     cannot pass for either. Tron's domain chain id is the cluster's TIP-712 chain id.
 //   - The Solana account signs raw ed25519 payloads: the release or refund hash, and veri-fill's
-//     verdict preimages, which begin with an `atum-verdict/<kind>/1` line.
+//     fulfillment verdict preimages, which begin with an `atum-verdict/fulfillment/1` line. The Go
+//     signer refuses the Solana deposit verdict preimage the spec defines.
 //   - Nothing on the sub-org signs a transaction. The verifier never broadcasts.
 //
 // What it does NOT bind:
@@ -200,7 +201,7 @@ export function buildVerifierPolicies(
         `activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && ` +
         `wallet_account.address in [${signers.map((a) => `'${a}'`).join(', ')}]`,
       notes:
-        'Solana release and refund signatures (ed25519 over the escrow hash) and verdict preimages, from the verifier Solana account only.',
+        'Solana release and refund signatures (ed25519 over the escrow hash) and fulfillment verdict preimages, from the verifier Solana account only.',
     });
   }
 

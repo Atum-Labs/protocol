@@ -153,7 +153,9 @@ func (b *KeyBackend) key(keyID, chainID string) (backendKey, error) {
 }
 
 // verdictPreimageTag is the first line of the veri-fill fulfillment verdict preimage, as rendered
-// by schemas/apis/veri-fill/v1/bindings/go/verdict.go. No deposit verdict is signed as ed25519-raw.
+// by schemas/apis/veri-fill/v1/bindings/go/verdict.go. The spec also defines a Solana deposit
+// verdict preimage (`atum-verdict/deposit/1`), which this signer refuses: it needs its own
+// allowance here before anyone produces one.
 const verdictPreimageTag = "atum-verdict/fulfillment/1\n"
 
 func isVerdictPreimage(message []byte) bool {
@@ -175,10 +177,10 @@ func (b *KeyBackend) Sign(ctx context.Context, message []byte, keyID string, cha
 	if k.ed25519 == nil {
 		return nil, ErrDigestSigningRefused
 	}
-	// Anything but an escrow hash, an escrow text or a verdict preimage is a wiring bug, and
+	// Anything but an escrow hash, an escrow text or a fulfillment verdict preimage is a wiring bug, and
 	// refusing it keeps this path from signing arbitrary bytes.
 	if len(message) != 32 && !escrowTextPattern.Match(message) && !isVerdictPreimage(message) {
-		return nil, fmt.Errorf("turnkey: ed25519 message is %d bytes, expected a 32-byte digest, a Solana escrow text or a verdict preimage", len(message))
+		return nil, fmt.Errorf("turnkey: ed25519 message is %d bytes, expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage", len(message))
 	}
 	res, err := b.signRawPayload(ctx, signRawPayloadParameters{
 		SignWith:     k.signWith,
