@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -1405,4 +1406,173 @@ func TestValidateBoundsEveryNumberByLengthAndExponent(t *testing.T) {
 		setMember(t, doc, []string{"extra"}, "quoteDeadlineSeconds", json.Number("0e500"))
 		requireNumber(t, validateNoPanic(t, marshal(t, doc)), "$.extra.quoteDeadlineSeconds")
 	})
+}
+
+// What a document Validate accepts decodes to: the example, and the example with an unlisted
+// member added to every open object, are decoded into the generated type and re-encoded with
+// encoding/json. Every member the schema declares comes back with the value the schema checked,
+// and is absent exactly where it was absent. For undeclared members of an open object the
+// generated types behave in one of three ways, pinned here per position: they keep the member in
+// place (an object the type holds as a map), they keep it under an "AdditionalProperties" member
+// (a catch-all field, which encoding/json encodes under the field's name), or they drop it.
+func TestDecodedTypeCarriesTheMembersTheSchemaChecked(t *testing.T) {
+	documents := map[string]func(t *testing.T) []byte{
+		"example": baseBytes,
+		"example with an unlisted member in every open object": func(t *testing.T) []byte {
+			doc := baseDoc(t)
+			for _, obj := range walkEmbeddedSchema(t).open {
+				setMember(t, doc, obj.path, unlistedMember, "unlisted value")
+			}
+			return marshal(t, doc)
+		},
+	}
+	for name, build := range documents {
+		t.Run(name, func(t *testing.T) {
+			raw := build(t)
+			if err := validateNoPanic(t, raw); err != nil {
+				t.Fatalf("the document must validate: %v", err)
+			}
+			var decoded AtumEscrowRequest
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("decoding into the generated type: %v", err)
+			}
+			reencoded, err := json.Marshal(decoded)
+			if err != nil {
+				t.Fatalf("re-encoding the generated type: %v", err)
+			}
+			var schema map[string]any
+			if err := json.Unmarshal(schemaJSON, &schema); err != nil {
+				t.Fatal(err)
+			}
+			c := &decodeComparison{t: t, refs: map[string][]byte{extraSchemaRef: extraSchemaJSON}, kept: map[string]bool{}, nested: map[string]bool{}, dropped: map[string]bool{}}
+			c.compare(schema, decodeNumbers(t, raw), decodeNumbers(t, reencoded), nil)
+			if name == "example" {
+				return
+			}
+			for label, got := range map[string]map[string]bool{"kept in place": c.kept, "kept under AdditionalProperties": c.nested, "dropped": c.dropped} {
+				want := map[string][]string{
+					"kept in place":                   {},
+					"kept under AdditionalProperties": {},
+					"dropped":                         {},
+				}[label]
+				if strings.Join(sortedSet(got), ",") != strings.Join(want, ",") {
+					t.Errorf("undeclared members %s at %v, want %v", label, sortedSet(got), want)
+				}
+			}
+		})
+	}
+}
+
+type decodeComparison struct {
+	t                     *testing.T
+	refs                  map[string][]byte
+	kept, nested, dropped map[string]bool
+}
+
+func (c *decodeComparison) compare(schema map[string]any, original, reencoded any, path []string) {
+	c.t.Helper()
+	where := "(root)"
+	if len(path) > 0 {
+		where = strings.Join(path, ".")
+	}
+	if ref, ok := schema["$ref"].(string); ok {
+		target, ok := c.refs[ref]
+		if !ok {
+			c.t.Fatalf("no schema for $ref %q at %s", ref, where)
+		}
+		var resolved map[string]any
+		if err := json.Unmarshal(target, &resolved); err != nil {
+			c.t.Fatal(err)
+		}
+		schema = resolved
+	}
+	// A value with no object schema (an empty schema, for one) is compared whole.
+	if ty, _ := schema["type"].(string); ty != "object" {
+		if _, isArray := original.([]any); !isArray || ty != "array" {
+			if !reflect.DeepEqual(original, reencoded) {
+				c.t.Fatalf("%s re-encoded as %v (%T), want %v (%T)", where, reencoded, reencoded, original, original)
+			}
+			return
+		}
+	}
+	switch o := original.(type) {
+	case map[string]any:
+		r, ok := reencoded.(map[string]any)
+		if !ok {
+			c.t.Fatalf("%s re-encoded as %T, want an object", where, reencoded)
+		}
+		props, _ := schema["properties"].(map[string]any)
+		for name, sub := range props {
+			ov, inOriginal := o[name]
+			rv, inReencoded := r[name]
+			if inOriginal != inReencoded {
+				c.t.Fatalf("declared member %s.%s present %v in the document but %v after decoding", where, name, inOriginal, inReencoded)
+			}
+			if inOriginal {
+				subSchema, _ := sub.(map[string]any)
+				c.compare(subSchema, ov, rv, append(clone(path), name))
+			}
+		}
+		catchAll, _ := r["AdditionalProperties"].(map[string]any)
+		for name, ov := range o {
+			if _, declared := props[name]; declared {
+				continue
+			}
+			if rv, ok := r[name]; ok {
+				if !reflect.DeepEqual(ov, rv) {
+					c.t.Fatalf("undeclared member %s.%s re-encoded as %v, want %v", where, name, rv, ov)
+				}
+				c.kept[where] = true
+				continue
+			}
+			if rv, ok := catchAll[name]; ok {
+				if !reflect.DeepEqual(ov, rv) {
+					c.t.Fatalf("undeclared member %s.%s kept as %v, want %v", where, name, rv, ov)
+				}
+				c.nested[where] = true
+				continue
+			}
+			c.dropped[where] = true
+		}
+		for name := range r {
+			_, declared := props[name]
+			_, inOriginal := o[name]
+			if !declared && !inOriginal && name != "AdditionalProperties" {
+				c.t.Fatalf("decoding added member %s.%s", where, name)
+			}
+		}
+	case []any:
+		r, ok := reencoded.([]any)
+		if !ok || len(r) != len(o) {
+			c.t.Fatalf("%s re-encoded as %v, want %d elements", where, reencoded, len(o))
+		}
+		items, _ := schema["items"].(map[string]any)
+		for i := range o {
+			c.compare(items, o[i], r[i], append(clone(path), strconv.Itoa(i)))
+		}
+	default:
+		if !reflect.DeepEqual(original, reencoded) {
+			c.t.Fatalf("%s re-encoded as %v (%T), want %v (%T)", where, reencoded, reencoded, original, original)
+		}
+	}
+}
+
+func decodeNumbers(t *testing.T, raw []byte) any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func sortedSet(set map[string]bool) []string {
+	out := []string{}
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
