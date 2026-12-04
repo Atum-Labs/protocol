@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's documentation describes how the gateway answers a direct deposit, one the payer funds before submitting, that is re-submitted with moved deadlines: a `200` with the payment that holds the `request_id`, or `409 CONFLICT` with a `payment_id`. Payments made through this package are not direct deposits, so they behave as before.
 - The bundled payment gateway client resolves the Known to Atum v2 credential context, `https://schemas.atum.xyz/credentials/known-to-atum/v2`, beside v1. v2 adds the `quoteAwarder` and `merchant` roles.
 - The bundled payment gateway client types the optional `settler_identity` that GET status and a completed payment return, the winning settler as it presented itself on its quote, and adds `verifySettlerIdentity` to its signing entry point. `settle` does not read either, so payments made through this package behave as before.
+- The bundled payment gateway client's `ApiError` carries the gateway's `code` and `message` as its `message`, and its quote-request create responses can answer `ready`, `awarded` or `expired` when a `request_id` is sent again. This package reads a gateway refusal from the error body, not its `message`, and creates no quote requests, so its payments behave as before.
 
 ## [0.7.1] - 2026-11-16
 
