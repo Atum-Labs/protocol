@@ -956,6 +956,14 @@ export interface SettlementResult {
    * MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
    */
   settlementResultJson: string;
+  /**
+   * FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
+   * payment (a veri-fill FulfillmentVerdict, JSON, sent verbatim). Empty on every other report and
+   * when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
+   * not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
+   * the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+   */
+  fulfillmentVerdictJson: string;
 }
 
 /**
@@ -3532,6 +3540,7 @@ function createBaseSettlementResult(): SettlementResult {
     presentation: "",
     blockNumber: undefined,
     settlementResultJson: "",
+    fulfillmentVerdictJson: "",
   };
 }
 
@@ -3566,6 +3575,9 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     }
     if (message.settlementResultJson !== "") {
       writer.uint32(82).string(message.settlementResultJson);
+    }
+    if (message.fulfillmentVerdictJson !== "") {
+      writer.uint32(90).string(message.fulfillmentVerdictJson);
     }
     return writer;
   },
@@ -3657,6 +3669,14 @@ export const SettlementResult: MessageFns<SettlementResult> = {
           message.settlementResultJson = reader.string();
           continue;
         }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.fulfillmentVerdictJson = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3706,6 +3726,11 @@ export const SettlementResult: MessageFns<SettlementResult> = {
         : isSet(object.settlement_result_json)
         ? globalThis.String(object.settlement_result_json)
         : "",
+      fulfillmentVerdictJson: isSet(object.fulfillmentVerdictJson)
+        ? globalThis.String(object.fulfillmentVerdictJson)
+        : isSet(object.fulfillment_verdict_json)
+        ? globalThis.String(object.fulfillment_verdict_json)
+        : "",
     };
   },
 
@@ -3741,6 +3766,9 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     if (message.settlementResultJson !== "") {
       obj.settlementResultJson = message.settlementResultJson;
     }
+    if (message.fulfillmentVerdictJson !== "") {
+      obj.fulfillmentVerdictJson = message.fulfillmentVerdictJson;
+    }
     return obj;
   },
 
@@ -3759,6 +3787,7 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     message.presentation = object.presentation ?? "";
     message.blockNumber = object.blockNumber ?? undefined;
     message.settlementResultJson = object.settlementResultJson ?? "";
+    message.fulfillmentVerdictJson = object.fulfillmentVerdictJson ?? "";
     return message;
   },
 };
