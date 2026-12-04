@@ -219,9 +219,7 @@ async function buildVectors(): Promise<Vectors> {
   const partner = await build(holderVCs());
 
   const claimFlipped = structuredClone(partner);
-  (
-    claimFlipped.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
-  ).credentialSubject.riskScore = 'high';
+  claimFlipped.verifiableCredential[1].credentialSubject.riskScore = 'high';
 
   const aboutAnotherWallet = await build([knownToAtumCredential(otherHolder), partnerCredential()]);
 
@@ -284,9 +282,7 @@ async function buildVectors(): Promise<Vectors> {
     extraCredentialContexts: partnerContexts(),
   });
   const ed25519ClaimFlipped = structuredClone(ed25519Partner);
-  (
-    ed25519ClaimFlipped.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
-  ).credentialSubject.riskScore = 'high';
+  ed25519ClaimFlipped.verifiableCredential[1].credentialSubject.riskScore = 'high';
 
   const base: CaseOptions = {
     challenge: CHALLENGE,
