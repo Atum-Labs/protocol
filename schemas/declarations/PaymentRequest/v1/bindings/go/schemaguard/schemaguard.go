@@ -2,7 +2,7 @@
 // library, so that validating a document always ends in nil or an error.
 //
 // It lives in the PaymentRequest bindings beside jsonmembers for the same reason: each
-// declaration validator is its own module, and one copy of a check cannot disagree with another.
+// declaration validator is its own module, and the six of them share one copy of each check.
 //
 // Callers bound the size of untrusted input before validating it: the checks here cost time and
 // memory linear in the document, on top of the schema library's own decode.
@@ -33,11 +33,13 @@ const (
 	maxNameBytes = 64
 	maxPathBytes = 512
 
-	// maxNumberLength and maxExponent bound how a number is written. The numbers in the declarations
-	// are versions, counts and small integers. The schema library converts each number it checks to
-	// an exact fraction, whose cost grows with the exponent and the digits, so a bounded number keeps
-	// validation cheap. A float64 spans about 1e-324 to 1e308, so within the length bound no exponent
-	// beyond maxExponent names a non-zero value one can hold.
+	// maxNumberLength and maxExponent bound how a number is written, everywhere in a document,
+	// including members whose content the schema leaves open (a signed message's payload, a
+	// credential's subject, status and proof), where a 78-digit integer is refused too. The schema
+	// library converts each number it checks to an exact fraction, whose cost grows with the exponent
+	// and the digits, so a bounded number keeps validation cheap. A float64 spans about 1e-324 to
+	// 1e308, so within the length bound no exponent beyond maxExponent names a non-zero value one can
+	// hold.
 	maxNumberLength = 64
 	maxExponent     = 400
 )
@@ -50,10 +52,11 @@ const (
 // float64, so it cannot judge a number outside that range; neither can the generated Go types.
 //
 // It reads what the schema library reads: the first JSON value, ignoring any bytes after it. If
-// that value does not parse, it returns nil and the schema library reports the error; a value nested
-// deeper than encoding/json's limit (jsonmembers.MaxJSONDepth) counts as one that does not parse,
-// since the library's decode refuses it before any number inside reaches validation. Every member
-// is checked, including a duplicate name the library would overwrite, which errs toward refusing.
+// that value does not parse, it returns nil and the schema library reports the error; a value
+// nested deeper than encoding/json's limit (jsonmembers.MaxJSONDepth) counts as one that does not
+// parse, since the library's decode refuses it before any number inside reaches validation. Every
+// member is checked, including a duplicate name the library would overwrite, which errs toward
+// refusing.
 func RefuseUnreadableNumbers(document []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(document))
 	dec.UseNumber()
