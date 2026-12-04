@@ -279,11 +279,11 @@ func TestValidateRefusesANumberHiddenByARepeatedMember(t *testing.T) {
 		raw := withLeadingDuplicate(t, doc, []string{"extensions", "other"}, "a", json.Number("1e-999999"))
 		requireNumber(t, validateNoPanic(t, raw), "$.extensions.other.a")
 	})
-	t.Run("too long", func(t *testing.T) {
+	t.Run("overflow", func(t *testing.T) {
 		doc := baseDoc(t)
 		setMember(t, doc, []string{"extensions"}, "other", map[string]any{"a": json.Number("1")})
-		raw := withLeadingDuplicate(t, doc, []string{"extensions", "other"}, "a", json.Number("10000000000000000000000000000000000000000000000000000000000000000"))
-		requireLongNumber(t, validateNoPanic(t, raw), "$.extensions.other.a")
+		raw := withLeadingDuplicate(t, doc, []string{"extensions", "other"}, "a", json.Number("1e500"))
+		requireNumber(t, validateNoPanic(t, raw), "$.extensions.other.a")
 	})
 	// Inside an undeclared root member the repeat is itself refused, and the twin scan runs first.
 	t.Run("undeclared root member", func(t *testing.T) {
@@ -1373,4 +1373,58 @@ func TestValidateRefusesUnrepresentableNumberTokens(t *testing.T) {
 			requireNumber(t, err, "$.accepted.maxTimeoutSeconds")
 		})
 	}
+}
+
+// A third-party extension is carried for others, so its numbers are only refused when a float64
+// cannot hold them; the length and exponent bounds apply to the payment-identifier extension and to
+// undeclared root members as everywhere else.
+func TestValidateBoundsThirdPartyExtensionNumbersByRangeOnly(t *testing.T) {
+	const digits78 = "100000000000000000000000000000000000000000000000000000000000000000000000000000"
+	t.Run("accepted in a third-party extension", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions"}, "other-ext", map[string]any{
+			"amount": json.Number(digits78),
+			"scale":  json.Number("0e500"),
+			"list":   []any{json.Number("1"), json.Number("2"), json.Number("3"), json.Number(digits78)},
+		})
+		if err := validateNoPanic(t, marshal(t, doc)); err != nil {
+			t.Fatalf("a long integer and a large exponent on zero in a third-party extension must validate: %v", err)
+		}
+	})
+	refused := []struct {
+		name   string
+		number string
+		path   string
+	}{
+		{"underflow", "1e-999999", "$.extensions.other-ext.amount"},
+		{"overflow", "1e500", "$.extensions.other-ext.amount"},
+		{"long mantissa that overflows", "1000000000000000000000000000000000000000000000000000000000000000000000e300", "$.extensions.other-ext.amount"},
+	}
+	for _, c := range refused {
+		t.Run(c.name+" in a third-party extension", func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, []string{"extensions"}, "other-ext", map[string]any{"amount": json.Number(c.number)})
+			requireNumber(t, validateNoPanic(t, marshal(t, doc)), c.path)
+		})
+	}
+	t.Run("long integer in the payment-identifier extension", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions", "payment-identifier", "info"}, "n", json.Number(digits78))
+		requireLongNumber(t, validateNoPanic(t, marshal(t, doc)), "$.extensions.payment-identifier.info.n")
+	})
+	t.Run("large exponent on zero in the payment-identifier extension", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions", "payment-identifier", "info"}, "n", json.Number("0e500"))
+		requireNumber(t, validateNoPanic(t, marshal(t, doc)), "$.extensions.payment-identifier.info.n")
+	})
+	t.Run("long integer in an undeclared root member", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, nil, unlistedMember, json.Number(digits78))
+		requireLongNumber(t, validateNoPanic(t, marshal(t, doc)), "$.unlistedMember")
+	})
+	t.Run("large exponent on zero in an undeclared root member", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, nil, unlistedMember, json.Number("0e500"))
+		requireNumber(t, validateNoPanic(t, marshal(t, doc)), "$.unlistedMember")
+	})
 }

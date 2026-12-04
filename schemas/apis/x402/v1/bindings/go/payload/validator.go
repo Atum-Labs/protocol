@@ -54,8 +54,10 @@ func getValidator() (*gojsonschema.Schema, error) {
 // AdditionalProperties, a field of the generated type. The value of an "@context" member is not
 // inspected, because JSON-LD contexts legitimately define terms that differ only in case.
 //
-// A number no decoder of these documents can hold is refused anywhere in the document: one beyond
-// the range of a float64, one with an exponent beyond 400, or one longer than 64 characters.
+// A number beyond the range of a float64, or a non-zero one that rounds to zero, is refused
+// anywhere in the document. Outside the values of extensions this schema does not declare, Validate
+// also refuses a number with an exponent beyond 400 or longer than 64 characters: a limit these
+// validators set, not one of JSON.
 //
 // The payload schema types accepted.extra.atum only as an object; validate that member with
 // extra.Validate.

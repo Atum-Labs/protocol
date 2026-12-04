@@ -71,8 +71,9 @@ func getValidator() (*gojsonschema.Schema, error) {
 // declares members for, it refuses a member spelled differently from a declared name it folds to,
 // which would escape the schema's rules for that name and still be decoded into it.
 //
-// A number no decoder of these documents can hold is refused anywhere in the document: one beyond
-// the range of a float64, one with an exponent beyond 400, or one longer than 64 characters.
+// A number beyond the range of a float64, or a non-zero one that rounds to zero, is refused, and so
+// is one with an exponent beyond 400 or longer than 64 characters: a limit these validators set,
+// not one of JSON.
 //
 // Format keywords follow gojsonschema's checkers, which differ from RFC 3339 at the edges:
 // date-time also accepts a time or a date alone, and uri accepts an absolute URL that url.Parse

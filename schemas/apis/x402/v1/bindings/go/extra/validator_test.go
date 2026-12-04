@@ -1235,3 +1235,17 @@ func TestValidateRefusesARepeatedMemberBeforeItsNumber(t *testing.T) {
 	raw := withLeadingDuplicate(t, baseDoc(t), []string{"destination"}, "network", json.Number("1e-999999"))
 	requireAmbiguous(t, validateNoPanic(t, raw), "$.destination.network")
 }
+
+// Nothing is carried here, so the length and exponent bounds apply to every number.
+func TestValidateBoundsEveryNumberByLengthAndExponent(t *testing.T) {
+	t.Run("78-digit integer", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, nil, "quoteDeadlineSeconds", json.Number("100000000000000000000000000000000000000000000000000000000000000000000000000000"))
+		requireLongNumber(t, validateNoPanic(t, marshal(t, doc)), "$.quoteDeadlineSeconds")
+	})
+	t.Run("zero with an exponent of 500", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, nil, "quoteDeadlineSeconds", json.Number("0e500"))
+		requireNumber(t, validateNoPanic(t, marshal(t, doc)), "$.quoteDeadlineSeconds")
+	})
+}

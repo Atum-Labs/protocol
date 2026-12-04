@@ -475,7 +475,7 @@ func TestCheckWithACarriedMemberChecksEveryNumberToken(t *testing.T) {
 		want string
 	}{
 		{"out of range before an in-range repeat", `{"ext":{"foo":{"a":1e-999999,"a":1}}}`, "number at $.ext.foo.a is outside the range a float64 can hold"},
-		{"too long before an in-range repeat", `{"ext":{"foo":{"a":10000000000000000000000000000000000000000000000000000000000000000,"a":1}}}`, "number at $.ext.foo.a has more than 64 characters"},
+		{"overflow before an in-range repeat", `{"ext":{"foo":{"a":1e500,"a":1}}}`, "number at $.ext.foo.a is outside the range a float64 can hold"},
 	}
 	rules := newCarriedRules(t)
 	for _, c := range cases {
@@ -511,6 +511,64 @@ func TestNewMemberRulesAcceptsASharedReference(t *testing.T) {
 			want := "member $." + member + ".DEEP folds to the declared member \"deep\" but is spelled differently"
 			if err == nil || err.Error() != want {
 				t.Fatalf("Check = %v, want %q", err, want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		})
+	}
+}
+
+// Inside the value of a member the carried object does not declare, numbers are only refused when a
+// float64 cannot hold them (overflow, or a non-zero value that rounds to zero); the length and
+// exponent bounds do not apply there. They still apply in the carried member's declared members,
+// in undeclared root members, and everywhere when nothing is carried.
+func TestCheckBoundsNumbersInUndeclaredCarriedDataByRangeOnly(t *testing.T) {
+	outside := func(path string) string {
+		return "number at " + path + " is outside the range a float64 can hold"
+	}
+	long := func(path string) string {
+		return "number at " + path + " has more than 64 characters"
+	}
+	carried := newCarriedRules(t)
+	plain := newRules(t)
+	cases := []struct {
+		name  string
+		rules *MemberRules
+		doc   string
+		want  string
+	}{
+		{"78-digit integer in undeclared carried data", carried, `{"ext":{"foo":{"amount":100000000000000000000000000000000000000000000000000000000000000000000000000000}}}`, ""},
+		{"78-digit integer as the undeclared carried member", carried, `{"ext":{"foo":100000000000000000000000000000000000000000000000000000000000000000000000000000}}`, ""},
+		{"78-digit integer deep in an array of undeclared carried data", carried, `{"ext":{"foo":{"list":[1,2,3,100000000000000000000000000000000000000000000000000000000000000000000000000000]}}}`, ""},
+		{"zero with an exponent of 500 in undeclared carried data", carried, `{"ext":{"foo":{"n":0e500}}}`, ""},
+		{"underflow in undeclared carried data", carried, `{"ext":{"foo":{"n":1e-999999}}}`, outside("$.ext.foo.n")},
+		{"overflow in undeclared carried data", carried, `{"ext":{"foo":{"n":1e500}}}`, outside("$.ext.foo.n")},
+		{"long mantissa that overflows in undeclared carried data", carried, `{"ext":{"foo":{"list":[0,1000000000000000000000000000000000000000000000000000000000000000000000e300]}}}`, outside("$.ext.foo.list[1]")},
+
+		{"78-digit integer in a declared carried member", carried, `{"ext":{"pid":{"a":100000000000000000000000000000000000000000000000000000000000000000000000000000}}}`, long("$.ext.pid.a")},
+		{"zero with an exponent of 500 in a declared carried member", carried, `{"ext":{"pid":{"a":0e500}}}`, outside("$.ext.pid.a")},
+		{"78-digit integer in an undeclared root member", carried, `{"other":{"a":100000000000000000000000000000000000000000000000000000000000000000000000000000}}`, long("$.other.a")},
+		{"zero with an exponent of 500 in an undeclared root member", carried, `{"other":{"a":0e500}}`, outside("$.other.a")},
+		{"78-digit integer in a declared root member", carried, `{"kind":{"k":100000000000000000000000000000000000000000000000000000000000000000000000000000}}`, long("$.kind.k")},
+
+		{"78-digit integer with nothing carried", plain, `{"bag":{"n":100000000000000000000000000000000000000000000000000000000000000000000000000000}}`, long("$.bag.n")},
+		{"zero with an exponent of 500 with nothing carried", plain, `{"open":{"y":0e500}}`, outside("$.open.y")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.rules.Check([]byte(c.doc))
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("Check(%s) = %v, want nil", c.doc, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Check(%s) = nil, want %q", c.doc, c.want)
+			}
+			if err.Error() != c.want {
+				t.Fatalf("Check(%s) = %q, want %q", c.doc, err.Error(), c.want)
 			}
 			if !errors.Is(err, ErrInvalidDocument) {
 				t.Fatalf("error %v is not ErrInvalidDocument", err)

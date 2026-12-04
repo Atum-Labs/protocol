@@ -214,14 +214,15 @@ func build(schema map[string]any, path string, refs map[string]map[string]any, b
 }
 
 // Check refuses a document that is not exactly one JSON value, that holds two members of one object
-// whose names fold to one (outside data carried for others), that holds a number no decoder of these
-// documents can hold, or that spells a member differently from the name the schema declares for it.
+// whose names fold to one (outside data carried for others), that holds a number beyond the limits
+// these validators set, or that spells a member differently from the name the schema declares for
+// it.
 // The declared-name rule applies only where the schema declares members.
 func (r *MemberRules) Check(document []byte) error {
 	if err := r.checkTwins(document); err != nil {
 		return err
 	}
-	if err := checkNumberTokens(document); err != nil {
+	if err := r.checkNumberTokens(document); err != nil {
 		return err
 	}
 
@@ -278,6 +279,24 @@ func (r *MemberRules) checkTwins(document []byte) error {
 	return nil
 }
 
+// isCarriedData reports whether member, inside the root member carried, is one the schema does not
+// declare: data carried for others, which this reader neither scans for twins nor bounds beyond the
+// range of a float64.
+func (r *MemberRules) isCarriedData(carried, member string) bool {
+	for _, c := range r.carried {
+		if c.name != carried {
+			continue
+		}
+		for _, d := range c.declared {
+			if d == member {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (r *MemberRules) isCarried(name string) bool {
 	for _, c := range r.carried {
 		if c.name == name {
@@ -299,7 +318,7 @@ func sortedNames(object map[string]any) []string {
 // checkNumberTokens checks every number in the document in the order it appears. It reads tokens,
 // not a decoded value, because decoding keeps only the last of a repeated member and so would hide
 // the numbers before it.
-func checkNumberTokens(document []byte) error {
+func (r *MemberRules) checkNumberTokens(document []byte) error {
 	type frame struct {
 		object    bool
 		key       string
@@ -360,7 +379,9 @@ func checkNumberTokens(document []byte) error {
 			}
 			valueDone()
 		case json.Number:
-			if err := checkNumber(string(t), pathOf()); err != nil {
+			carriedData := len(stack) >= 2 && stack[0].object && stack[1].object &&
+				r.isCarriedData(stack[0].key, stack[1].key)
+			if err := checkNumber(string(t), pathOf(), carriedData); err != nil {
 				return err
 			}
 			valueDone()
@@ -370,16 +391,19 @@ func checkNumberTokens(document []byte) error {
 	}
 }
 
-// maxNumberLength bounds the text of one number. The numbers in these documents are versions, counts
-// and small integers.
+// maxNumberLength bounds the text of one number: a limit these validators set, not one of JSON. The
+// numbers in these documents are versions, counts and small integers.
 const maxNumberLength = 64
 
-// maxExponent bounds a number's exponent. A float64 spans about 1e-324 to 1e308, so within the
-// length bound no exponent beyond this magnitude names a value one can hold.
+// maxExponent bounds a number's exponent, a limit these validators set. Within the length bound no
+// float64 needs an exponent beyond this magnitude.
 const maxExponent = 400
 
-func checkNumber(token, path string) error {
-	if len(token) > maxNumberLength {
+// checkNumber refuses a number beyond the range of a float64, or a non-zero one that rounds to
+// zero. Outside data carried for others it also applies the length and exponent bounds: a
+// third-party extension may legitimately carry, say, a 256-bit integer as a JSON number.
+func checkNumber(token, path string, carriedData bool) error {
+	if !carriedData && len(token) > maxNumberLength {
 		return refuse(nil, "number at %s has more than %d characters", path, maxNumberLength)
 	}
 	outside := func() error {
@@ -388,9 +412,11 @@ func checkNumber(token, path string) error {
 	mantissa := token
 	if i := strings.IndexAny(token, "eE"); i >= 0 {
 		mantissa = token[:i]
-		exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
-		if err != nil || exponent > maxExponent || exponent < -maxExponent {
-			return outside()
+		if !carriedData {
+			exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
+			if err != nil || exponent > maxExponent || exponent < -maxExponent {
+				return outside()
+			}
 		}
 	}
 	value, err := strconv.ParseFloat(token, 64)
