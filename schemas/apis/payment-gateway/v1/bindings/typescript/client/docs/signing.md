@@ -251,10 +251,10 @@ const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowe
   signer: signerFromEthersWallet(wallet),
   // The challenge is the request's content hash, which the gateway recomputes.
   challenge: await computeRequestHash(request),
-  // The domain the gateway you are calling expects. It is compared exactly, so an envelope built
-  // for one environment is rejected by another, and it is NOT derived from the gateway URL —
-  // take it from that environment's configuration rather than assuming it.
-  domain: envelopeDomainForYourEnvironment,
+  // The environment you are calling: 'did:web:atum.network' on Mainnet,
+  // 'did:web:testnet.atum.network' on Testnet. It is compared exactly, so an envelope built for
+  // one environment does not verify in another, and it is NOT derived from the gateway URL.
+  domain: 'did:web:atum.network',
 });
 ```
 

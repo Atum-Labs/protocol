@@ -117,7 +117,7 @@ export async function buildIdentityEnvelope() {
     holderVCs: [knownToAtumCredential],
     signer: signerFromEthersWallet(wallet),
     challenge: await computeRequestHash(request),
-    domain: 'did:web:devnet.atum.network',
+    domain: 'did:web:atum.network',
   });
 
   return envelope;

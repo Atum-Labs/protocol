@@ -828,9 +828,8 @@ clearing — it can never reduce the merchant's receive side.
 ## Status
 
 The client, server, and facilitator roles are all shipped, across EVM, Solana, and Tron
-sources. The current profile emits the source-side authorization only; the holder-signed
-identity binding (a Verifiable Presentation over the request) required for full x402
-conformance is added in a later revision.
+sources. The client signs the source-side authorization and does not attach a
+`presentation` (the payer's credentials) to the payment request.
 
 ## Further reading
 

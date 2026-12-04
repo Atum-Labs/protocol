@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Validate a payment credential against a requirement.
-         * @description Checks the credential against the selected requirement: the PaymentRequestEnvelope identity binding (a holder-signed verifiable presentation whose proofPurpose is 'authentication', whose proof.challenge equals the request's request_hash, whose proof.domain is the network-wide verifier id, and whose holder equals source.account), the Permit2 sender authorization, escrow terms, that destination and fulfillment amount equal the requirement's, and that the signed source cap does not exceed the advertised amount. Does not move funds.
+         * @description Checks the credential against the selected requirement, including the sender authorization, escrow terms, that destination and fulfillment amount equal the requirement's, and that the signed source cap does not exceed the advertised amount. A presentation on the payment request is checked only for its shape. Does not move funds.
          *
          */
         post: operations["verify"];
@@ -36,7 +36,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a validated payment for settlement.
-         * @description Submits the request to the Atum network for settlement and resolves synchronously within the requirement's maxTimeoutSeconds: once the payout to the recipient is on chain, or once it is final when the facilitator is configured to wait for that. Returns the settlement transaction and network; extensions.atum.state says whether the payment is finalizing (on chain, not yet final) or completed. Asynchronous settlement beyond the synchronous window is a deferred extension.
+         * @description Submits the request to the Atum network for settlement and resolves synchronously within the requirement's maxTimeoutSeconds: once the payout to the recipient is on chain, or once it is final when the facilitator is configured to wait for that. Returns the settlement transaction and network; extensions.atum.state says whether the payment is finalizing (on chain, not yet final) or completed. Asynchronous settlement beyond the synchronous window is a deferred extension. A presentation on the payment request is submitted with it and verified as on POST /v1/payments.
          *
          */
         post: operations["settle"];
@@ -71,7 +71,7 @@ export interface components {
         FacilitatorRequest: {
             /** @constant */
             x402Version: 2;
-            /** @description The payer's signed credential. Its payload.paymentRequest conforms to the canonical PaymentRequest declaration and carries the PaymentRequestEnvelope (PRE) identity binding.
+            /** @description The payer's signed credential. Its payload.paymentRequest conforms to the canonical PaymentRequest declaration and may carry the payer's credentials as an optional presentation (PaymentRequestEnvelope).
              *      */
             paymentPayload: components["schemas"]["schema"];
             /** @description The single requirement the payer selected from the 402. */
@@ -175,7 +175,7 @@ export interface components {
         };
         /**
          * AtumEscrowPayload
-         * @description The PAYMENT-SIGNATURE credential body for the atum-escrow x402 scheme — a v2 PaymentPayload whose `accepted` echoes the selected requirement and whose `payload.paymentRequest` is the signed payment request. The inner paymentRequest conforms to the canonical PaymentRequest declaration (declarations/PaymentRequest/v1); only the scheme-critical fields the facilitator checks are constrained here and the rest is permitted, so a full PaymentRequest validates without being restated. The identity-binding `presentation` (PaymentRequestEnvelope) is REQUIRED for atum-escrow conformance but is optional at the schema level so a request may be validated before the envelope is attached; the facilitator enforces its presence and re-verifies it. Addresses are chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded address (Solana/Tron), or a Stellar strkey (a `G...` account or `C...` contract), per the field's CAIP-2 chain.
+         * @description The PAYMENT-SIGNATURE credential body for the atum-escrow x402 scheme — a v2 PaymentPayload whose `accepted` echoes the selected requirement and whose `payload.paymentRequest` is the signed payment request. The inner paymentRequest conforms to the canonical PaymentRequest declaration (declarations/PaymentRequest/v1); only the scheme-critical fields the facilitator checks are constrained here and the rest is permitted, so a full PaymentRequest validates without being restated. The optional `presentation` carries the payer's credentials as a PaymentRequestEnvelope. Addresses are chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded address (Solana/Tron), or a Stellar strkey (a `G...` account or `C...` contract), per the field's CAIP-2 chain.
          */
         schema: {
             /**
@@ -258,11 +258,11 @@ export interface components {
                     } & {
                         [key: string]: unknown;
                     };
-                    /** @description Identity binding — a holder-signed W3C VerifiablePresentation (PaymentRequestEnvelope; conforms to declarations/PaymentRequestEnvelope/v1) that binds this request to the payer. REQUIRED for atum-escrow conformance; optional at the schema level so a request may be validated before the envelope is attached. Only the binding-critical fields are constrained here; the full envelope validates against the canonical declaration. The facilitator re-verifies it: proofPurpose 'authentication', proof.challenge equals the request's request_hash (content hash of the request), proof.domain the network-wide verifier id, and holder equal to source.account. */
+                    /** @description Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. Its holder must be the account that signed the payment request's own `proof`. `/verify` checks only its shape; `/settle` submits it with the payment, which verifies it as `POST /v1/payments` does. Only its core fields are constrained here; the full envelope validates against the declaration. */
                     presentation?: {
-                        /** @description MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1. */
+                        /** @description MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second names the declaration the holder signed: a presentation without it does not verify. */
                         type: string[];
-                        /** @description did:pkh of the payer; MUST equal source.account. */
+                        /** @description did:pkh of the account presenting the credentials and signing this presentation. It must be the account that signed the payment request's own `proof`: a presentation on an unsigned request does not verify. */
                         holder: string;
                         verifiableCredential: {
                             [key: string]: unknown;
@@ -275,7 +275,7 @@ export interface components {
                             proofPurpose: "authentication";
                             /** @description Equals the request's request_hash (content hash of the request). */
                             challenge: string;
-                            /** @description Network-wide verifier identifier, did:web:<env>.atum.network. */
+                            /** @description Names the environment the presentation is for: did:web:atum.network on Mainnet, did:web:testnet.atum.network on Testnet. */
                             domain: string;
                         } & {
                             [key: string]: unknown;

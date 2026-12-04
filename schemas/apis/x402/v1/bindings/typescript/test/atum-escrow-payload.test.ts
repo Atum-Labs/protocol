@@ -1,10 +1,9 @@
 /**
  * Conformance test for the AtumEscrowPayload JSON Schema — the drift-prevention
  * anchor for the PAYMENT-SIGNATURE credential body. It asserts the canonical
- * example (carrying the PaymentRequestEnvelope identity binding) validates; that a
- * payload without `presentation` still validates (the envelope is required by
- * facilitator policy, optional at the schema level); that a `presentation` whose
- * proof purpose is not `authentication` is rejected; that a canonical
+ * example (carrying a PaymentRequestEnvelope `presentation`) validates; that a
+ * payload without `presentation` still validates (the field is optional); that a
+ * `presentation` whose proof purpose is not `authentication` is rejected; that a canonical
  * `message_scheme` enum value is accepted while a value outside the enum is
  * rejected (the facilitator, not the schema, enforces which schemes it verifies);
  * and that a payload missing `paymentRequest` is rejected.
