@@ -657,6 +657,7 @@ dependencies = [
  "anchor-lang",
  "anchor-spl",
  "replay",
+ "serde_json",
  "sha3",
  "spl-token-2022 7.0.0",
 ]

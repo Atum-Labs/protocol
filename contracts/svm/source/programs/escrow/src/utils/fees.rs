@@ -453,78 +453,58 @@ mod cross_vm_fee_parity_tests {
     }
 
     #[test]
-    fn compute_fee_matches_evm_across_a_vector_of_amounts_and_configs() {
-        // (fee_percentage_6, min_fee_6, max_fee_6)
-        let configs: [(u64, u64, u64); 7] = [
-            (20_000, 0, 0),                // 0.02%, no clamps
-            (100_000, 0, 0),               // 0.1%
-            (1, 0, 0),                     // the smallest non-zero rate
-            (20_000, 0, 25_000_000),       // 0.02% capped at $25
-            (20_000, 500_000, 0),          // 0.02% with a $0.50 floor
-            (20_000, 500_000, 25_000_000), // both clamps
-            (20_000, 0, 5_000),            // a $0.005 cap: ZERO atoms below 6 decimals
-        ];
-
-        // Deliberately mixes exact multiples of the scale with amounts that are not, plus the
-        // small amounts where the clamps interact.
-        let amounts: [u64; 12] = [
-            1,
-            2,
-            3,
-            999,
-            1_000_000,
-            1_000_001,
-            50_000_000,
-            100_000_000,
-            100_000_001,
-            123_456_789,
-            999_999_999,
-            140_000_000_000,
-        ];
+    fn compute_fee_matches_the_shared_fee_vectors() {
+        // contracts/conformance/fees/vectors.json is the one fixture the EVM, Solana and Stellar
+        // suites all read (7 configs x 12 amounts x decimals 6, 2 and 7). Its expected fees come
+        // from regenerate_vectors.py, an independent oracle, not from `compute_fee`.
+        let file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../conformance/fees/vectors.json"
+        ))
+        .expect("fee vectors.json parses");
+        let num = |v: &serde_json::Value, key: &str| -> u64 {
+            v[key]
+                .as_str()
+                .unwrap_or_else(|| panic!("missing string field {key} in {v}"))
+                .parse()
+                .unwrap()
+        };
 
         let mut compared = 0usize;
         // The decimals axis is what reaches the clamp-truncates-to-zero class: max_fee_atoms is 0
-        // exactly when 1 <= max_fee_6 < 10^(6 - decimals), which is EMPTY at 6 decimals. Both sides
-        // must read the same `decimals` variable or this stops being a parity test.
-        for decimals in [USDC_DECIMALS, 2u8] {
-            for (pct, min6, max6) in configs {
-                for amount in amounts {
-                    let expected = evm_determine_fee(
-                        amount as u128,
-                        pct as u128,
-                        min6 as u128,
-                        max6 as u128,
-                        decimals as u32,
-                    );
-                    let actual = compute_fee(amount, decimals, pct, min6, max6);
+        // exactly when 1 <= max_fee_6 < 10^(6 - decimals), which is EMPTY at 6 decimals.
+        for case in file["cases"].as_array().expect("cases array") {
+            let decimals = case["decimals"].as_u64().unwrap() as u8;
+            let (pct, min6, max6) = (
+                num(case, "fee_percentage_6"),
+                num(case, "min_fee_6"),
+                num(case, "max_fee_6"),
+            );
+            let amount = num(case, "amount");
+            let actual = compute_fee(amount, decimals, pct, min6, max6);
 
-                    match expected {
-                        Some(expected_fee) => {
-                            let actual_fee = actual.unwrap_or_else(|_| {
-                            panic!(
-                                "SVM rejected a deposit EVM accepts: decimals={decimals} amount={amount} \
-                                 pct={pct} min6={min6} max6={max6} (EVM fee={expected_fee})"
-                            )
-                        });
-                            assert_eq!(
-                            actual_fee as u128, expected_fee,
-                            "fee mismatch: decimals={decimals} amount={amount} pct={pct} min6={min6} max6={max6}"
-                        );
-                        }
-                        None => {
-                            assert!(
-                            actual.is_err(),
-                            "EVM reverts FeeExceedsDepositAmount but SVM accepted: decimals={decimals} \
-                             amount={amount} pct={pct} min6={min6} max6={max6} (SVM fee={:?})",
-                            actual.ok()
-                        );
-                        }
-                    }
-                    compared += 1;
-                }
+            if case["reverts"].as_bool().unwrap() {
+                assert!(
+                    actual.is_err(),
+                    "EVM reverts FeeExceedsDepositAmount but SVM accepted: decimals={decimals} \
+                     amount={amount} pct={pct} min6={min6} max6={max6} (SVM fee={:?})",
+                    actual.ok()
+                );
+            } else {
+                let expected = num(case, "fee");
+                let actual_fee = actual.unwrap_or_else(|_| {
+                    panic!(
+                        "SVM rejected a deposit EVM accepts: decimals={decimals} amount={amount} \
+                         pct={pct} min6={min6} max6={max6} (EVM fee={expected})"
+                    )
+                });
+                assert_eq!(
+                    actual_fee, expected,
+                    "fee mismatch: decimals={decimals} amount={amount} pct={pct} min6={min6} max6={max6}"
+                );
             }
+            compared += 1;
         }
-        assert_eq!(compared, 168, "the vector must actually have been walked");
+        assert_eq!(compared, 252, "the vector must actually have been walked");
     }
 
     #[test]
