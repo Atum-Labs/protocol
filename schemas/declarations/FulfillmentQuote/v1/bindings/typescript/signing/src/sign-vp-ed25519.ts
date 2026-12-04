@@ -15,6 +15,7 @@ import {
   W3C_VC_V1_CONTEXT_URL,
 } from "./canonicalize.js";
 import { hashQuote } from "./hash.js";
+import { assertCredentialProofsDefined } from "./sign-guards.js";
 import type {
   FulfillmentQuoteEnvelope,
   VerifiableCredential,
@@ -149,6 +150,7 @@ export async function signVPEd25519WithSigner(
   if (!options.domain) {
     throw new Error("SignVPEd25519Options.domain is required");
   }
+  assertCredentialProofsDefined(verifiableCredentials, ED25519_2020_CONTEXT_URL);
 
   const proofOptions: VPEd25519ProofOptions = {
     type: "Ed25519Signature2020",

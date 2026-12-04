@@ -117,3 +117,29 @@ func TestClientHolderVectors_SessionPresentationsAreBound(t *testing.T) {
 		})
 	}
 }
+
+// Both vectors carry a credential with a secp256k1 issuer proof, as Atum's issuer signs it; the
+// Solana presentation is signed under the ed25519 suite, so its credential's proof names its own
+// suite context, which is what lets the two presentations verify above.
+func TestClientHolderVectors_CredentialsCarryASecp256k1IssuerProof(t *testing.T) {
+	v := readClientHolderVectors(t)
+	for _, p := range v.SessionPresentations {
+		t.Run(p.Name, func(t *testing.T) {
+			var vp struct {
+				VerifiableCredential []struct {
+					Proof map[string]any `json:"proof"`
+				} `json:"verifiableCredential"`
+			}
+			if err := json.Unmarshal(p.Presentation, &vp); err != nil || len(vp.VerifiableCredential) != 1 {
+				t.Fatalf("want one credential: %v", err)
+			}
+			proof := vp.VerifiableCredential[0].Proof
+			if proof["type"] != ProofTypeSecp256k1Recovery2020 {
+				t.Fatalf("credential proof type = %v, want %s", proof["type"], ProofTypeSecp256k1Recovery2020)
+			}
+			if strings.HasPrefix(p.Name, "solana") && proof["@context"] != secp256k1Recovery2020V2CtxURL {
+				t.Fatalf("solana credential proof @context = %v, want %s", proof["@context"], secp256k1Recovery2020V2CtxURL)
+			}
+		})
+	}
+}

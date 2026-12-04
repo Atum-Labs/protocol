@@ -88,7 +88,8 @@
               "role": "psp"
             },
             "proof": {
-              "type": "Ed25519Signature2020",
+              "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+              "type": "EcdsaSecp256k1RecoverySignature2020",
               "created": "2026-04-01T00:00:00.000Z",
               "verificationMethod": "did:web:issuer.example#issuer-key-1",
               "proofPurpose": "assertionMethod"
@@ -102,7 +103,7 @@
           "proofPurpose": "authentication",
           "challenge": "client-holder-vectors-nonce",
           "domain": "did:web:auth.example",
-          "proofValue": "z44eMUCk4Dxm2skT3cV1hYmFNB8Jjk5woyEvLtQJacVyCdfS6igg9SZXZGnFRCHznvmz3arLdbPd9fsZKA3xwoQyg"
+          "proofValue": "z4CNkjohDkJbBVbtf8ykTnA8zh5pMiKMBegt1QkCsvjPNEYZiEjZAiRMr1KuAb5kAFB78zCqHBQ9vRGJa3H3u3q35"
         }
       }
     }

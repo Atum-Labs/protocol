@@ -517,6 +517,12 @@ the signer's address exactly as base58check spells it, and an ed25519 signer, wh
 its public key, is checked by verifying its signature under the holder's key as it signs. All of
 these throw before the presentation is sent.
 
+A Solana holder's presentation is signed under the ed25519 suite, while a Known to Atum credential
+carries a secp256k1 issuer proof. That proof names its suite's context in its own `@context`, as
+Atum's issuer writes it, which is what lets it travel in an ed25519 presentation. A credential whose
+proof is of the other suite than the presentation and names no such context is refused before
+anything is signed, whatever the holder.
+
 The requests the session vouches for are signed by the same account. A Solana holder passes its
 `verificationMethod` to `signDeclaration`, as for [the identity envelope](#the-identity-envelope).
 A Tron holder signs with its secp256k1 signer and passes its Tron `verificationMethod`, so the proof

@@ -51,7 +51,10 @@ function credential(subject = holder) {
     issuer: 'did:web:issuer.example',
     issuanceDate: CREATED,
     credentialSubject: { id: subject, role: 'psp' },
+    // As Atum's issuer writes it: the proof names its suite's context, so the credential also
+    // travels in a Solana holder's ed25519 presentation.
     proof: {
+      '@context': 'https://w3id.org/security/suites/secp256k1recovery-2020/v2',
       type: 'EcdsaSecp256k1RecoverySignature2020',
       created: CREATED,
       verificationMethod: 'did:web:issuer.example#issuer-key-1',

@@ -73,8 +73,11 @@ const didOf = (holder: Holder) => `did:pkh:${holder.chain}:${holder.account}`;
 // and its verifiers check the holder's signature over it, and this credential's issuer signature
 // only when asked to, which these vectors do not.
 //
-// The Solana credential's proof is typed Ed25519Signature2020. A Solana holder whose credential
-// carries a secp256k1 issuer proof needs a follow-up change, so it is left out of these vectors.
+// Both credentials carry a secp256k1 issuer proof, as Atum's issuer signs them. The Solana one
+// travels in an ed25519 presentation, so its proof names its suite's context in its own @context,
+// as the issuer writes it; the presentation signers refuse such a proof without it.
+const SECP256K1_SUITE_CONTEXT = 'https://w3id.org/security/suites/secp256k1recovery-2020/v2';
+
 function credentialFor(holder: Holder) {
   return {
     '@context': [
@@ -87,8 +90,8 @@ function credentialFor(holder: Holder) {
     issuanceDate: CREATED,
     credentialSubject: { id: didOf(holder), role: 'psp' },
     proof: {
-      type:
-        holder.name === 'solana' ? 'Ed25519Signature2020' : 'EcdsaSecp256k1RecoverySignature2020',
+      ...(holder.name === 'solana' ? { '@context': SECP256K1_SUITE_CONTEXT } : {}),
+      type: 'EcdsaSecp256k1RecoverySignature2020',
       created: CREATED,
       verificationMethod: 'did:web:issuer.example#issuer-key-1',
       proofPurpose: 'assertionMethod',
@@ -221,6 +224,22 @@ describe('Solana and Tron holder vectors', () => {
   it('the committed file is what the SDK signs today', () => {
     const committed = JSON.parse(readFileSync(VECTORS_PATH, 'utf8')) as HolderVectors;
     expect(committed).toEqual(built);
+  });
+
+  it('refuses a Solana presentation whose secp256k1 credential proof names no suite context', async () => {
+    const solana = HOLDERS.find((h) => h.name === 'solana')!;
+    const credential = credentialFor(solana) as { proof: Record<string, unknown> };
+    delete credential.proof['@context'];
+    await expect(
+      signSessionPresentation({
+        credentials: [credential as ReturnType<typeof credentialFor>],
+        signer: solana.signer,
+        nonce: NONCE,
+        created: CREATED,
+      }),
+    ).rejects.toThrow(
+      `its EcdsaSecp256k1RecoverySignature2020 proof must name ${SECP256K1_SUITE_CONTEXT} in its own @context`,
+    );
   });
 
   it('each request names its holder, and verifies here as its holder', async () => {
