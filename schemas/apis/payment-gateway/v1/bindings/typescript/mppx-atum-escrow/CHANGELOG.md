@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1 with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap against another token with `ASSETS_NOT_COMPARABLE`.
 - The bundled payment gateway client can attach the originator's credentials to a quote award, signs presentations and their requests for Solana and Stellar holders, and refuses an ed25519 secret key whose public half does not match its seed. This package awards no quotes and signs no presentations, so its payments are unchanged.
 - The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The bundled payment gateway client verifies Ed25519 proofs over the raw signing input or the `atum ld-proof v1` text, and knows the optional `ChainDefaults.escrows` list. Solana payments made through this package still sign the raw hash, as every v4 escrow requires.
