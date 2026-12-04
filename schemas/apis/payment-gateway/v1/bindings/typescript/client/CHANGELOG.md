@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `settler_identity` on `GetPaymentStatusResponse` and `PaymentResponse`: the winning settler as it presented itself on its quote. `did` is the presentation's verified holder, the account the gateway found had signed the quote. `roles` lists the Known to Atum roles the gateway vouches for, and is absent when it vouches for none. `presentation` is the settler's signed presentation, verbatim: its Known to Atum credential and any other credentials it chose to present, which the gateway does not check. Optional: earlier versions ignore it.
+- `verifySettlerIdentity` (from `/signing`): checks that presentation's holder signature, that it is bound to the payment's `quote_id` and to the network's settler domain (`SETTLER_PRESENTATION_DOMAINS`), and that its holder is `settler_identity.did`, and returns the Known to Atum and the other credentials for you to check. When the response carries `fulfillment_quote`, it also checks that quote's signature, that `quote_id` is its hash and that its signer is the presentation's holder; `quoteChecked` says whether it did. A presentation with a member no context defines answers `valid: false`, since the settler's signature would not cover that member. The credentials' dates are checked as of when the settler signed the presentation unless you pass `now`. It never fetches a context: pass the contexts of other credentials you expect as `extraCredentialContexts`.
 - An originator-fulfilled payment request may name USAT on Avalanche (`eip155:43114`) or Celo
   (`eip155:42220`) as its destination: both implement EIP-3009. USAT on Ethereum does not, and
   stays refused.
