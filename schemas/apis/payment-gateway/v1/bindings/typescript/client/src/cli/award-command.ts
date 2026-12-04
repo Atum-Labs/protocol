@@ -228,6 +228,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
   const batch = await client.quoteRequests.getQuoteRequestStatus({ quoteRequestId });
   const quotes = batch.quotes ?? [];
   const award = awardOf(batch);
+  const batchError = batch.error ? `: ${batch.error.code}. ${batch.error.message}` : '';
   // Re-awarding the awarded quote is a retry and replays; any other quote is refused.
   const wanted = quoteId ?? award?.quoteId;
   let quote = wanted
@@ -238,7 +239,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       award && !quoteId
         ? alreadyAwardedMessage(quoteRequestId, award)
         : `quote request ${quoteRequestId} holds no quote ${wanted} (status ${batch.status}, ` +
-            `${quotes.length} quotes). \`quote-status ${quoteRequestId}\` lists them.`,
+            `${quotes.length} quotes)` +
+            (batchError || `. \`quote-status ${quoteRequestId}\` lists them.`),
     );
   }
   if (quote && award && award.quoteId.toLowerCase() !== quote.quote_id.toLowerCase()) {
@@ -248,7 +250,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     const expired = quotes.length > 0 && quotes.every((q) => awardDeadlineOf(q) <= now());
     return new Error(
       `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)` +
-        (batch.error ? `: ${batch.error.code}. ${batch.error.message}` : '') +
+        batchError +
         leftOut.map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`).join('') +
         (expired ? `\n${OPEN_NEW_QUOTE_REQUEST}` : ''),
     );

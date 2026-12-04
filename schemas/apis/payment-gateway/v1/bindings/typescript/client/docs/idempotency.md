@@ -185,7 +185,8 @@ that is exactly the case the deadline exemption exists to cover.
 
 `status` on that answer is the batch's state now, the value `getQuoteRequestStatus`
 returns: `awarded` means one of its quotes was already awarded, and `expired` means
-every quote is past its `award_deadline`, so a new attempt needs a new `request_id`.
+it holds quotes and every one is past its `award_deadline`, so a new attempt needs a
+new `request_id`.
 
 ## Chain-specific behavior
 

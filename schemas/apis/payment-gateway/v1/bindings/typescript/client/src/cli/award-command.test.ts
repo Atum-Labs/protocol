@@ -863,6 +863,23 @@ describe('award-quote when no quote can be awarded', () => {
     expect(lines.join('\n')).not.toContain('Open a new quote request');
   });
 
+  it("shows the quote request's error when the quote it names is not there", async () => {
+    await start({
+      'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({
+        body: { quote_request_id: 'qr_test', status: 'ready', quotes: [], error: corridorError },
+      }),
+    });
+    const named = '0x' + 'cd'.repeat(32);
+
+    const code = await award(['qr_test', named], { interactive: true });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      `quote request qr_test holds no quote ${named} (status ready, 0 quotes): ` +
+        `NO_SETTLER_FOR_CORRIDOR. ${corridorError.message}`,
+    );
+  });
+
   it('says to open a new quote request for a named quote past its award_deadline', async () => {
     await start();
     const body = await quoteRequest();

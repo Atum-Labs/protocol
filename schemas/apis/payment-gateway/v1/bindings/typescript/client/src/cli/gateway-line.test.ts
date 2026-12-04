@@ -1,4 +1,5 @@
-import { OpenAPI, PaymentGatewayClient } from '../index';
+import { PaymentGatewayClient } from '../index';
+import { defaultGateway } from '../hosts.generated';
 import { ApiError } from '../generated/core/ApiError';
 import { GatewayTimeoutError } from '../errors';
 import { gatewayLine, isNotFound } from './gateway-line';
@@ -61,8 +62,8 @@ describe('gatewayLine', () => {
 
   it('names the default when neither is set', () => {
     delete process.env.GATEWAY_URL;
-    expect(OpenAPI.BASE).toMatch(/^https:\/\//);
-    expect(gatewayLine(new PaymentGatewayClient())).toBe(`Gateway: ${OpenAPI.BASE}`);
+    expect(defaultGateway).toMatch(/^https:\/\//);
+    expect(gatewayLine(new PaymentGatewayClient())).toBe(`Gateway: ${defaultGateway}`);
   });
 });
 

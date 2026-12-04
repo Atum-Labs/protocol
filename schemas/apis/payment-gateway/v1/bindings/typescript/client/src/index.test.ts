@@ -16,6 +16,7 @@ import {
 // Imported through the barrel, not the workspace sibling, so this exercises the surface a
 // published consumer actually has.
 import { InvalidAccountError } from './index';
+import type { QuoteRequestAccepted, QuoteRequestStatusResponse, status4, status5 } from './index';
 
 jest.mock('./chain-adapters', () => ({
   getChainAdapter: jest.fn(),
@@ -600,8 +601,6 @@ describe('PaymentGatewayClient receiver pre-flight', () => {
 });
 
 // The generator's numbered names are exported too, so a consumer may have imported them.
-import type { QuoteRequestAccepted, QuoteRequestStatusResponse, status4, status5 } from './index';
-
 describe('generated status aliases', () => {
   it('still name the quote-request statuses', () => {
     const accepted: status4 = 'awarded' satisfies QuoteRequestAccepted['status'];
