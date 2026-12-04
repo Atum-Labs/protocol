@@ -23,11 +23,15 @@ func TestRefuseUnreadableNumbers_AcceptsReadableNumbers(t *testing.T) {
 		{"negative zero", `-0`},
 		{"largest finite float64", `1.7976931348623157e308`},
 		{"most negative finite float64", `-1.7976931348623157e308`},
-		{"underflow rounds to zero", `1e-400`},
+		{"zero with a fraction", `0.0`},
+		{"zero mantissa with an exponent", `0e5`},
+		{"zero mantissa at the largest allowed exponent", `0e400`},
+		{"zero mantissa at the smallest allowed exponent", `0e-400`},
 		{"smallest subnormal", `4.9e-324`},
 		{"integer wider than int64", `123456789012345678901234567890`},
+		{"number of exactly 64 characters", `1.` + strings.Repeat("0", 62)},
 		{"numbers in an array", `[1, -2.5, 3e10]`},
-		{"numbers nested in objects and arrays", `{"a":{"b":[{"c":[1.7976931348623157e308, 1e-400]}]},"d":-0}`},
+		{"numbers nested in objects and arrays", `{"a":{"b":[{"c":[1.7976931348623157e308, 4.9e-324]}]},"d":-0}`},
 		{"string that looks like an overflowing number", `"1e400"`},
 		{"member holding a string that looks like an overflowing number", `{"amount":"1e400"}`},
 		{"document with no numbers", `{"a":["x",true,null]}`},
@@ -71,6 +75,65 @@ func TestRefuseUnreadableNumbers_RefusesNumbersBeyondFloat64(t *testing.T) {
 				t.Errorf("error %q does not name path %q", err.Error(), c.path)
 			}
 		})
+	}
+}
+
+// Beyond float64 range, a number is refused when its literal is longer than 64 characters, its
+// exponent is outside [-400, 400] or is not an integer, or a non-zero mantissa rounds to zero.
+// Rows marked "only" are caught by that one rule and no other, so each rule is pinned on its own;
+// unmarked rows are caught by more than one rule.
+func TestRefuseUnreadableNumbers_RefusesNumbersOutsideTheReadableForm(t *testing.T) {
+	cases := []struct {
+		name     string
+		document string
+		path     string
+	}{
+		{"integer of 65 characters", `1` + strings.Repeat("0", 64), `$`},                                // only: length
+		{"member holding an integer of 65 characters", `{"n":-` + strings.Repeat("9", 64) + `}`, `$.n`}, // only: length
+		{"overflowing number of 65 characters", `1` + strings.Repeat("0", 60) + `e400`, `$`},
+		{"exponent just above the bound", `1e401`, `$`},
+		{"exponent just below the bound", `1e-401`, `$`},
+		{"upper-case exponent with a sign above the bound", `1E+401`, `$`},
+		{"far negative exponent", `1e-999999`, `$`},
+		{"zero mantissa with an exponent just above the bound", `0e401`, `$`},                    // only: exponent
+		{"zero mantissa with an upper-case signed exponent just above the bound", `0E+401`, `$`}, // only: exponent
+		{"zero mantissa with an exponent far above the bound", `0e999999`, `$`},                  // only: exponent
+		{"zero mantissa with an exponent just below the bound", `0e-401`, `$`},                   // only: exponent
+		{"zero mantissa with an exponent wider than int64", `0e99999999999999999999`, `$`},       // only: exponent
+		{"non-zero value rounding to zero", `1e-400`, `$`},                                       // only: rounds to zero
+		{"negative non-zero value rounding to zero", `-1e-400`, `$`},                             // only: rounds to zero
+		{"non-zero value rounding to zero inside the exponent bound", `1e-324`, `$`},             // only: rounds to zero
+		{"non-zero fraction rounding to zero", `0.0001e-322`, `$`},                               // only: rounds to zero
+		{"array element rounding to zero", `{"a":[4.9e-324,1e-324]}`, `$.a[1]`},                  // only: rounds to zero
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := schemaguard.RefuseUnreadableNumbers([]byte(c.document))
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers(%q) = %v, want errors.Is ErrUnreadableNumber", c.document, err)
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("error %q does not name path %q", err.Error(), c.path)
+			}
+		})
+	}
+}
+
+// A far exponent is refused from its literal, without the work of converting it, so a document
+// full of them stays cheap to check.
+func TestRefuseUnreadableNumbers_RefusesFarExponentsCheaply(t *testing.T) {
+	elements := strings.TrimSuffix(strings.Repeat("1e-999999,", 500), ",")
+	document := []byte(`{"a":[` + elements + `]}`)
+	var err error
+	allocated := allocatedBy(func() { err = schemaguard.RefuseUnreadableNumbers(document) })
+	if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+		t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+	}
+	if !strings.Contains(err.Error(), `$.a[0]`) {
+		t.Errorf("error %q does not name path $.a[0]", err.Error())
+	}
+	if allocated >= 1<<20 {
+		t.Errorf("allocated %d bytes, want under 1 MiB", allocated)
 	}
 }
 

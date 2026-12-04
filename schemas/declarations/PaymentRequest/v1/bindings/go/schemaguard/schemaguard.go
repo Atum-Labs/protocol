@@ -18,9 +18,9 @@ import (
 	"unicode/utf8"
 )
 
-// ErrUnreadableNumber is wrapped by the refusal of a document holding a number whose magnitude a
-// float64 cannot hold.
-var ErrUnreadableNumber = errors.New("outside the range a float64 can hold")
+// ErrUnreadableNumber is wrapped by the refusal of a document holding a number the validators do
+// not accept: one a float64 cannot hold, or one written too long or with too large an exponent.
+var ErrUnreadableNumber = errors.New("not a number the validators accept")
 
 // ErrValidationAborted is returned when validation stopped before it could reach a verdict.
 var ErrValidationAborted = errors.New("document could not be validated")
@@ -30,14 +30,23 @@ const (
 	// document: member names are caller data.
 	maxNameBytes = 64
 	maxPathBytes = 512
+
+	// maxNumberLength and maxExponent bound how a number is written. The numbers in the declarations
+	// are versions, counts and small integers. The schema library converts each number it checks to
+	// an exact fraction, whose cost grows with the exponent and the digits, so a bounded number keeps
+	// validation cheap. A float64 spans about 1e-324 to 1e308, so within the length bound no exponent
+	// beyond maxExponent names a non-zero value one can hold. The x402 validators apply the same
+	// bounds.
+	maxNumberLength = 64
+	maxExponent     = 400
 )
 
-// RefuseUnreadableNumbers refuses a document holding a number that strconv.ParseFloat rejects, and
-// names the path (for example "$.settler_requirements.whitelist[1]") of the first one.
+// RefuseUnreadableNumbers refuses a document holding a number that is longer than 64 characters,
+// has an exponent beyond ±400, lies outside the range of a float64, or is non-zero yet rounds to
+// zero, and names the path (for example "$.settler_requirements.whitelist[1]") of the first one.
 //
 // The schema library compares const, enum and uniqueItems values after decoding them into a
-// float64, so it cannot judge such a number; neither can the generated Go types. A value that only
-// rounds to zero, such as 1e-400, is readable and passes.
+// float64, so it cannot judge a number outside that range; neither can the generated Go types.
 //
 // It reads what the schema library reads: the first JSON value, ignoring any bytes after it. If
 // that value does not parse, it returns nil and the schema library reports the error. Every member
@@ -75,7 +84,7 @@ func RefuseUnreadableNumbers(document []byte) error {
 			switch v := tok.(type) {
 			case json.Number:
 				if found == "" {
-					if _, err := strconv.ParseFloat(string(v), 64); err != nil {
+					if !readable(string(v)) {
 						found = renderPath(stack)
 					}
 				}
@@ -90,6 +99,27 @@ func RefuseUnreadableNumbers(document []byte) error {
 			return nil
 		}
 	}
+}
+
+// readable reports whether a number token is one the validators accept.
+func readable(token string) bool {
+	if len(token) > maxNumberLength {
+		return false
+	}
+	mantissa := token
+	if i := strings.IndexAny(token, "eE"); i >= 0 {
+		mantissa = token[:i]
+		exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
+		if err != nil || exponent > maxExponent || exponent < -maxExponent {
+			return false
+		}
+	}
+	value, err := strconv.ParseFloat(token, 64)
+	if err != nil {
+		return false
+	}
+	// ParseFloat rounds a value below the smallest float64 to zero without an error.
+	return value != 0 || strings.Trim(mantissa, "-+0.") == ""
 }
 
 type frame struct {
