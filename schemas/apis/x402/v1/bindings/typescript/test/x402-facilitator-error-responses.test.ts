@@ -49,27 +49,60 @@ function statusSet(op: Operation): string[] {
 
 describe("x402-facilitator OpenAPI error responses", () => {
   describe("declared status sets are exact", () => {
-    it("POST /verify declares exactly 200, 400, 500 and 503", () => {
-      expect(statusSet("verify")).toEqual(["200", "400", "500", "503"]);
+    it("POST /verify declares exactly 200, 400, 429, 500 and 503", () => {
+      expect(statusSet("verify")).toEqual(["200", "400", "429", "500", "503"]);
     });
 
-    it("POST /settle declares exactly 200, 400 and 500", () => {
-      expect(statusSet("settle")).toEqual(["200", "400", "500"]);
+    it("POST /settle declares exactly 200, 400, 429 and 500", () => {
+      expect(statusSet("settle")).toEqual(["200", "400", "429", "500"]);
     });
 
-    it("GET /supported declares exactly 200 and 400", () => {
-      expect(statusSet("supported")).toEqual(["200", "400"]);
+    it("GET /supported declares exactly 200, 400 and 429", () => {
+      expect(statusSet("supported")).toEqual(["200", "400", "429"]);
     });
   });
 
-  it("every declared response carries an application/json schema", () => {
+  it("every declared response except 429 carries an application/json schema", () => {
     const missing: string[] = [];
     for (const op of ["verify", "settle", "supported"] as const) {
       for (const [status, response] of Object.entries<any>(operation(op).responses ?? {})) {
+        if (status === "429") continue;
         if (!response?.content?.["application/json"]?.schema) missing.push(`${op} ${status}`);
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  // The rate-limit answer comes from the edge in front of the facilitator, whose
+  // body is not part of this contract, so declaring a schema would promise a shape
+  // nobody guarantees.
+  describe("the edge rate-limit 429 declares no body", () => {
+    for (const op of ["verify", "settle", "supported"] as const) {
+      it(`${op} 429 has a non-empty description and no content`, () => {
+        const response = operation(op).responses["429"];
+        expect(typeof response.description).toBe("string");
+        expect(response.description.length).toBeGreaterThan(0);
+        expect(response).not.toHaveProperty("content");
+      });
+
+      it(`${op} 429 description says it may carry no body`, () => {
+        expect(operation(op).responses["429"].description).toContain("may carry no body");
+      });
+    }
+
+    it("each operation's 429 is the shared EdgeRateLimited response in the raw document", async () => {
+      const raw: any = await SwaggerParser.parse(openapiPath);
+      const refs = {
+        verify: raw.paths["/verify"].post.responses["429"]?.$ref,
+        settle: raw.paths["/settle"].post.responses["429"]?.$ref,
+        supported: raw.paths["/supported"].get.responses["429"]?.$ref,
+      };
+      expect(refs).toEqual({
+        verify: "#/components/responses/EdgeRateLimited",
+        settle: "#/components/responses/EdgeRateLimited",
+        supported: "#/components/responses/EdgeRateLimited",
+      });
+    });
   });
 
   describe("wire bodies validate against the schema declared for their status", () => {
@@ -508,6 +541,31 @@ describe("x402-facilitator OpenAPI error responses", () => {
         responseSchema("settle", "200").properties.transaction.description ?? "";
       expect(description).toContain("Atum's facilitator leaves it empty");
       expect(description).toContain("whenever success is false, including on settlement_pending");
+    });
+  });
+
+  describe("descriptions name the recovery lookup, the departure and the SDK version", () => {
+    it("/settle 500 description names GET /v1/payments/resolve keyed by paymentRequest.request_id", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      expect(description).toContain("GET /v1/payments/resolve");
+      expect(description).toContain("paymentRequest.request_id");
+    });
+
+    it("/settle 500 description says the lookup does not by itself show that no payment will be made", () => {
+      const description: string = operation("settle").responses["500"].description ?? "";
+      expect(description).toContain("does not by itself show that no payment will be made");
+    });
+
+    it("errorReason description labels the pending answer's empty transaction a departure from §9", () => {
+      const description: string =
+        responseSchema("settle", "200").properties.errorReason.description ?? "";
+      expect(description).toContain("a departure from §9, which requires a non-empty one");
+    });
+
+    it("invalidReason description names the x402 Go SDK version it was checked against", () => {
+      const description: string =
+        responseSchema("verify", "200").properties.invalidReason.description ?? "";
+      expect(description).toContain("x402 Go SDK (v2.24.0)");
     });
   });
 });
