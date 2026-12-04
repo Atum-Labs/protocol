@@ -1,0 +1,128 @@
+package ldverification
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/crypto"
+)
+
+// A presentation names one signature suite, so a credential whose proof is of
+// the other suite must name that suite's context in its own proof, as every
+// credential these libraries sign does. Both presentation signers refuse one
+// that doesn't, before signing anything. The TypeScript twin is
+// sign-vp-credential-proofs.test.ts.
+
+func credentialProofsVC(t *testing.T, holder, proofType string, proofContext any) json.RawMessage {
+	t.Helper()
+	proof := map[string]any{
+		"type":               proofType,
+		"created":            "2026-04-01T00:00:00Z",
+		"verificationMethod": "did:web:issuer.example#key-1",
+		"proofPurpose":       "assertionMethod",
+	}
+	if proofContext != nil {
+		proof["@context"] = proofContext
+	}
+	raw, err := json.Marshal(map[string]any{
+		"@context":          []any{W3CVCV1ContextURL, "https://schemas.atum.xyz/credentials/known-to-atum/v2"},
+		"id":                "urn:uuid:00000000-0000-4000-8000-0000000000c1",
+		"type":              []any{"VerifiableCredential", "KnownToAtumVerifiableCredential"},
+		"issuer":            "did:web:issuer.example",
+		"issuanceDate":      "2026-04-01T00:00:00Z",
+		"credentialSubject": map[string]any{"id": holder, "role": "psp"},
+		"proof":             proof,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
+	edPriv := ed25519.NewKeyFromSeed(make([]byte, 32))
+	solanaHolder := "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"
+	secpPriv, err := crypto.HexToECDSA("ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evmHolder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(secpPriv.PublicKey).Hex())
+	const created = "2026-04-01T00:00:00.000Z"
+	signEd := func(vcs ...json.RawMessage) error {
+		_, err := SignVPEd25519WithCreatedString(vcs, edPriv, SignVPEd25519Options{
+			Holder: solanaHolder, VerificationMethod: solanaHolder + "#blockchainAccountId",
+			Challenge: "nonce", Domain: "did:web:auth.example",
+		}, created)
+		return err
+	}
+	signSecp := func(vcs ...json.RawMessage) error {
+		_, err := SignVPWithCreatedString(vcs, secpPriv, SignVPOptions{
+			Holder: evmHolder, VerificationMethod: evmHolder + "#blockchainAccountId",
+			Challenge: "nonce", Domain: "did:web:auth.example",
+		}, created)
+		return err
+	}
+	refused := func(t *testing.T, err error, want string) {
+		t.Helper()
+		if !errors.Is(err, ErrVPVCUnsupportedProofType) {
+			t.Fatalf("err = %v, want ErrVPVCUnsupportedProofType", err)
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want it to contain %q", err, want)
+		}
+	}
+
+	t.Run("the ed25519 signer refuses a secp256k1 proof with no context of its own", func(t *testing.T) {
+		refused(t, signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil)),
+			"verifiableCredential[0]: its EcdsaSecp256k1RecoverySignature2020 proof must name "+secp256k1Recovery2020V2CtxURL+
+				" in its own @context, since this presentation is signed under "+ed25519Signature2020V1CtxURL)
+	})
+	t.Run("the ed25519 signer refuses a secp256k1 proof whose context names another suite", func(t *testing.T) {
+		refused(t, signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, ed25519Signature2020V1CtxURL)),
+			"proof must name "+secp256k1Recovery2020V2CtxURL)
+	})
+	t.Run("the secp256k1 signer refuses an ed25519 proof with no context of its own", func(t *testing.T) {
+		refused(t, signSecp(credentialProofsVC(t, evmHolder, ProofTypeEd25519Signature2020, nil)),
+			"verifiableCredential[0]: its Ed25519Signature2020 proof must name "+ed25519Signature2020V1CtxURL+
+				" in its own @context, since this presentation is signed under "+secp256k1Recovery2020V2CtxURL)
+	})
+	t.Run("names the credential's position, and reads each proof of a proof set", func(t *testing.T) {
+		var bad map[string]any
+		if err := json.Unmarshal(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil), &bad); err != nil {
+			t.Fatal(err)
+		}
+		named := map[string]any{}
+		for k, v := range bad["proof"].(map[string]any) {
+			named[k] = v
+		}
+		named["@context"] = secp256k1Recovery2020V2CtxURL
+		bad["proof"] = []any{named, bad["proof"]}
+		rawBad, _ := json.Marshal(bad)
+		refused(t, signEd(credentialProofsVC(t, solanaHolder, ProofTypeEd25519Signature2020, nil), rawBad), "verifiableCredential[1]:")
+	})
+	t.Run("signs a proof of the other suite that names its suite's context, as a string or in a list", func(t *testing.T) {
+		for _, err := range []error{
+			signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, secp256k1Recovery2020V2CtxURL)),
+			signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, []any{secp256k1Recovery2020V2CtxURL})),
+			signSecp(credentialProofsVC(t, evmHolder, ProofTypeEd25519Signature2020, ed25519Signature2020V1CtxURL)),
+		} {
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+		}
+	})
+	t.Run("signs a proof of the presentation's own suite with or without a context, as before", func(t *testing.T) {
+		for _, err := range []error{
+			signEd(credentialProofsVC(t, solanaHolder, ProofTypeEd25519Signature2020, nil)),
+			signSecp(credentialProofsVC(t, evmHolder, ProofTypeSecp256k1Recovery2020, nil)),
+			signSecp(credentialProofsVC(t, evmHolder, ProofTypeSecp256k1Recovery2020, secp256k1Recovery2020V2CtxURL)),
+		} {
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+		}
+	})
+}
