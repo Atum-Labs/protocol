@@ -420,8 +420,24 @@ export async function offerQuotes(
   const quoteRequestId = response.quote_request_id;
   const now = params.now ?? Date.now;
   const quotes = 'quotes' in response ? response.quotes : undefined;
+  // Only a re-sent request_id answers `awarded` or `expired`: the earlier batch's state now.
+  if (response.status === 'awarded') {
+    terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
+    terminal.write(`  quote-status ${quoteRequestId}`);
+    return 0;
+  }
+  if (response.status === 'expired') {
+    terminal.write(
+      `Every quote of ${quoteRequestId} has expired. Open a new quote request with a new --request-id.`,
+    );
+    return 0;
+  }
   if (response.status === 'collecting' || quotes === undefined) {
-    terminal.write(`Still collecting quotes (${quoteRequestId}). List them with:`);
+    terminal.write(
+      response.status === 'collecting'
+        ? `Still collecting quotes (${quoteRequestId}). List them with:`
+        : `Collection is over for ${quoteRequestId}. List the quotes with:`,
+    );
     terminal.write(`  quote-status ${quoteRequestId}`);
     return 0;
   }

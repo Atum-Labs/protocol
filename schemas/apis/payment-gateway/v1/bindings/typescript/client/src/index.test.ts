@@ -598,3 +598,14 @@ describe('PaymentGatewayClient receiver pre-flight', () => {
     expect(error).not.toBeInstanceOf(InvalidAccountError);
   });
 });
+
+// The generator's numbered names are exported too, so a consumer may have imported them.
+import type { QuoteRequestAccepted, QuoteRequestStatusResponse, status4, status5 } from './index';
+
+describe('generated status aliases', () => {
+  it('still name the quote-request statuses', () => {
+    const accepted: status4 = 'awarded' satisfies QuoteRequestAccepted['status'];
+    const lifecycle: status5 = 'expired' satisfies QuoteRequestStatusResponse['status'];
+    expect([accepted, lifecycle]).toEqual(['awarded', 'expired']);
+  });
+});

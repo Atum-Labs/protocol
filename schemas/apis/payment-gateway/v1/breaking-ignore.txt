@@ -220,3 +220,19 @@ POST /v1/payments/quote-requests the `fulfillment_amount` request property's min
 POST /v1/payments/quote-requests added the pattern `^[0-9]+$` to the request property `fulfillment_amount`
 POST /v1/payments/quote-requests the `max_source_amount` request property's minLength was set to `1`
 POST /v1/payments/quote-requests added the pattern `^[0-9]+$` to the request property `max_source_amount`
+#
+# 2026-12-04 — a replayed quote request answers its state now. Re-sending a create under a
+# `request_id` already used returns the original batch, and `status` on that answer is now the
+# batch's state, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns. It
+# used to answer as a new batch does, so a batch already awarded read `collecting` on the 202
+# and a client retrying a create was told the opposite of the truth. A new batch answers
+# exactly as before: `collecting` on the 202, `collecting` or `ready` on the 200.
+#
+# The new values appear only on a replay (`idempotent_replay` `true`). A caller branching
+# exhaustively on the create `status` should handle them; one that reads the batch's state
+# from the status endpoint already does.
+POST /v1/payments/quote-requests added the new `awarded` enum value to the `status` response property for the response status `200`
+POST /v1/payments/quote-requests added the new `awarded` enum value to the `status` response property for the response status `202`
+POST /v1/payments/quote-requests added the new `expired` enum value to the `status` response property for the response status `200`
+POST /v1/payments/quote-requests added the new `expired` enum value to the `status` response property for the response status `202`
+POST /v1/payments/quote-requests added the new `ready` enum value to the `status` response property for the response status `202`
