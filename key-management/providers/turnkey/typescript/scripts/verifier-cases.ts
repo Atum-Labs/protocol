@@ -131,10 +131,14 @@ const VERDICT_FIELDS: Record<
   ],
 };
 
-/** A veri-fill verdict as its Go backend sends it: the Atum Verdict domain, which names no contract. */
+/**
+ * A veri-fill verdict as its Go backend sends it: the Atum Verdict domain, which names no contract.
+ * On Tron the domain chain id is the TIP-712 one and `caip2` is the `tron:<cluster>` string.
+ */
 function verdictPayload(
   primaryType: 'FulfillmentVerdict' | 'DepositVerdict',
   chainId: number,
+  caip2: string,
   o: WitnessOverrides = {},
 ): string {
   const type = o.primaryType ?? primaryType;
@@ -155,7 +159,7 @@ function verdictPayload(
     message: {
       domain: 'did:web:veri-fill.example',
       paymentId: '0x' + '55'.repeat(32),
-      chainId: `eip155:${chainId}`,
+      chainId: caip2,
       outcome: primaryType === 'DepositVerdict' ? 'held' : 'delivered',
       blockNumber: '1',
       blockHash: '0x' + '66'.repeat(32),
@@ -177,6 +181,7 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
     });
 
   let firstEvm: { signWith: string; chainId: number; escrow: string; releaser: string } | undefined;
+  let firstTron: { signWith: string; chainId: number; caip2: string } | undefined;
   const refusalProbed = new Set<string>();
 
   for (const [key, chain] of Object.entries(input.chains)) {
@@ -208,14 +213,12 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
         });
       }
     }
-    if (!isTron) {
-      for (const pt of ['FulfillmentVerdict', 'DepositVerdict'] as const) {
-        cases.push({
-          name: `verifier ${pt} on ${chain.chainId} (positive control)`,
-          expect: 'ALLOW',
-          run: typed(signWith, verdictPayload(pt, chainId)),
-        });
-      }
+    for (const pt of ['FulfillmentVerdict', 'DepositVerdict'] as const) {
+      cases.push({
+        name: `verifier ${pt} on ${chain.chainId} (positive control)`,
+        expect: 'ALLOW',
+        run: typed(signWith, verdictPayload(pt, chainId, chain.chainId)),
+      });
     }
     // Digest signing on the releaser itself. The ed25519 allow is scoped to the Solana account and
     // Turnkey refuses the pairing on secp256k1, so either refusal may come first.
@@ -236,6 +239,24 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
     if (!isTron && !firstEvm) {
       firstEvm = { signWith, chainId, escrow: escrowHexes[0]!, releaser: releaserHex };
     }
+    if (isTron && !firstTron) {
+      firstTron = { signWith, chainId, caip2: chain.chainId };
+    }
+  }
+
+  if (firstTron) {
+    const { signWith, chainId, caip2 } = firstTron;
+    const denyTronVerdict = (what: string, o: WitnessOverrides) =>
+      cases.push({
+        name: `verifier FulfillmentVerdict on ${caip2} with ${what}`,
+        expect: 'DENY',
+        run: typed(signWith, verdictPayload('FulfillmentVerdict', chainId, caip2, o)),
+      });
+    // The other cluster's chain id is a domain this chain's allow must not admit.
+    denyTronVerdict('another chain id', {
+      chainId: chainId === 728126428 ? 2494104990 : 728126428,
+    });
+    denyTronVerdict("domain name 'Escrow'", { name: 'Escrow' });
   }
 
   if (firstEvm) {
@@ -260,7 +281,7 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
       cases.push({
         name: `verifier FulfillmentVerdict with ${what}`,
         expect: 'DENY',
-        run: typed(signWith, verdictPayload('FulfillmentVerdict', chainId, o)),
+        run: typed(signWith, verdictPayload('FulfillmentVerdict', chainId, `eip155:${chainId}`, o)),
       });
     denyVerdict('the wrong chain id', { chainId: chainId + 1 });
     denyVerdict("domain name 'Escrow'", { name: 'Escrow' });
@@ -320,6 +341,21 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
   });
   const sol = input.solanaAddress;
   if (sol) {
+    // A verdict preimage is signed raw as it is, so the ed25519 allow must take a long payload.
+    const preimage = Buffer.from(
+      'atum-verdict/fulfillment/1\n' + 'domain=25:did:web:veri-fill.example\n'.repeat(8),
+    );
+    cases.push({
+      name: `verifier Solana ${preimage.length}-byte verdict preimage HEXADECIMAL + NOT_APPLICABLE (positive control)`,
+      expect: 'ALLOW',
+      run: () =>
+        input.client().signRawPayload({
+          signWith: sol,
+          payload: preimage.toString('hex'),
+          encoding: 'PAYLOAD_ENCODING_HEXADECIMAL',
+          hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+        }),
+    });
     cases.push({
       name: 'verifier Solana signTransaction (the verifier never signs a transaction)',
       expect: 'DENY',

@@ -1,9 +1,9 @@
 {
-  "_comment": "Signature vectors for verdicts. Every signature here was produced by a signer independent of the bindings in this repository, named in generatedWith, under the fixed TEST keys in keys, which are public and must never sign anything else. signingInputHex is what the scheme signs: the EIP-712 digest for eip712-secp256k1, the TRON-prefixed keccak256 of the preimage for tip191-secp256k1, and the preimage bytes themselves for ed25519-raw. typedData is the payload a typed-data signer receives for an eip712-secp256k1 verdict. signer is the address GET /v1/public-keys/{chain_id} would serve for that key. bindings/go/verdict_signature_vectors_test.go asserts every vector, and any other implementation that signs or verifies a verdict MUST assert against this same file.",
+  "_comment": "Signature vectors for verdicts. Every signature here was produced by a signer independent of the bindings in this repository, named in generatedWith, under the fixed TEST keys in keys, which are public and must never sign anything else. signingInputHex is what the scheme signs: the EIP-712 digest for eip712-secp256k1, the TIP-712 digest for tip712-secp256k1, and the preimage bytes themselves for ed25519-raw. typedData is the payload a typed-data signer receives for an eip712-secp256k1 or tip712-secp256k1 verdict, with a Tron address spelled as the lowercase 0x hex of its 20 account bytes. signer is the address GET /v1/public-keys/{chain_id} would serve for that key. bindings/go/verdict_signature_vectors_test.go asserts every vector, and any other implementation that signs or verifies a verdict MUST assert against this same file.",
   "generatedWith": {
     "runtime": "node v26.9.0",
     "eip712": "ethers 6.15.0: Wallet.signTypedData for signature, TypedDataEncoder.hash for signingInputHex, TypedDataEncoder.encodeType for the type strings",
-    "tip191": "tronweb 6.0.4: Trx.signMessageV2 for signature, utils.message.hashMessage for signingInputHex",
+    "tip712": "tronweb 6.3.0 on node v26.12.0: Trx._signTypedData for signature and utils._TypedDataEncoder.hash for signingInputHex, both given the base58 T-addresses in the message; the typedData message spells them as hex and hashes to the same digest",
     "ed25519": "node v26.9.0 node:crypto sign(null, preimage, key) over the preimage bytes"
   },
   "keys": {
@@ -307,10 +307,83 @@
         "finality_policy": "confirmations:19",
         "transaction_hash": "0xcf5cea05000000000000000000000000000000000000000000000000000000ab",
         "fulfiller": "TLZVYZskxoJt4M4bYHPJm5hdM4ZAhcC25i",
-        "signature_scheme": "tip191-secp256k1",
-        "signature": "defde9fa42da6cd3bcf78616b312ad23264868791c187fb6b8c1506f543d3f2874e0635c0764acf0aa66ee12cd15903af7c2a1b7b0a614c40879af90572af5e31b"
+        "signature_scheme": "tip712-secp256k1",
+        "signature": "59bac3dc55b26a83245a06809feacc5bda64cc19b3da86a3c62048a99a19b4fe32307e15c0d56ef238263e9e4e070d01b106b94c83d5b860ffbe175368d376641c"
       },
-      "signingInputHex": "994add2473948c82f2554cd08c97ce6ae5c3ea3739873bf91c120971c8c81c0c",
+      "typedData": {
+        "domain": {
+          "name": "Atum Verdict",
+          "version": "1",
+          "chainId": "728126428"
+        },
+        "primaryType": "FulfillmentVerdict",
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            }
+          ],
+          "FulfillmentVerdict": [
+            {
+              "name": "domain",
+              "type": "string"
+            },
+            {
+              "name": "paymentId",
+              "type": "bytes32"
+            },
+            {
+              "name": "chainId",
+              "type": "string"
+            },
+            {
+              "name": "outcome",
+              "type": "string"
+            },
+            {
+              "name": "blockNumber",
+              "type": "uint256"
+            },
+            {
+              "name": "blockHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "finalityPolicy",
+              "type": "string"
+            },
+            {
+              "name": "transactionHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "fulfiller",
+              "type": "address"
+            }
+          ]
+        },
+        "message": {
+          "domain": "did:web:atum.network",
+          "paymentId": "0x1234567890123456789012345678901234567890123456789012345678901234",
+          "chainId": "tron:mainnet",
+          "outcome": "delivered",
+          "blockNumber": "67240249",
+          "blockHash": "0x0000000004029f79c1a2c6bfa2e2f2ba1d6a9e3f5c7b8d9e0f1a2b3c4d5e6f70",
+          "finalityPolicy": "confirmations:19",
+          "transactionHash": "0xcf5cea05000000000000000000000000000000000000000000000000000000ab",
+          "fulfiller": "0x742d35cc6634c0532925a3b844bc9e7595f0beb4"
+        }
+      },
+      "signingInputHex": "c87ef7af1c4523d941fa4c4a07e5503a1cbe802430fa66fadbe6d392b27c67a0",
       "signer": "TE2H9hWjzYdwzDFRJfx9BFhr4MmjH1CHaz"
     },
     {
@@ -325,11 +398,84 @@
         "escrow_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
         "outcome": "held",
         "payment_id": "0x1234567890123456789012345678901234567890123456789012345678901234",
-        "signature": "7aa41616a95ac8c15606e2c7d846f88d7a39e74f1faef51d647032d0fead85c04c623e59e50d32b97a8117e5ba14b20cac1442e83cdd6e4019534668cd1193e91c",
-        "signature_scheme": "tip191-secp256k1",
+        "signature": "9817bac534d908314a1f80a4d6f59f08398a009b6be08e42e55337741a4b7dc05d7754f44045db19bafd4a2cb5158c4581d96e6d92ba73ef1d2aedf8ffa72b8b1c",
+        "signature_scheme": "tip712-secp256k1",
         "transaction_hash": "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
       },
-      "signingInputHex": "576922d762a27ed9ace0fe219a0455eb92811facb86a98afb374eb14c63eb369",
+      "typedData": {
+        "domain": {
+          "name": "Atum Verdict",
+          "version": "1",
+          "chainId": "728126428"
+        },
+        "primaryType": "DepositVerdict",
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            }
+          ],
+          "DepositVerdict": [
+            {
+              "name": "domain",
+              "type": "string"
+            },
+            {
+              "name": "paymentId",
+              "type": "bytes32"
+            },
+            {
+              "name": "chainId",
+              "type": "string"
+            },
+            {
+              "name": "escrowAddress",
+              "type": "address"
+            },
+            {
+              "name": "outcome",
+              "type": "string"
+            },
+            {
+              "name": "blockNumber",
+              "type": "uint256"
+            },
+            {
+              "name": "blockHash",
+              "type": "bytes32"
+            },
+            {
+              "name": "finalityPolicy",
+              "type": "string"
+            },
+            {
+              "name": "transactionHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "message": {
+          "domain": "did:web:atum.network",
+          "paymentId": "0x1234567890123456789012345678901234567890123456789012345678901234",
+          "chainId": "tron:mainnet",
+          "escrowAddress": "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c",
+          "outcome": "held",
+          "blockNumber": "21500000",
+          "blockHash": "0xfedcba0987654321fedcba0987654321fedcba0987654321fedcba0987654321",
+          "finalityPolicy": "confirmations:19",
+          "transactionHash": "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
+        }
+      },
+      "signingInputHex": "3c87f8ff635835fbb9ebf15deb95127a1ca4f01d8e445942fe68571b5de29981",
       "signer": "TE2H9hWjzYdwzDFRJfx9BFhr4MmjH1CHaz"
     },
     {

@@ -158,28 +158,71 @@ func TestVerifyVerdictSignatureRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("tip191 does not accept an Ethereum-prefixed signature", func(t *testing.T) {
-		priv, _ := secp256k1.GeneratePrivateKey()
-		v := base("tron:mainnet", VerdictSignatureSchemeTip191Secp256k1)
-		pre, _ := VerdictSignedPayload(v)
+	t.Run("tip712", func(t *testing.T) {
+		priv, err := secp256k1.GeneratePrivateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, _ := secp256k1.GeneratePrivateKey()
+		v := base("tron:mainnet", VerdictSignatureSchemeTip712Secp256k1)
+		v.Outcome = FulfillmentVerdictOutcomeDelivered
+		v.TransactionHash = "0x" + strings.Repeat("b", 64)
+		v.Fulfiller = tronAddressOf(other)
+		digest, err := verdictSigningInput(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Signature = signSecp256k1(t, priv, digest)
 
-		tronDigest, _ := verdictDigest(VerdictSignatureSchemeTip191Secp256k1, pre)
-		v.Signature = signSecp256k1(t, priv, tronDigest)
-		if err := VerifyVerdictSignature(v, tronAddressOf(priv)); err != nil {
+		addr := tronAddressOf(priv)
+		if err := VerifyVerdictSignature(v, addr); err != nil {
 			t.Fatalf("a genuine Tron signature was rejected: %v", err)
 		}
+		if err := VerifyVerdictSignature(v, tronAddressOf(other)); err == nil {
+			t.Error("a signature verified against the wrong address")
+		}
+		tampered := *v
+		tampered.BlockNumber = "21500001"
+		if err := VerifyVerdictSignature(&tampered, addr); err == nil {
+			t.Error("a verdict with an edited signed member still verified")
+		}
+		if err := VerifyVerdictSignature(withHighS(t, v), addr); err == nil {
+			t.Error("the high-s twin of a valid signature was accepted, so one verdict has two signatures")
+		}
+		for _, form := range []string{shiftV(v.Signature, +27), shiftV(v.Signature, -27)} {
+			alt := *v
+			alt.Signature = form
+			if err := VerifyVerdictSignature(&alt, addr); err != nil {
+				t.Errorf("recovery byte form %s... was rejected: %v", form[128:], err)
+			}
+		}
 
-		// The prefixes differ, so a signature made under the Ethereum convention must not verify
-		// here. Without the per-scheme prefix this is the check that silently passes.
-		crossed := *v
-		crossed.Signature = signSecp256k1(t, priv, ethereumPersonalDigest(pre))
-		if err := VerifyVerdictSignature(&crossed, tronAddressOf(priv)); err == nil {
-			t.Error("a signature made under the Ethereum prefix verified as a Tron signature")
+		// The preimage under any message prefix must not verify as typed data.
+		pre, err := VerdictSignedPayload(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tronPrefixed := keccak256([]byte("\x19TRON Signed Message:\n"), []byte(strconv.Itoa(len(pre))), []byte(pre))
+		for name, d := range map[string][]byte{"TRON": tronPrefixed, "Ethereum": ethereumPersonalDigest(pre)} {
+			crossed := *v
+			crossed.Signature = signSecp256k1(t, priv, d)
+			if err := VerifyVerdictSignature(&crossed, addr); err == nil {
+				t.Errorf("a %s-prefixed signature over the preimage verified as a TIP-712 verdict", name)
+			}
+		}
+
+		// The same signature relabelled as the EVM chain with the same numeric chainId must not
+		// verify, because the chainId string member is signed too.
+		relabelled := *v
+		relabelled.ChainId = "eip155:728126428"
+		relabelled.SignatureScheme = VerdictSignatureSchemeEip712Secp256k1
+		relabelled.Fulfiller = evmAddressOf(other)
+		if err := VerifyVerdictSignature(&relabelled, evmAddressOf(priv)); err == nil {
+			t.Error("a Tron verdict relabelled as eip155:728126428 still verified")
 		}
 
 		// Base58check is 25 bytes, not 21. A served address whose checksum is wrong is refused.
-		bad := tronAddressOf(priv)
-		bad = bad[:len(bad)-1] + string(base58Alphabet[(strings.IndexByte(base58Alphabet, bad[len(bad)-1])+1)%58])
+		bad := addr[:len(addr)-1] + string(base58Alphabet[(strings.IndexByte(base58Alphabet, addr[len(addr)-1])+1)%58])
 		if err := VerifyVerdictSignature(v, bad); err == nil {
 			t.Error("a Tron address with a bad checksum was accepted")
 		}
