@@ -9,6 +9,7 @@ import (
 
 	fulfillmentauthorization "github.com/atum-labs/protocol/schemas/declarations/FulfillmentAuthorization/v1/bindings/go"
 	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/schemaguard"
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/schemaguard/schemaguardtest"
 )
 
 // ValidateWithChain is a second entry point to the same validation, so it refuses an unreadable
@@ -57,7 +58,7 @@ func expectChainRefusal(t *testing.T, document []byte, checker fulfillmentauthor
 	if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
 		t.Fatalf("ValidateWithChain error does not wrap ErrUnreadableNumber: %v\ndocument: %s", err, document)
 	}
-	if got := refusalPath(t, err); got != want {
+	if got := schemaguardtest.RefusalPath(t, err); got != want {
 		t.Fatalf("refusal path = %q, want %q\nerror: %v", got, want, err)
 	}
 }
@@ -73,15 +74,25 @@ func expectRefusalWithoutChainRead(t *testing.T, document []byte, want string) {
 	}
 }
 
+// loadProbes derives the probes from this module's schema.
+func loadProbes(t *testing.T) []schemaguardtest.Probe {
+	t.Helper()
+	probes, err := schemaguardtest.Probes(readSchema(t))
+	if err != nil {
+		t.Fatalf("Probes(schema.json): %v", err)
+	}
+	return probes
+}
+
 // outsideAnyComparison is each object probe with its number made readable and an unreadable
 // root member appended after it.
 func outsideAnyComparison(document []byte) ([]byte, bool) {
 	readable := bytes.ReplaceAll(document, []byte("1e400"), []byte("1"))
-	return withRootMember(readable, `"zzUnreadable":1e400`)
+	return schemaguardtest.WithRootMember(readable, `"zzUnreadable":1e400`)
 }
 
 func TestValidateWithChainRefusesUnreadableNumberAtEveryComparison(t *testing.T) {
-	_, probes := loadProbes(t)
+	probes := loadProbes(t)
 	for _, p := range probes {
 		t.Run(p.Keyword+p.Path, func(t *testing.T) {
 			expectChainRefusal(t, p.Document, nil, p.NumberPath)
@@ -90,7 +101,7 @@ func TestValidateWithChainRefusesUnreadableNumberAtEveryComparison(t *testing.T)
 }
 
 func TestValidateWithChainRefusesUnreadableNumberOutsideAnyComparison(t *testing.T) {
-	_, probes := loadProbes(t)
+	probes := loadProbes(t)
 	for _, p := range probes {
 		document, ok := outsideAnyComparison(p.Document)
 		if !ok {
@@ -103,7 +114,7 @@ func TestValidateWithChainRefusesUnreadableNumberOutsideAnyComparison(t *testing
 }
 
 func TestValidateWithChainRefusesUnreadableNumberAtEveryComparisonWithoutChainRead(t *testing.T) {
-	_, probes := loadProbes(t)
+	probes := loadProbes(t)
 	for _, p := range probes {
 		t.Run(p.Keyword+p.Path, func(t *testing.T) {
 			expectRefusalWithoutChainRead(t, p.Document, p.NumberPath)
@@ -112,7 +123,7 @@ func TestValidateWithChainRefusesUnreadableNumberAtEveryComparisonWithoutChainRe
 }
 
 func TestValidateWithChainRefusesUnreadableNumberOutsideAnyComparisonWithoutChainRead(t *testing.T) {
-	_, probes := loadProbes(t)
+	probes := loadProbes(t)
 	for _, p := range probes {
 		document, ok := outsideAnyComparison(p.Document)
 		if !ok {

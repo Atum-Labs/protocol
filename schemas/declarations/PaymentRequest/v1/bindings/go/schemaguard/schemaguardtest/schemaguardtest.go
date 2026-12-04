@@ -6,7 +6,8 @@
 //
 // The walk fails on any keyword it does not know, and on any shape whose effect on the schema
 // library it does not model, so a schema that adopts one stops the tests instead of leaving its
-// positions unprobed.
+// positions unprobed. A string "$id" or "id" member below the root is refused even inside data
+// such as a "default" value, because the schema library registers it there as a reference target.
 package schemaguardtest
 
 import (
@@ -51,11 +52,16 @@ var annotations = map[string]bool{
 	"examples": true, "deprecated": true, "format": true, "pattern": true, "required": true,
 	"minLength": true, "maxLength": true, "minItems": true, "maxItems": true, "minimum": true,
 	"maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true, "multipleOf": true,
+	"minProperties": true, "maxProperties": true,
+	"$comment": true, "readOnly": true, "writeOnly": true, "default": true,
 }
 
 // refSiblings are the keywords allowed beside "$ref". The library follows a $ref and ignores every
 // keyword next to it, so anything that would constrain the value there is refused.
-var refSiblings = map[string]bool{"description": true, "deprecated": true, "title": true, "examples": true}
+var refSiblings = map[string]bool{
+	"description": true, "deprecated": true, "title": true, "examples": true,
+	"$comment": true, "readOnly": true, "writeOnly": true, "default": true,
+}
 
 var supportedDrafts = map[string]bool{
 	"https://json-schema.org/draft/2020-12/schema": true,
