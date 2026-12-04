@@ -23,14 +23,17 @@ import { promptPrivateKey } from './prompt-private-key';
 import { loadTurnkeyConfigFromEnv } from './turnkey-env';
 import { verifyFulfillmentQuote } from '../quote-verify';
 import {
+  awardDeadlineOf,
   awardOf,
   describeDelivery,
   describePayment,
   formatQuoteTable,
+  isAwarded,
   shortAccount,
   sortQuotes,
 } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
+import { gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
 import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
 import type { TokenInfos } from './token-amount';
@@ -206,7 +209,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     // Every check that needs no key runs before the person is asked for one.
     const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
     if (problem !== undefined) {
-      throw new Error(`quote ${quote.quote_id} cannot be awarded: ${problem}`);
+      const expired = !isAwarded(quote) && awardDeadlineOf(quote) <= now();
+      throw new Error(
+        `quote ${quote.quote_id} cannot be awarded: ${problem}` +
+          (expired ? `. ${OPEN_NEW_QUOTE_REQUEST}` : ''),
+      );
     }
 
     if (params.confirm) {
@@ -291,7 +298,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       writeErr: (line) => terminal.write(line),
     });
   } catch (error) {
-    printCliError(error, terminal);
+    printCliError(error, terminal, gatewayLine(client));
     if (getErrorResponse(error)?.code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
       // Retrying cannot help: the quote request is spent.
       terminal.write(await alreadyAwardedAdvice(client, quoteRequestId));
@@ -304,6 +311,9 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     return EXIT_ERROR;
   }
 }
+
+/** The next step once no quote of a quote request can be awarded any more. */
+export const OPEN_NEW_QUOTE_REQUEST = 'Open a new quote request.';
 
 export function alreadyAwardedMessage(
   quoteRequestId: string,
@@ -420,8 +430,24 @@ export async function offerQuotes(
   const quoteRequestId = response.quote_request_id;
   const now = params.now ?? Date.now;
   const quotes = 'quotes' in response ? response.quotes : undefined;
+  // Only a re-sent request_id answers `awarded` or `expired`: the earlier batch's state now.
+  if (response.status === 'awarded') {
+    terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
+    terminal.write(`  quote-status ${quoteRequestId}`);
+    return 0;
+  }
+  if (response.status === 'expired') {
+    terminal.write(
+      `Every quote of ${quoteRequestId} has expired. Open a new quote request with a new --request-id.`,
+    );
+    return 0;
+  }
   if (response.status === 'collecting' || quotes === undefined) {
-    terminal.write(`Still collecting quotes (${quoteRequestId}). List them with:`);
+    terminal.write(
+      response.status === 'collecting'
+        ? `Still collecting quotes (${quoteRequestId}). List them with:`
+        : `Collection is over for ${quoteRequestId}. List the quotes with:`,
+    );
     terminal.write(`  quote-status ${quoteRequestId}`);
     return 0;
   }

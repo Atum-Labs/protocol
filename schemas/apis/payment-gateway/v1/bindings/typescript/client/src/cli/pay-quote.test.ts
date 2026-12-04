@@ -390,7 +390,74 @@ describe('paying a quote at a terminal', () => {
     });
 
     await expect(run).resolves.toBe(0);
-    expect(written(events)).toContain('quote-status qr_test');
+    expect(written(events)).toBe(
+      'Still collecting quotes (qr_test). List them with:\n  quote-status qr_test',
+    );
+  });
+
+  describe('a re-sent request_id answers the earlier batch as it is now', () => {
+    // The 200 answer carries the quotes; the 202 answer carries none.
+    const answers = [
+      ['the 200 answer', () => collected()],
+      ['the 202 answer', () => ({ quote_request_id: 'qr_test' })],
+    ] as const;
+
+    it.each(answers)(
+      'an awarded batch points to quote-status, lists no quote and posts no award, %s',
+      async (_case, answer) => {
+        await start();
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          ...answer(),
+          status: 'awarded',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          'Quote request qr_test is already awarded. See it with:\n  quote-status qr_test',
+        );
+        expect(asked(events)).toEqual([]);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
+    it.each(answers)(
+      'an expired batch says to open a new quote request, %s',
+      async (_case, answer) => {
+        await start();
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          ...answer(),
+          status: 'expired',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          'Every quote of qr_test has expired. Open a new quote request with a new --request-id.',
+        );
+        expect(asked(events)).toEqual([]);
+      },
+    );
+
+    it('a ready batch without its quotes (the 202 answer) points to quote-status', async () => {
+      await start();
+      const body = await quoteRequest();
+
+      const { run, events } = offer(body, [], {
+        quote_request_id: 'qr_test',
+        status: 'ready',
+        idempotent_replay: true,
+      });
+
+      await expect(run).resolves.toBe(0);
+      expect(written(events)).toBe(
+        'Collection is over for qr_test. List the quotes with:\n  quote-status qr_test',
+      );
+    });
   });
 
   it("refuses a quote whose signer the quote request's settler_requirements do not admit", async () => {
