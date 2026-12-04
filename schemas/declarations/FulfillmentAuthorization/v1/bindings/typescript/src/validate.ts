@@ -193,7 +193,7 @@ export interface ValidateOptions {
   /**
    * Proves the settler's signature with the rule the token applies on chain
    * (SignatureChecker.isValidSignatureNow, in USDC's FiatTokenV2_2, PYUSD, USDT0's
-   * ArbitrumExtensionV2 and TetherTokenCeloExtension): a signer with no code must have signed the
+   * ArbitrumExtensionV2, TetherTokenCeloExtension and USAT's TetherTokenV2): a signer with no code must have signed the
    * digest with its key, and a signer with code must answer ERC-1271 isValidSignature with the
    * magic value, to a call whose msg.sender is the token. This is the Go binding's
    * `ValidateWithChain`.
@@ -217,8 +217,8 @@ export interface ValidateOptions {
    * different blocks. Set {@link ValidateOptions.block} to read both at one block.
    *
    * For an EIP-7702 account (an EOA that delegated to code, which has code and can also sign with
-   * its own key) the tokens differ. Circle's SignatureChecker (USDC's FiatTokenV2_2) tests code
-   * first and sends the signature to the delegate, which is the order used here. OpenZeppelin 4.9's
+   * its own key) the tokens differ. Circle's SignatureChecker (USDC's FiatTokenV2_2, and the
+   * copy in USAT's TetherTokenV2) tests code first and sends the signature to the delegate, which is the order used here. OpenZeppelin 4.9's
    * tries the key first and calls ERC-1271 only when that fails; PYUSD's two listed deployments use
    * it, so a delegated settler whose own key signed executes there even if its delegate would refuse
    * the signature. For such an account on a key-first token this throws
@@ -445,7 +445,7 @@ function parseEIP3009(authorization: Json, destination: string, options: Validat
   // Contract signatures are real: every token in the EIP-3009 list verifies through
   // SignatureChecker.isValidSignatureNow, which sends an EOA signer to ECRecover and a signer WITH
   // CODE to its ERC-1271 isValidSignature — USDC's FiatTokenV2_2, PYUSD, USDT0's
-  // ArbitrumExtensionV2 and TetherTokenCeloExtension all do.
+  // ArbitrumExtensionV2, TetherTokenCeloExtension and USAT's TetherTokenV2 all do.
   let verifySignature: (() => Promise<void>) | undefined;
   const checker = options.signatureChecker;
   if (checker !== undefined) {

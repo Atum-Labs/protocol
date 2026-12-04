@@ -183,7 +183,7 @@ differently:
 
 | SignatureChecker | Order | Used by | Source read |
 | --- | --- | --- | --- |
-| Circle's | code first: no code means recover a key, code means ERC-1271 | USDC (`FiatTokenV2_2`) | `circlefin/stablecoin-evm` `contracts/util/SignatureChecker.sol` on `master` |
+| Circle's | code first: no code means recover a key, code means ERC-1271 | USDC (`FiatTokenV2_2`), USAT on Avalanche and Celo (`TetherTokenV2`) | `circlefin/stablecoin-evm` `contracts/util/SignatureChecker.sol` on `master`; for USAT the verified source of each implementation, `contracts/Tether/util/SignatureChecker.sol` |
 | OpenZeppelin 4.9's | key first: `tryRecover`, then ERC-1271 only if that fails | PYUSD's two listed deployments | `openzeppelin-contracts` `v4.9.0`; that PYUSD uses it is from review, not checked against the deployed bytecode |
 | not checked | — | USDT0 (`ArbitrumExtensionV2`), USDT Celo (`TetherTokenCeloExtension`) | — |
 
