@@ -530,7 +530,13 @@ init-x402-go-module:
 			'' \
 			'toolchain go1.24.11' \
 			'' \
-			'require github.com/go-viper/mapstructure/v2 v2.5.0' \
+			'require (' \
+			'	github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go v0.2.0' \
+			'	github.com/go-viper/mapstructure/v2 v2.5.0' \
+			'	github.com/xeipuuv/gojsonschema v1.2.0' \
+			')' \
+			'' \
+			'replace github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go => ../../../../../declarations/PaymentRequest/v1/bindings/go' \
 			> x402/v1/bindings/go/go.mod; \
 	fi
 
@@ -541,6 +547,16 @@ generate-x402-go: init-x402-go-module
 	@cd x402/v1 && go-jsonschema -p extra -o bindings/go/extra/types.go extra/schema.json
 	@cd x402/v1 && go-jsonschema -p payload -o bindings/go/payload/types.go payload/schema.json
 	@cd x402/v1 && go-jsonschema -p request --schema-root-type=file://apis/x402/v1/request/schema.json=AtumEscrowRequest -o bindings/go/request/types.go request/schema.json
+	@# Each validator embeds its schema, and go:embed cannot reach outside the package directory.
+	@cp x402/v1/extra/schema.json x402/v1/bindings/go/extra/schema.json
+	@cp x402/v1/payload/schema.json x402/v1/bindings/go/payload/schema.json
+	@cp x402/v1/request/schema.json x402/v1/bindings/go/request/schema.json
+	@# request references the extra schema; the request validator registers this copy instead of reading a file.
+	@cp x402/v1/extra/schema.json x402/v1/bindings/go/request/extra.schema.json
+	@# The validators' tests start from each example; copied so the module tests on its own.
+	@cp x402/v1/extra/example.json x402/v1/bindings/go/extra/testdata/base.json
+	@cp x402/v1/payload/example.json x402/v1/bindings/go/payload/testdata/base.json
+	@cp x402/v1/request/example.json x402/v1/bindings/go/request/testdata/base.json
 	@cd x402/v1/bindings/go && go mod tidy
 
 # Generate x402 atum-escrow scheme bindings. The scheme's Go + TypeScript types (extra +
