@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment-gateway client types the optional `presentation` on a payment request. This package sends no presentation, so its payments are unchanged.
 - The bundled payment gateway client can attach the originator's credentials to a quote award, signs presentations and their requests for Solana and Stellar holders, and refuses an ed25519 secret key whose public half does not match its seed. This package awards no quotes and signs no presentations, so its payments are unchanged.
 - The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - The bundled payment gateway client verifies Ed25519 proofs over the raw signing input or the `atum ld-proof v1` text, and knows the optional `ChainDefaults.escrows` list. Solana payments made through this package still sign the raw hash, as every v4 escrow requires.
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's signing libraries can verify a payer's wallet-signed (EIP-712) payment request and payment request envelope where the verifier asks, and no longer accept the settler identity typed form on a payment request envelope. This package verifies neither, so its payments behave as before.
 - The bundled payment gateway client's documentation describes how the gateway answers a direct deposit, one the payer funds before submitting, that is re-submitted with moved deadlines: a `200` with the payment that holds the `request_id`, or `409 CONFLICT` with a `payment_id`. Payments made through this package are not direct deposits, so they behave as before.
 - The bundled payment gateway client resolves the Known to Atum v2 credential context, `https://schemas.atum.xyz/credentials/known-to-atum/v2`, beside v1. v2 adds the `quoteAwarder` and `merchant` roles.
+- The bundled payment gateway client can attach a partner's credential to the identity envelope and check an envelope and a credential's proof, and its signing library's presentation verifier refuses an invalid clock and reads a presentation as the Go verifier does. This package builds no identity envelopes and verifies no presentations, so its payments are unchanged.
+- The bundled payment gateway client types the optional `settler_identity` that GET status and a completed payment return, the winning settler as it presented itself on its quote, and adds `verifySettlerIdentity` to its signing entry point. `settle` does not read either, so payments made through this package behave as before.
 
 ## [0.7.1] - 2026-11-16
 

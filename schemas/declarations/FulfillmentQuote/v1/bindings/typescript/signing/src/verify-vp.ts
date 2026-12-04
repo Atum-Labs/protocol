@@ -52,6 +52,8 @@
 //     `verifyVCProofs`) is the canonical pre-rollout safety valve.
 
 import bs58 from "bs58";
+import jsonld from "jsonld";
+import type { Options } from "jsonld";
 
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
@@ -68,6 +70,8 @@ import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount, encodeStellarAccount } from "./strkey.js";
 import { verifyVCProof, type IssuerKeyResolver } from "./verify-vc.js";
 import { expandForTypes, isAbsoluteIRI, newReservedTypeMatcher } from "./reserved-types.js";
+import { credentialContextsProblem, isBundledContext } from "./credential-contexts.js";
+import { envelopeDecodeProblem, member, parseGoTime } from "./envelope-decode.js";
 import {
   assertDeclarationContextSupplied,
   fqLoader,
@@ -108,19 +112,19 @@ export interface VerifyVPOptions {
   // did:pkh form).
   expectedHolder: string;
   // Freshness anchor — REQUIRED. Tests pin a fixed instant; production
-  // passes new Date(). verifyVP throws when this is undefined. The
-  // previous "undefined disables the check" semantic was a fail-open
-  // hazard: a caller forgetting `now` silently disabled freshness with
-  // no signal.
+  // passes new Date(). verifyVP throws when this is undefined or not a
+  // valid Date: every date and freshness check compares against it.
   now: Date;
-  // Upper bound on (now - proof.created) in ms. Zero or undefined
-  // disables the past-freshness check (audit-only callers may
-  // legitimately accept arbitrarily old proofs).
+  // Upper bound on (now - proof.created) in ms. Zero, a negative value or
+  // undefined disables the past-freshness check (audit-only callers may
+  // legitimately accept arbitrarily old proofs). Any other value that is
+  // not a number, or is NaN, is refused.
   maxProofAgeMs?: number;
   // Upper bound on (proof.created - now) in ms. Default 0 means
   // "reject any future-dated proof" — the safe posture for a forgery
   // indicator. Widening requires an explicit clock-skew budget.
-  // Asymmetric with maxProofAgeMs by design.
+  // Asymmetric with maxProofAgeMs by design. A value that is not a
+  // number, or is NaN, is refused.
   maxFutureSkewMs?: number;
   // VC types at least one verified VC must declare. Empty disables the
   // type check.
@@ -155,10 +159,10 @@ export interface VerifyVPOptions {
   // nested in it, or with a type its `type` member doesn't declare, is
   // checked too, as is one Go wouldn't decode. See reserved-types.ts.
   reservedVCTypes?: string[];
-  // Cap on envelope.verifiableCredential length. Schema enforces
-  // minItems: 1 but no maxItems; an attacker submitting a 10k-VC bid
-  // would amplify URDNA2015 cost into a DoS. Zero or undefined disables
-  // the bound (production callers SHOULD set this — recommend ~16).
+  // Cap on envelope.verifiableCredential length, checked before
+  // canonicalization, whose cost grows with every credential. Zero or
+  // undefined means 16, the envelope schema's maxItems; a presentation with
+  // more is refused whatever this is, as Go refuses it while decoding.
   maxVerifiableCredentials?: number;
   // Trust-anchor gate. Undefined disables the check (matches
   // trustedissuers.ModeDisabled). enforced=true rejects untrusted
@@ -203,11 +207,12 @@ export interface VerifyVPOptions {
   // document as content it holds and pins, never as a URL to fetch.
   //
   // Overlaid on the per-call loader together with extraEnvelopeContexts, for
-  // the holder signature and for reserved-type matching. A key that equals a
-  // bundled context URL or an extraEnvelopeContexts key is refused before
-  // anything is verified, so a supplied context can never replace one of
-  // Atum's; a term it defines that stands for a reserved type's IRI makes the
-  // credential reserved. Mirror of Go VerifyVPOptions.ExtraCredentialContexts.
+  // the holder signature and for reserved-type matching, and on the loader of each credential's
+  // own proof check (verifyVCProofs). An entry checkCredentialContexts
+  // refuses, or a key that is also an extraEnvelopeContexts key, is refused
+  // before anything is verified, so a supplied context can never replace one
+  // of Atum's contexts or give a W3C, security or Atum term a second name.
+  // Mirror of Go VerifyVPOptions.ExtraCredentialContexts.
   extraCredentialContexts?: Record<string, unknown>;
   // Also accept a secp256k1 holder proof in the typed form a payer's wallet signs: a signature
   // over the EIP-712 digest of PaymentRequestEnvelopeProof{proofHash, docHash}, the same two
@@ -236,7 +241,7 @@ export interface VPResult {
   // "eip155:1", "tron:mainnet", "solana:devnet"). Caller-side chain-
   // canonical comparison reads this rather than re-parsing the holder.
   didNetwork: string;
-  // proof.created as parsed by the Date constructor.
+  // proof.created, to the millisecond.
   created: Date;
   // VCs that passed verifyVP's policy checks. See the top-of-file
   // SECURITY NOTE — when the caller supplied a `verifyVCProofs`
@@ -303,6 +308,7 @@ async function verifyVPInner(
   if (!options.expectedHolder) {
     throw new Error("verifyVP: options.expectedHolder is required");
   }
+  checkClockOptions(options);
   checkExtraContexts(options);
 
   // Refused before anything reads the envelope, as Go's VerifyVP refuses it.
@@ -322,6 +328,13 @@ async function verifyVPInner(
     typeof signedEnvelope === "string"
       ? (JSON.parse(signedEnvelope) as Record<string, unknown>)
       : signedEnvelope;
+  // Go decodes the envelope into the schema's binding before reading it, and refuses one that
+  // doesn't fit, such as a credential without an id; refusing the same here keeps the two
+  // verifiers on the same envelopes.
+  const decodeProblem = envelopeDecodeProblem(doc);
+  if (decodeProblem !== undefined) {
+    throw new Error(`verifyVP: malformed envelope: ${decodeProblem}`);
+  }
 
   const proof = doc.proof as Record<string, unknown> | undefined;
   if (!proof) {
@@ -360,22 +373,19 @@ async function verifyVPInner(
   }
 
   const createdStr = stringField(proof, "created");
-  const created = new Date(createdStr);
-  if (Number.isNaN(created.getTime())) {
+  const createdAt = parseGoTime(createdStr);
+  if (createdAt === undefined) {
     throw new Error(`verifyVP: proof.created not parseable as a date: ${JSON.stringify(createdStr)}`);
   }
-  // Now is REQUIRED — see the field doc. Previous `if (options.now)`
-  // skip-on-undefined was a fail-open hazard.
-  if (!options.now) {
-    throw new Error("verifyVP: options.now is required (fail-closed freshness)");
-  }
+  const created = new Date(createdAt.ms);
   const ageMs = options.now.getTime() - created.getTime();
   if ((options.maxProofAgeMs ?? 0) > 0 && ageMs > (options.maxProofAgeMs ?? 0)) {
     throw new Error(`verifyVP: proof.created ${created.toISOString()} older than maxProofAgeMs=${options.maxProofAgeMs}`);
   }
   // maxFutureSkewMs always fires — default 0 = strict (any future proof rejected).
   const skewMs = -ageMs;
-  if (skewMs > (options.maxFutureSkewMs ?? 0)) {
+  const maxSkewMs = options.maxFutureSkewMs ?? 0;
+  if (skewMs > maxSkewMs || (skewMs === maxSkewMs && createdAt.withinMs)) {
     throw new Error(`verifyVP: proof.created ${created.toISOString()} exceeds maxFutureSkewMs=${options.maxFutureSkewMs ?? 0}`);
   }
 
@@ -384,9 +394,7 @@ async function verifyVPInner(
   // early.
   const vcs = doc.verifiableCredential;
   // Default cap when caller passes 0/undefined — mirrors the Go
-  // canonical's defaultMaxVerifiableCredentials = 16. Operators that
-  // genuinely need a higher cap raise this explicitly; the previous
-  // "zero = unlimited" posture was a fail-open foot-gun.
+  // canonical's defaultMaxVerifiableCredentials = 16.
   const maxVCs = (options.maxVerifiableCredentials ?? 0) > 0 ? options.maxVerifiableCredentials! : 16;
   if (Array.isArray(vcs) && vcs.length > maxVCs) {
     throw new Error(
@@ -394,18 +402,6 @@ async function verifyVPInner(
     );
   }
 
-  // `type` is an array of strings, or null. Go decodes it as a []string and refuses any other
-  // shape while decoding, a bare string included. JSON-LD reads a bare string like a one-element
-  // array, so both forms sign the same hash, but the declaration checks below and the choice of
-  // typed holder proof read only the array. Refusing the other shapes here keeps the two
-  // verifiers on the same envelopes.
-  if (
-    !("type" in doc) ||
-    (doc.type !== null &&
-      !(Array.isArray(doc.type) && (doc.type as unknown[]).every((t) => typeof t === "string")))
-  ) {
-    throw new Error("verifyVP: envelope.type must be an array of strings");
-  }
 
   // Declaration-type binding. When the caller expects a specific
   // envelope kind (e.g. "PaymentRequestEnvelope"), the signed `type` array
@@ -483,7 +479,7 @@ async function verifyVPSecp256k1(
   created: Date,
   options: VerifyVPOptions
 ): Promise<VPResult> {
-  const jws = stringField(proof, "jws");
+  const jws = optionalStringField(proof, "jws");
   const verificationMethod = stringField(proof, "verificationMethod");
 
   const hashes = await hashQuote(stripProof(doc), {
@@ -550,7 +546,7 @@ async function verifyVPEd25519(
   created: Date,
   options: VerifyVPOptions
 ): Promise<VPResult> {
-  const proofValue = stringField(proof, "proofValue");
+  const proofValue = optionalStringField(proof, "proofValue");
   const verificationMethod = stringField(proof, "verificationMethod");
 
   if (!proofValue.startsWith(multibaseBase58btcPrefix)) {
@@ -695,7 +691,7 @@ async function applyVCPolicies(
       // Surface the resolver's error verbatim — VPVCProofError
       // already carries the reason tag the perimeter taxonomy
       // routes to a per-reason metric.
-      await verifyVCProof(vc, options.verifyVCProofs);
+      await verifyVCProof(vc, options.verifyVCProofs, { extraCredentialContexts: options.extraCredentialContexts });
       vcProofsVerifiedCount++;
     }
     if (!matchedRequired && vcSatisfiesRequiredTypes(vc, options.requiredVCTypes!)) {
@@ -727,6 +723,57 @@ function reservedVCTypes(options: VerifyVPOptions): string[] {
   return reserved;
 }
 
+// UndefinedMember is what undefinedMemberOf found: the condition jsonld's safe
+// mode refused, and for a member no context defines, its path.
+export interface UndefinedMember {
+  // jsonld's safe-mode event code, such as "invalid property".
+  condition: string;
+  // The member's JSON-pointer path (member names and list positions, never a
+  // value). Absent when the condition names no member.
+  path?: string;
+}
+
+// undefinedMemberOf finds a part of a presentation the holder's signature does
+// not cover: canonicalization drops a member no loaded context defines, so the
+// signature never saw it and it can change after signing. It expands the
+// presentation in jsonld's safe mode under the same per-call loader verifyVP
+// canonicalizes with, and returns the first such member, or null when every
+// part is covered. verifyVP itself is unchanged: it canonicalizes as before,
+// as the Go canonical does. A failure safe mode doesn't name (a context the
+// loader doesn't hold, say) is thrown.
+export async function undefinedMemberOf(
+  doc: object,
+  options: Pick<VerifyVPOptions, "extraEnvelopeContexts" | "extraCredentialContexts"> = {},
+): Promise<UndefinedMember | null> {
+  try {
+    await jsonld.toRDF(doc as Parameters<typeof jsonld.toRDF>[0], {
+      base: null,
+      safe: true,
+      documentLoader: verifyLoader(options as VerifyVPOptions).toJsonldLoader(),
+    } as unknown as Options.ToRdf);
+    return null;
+  } catch (err) {
+    const event = (
+      err as { details?: { event?: { code?: unknown; details?: { property?: unknown } } } } | null
+    )?.details?.event;
+    if (typeof event?.code !== "string") throw err;
+    const property = event.details?.property;
+    const path = typeof property === "string" ? memberPaths(doc, property)[0] : undefined;
+    return path === undefined ? { condition: event.code } : { condition: event.code, path };
+  }
+}
+
+// memberPaths lists the JSON-pointer paths (member names and list positions,
+// never a value) at which value holds a member named name.
+function memberPaths(value: unknown, name: string, at = ""): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => memberPaths(v, name, `${at}/${i}`));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, v]) => {
+    const here = `${at}/${key}`;
+    return [...(key === name ? [here] : []), ...memberPaths(v, name, here)];
+  });
+}
+
 // verifyContexts is the caller's extraEnvelopeContexts and
 // extraCredentialContexts together: what the per-call loader overlays.
 function verifyContexts(options: VerifyVPOptions): Record<string, unknown> | undefined {
@@ -745,33 +792,38 @@ function verifyLoader(options: VerifyVPOptions): typeof fqLoader {
   return fqLoader.withExtraContexts(extra as Parameters<typeof fqLoader.withExtraContexts>[0]);
 }
 
-// isBundledContext reports whether the shared loader already holds url.
-function isBundledContext(url: string): boolean {
-  try {
-    fqLoader.load(url);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// checkExtraContexts refuses a supplied context, in extraEnvelopeContexts or
-// extraCredentialContexts, whose URL is a bundled context, and an
-// extraCredentialContexts key that is also an extraEnvelopeContexts key: a
-// caller may add a vocabulary, never replace one of Atum's. Mirror of the Go
-// canonical's checkExtraContexts.
+// checkExtraContexts refuses an extraEnvelopeContexts URL that is a bundled
+// context, an extraCredentialContexts entry checkCredentialContexts refuses, and
+// an extraCredentialContexts key that is also an extraEnvelopeContexts key: a
+// caller may add a vocabulary, never replace or rename one of Atum's. Mirror of
+// the Go canonical's checkExtraContexts.
 function checkExtraContexts(options: VerifyVPOptions): void {
   for (const url of Object.keys(options.extraEnvelopeContexts ?? {})) {
     if (isBundledContext(url)) {
       throw new Error(`verifyVP: extraEnvelopeContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
     }
   }
+  const problem = credentialContextsProblem(options.extraCredentialContexts);
+  if (problem !== undefined) throw new Error(`verifyVP: extraCredentialContexts: ${problem}`);
   for (const url of Object.keys(options.extraCredentialContexts ?? {})) {
-    if (isBundledContext(url)) {
-      throw new Error(`verifyVP: extraCredentialContexts: ${JSON.stringify(url)} is a bundled context and can't be replaced`);
-    }
     if (options.extraEnvelopeContexts && Object.prototype.hasOwnProperty.call(options.extraEnvelopeContexts, url)) {
       throw new Error(`verifyVP: extraCredentialContexts: ${JSON.stringify(url)} is also an extraEnvelopeContexts key`);
+    }
+  }
+}
+
+// checkClockOptions refuses a `now` that is not a valid Date and a freshness
+// bound that is not a number: every date check compares against them, and a
+// comparison with NaN is never true. Go can't express these: its fields are time.Time and time.Duration.
+function checkClockOptions(options: VerifyVPOptions): void {
+  const now: unknown = options.now;
+  if (Object.prototype.toString.call(now) !== "[object Date]" || !Number.isFinite((now as Date).getTime())) {
+    throw new Error("verifyVP: options.now is required and must be a valid Date (fail-closed freshness)");
+  }
+  for (const name of ["maxProofAgeMs", "maxFutureSkewMs"] as const) {
+    const v: unknown = options[name];
+    if (v !== undefined && (typeof v !== "number" || Number.isNaN(v))) {
+      throw new Error(`verifyVP: options.${name} must be a number`);
     }
   }
 }
@@ -782,35 +834,37 @@ function checkExtraContexts(options: VerifyVPOptions): void {
 const ZERO_INSTANT_MS = Date.parse("0001-01-01T00:00:00Z");
 
 function checkVCDateWindow(vc: Record<string, unknown>, idx: number, now: Date): void {
-  // verifyVP enforces options.now != undefined before reaching here.
+  // verifyVP refuses a now that is not a valid Date before reaching here.
   const issuanceStr = stringField(vc, "issuanceDate");
-  const issuance = new Date(issuanceStr);
-  if (Number.isNaN(issuance.getTime())) {
+  const issuanceAt = parseGoTime(issuanceStr);
+  if (issuanceAt === undefined) {
     throw new Error(`verifyVP: verifiableCredential[${idx}].issuanceDate not parseable: ${JSON.stringify(issuanceStr)}`);
   }
+  const issuance = new Date(issuanceAt.ms);
   // Go decodes a null issuanceDate to its zero time and so can't tell the
   // two apart; it refuses both. No credential is issued at that instant, so
   // refuse it here too, in any offset spelling, and the verifiers agree.
-  if (issuance.getTime() === ZERO_INSTANT_MS) {
+  if (issuance.getTime() === ZERO_INSTANT_MS && !issuanceAt.withinMs) {
     throw new Error(
       `verifyVP: verifiableCredential[${idx}].issuanceDate ${JSON.stringify(issuanceStr)} is the zero instant`
     );
   }
-  if (now.getTime() < issuance.getTime()) {
+  if (now.getTime() < issuance.getTime() || (now.getTime() === issuance.getTime() && issuanceAt.withinMs)) {
     throw new Error(`verifyVP: verifiableCredential[${idx}].issuanceDate ${issuance.toISOString()} is in the future`);
   }
   // expirationDate is optional: absent or null means no expiry. Any other
   // value must be a date string, as Go's decoder requires, so an empty
   // string or a number is refused rather than read as no expiry.
-  const expRaw = vc.expirationDate;
+  const expRaw = member(vc, "expirationDate").value;
   if (expRaw !== undefined && expRaw !== null) {
     if (typeof expRaw !== "string" || expRaw === "") {
       throw new Error(`verifyVP: verifiableCredential[${idx}].expirationDate is not a date string`);
     }
-    const exp = new Date(expRaw);
-    if (Number.isNaN(exp.getTime())) {
+    const expAt = parseGoTime(expRaw);
+    if (expAt === undefined) {
       throw new Error(`verifyVP: verifiableCredential[${idx}].expirationDate not parseable: ${JSON.stringify(expRaw)}`);
     }
+    const exp = new Date(expAt.ms);
     if (now.getTime() > exp.getTime()) {
       throw new Error(`verifyVP: verifiableCredential[${idx}] expired at ${exp.toISOString()}`);
     }
@@ -896,6 +950,15 @@ function stringField(obj: Record<string, unknown>, key: string): string {
   return v;
 }
 
+// An optional member, read as Go's decoder fills it: under case folding.
+function optionalStringField(obj: Record<string, unknown>, key: string): string {
+  const v = member(obj, key).value;
+  if (typeof v !== "string" || v === "") {
+    throw new Error(`verifyVP: missing or non-string field ${JSON.stringify(key)}`);
+  }
+  return v;
+}
+
 function stripDIDFragment(did: string): string {
   const i = did.indexOf("#");
   return i === -1 ? did : did.slice(0, i);
@@ -922,6 +985,29 @@ function holderEquals(a: string, b: string): boolean {
   // case-fold. solana / tron use base58 / base58check which ARE
   // case-sensitive — case-fold there would collapse two distinct
   // accounts. Default to exact compare on unknown namespaces.
+  switch (aSeg[2].toLowerCase()) {
+    case "eip155":
+      return aSeg[4].toLowerCase() === bSeg[4].toLowerCase();
+    default:
+      return aSeg[4] === bSeg[4];
+  }
+}
+
+// sameAccountDID returns true when two did:pkh URIs name the same account:
+// the same namespace and address, under holderEquals' rules for each, whatever
+// chain reference each names. A quote's verificationMethod names the chain its
+// signer chose, while a presentation's holder names the payment's source
+// chain, so a caller tying a quote's signer to a presentation's holder
+// compares accounts, as the gateway does when it takes the holder from the
+// source chain and the quote's recovered signer. Fails closed on malformed
+// input.
+export function sameAccountDID(a: string, b: string): boolean {
+  const aSeg = splitDIDPKH(a);
+  const bSeg = splitDIDPKH(b);
+  if (!aSeg || !bSeg) return false;
+  for (let i = 0; i < 3; i++) {
+    if ((aSeg[i] ?? "").toLowerCase() !== (bSeg[i] ?? "").toLowerCase()) return false;
+  }
   switch (aSeg[2].toLowerCase()) {
     case "eip155":
       return aSeg[4].toLowerCase() === bSeg[4].toLowerCase();

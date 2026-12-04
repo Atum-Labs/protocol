@@ -419,13 +419,15 @@ func TestVerifyVP_NullIssuanceDateSenderVC_Refused(t *testing.T) {
 func TestVerifyVCProof_DIDPKHIssuer_EmptyHolderDID_FailsClosed(t *testing.T) {
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
-	raw := mintSenderVCForTest(t, holderPriv, senderVCParams{IssuerDID: holderDID, SubjectDID: holderDID})
-	vc := mustUnmarshalVC(t, raw)
+	for _, issuerDID := range []string{holderDID, "DID:PKH:" + strings.TrimPrefix(holderDID, "did:pkh:")} {
+		raw := mintSenderVCForTest(t, holderPriv, senderVCParams{IssuerDID: issuerDID, SubjectDID: holderDID})
+		vc := mustUnmarshalVC(t, raw)
 
-	resolver := &mockResolver{forceErr: errors.New("must not be called")}
-	err := VerifyVCProof(vc, raw, resolver, VerifyVCProofOptions{Context: context.Background()})
-	if !errors.Is(err, ErrVPVCIssuerNotHolder) {
-		t.Fatalf("want ErrVPVCIssuerNotHolder for empty HolderDID, got %v", err)
+		resolver := &mockResolver{forceErr: errors.New("must not be called")}
+		err := VerifyVCProof(vc, raw, resolver, VerifyVCProofOptions{Context: context.Background()})
+		if !errors.Is(err, ErrVPVCIssuerNotHolder) {
+			t.Fatalf("issuer %s: want ErrVPVCIssuerNotHolder for empty HolderDID, got %v", issuerDID, err)
+		}
 	}
 }
 

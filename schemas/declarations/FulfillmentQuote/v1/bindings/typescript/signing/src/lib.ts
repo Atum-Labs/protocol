@@ -26,13 +26,22 @@ export type {
 export { verifyQuote } from "./verify.js";
 export type { VerifyResult } from "./verify.js";
 export { recoverSigner } from "./recover.js";
-export { verifyVP, recoverHolder, matchesSecp256k1DID } from "./verify-vp.js";
+export {
+  verifyVP,
+  recoverHolder,
+  matchesSecp256k1DID,
+  sameAccountDID,
+  undefinedMemberOf,
+} from "./verify-vp.js";
+export type { UndefinedMember } from "./verify-vp.js";
 export type {
   VerifyVPOptions,
   VPResult,
   IsIssuerTrustedFunc,
 } from "./verify-vp.js";
 export { verifyVCProof, VPVCProofError } from "./verify-vc.js";
+export { checkCredentialContexts } from "./credential-contexts.js";
+export { checkCredentialMembersSigned } from "./credential-members.js";
 export type {
   IssuerKeyResolver,
   VerificationMethod,

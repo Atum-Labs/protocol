@@ -225,7 +225,7 @@ describe("PaymentRequestEnvelope typed holder proof", () => {
     it(`refuses an envelope whose type is a bare string, as Go does while decoding (${form})`, async () => {
       const signed = await preSignedOver(digestOf, "PaymentRequestEnvelope");
       const opts = { ...verifyOptions(true), expectedDeclarationType: undefined };
-      await expect(verifyVP(signed, opts)).rejects.toThrow(/envelope\.type must be an array of strings/);
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/malformed envelope: type has the wrong JSON type/);
     });
   }
 

@@ -19,6 +19,7 @@ import nacl from "tweetnacl";
 
 import { encodeEd25519ProofValue } from "@atum-labs/ld-data-integrity";
 
+import { checkCredentialContexts } from "./credential-contexts.js";
 import { hashQuote } from "./hash.js";
 import { createDetachedJws } from "./jws.js";
 
@@ -35,12 +36,16 @@ export interface SignVCProofSecp256k1Options {
   proofPurpose: string;
   // Verbatim timestamp; canonical W3C form is "YYYY-MM-DDTHH:MM:SSZ".
   created: string;
+  // The JSON-LD contexts of a credential that is not Atum's, as on
+  // VerifyVCProofOptions.extraCredentialContexts, under the same rule.
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 export interface SignVCProofEd25519Options {
   verificationMethod: string;
   proofPurpose: string;
   created: string;
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 // signVCProofSecp256k1 attaches a detached-ES256K-R JWS proof to a
@@ -60,6 +65,7 @@ export async function signVCProofSecp256k1(
   if (!opts.verificationMethod) {
     throw new Error("signVCProofSecp256k1: verificationMethod is required");
   }
+  checkCredentialContexts(opts.extraCredentialContexts, signVCProofSecp256k1.name);
 
   const { signingInput } = await hashQuote(vcBody, {
     cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
@@ -71,6 +77,7 @@ export async function signVCProofSecp256k1(
     },
     keepVerifiableCredential: false,
     proofContext: SECP256K1_RECOVERY_2020_V2_CTX,
+    extraEnvelopeContexts: opts.extraCredentialContexts && structuredClone(opts.extraCredentialContexts),
   });
 
   const signingKey = new SigningKey(privateKey);
@@ -109,6 +116,7 @@ export async function signVCProofEd25519(
   if (!opts.verificationMethod) {
     throw new Error("signVCProofEd25519: verificationMethod is required");
   }
+  checkCredentialContexts(opts.extraCredentialContexts, signVCProofEd25519.name);
 
   const { signingInput } = await hashQuote(vcBody, {
     cryptosuite: "Ed25519Signature2020",
@@ -120,6 +128,7 @@ export async function signVCProofEd25519(
     },
     keepVerifiableCredential: false,
     proofContext: ED25519_2020_V1_CTX,
+    extraEnvelopeContexts: opts.extraCredentialContexts && structuredClone(opts.extraCredentialContexts),
   });
 
   const sig = nacl.sign.detached(signingInput, privateKey);

@@ -77,10 +77,6 @@ func TestBuildEnvelope_ProducesAHolderSignedPresentation(t *testing.T) {
 		proof["verificationMethod"])
 }
 
-// What distinguishes a PRE from an FQE is which declaration context the
-// envelope carries, and that is set through an override. If the override were
-// dropped, the signer's default would silently produce a envelope
-
 // A $comment sits beside @context in the context document rather than inside
 // the term definitions, so it should not reach canonicalization. Asserted
 // rather than assumed, because two copies of this context are known to differ

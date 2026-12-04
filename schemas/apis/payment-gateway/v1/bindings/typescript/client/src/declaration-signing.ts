@@ -13,7 +13,11 @@
 // declared here in terms of this package's own generated types, and the upstream module is
 // loaded for its behaviour only.
 
-import type { PaymentRequest } from './generated/types.gen';
+import type {
+  CreateQuoteRequest,
+  PaymentRequest,
+  SubmitPaymentRequest,
+} from './generated/types.gen';
 import { parseEd25519Did } from './ed25519-did';
 import {
   assertSignerFitsHolder,
@@ -59,8 +63,11 @@ export interface DeclarationProof {
   proofValue?: string;
 }
 
-/** A PaymentRequest with its `@context` and `proof` attached. */
-export type SignedDeclaration = PaymentRequest & {
+/** A request body {@link signDeclaration} signs: a payment request or a quote request. */
+export type DeclarationRequest = PaymentRequest | SubmitPaymentRequest | CreateQuoteRequest;
+
+/** A request with its `@context` and `proof` attached. */
+export type SignedDeclaration<R extends DeclarationRequest = PaymentRequest> = R & {
   '@context': string[];
   proof: DeclarationProof;
 };
@@ -145,7 +152,7 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
   ldSigning.signerFromEthersWallet;
 
 /**
- * Signs a PaymentRequest document, returning a copy with `@context` and `proof` attached.
+ * Signs a payment or quote request, returning a copy with `@context` and `proof` attached.
  *
  * The proof covers the URDNA2015-canonicalized document, so it is stable across key reordering
  * and whitespace. Signing artifacts and the deprecated credential carriers are excluded from
@@ -160,11 +167,11 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
  * `Ed25519EnvelopeSigner`) and passes `verificationMethod`; the same signer then signs the
  * identity envelope, whose holder must be this document's signer.
  */
-export async function signDeclaration(
-  request: PaymentRequest,
+export async function signDeclaration<R extends DeclarationRequest>(
+  request: R,
   signer: DeclarationSigner | Ed25519EnvelopeSigner,
   options: SignDeclarationOptions = {},
-): Promise<SignedDeclaration> {
+): Promise<SignedDeclaration<R>> {
   const { verificationMethod, ...rest } = options;
   if (isEd25519Signer(signer)) {
     if (!verificationMethod) {
@@ -199,7 +206,7 @@ export async function signDeclaration(
     return ldSigning.signPaymentRequestEd25519WithSigner(request, signer, {
       verificationMethod,
       created: rest.created,
-    }) as Promise<SignedDeclaration>;
+    }) as Promise<SignedDeclaration<R>>;
   }
   if (verificationMethod !== undefined) {
     throw new Error(
@@ -207,15 +214,13 @@ export async function signDeclaration(
         'comes from its address',
     );
   }
-  return ldSigning.signPaymentRequestWithSigner(
-    request,
-    signer,
-    rest,
-  ) as Promise<SignedDeclaration>;
+  return ldSigning.signPaymentRequestWithSigner(request, signer, rest) as Promise<
+    SignedDeclaration<R>
+  >;
 }
 
 /**
- * Verifies a signed PaymentRequest document and recovers its signer.
+ * Verifies a signed payment or quote request and recovers its signer.
  *
  * THROWS if the proof is missing, malformed, does not verify, or — for a recovery-based
  * suite — recovers a signer other than the one the document claims. Callers branch on the
@@ -225,7 +230,7 @@ export async function signDeclaration(
  * transfer, nor whether the originator's identity is established.
  */
 export async function verifyDeclaration(
-  signed: SignedDeclaration,
+  signed: SignedDeclaration<DeclarationRequest>,
 ): Promise<VerifyDeclarationResult> {
   const raw = (await ldSigning.verifyPaymentRequest(signed)) as {
     cryptosuite: string;
@@ -257,11 +262,11 @@ export async function verifyDeclaration(
 }
 
 /**
- * Computes the canonical content hash of a PaymentRequest.
+ * Computes the canonical content hash of a payment or quote request.
  *
  * This is the value an identity envelope binds as its `challenge`, so a caller assembling one
  * needs the same hash the gateway will recompute.
  */
-export async function computeRequestHash(request: PaymentRequest): Promise<string> {
+export async function computeRequestHash(request: DeclarationRequest): Promise<string> {
   return ldSigning.computeRequestHash(request) as Promise<string>;
 }
