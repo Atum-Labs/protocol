@@ -28,6 +28,7 @@ import {
   describeDelivery,
   describePayment,
   formatQuoteTable,
+  isAwarded,
   shortAccount,
   sortQuotes,
 } from './quote-table';
@@ -208,8 +209,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     // Every check that needs no key runs before the person is asked for one.
     const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
     if (problem !== undefined) {
-      const awarded = 'awarded_payment_id' in quote && Boolean(quote.awarded_payment_id);
-      const expired = !awarded && awardDeadlineOf(quote) <= now();
+      const expired = !isAwarded(quote) && awardDeadlineOf(quote) <= now();
       throw new Error(
         `quote ${quote.quote_id} cannot be awarded: ${problem}` +
           (expired ? `. ${OPEN_NEW_QUOTE_REQUEST}` : ''),

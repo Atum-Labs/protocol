@@ -605,6 +605,15 @@ describe('generated status aliases', () => {
   it('still name the quote-request statuses', () => {
     const accepted: status4 = 'awarded' satisfies QuoteRequestAccepted['status'];
     const lifecycle: status5 = 'expired' satisfies QuoteRequestStatusResponse['status'];
-    expect([accepted, lifecycle]).toEqual(['awarded', 'expired']);
+    // @ts-expect-error a value outside the quote-request statuses
+    const notAccepted: status4 = 'bogus';
+    // @ts-expect-error a value outside the quote-request statuses
+    const notLifecycle: status5 = 'bogus';
+    expect([accepted, lifecycle, notAccepted, notLifecycle]).toEqual([
+      'awarded',
+      'expired',
+      'bogus',
+      'bogus',
+    ]);
   });
 });

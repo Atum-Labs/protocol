@@ -918,6 +918,28 @@ describe('award-quote when no quote can be awarded', () => {
     expect(lines.join('\n')).not.toContain('Open a new quote request');
   });
 
+  it('gives no such advice for the awarded quote past its award_deadline, refused for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const live = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = {
+      quotes: [forged],
+      payments: [{ quote_id: forged.quote_id, payment_id: '0xpayment' }],
+    };
+
+    const code = await award([forged.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+    expect(awards()).toHaveLength(0);
+  });
+
   it('says to open a new quote request when every quote expires while the person picks', async () => {
     await start();
     const body = await quoteRequest();

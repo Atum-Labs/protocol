@@ -106,7 +106,7 @@ describe('ApiError message', () => {
       ['plain text', 'not found', 'text/plain'],
       ['only a code', { code: 'NOT_FOUND' }, 'application/json'],
       ['a blank message', { code: 'NOT_FOUND', message: '  ' }, 'application/json'],
-      ['a blank code', { code: '', message: 'Quote-request not found.' }, 'application/json'],
+      ['a blank code', { code: ' ', message: 'Quote-request not found.' }, 'application/json'],
     ])('%s', async (_case, body, contentType) => {
       const client = respondWith(404, body, contentType);
 
