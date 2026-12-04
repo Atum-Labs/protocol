@@ -360,9 +360,7 @@ describe('buildEnvelope — partner credentials', () => {
   it('binds a claim the partner context defines into the holder signature', async () => {
     const envelope = await buildEnvelope(partnerOptions());
     const tampered = structuredClone(envelope);
-    (
-      tampered.verifiableCredential[1] as { credentialSubject: { riskScore: string } }
-    ).credentialSubject.riskScore = 'high';
+    tampered.verifiableCredential[1].credentialSubject.riskScore = 'high';
 
     // A secp256k1 proof over other bytes recovers some other signer.
     await expect(verifyVP(tampered, partnerVerifyOptions())).rejects.toThrow(
