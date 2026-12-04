@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
 )
 
 // ErrUnreadableNumber is wrapped by the refusal of a document holding a number the validators do
@@ -48,15 +50,19 @@ const (
 // float64, so it cannot judge a number outside that range; neither can the generated Go types.
 //
 // It reads what the schema library reads: the first JSON value, ignoring any bytes after it. If
-// that value does not parse, it returns nil and the schema library reports the error. Every member
+// that value does not parse, it returns nil and the schema library reports the error; a value nested
+// deeper than encoding/json's limit (jsonmembers.MaxJSONDepth) counts as one that does not parse,
+// since the library's decode refuses it before any number inside reaches validation. Every member
 // is checked, including a duplicate name the library would overwrite, which errs toward refusing.
 func RefuseUnreadableNumbers(document []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(document))
 	dec.UseNumber()
 
 	// One frame per open container. The path is rendered once, for the first unreadable number,
-	// so the walk costs the same per token at any depth. The walk still reads to the end of the
-	// first value: a value that turns out not to parse is the schema library's to report.
+	// so the walk costs the same per token at any depth. The walk reads to the end of the first
+	// value, unless it nests past encoding/json's limit: a value that turns out not to parse is the
+	// schema library's to report. The depth check is the walk's own because encoding/json v1's
+	// Decoder.Token has no depth limit, so the stack would otherwise grow with every level.
 	var stack []frame
 	found := ""
 	for {
@@ -89,6 +95,9 @@ func RefuseUnreadableNumbers(document []byte) error {
 				}
 			case json.Delim:
 				stack = append(stack, frame{object: v == '{', expectName: v == '{', index: -1})
+				if len(stack) > jsonmembers.MaxJSONDepth {
+					return nil
+				}
 			}
 		}
 		if len(stack) == 0 {

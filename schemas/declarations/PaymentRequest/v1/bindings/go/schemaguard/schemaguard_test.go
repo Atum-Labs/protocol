@@ -397,11 +397,11 @@ func allocatedBy(f func()) uint64 {
 
 // decodeLikeTheSchemaLibrary decodes a document the way the schema library does before
 // validating, so its allocation is the reference cost the guard is compared against.
-func decodeLikeTheSchemaLibrary(document []byte) {
+func decodeLikeTheSchemaLibrary(document []byte) error {
 	d := json.NewDecoder(bytes.NewReader(document))
 	d.UseNumber()
 	var v any
-	_ = d.Decode(&v)
+	return d.Decode(&v)
 }
 
 // The guard runs in front of the schema library's own decode, so its allocation must stay linear
@@ -442,12 +442,109 @@ func TestRefuseUnreadableNumbers_AllocatesNoMoreThanTheSchemaLibraryDecode(t *te
 	}
 }
 
-// Nesting beyond encoding/json's depth limit makes the schema library's decode fail, so that
-// decode is no reference here; the guard must still return without crashing.
+// encoding/json refuses nesting deeper than this, in both of its implementations.
+const decoderDepthLimit = 10_000
+
+func nestedArrays(depth int, innermost string) []byte {
+	return []byte(strings.Repeat("[", depth) + innermost + strings.Repeat("]", depth))
+}
+
+// depthLimitDocuments nest one level past the decoder's limit. Each must be refused by the
+// schema library's decode, and each must get the same answer from the guard under both
+// encoding/json implementations, including the ones hiding an unreadable number innermost.
+func depthLimitDocuments() []struct {
+	name     string
+	document []byte
+} {
+	return []struct {
+		name     string
+		document []byte
+	}{
+		{"arrays one level past the limit", nestedArrays(decoderDepthLimit+1, `1`)},
+		{"arrays one level past the limit around an unreadable number", nestedArrays(decoderDepthLimit+1, `1e400`)},
+		{"objects one level past the limit", nestedObjects(decoderDepthLimit+1, "a", `1`)},
+		{"objects one level past the limit around an unreadable number", nestedObjects(decoderDepthLimit+1, "a", `1e400`)},
+		{"arrays far past the limit", nestedArrays(100_000, `1`)},
+		{"arrays far past the limit around an unreadable number", nestedArrays(100_000, `1e400`)},
+	}
+}
+
+// Returning nil beyond the limit is safe only because the schema library's own decode rejects
+// these documents, so no unreadable number inside them can reach validation. If a toolchain
+// raises the limit this precondition fails, and the guard's cut-off has to move with it.
+func TestDecodeLikeTheSchemaLibrary_FailsBeyondTheDecoderDepthLimit(t *testing.T) {
+	for _, c := range depthLimitDocuments() {
+		t.Run(c.name, func(t *testing.T) {
+			if err := decodeLikeTheSchemaLibrary(c.document); err == nil {
+				t.Fatalf("schema library decode succeeded, want a nesting depth error")
+			}
+		})
+	}
+}
+
+// The guard leaves documents the decoder cannot read to the schema library, as it does with any
+// unparsable input, so its answer does not depend on how far one implementation walks first.
+//
+// Under encoding/json v2 the decoder's own token reader already fails past the limit, so this
+// only exercises the guard's cut under encoding/json v1 (Go 1.26's default, or
+// GOEXPERIMENT=nojsonv2 on later toolchains). Keep a v1 run in CI when the toolchain moves.
 func TestRefuseUnreadableNumbers_ReturnsBeyondTheDecoderDepthLimit(t *testing.T) {
-	const depth = 100_000
-	document := []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
-	_ = schemaguard.RefuseUnreadableNumbers(document)
+	for _, c := range depthLimitDocuments() {
+		t.Run(c.name, func(t *testing.T) {
+			if err := schemaguard.RefuseUnreadableNumbers(c.document); err != nil {
+				t.Fatalf("RefuseUnreadableNumbers = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// The cut-off must not reach documents the schema library still decodes: at exactly the limit an
+// unreadable number is still refused.
+func TestRefuseUnreadableNumbers_RefusesAtTheDecoderDepthLimit(t *testing.T) {
+	cases := []struct {
+		name     string
+		document []byte
+	}{
+		{"arrays at the limit", nestedArrays(decoderDepthLimit, `1e400`)},
+		{"objects at the limit", nestedObjects(decoderDepthLimit, "a", `1e400`)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := decodeLikeTheSchemaLibrary(c.document); err != nil {
+				t.Fatalf("schema library decode = %v, want success at the depth limit", err)
+			}
+			err := schemaguard.RefuseUnreadableNumbers(c.document)
+			if !errors.Is(err, schemaguard.ErrUnreadableNumber) {
+				t.Fatalf("RefuseUnreadableNumbers = %v, want errors.Is ErrUnreadableNumber", err)
+			}
+		})
+	}
+}
+
+// Past the limit the guard has no reason to track further levels, so a document of nothing but
+// opening brackets must cost a bounded amount however long it is, not memory per level.
+//
+// Under encoding/json v2 the decoder's own token reader already fails past the limit, so this
+// only exercises the guard's cut under encoding/json v1 (Go 1.26's default, or
+// GOEXPERIMENT=nojsonv2 on later toolchains). Keep a v1 run in CI when the toolchain moves.
+func TestRefuseUnreadableNumbers_BoundsAllocationBeyondTheDecoderDepthLimit(t *testing.T) {
+	const absoluteLimit = 4 << 20
+	measure := func(size int) uint64 {
+		document := bytes.Repeat([]byte("["), size)
+		if err := schemaguard.RefuseUnreadableNumbers(document); err != nil {
+			t.Fatalf("RefuseUnreadableNumbers(%d opening brackets) = %v, want nil", size, err)
+		}
+		allocated := allocatedBy(func() { _ = schemaguard.RefuseUnreadableNumbers(document) })
+		if allocated > absoluteLimit {
+			t.Errorf("guard allocated %d bytes on %d opening brackets; want at most %d", allocated, size, absoluteLimit)
+		}
+		return allocated
+	}
+	small := measure(128 << 10)
+	large := measure(512 << 10)
+	if limit := small + 65_536; large > limit {
+		t.Errorf("guard allocated %d bytes on 128 KiB and %d on 512 KiB; want at most %d on 512 KiB", small, large, limit)
+	}
 }
 
 // A fixed allocation constant depends on which encoding/json implementation the toolchain ships,
