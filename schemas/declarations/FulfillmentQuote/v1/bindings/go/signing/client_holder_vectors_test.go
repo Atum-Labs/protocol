@@ -1,0 +1,119 @@
+package ldverification
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The session presentations payment-gateway-client signs for a Tron holder and a Solana holder,
+// as PaymentRequest/v1/conformance/client-holder-vectors.json freezes them (its holder-vectors.test.ts
+// regenerates the file). Each must verify here as its holder's, bound to the vector's nonce and
+// domain, as the authorization service verifies a session presentation.
+
+type clientHolderVectors struct {
+	Created string `json:"created"`
+	Nonce   struct {
+		Nonce          string `json:"nonce"`
+		ExpectedDomain string `json:"expected_domain"`
+	} `json:"nonce"`
+	SessionPresentations []struct {
+		Name         string          `json:"name"`
+		Holder       string          `json:"holder"`
+		Presentation json.RawMessage `json:"presentation"`
+	} `json:"session_presentations"`
+}
+
+func readClientHolderVectors(t *testing.T) clientHolderVectors {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "..", "..", "PaymentRequest", "v1", "conformance", "client-holder-vectors.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var v clientHolderVectors
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	if len(v.SessionPresentations) != 2 {
+		t.Fatalf("want the tron and solana session presentations, got %d", len(v.SessionPresentations))
+	}
+	return v
+}
+
+func clientHolderVPOptions(t *testing.T, v clientHolderVectors, holder string) VerifyVPOptions {
+	t.Helper()
+	created, err := time.Parse(time.RFC3339, v.Created)
+	if err != nil {
+		t.Fatalf("parse created: %v", err)
+	}
+	return VerifyVPOptions{
+		ExpectedChallenge: v.Nonce.Nonce,
+		ExpectedDomain:    v.Nonce.ExpectedDomain,
+		ExpectedHolder:    holder,
+		Now:               created.Add(30 * time.Second),
+		MaxProofAge:       6 * time.Minute,
+		MaxFutureSkew:     time.Minute,
+		RequiredVCTypes:   []string{"KnownToAtumVerifiableCredential"},
+	}
+}
+
+func TestClientHolderVectors_SessionPresentationsVerifyAsTheirHolder(t *testing.T) {
+	v := readClientHolderVectors(t)
+	want := map[string]struct{ suite, network string }{
+		"tron session presentation":   {ProofTypeSecp256k1Recovery2020, "tron:shasta"},
+		"solana session presentation": {ProofTypeEd25519Signature2020, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"},
+	}
+	for _, p := range v.SessionPresentations {
+		t.Run(p.Name, func(t *testing.T) {
+			w, ok := want[p.Name]
+			if !ok {
+				t.Fatalf("unexpected vector %q", p.Name)
+			}
+			res, err := VerifyVP(p.Presentation, clientHolderVPOptions(t, v, p.Holder))
+			if err != nil {
+				t.Fatalf("VerifyVP: %v", err)
+			}
+			if res.Holder != p.Holder {
+				t.Errorf("Holder = %q, want %q", res.Holder, p.Holder)
+			}
+			if res.Cryptosuite != w.suite {
+				t.Errorf("Cryptosuite = %q, want %q", res.Cryptosuite, w.suite)
+			}
+			// The verifier reports the network folded to lower case, as it compares chains.
+			if !strings.EqualFold(res.DIDNetwork, w.network) {
+				t.Errorf("DIDNetwork = %q, want %q", res.DIDNetwork, w.network)
+			}
+		})
+	}
+}
+
+// A presentation answers only its own nonce and environment, and only as its own holder.
+func TestClientHolderVectors_SessionPresentationsAreBound(t *testing.T) {
+	v := readClientHolderVectors(t)
+	for _, p := range v.SessionPresentations {
+		t.Run(p.Name, func(t *testing.T) {
+			other := clientHolderVPOptions(t, v, p.Holder)
+			other.ExpectedChallenge = "another-nonce"
+			if _, err := VerifyVP(p.Presentation, other); err == nil {
+				t.Error("verified against another nonce")
+			}
+			other = clientHolderVPOptions(t, v, p.Holder)
+			other.ExpectedDomain = "did:web:other.example"
+			if _, err := VerifyVP(p.Presentation, other); err == nil {
+				t.Error("verified against another domain")
+			}
+			for _, q := range v.SessionPresentations {
+				if q.Holder == p.Holder {
+					continue
+				}
+				if _, err := VerifyVP(p.Presentation, clientHolderVPOptions(t, v, q.Holder)); err == nil {
+					t.Errorf("verified as %s", q.Holder)
+				}
+			}
+		})
+	}
+}
