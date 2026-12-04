@@ -443,20 +443,46 @@ func TestRefuseUnreadableNumbers_AllocatesNoMoreThanTheSchemaLibraryDecode(t *te
 }
 
 // Nesting beyond encoding/json's depth limit makes the schema library's decode fail, so that
-// decode is no reference here; the guard must still return and stay linear in its input.
-func TestRefuseUnreadableNumbers_StaysLinearBeyondTheDecoderDepthLimit(t *testing.T) {
+// decode is no reference here; the guard must still return without crashing.
+func TestRefuseUnreadableNumbers_ReturnsBeyondTheDecoderDepthLimit(t *testing.T) {
 	const depth = 100_000
 	document := []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
-
-	decodeLikeTheSchemaLibrary(document)
-	baseline := allocatedBy(func() { decodeLikeTheSchemaLibrary(document) })
-
 	_ = schemaguard.RefuseUnreadableNumbers(document)
-	guard := allocatedBy(func() { _ = schemaguard.RefuseUnreadableNumbers(document) })
+}
 
-	if limit := uint64(64 * len(document)); guard > limit {
-		t.Errorf("guard allocated %d bytes for a %d-byte input (schema decode %d), want at most %d",
-			guard, len(document), baseline, limit)
+// A fixed allocation constant depends on which encoding/json implementation the toolchain ships,
+// so linearity is checked by scaling instead: doubling the depth should roughly double the
+// allocation (about 2x), whereas building a path string per level would quadruple it (about 4x).
+// The additive slack keeps a guard that allocates almost nothing from failing on noise.
+func TestRefuseUnreadableNumbers_AllocationGrowsLinearlyWithDepth(t *testing.T) {
+	const depth = 2_000
+	key := strings.Repeat("a", 95)
+	shapes := []struct {
+		name  string
+		build func(depth int) []byte
+	}{
+		{"nested arrays", func(depth int) []byte {
+			return []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
+		}},
+		{"nested objects with long names", func(depth int) []byte {
+			return nestedObjects(depth, key, `1`)
+		}},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			measure := func(document []byte) uint64 {
+				if err := schemaguard.RefuseUnreadableNumbers(document); err != nil {
+					t.Fatalf("RefuseUnreadableNumbers = %v, want nil", err)
+				}
+				return allocatedBy(func() { _ = schemaguard.RefuseUnreadableNumbers(document) })
+			}
+			single := measure(shape.build(depth))
+			double := measure(shape.build(2 * depth))
+			if limit := 3*single + 65_536; double > limit {
+				t.Errorf("allocated %d bytes at depth %d and %d at depth %d; want at most %d",
+					single, depth, double, 2*depth, limit)
+			}
+		})
 	}
 }
 

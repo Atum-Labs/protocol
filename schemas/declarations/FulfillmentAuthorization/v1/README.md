@@ -83,6 +83,13 @@ run the same conformance vectors. Both run `schema.json` first, then these rules
 declaration with or without the identity-proof members, and neither verifies the identity proof or
 the embedded quote's proof.
 
+One check is Go's alone: before the schema runs, `Validate` refuses a document holding a number
+written with more than 64 characters, with an exponent beyond ±400, outside the range of a float64,
+or non-zero yet rounding to zero (`schemaguard.RefuseUnreadableNumbers`, wrapping
+`schemaguard.ErrUnreadableNumber`). The Go schema library decodes numbers into a float64 and into
+exact fractions to compare them; the TypeScript validator reads numbers with `JSON.parse` and has no
+such check. A document a settler serializes with `JSON.stringify` never carries such a number.
+
 Take the document's **bytes**, not a parsed object, wherever you have them. A document whose
 sibling members fold to one name is only a document while it is still text: `JSON.parse` has
 already collapsed it, and the two languages would otherwise read different payments out of the

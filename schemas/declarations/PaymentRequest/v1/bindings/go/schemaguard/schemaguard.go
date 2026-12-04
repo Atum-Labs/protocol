@@ -35,8 +35,7 @@ const (
 	// are versions, counts and small integers. The schema library converts each number it checks to
 	// an exact fraction, whose cost grows with the exponent and the digits, so a bounded number keeps
 	// validation cheap. A float64 spans about 1e-324 to 1e308, so within the length bound no exponent
-	// beyond maxExponent names a non-zero value one can hold. The x402 validators apply the same
-	// bounds.
+	// beyond maxExponent names a non-zero value one can hold.
 	maxNumberLength = 64
 	maxExponent     = 400
 )
