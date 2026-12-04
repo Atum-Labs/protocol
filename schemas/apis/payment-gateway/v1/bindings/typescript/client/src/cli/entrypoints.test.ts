@@ -1726,3 +1726,109 @@ function binPath(name: string): string {
   if (!bin) throw new Error(`no such command in the manifest: ${name}`);
   return bin.path;
 }
+
+describe('a 404 names the gateway that answered, on stderr only', () => {
+  let gateway: FakeGateway;
+
+  const SENDER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+  const RECEIVER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+  const MAINNET_ASSET = 'eip155:1/erc20:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+  const DEST_ASSET = 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C';
+
+  const answer =
+    (status: number, code: string, message: string): Responder =>
+    () => ({
+      status,
+      body: { code, message, request_id: 'req_test' },
+    });
+
+  afterEach(async () => {
+    await gateway.close();
+  });
+
+  it.each<[string, string, string[]]>([
+    ['quote-status', 'GET /v1/payments/quote-requests/{quoteRequestId}', ['qr_unknown']],
+    ['payment-status', 'GET /v1/payments/{paymentId}/status', ['0xunknown']],
+  ])('%s: the error body on stdout as before, the gateway on stderr', async (bin, route, args) => {
+    gateway = await startFakeGateway({
+      allowInvalidResponses: true,
+      responders: { [route]: answer(404, 'NOT_FOUND', 'Not found.') },
+    });
+
+    const result = await run(binPath(bin), [...args, '--gateway', gateway.url]);
+
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual({
+      code: 'NOT_FOUND',
+      message: 'Not found.',
+      request_id: 'req_test',
+    });
+    expect(result.stderr.trim().split('\n')).toContain(`Gateway: ${gateway.url}`);
+  });
+
+  it('names the gateway read from GATEWAY_URL', async () => {
+    gateway = await startFakeGateway({
+      allowInvalidResponses: true,
+      responders: {
+        'GET /v1/payments/quote-requests/{quoteRequestId}': answer(404, 'NOT_FOUND', 'Not found.'),
+      },
+    });
+
+    const result = await run(binPath('quote-status'), ['qr_unknown'], {
+      env: { GATEWAY_URL: gateway.url },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Gateway: ${gateway.url}`);
+  });
+
+  it.each([
+    ['request-quote', [SENDER, '98000', MAINNET_ASSET, RECEIVER, DEST_ASSET]],
+    [
+      'send-payment',
+      [
+        SENDER,
+        '100000',
+        MAINNET_ASSET,
+        RECEIVER,
+        DEST_ASSET,
+        '--max-source-amount',
+        '103000',
+        '--prepare-only',
+      ],
+    ],
+  ])('%s: a chain this gateway does not serve', async (bin, args) => {
+    gateway = await startFakeGateway({
+      allowInvalidResponses: true,
+      responders: {
+        'GET /v1/defaults': answer(404, 'NOT_FOUND', 'The requested resource was not found.'),
+      },
+    });
+
+    const result = await run(binPath(bin), [...args, '--gateway', gateway.url], {
+      env: { PRIVATE_KEY: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80' },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'Failed to fetch defaults for chain eip155:1: NOT_FOUND: The requested resource was not found.',
+    );
+    expect(result.stderr).toContain(`Gateway: ${gateway.url}`);
+    expect(result.stdout).not.toContain('Gateway:');
+  });
+
+  it('not under a 409', async () => {
+    gateway = await startFakeGateway({
+      allowInvalidResponses: true,
+      responders: {
+        'GET /v1/payments/quote-requests/{quoteRequestId}': answer(409, 'CONFLICT', 'Conflict.'),
+      },
+    });
+
+    const result = await run(binPath('quote-status'), ['qr_test', '--gateway', gateway.url]);
+
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).code).toBe('CONFLICT');
+    expect(result.stderr).not.toContain('Gateway:');
+  });
+});

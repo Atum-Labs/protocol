@@ -790,6 +790,212 @@ describe('award-quote at a terminal', () => {
   );
 });
 
+describe('award-quote when no quote can be awarded', () => {
+  const corridorError = {
+    code: 'NO_SETTLER_FOR_CORRIDOR',
+    message:
+      'No settlement provider currently serves this source and destination pair. This request_id is spent, so a new attempt needs a new one, and it will not succeed until a provider covers the pair.',
+    domain: 'PAYMENT_GATEWAY',
+    docs_url: 'https://docs.atum.xyz/errors#no-settler-for-corridor',
+    retry_classification: 'NOT_RETRYABLE_FIX_REQUEST',
+    request_id_reusable: false,
+  };
+
+  it('says to open a new quote request when every quote is past its award_deadline', async () => {
+    await start();
+    const body = await quoteRequest();
+    const first = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const second = await signedQuoteFor(body, { sourceAmount: '99500', awardWithinSeconds: -1 });
+    listed = { quotes: [first, second] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    const said = lines.join('\n');
+    // The gateway still reads `ready`: the advice follows the quotes' own deadlines.
+    expect(said).toContain('no quote of qr_test can be awarded (status ready, 2 quotes)');
+    expect(said).toContain("the quote's award_deadline");
+    expect(said.endsWith('\nOpen a new quote request.')).toBe(true);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('gives no such advice while a quote is left out for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const live = await signedQuoteFor(body, { sourceAmount: '99000' });
+    // Its amount was changed after the settler signed, so quote_id is no longer its hash.
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = { quotes: [expired, forged] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      'no quote of qr_test can be awarded (status ready, 2 quotes)',
+    );
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it.each<[string, (body: CreateQuoteRequest) => Parameters<typeof award>]>([
+    ['by ids at a terminal', () => [['qr_test'], { interactive: true }]],
+    ['--from from a script', (body) => [[], { from: FILE, file: requestQuoteOutput(body) }]],
+  ])("shows the quote request's error when it holds no quotes, %s", async (_case, args) => {
+    await start({
+      'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({
+        body: { quote_request_id: 'qr_test', status: 'ready', quotes: [], error: corridorError },
+      }),
+    });
+    const body = await quoteRequest();
+
+    const code = await award(...args(body));
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      'no quote of qr_test can be awarded (status ready, 0 quotes): ' +
+        `NO_SETTLER_FOR_CORRIDOR. ${corridorError.message}`,
+    );
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it('says to open a new quote request for a named quote past its award_deadline', async () => {
+    await start();
+    const body = await quoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    listed = { quotes: [expired] };
+
+    const code = await award([expired.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toMatch(
+      new RegExp(
+        `quote ${expired.quote_id} cannot be awarded: the quote's award_deadline \\S+ has passed\\. ` +
+          'Open a new quote request\\.$',
+        'm',
+      ),
+    );
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('gives no such advice for a named quote refused for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const live = await signedQuoteFor(body, { sourceAmount: '99000' });
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = { quotes: [forged] };
+
+    const code = await award([forged.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it('says to open a new quote request when every quote expires while the person picks', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = {
+      quotes: [await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: 1 })],
+    };
+    const person = terminal(true);
+    person.choose = async (selector) => selector.tick(Date.now() + 2_000);
+
+    const code = await runAwardQuote({
+      client,
+      terminal: person,
+      args: ['qr_test'],
+      writeOut: () => undefined,
+      readPrivateKey: async () => {
+        keysRead++;
+        return depositor.privateKey;
+      },
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.slice(-2)).toEqual([
+      'All quotes expired. Nothing signed.',
+      'Open a new quote request.',
+    ]);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+});
+
+describe('award-quote names the gateway under a 404', () => {
+  const notFound = (code: string, message: string) => () => ({
+    status: 404,
+    body: { code, message, request_id: 'req_test' },
+  });
+
+  it('when the gateway holds no such quote request', async () => {
+    await start(
+      {
+        'GET /v1/payments/quote-requests/{quoteRequestId}': notFound(
+          'NOT_FOUND',
+          'Quote-request not found, or not owned by the caller.',
+        ),
+      },
+      true,
+    );
+
+    const code = await award(['qr_test'], { interactive: true });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines).toEqual([
+      '\n❌ Error: NOT_FOUND: Quote-request not found, or not owned by the caller.',
+      `Gateway: ${gateway.url}`,
+    ]);
+  });
+
+  it('when the award answers 404', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': notFound(
+          'QUOTE_NOT_FOUND',
+          'The quote request holds no quote with this quote_id.',
+        ),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines).toContain(`Gateway: ${gateway.url}`);
+  });
+
+  it('not under a 409', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': () => ({
+          status: 409,
+          body: { code: 'QUOTE_REQUEST_ALREADY_AWARDED', message: 'Already awarded.' },
+        }),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.some((line) => line.startsWith('Gateway:'))).toBe(false);
+  });
+});
+
 describe('contractsProblem on Tron, where /v1/defaults lists base58', () => {
   const TRON_SOURCE = 'tron:shasta/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs';
   const evm = (byte: string) => '0x' + byte.repeat(20);
