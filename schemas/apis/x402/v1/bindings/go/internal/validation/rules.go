@@ -288,7 +288,7 @@ func (r *MemberRules) isCarriedData(carried, member string) bool {
 			continue
 		}
 		for _, d := range c.declared {
-			if d == member {
+			if sameName(d, member) {
 				return false
 			}
 		}
@@ -381,7 +381,7 @@ func (r *MemberRules) checkNumberTokens(document []byte) error {
 		case json.Number:
 			carriedData := len(stack) >= 2 && stack[0].object && stack[1].object &&
 				r.isCarriedData(stack[0].key, stack[1].key)
-			if err := checkNumber(string(t), pathOf(), carriedData); err != nil {
+			if err := checkNumber(string(t), pathOf, carriedData); err != nil {
 				return err
 			}
 			valueDone()
@@ -399,24 +399,31 @@ const maxNumberLength = 64
 // float64 needs an exponent beyond this magnitude.
 const maxExponent = 400
 
+// maxCarriedExponent bounds a number's exponent in data carried for others. strconv.ParseFloat
+// stops reading an exponent once it passes 99999, which with a long mantissa makes its range verdict
+// wrong; within this bound it reads the exponent exactly.
+const maxCarriedExponent = 9999
+
 // checkNumber refuses a number beyond the range of a float64, or a non-zero one that rounds to
 // zero. Outside data carried for others it also applies the length and exponent bounds: a
 // third-party extension may legitimately carry, say, a 256-bit integer as a JSON number.
-func checkNumber(token, path string, carriedData bool) error {
+func checkNumber(token string, path func() string, carriedData bool) error {
 	if !carriedData && len(token) > maxNumberLength {
-		return refuse(nil, "number at %s has more than %d characters", path, maxNumberLength)
+		return refuse(nil, "number at %s has more than %d characters", path(), maxNumberLength)
 	}
 	outside := func() error {
-		return refuse(nil, "number at %s is outside the range a float64 can hold", path)
+		return refuse(nil, "number at %s is outside the range a float64 can hold", path())
 	}
 	mantissa := token
 	if i := strings.IndexAny(token, "eE"); i >= 0 {
 		mantissa = token[:i]
-		if !carriedData {
-			exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
-			if err != nil || exponent > maxExponent || exponent < -maxExponent {
-				return outside()
-			}
+		bound := maxExponent
+		if carriedData {
+			bound = maxCarriedExponent
+		}
+		exponent, err := strconv.Atoi(strings.TrimPrefix(token[i+1:], "+"))
+		if err != nil || exponent > bound || exponent < -bound {
+			return outside()
 		}
 	}
 	value, err := strconv.ParseFloat(token, 64)

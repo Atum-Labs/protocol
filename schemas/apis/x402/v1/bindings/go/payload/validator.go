@@ -47,8 +47,8 @@ func getValidator() (*gojsonschema.Schema, error) {
 // jsonmembers.ErrInvalidJSON)), and two members of one object whose names fold to one:
 // encoding/json matches member names case-insensitively and keeps the last match, so such a
 // document could pass the schema and decode to other values. The values of extensions this schema
-// does not declare are data carried for others and are not scanned; the names of all extensions
-// are. Then, in every object the schema declares members for, it refuses a member spelled
+// does not declare are data carried for others and are not scanned for twins; the names of all
+// extensions are. Then, in every object the schema declares members for, it refuses a member spelled
 // differently from a declared name it folds to, which would escape the schema's rules for that name
 // and still be decoded into it, and, in an open object, a member whose name folds to
 // AdditionalProperties, a field of the generated type. The value of an "@context" member is not
@@ -57,7 +57,8 @@ func getValidator() (*gojsonschema.Schema, error) {
 // A number beyond the range of a float64, or a non-zero one that rounds to zero, is refused
 // anywhere in the document. Outside the values of extensions this schema does not declare, Validate
 // also refuses a number with an exponent beyond 400 or longer than 64 characters: a limit these
-// validators set, not one of JSON.
+// validators set, not one of JSON. Inside them, the exponent is bounded at 9999, within which
+// strconv.ParseFloat reads it exactly.
 //
 // The payload schema types accepted.extra.atum only as an object; validate that member with
 // extra.Validate.

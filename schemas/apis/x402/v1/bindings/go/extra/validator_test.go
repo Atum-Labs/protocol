@@ -1261,6 +1261,26 @@ func TestValidateBoundsEveryNumberByLengthAndExponent(t *testing.T) {
 func TestDecodedTypeCarriesTheMembersTheSchemaChecked(t *testing.T) {
 	documents := map[string]func(t *testing.T) []byte{
 		"example": baseBytes,
+		// Every optional declared member set, so a broken json tag on an optional field fails.
+		"example with every optional declared member set": func(t *testing.T) []byte {
+			sites := walkEmbeddedSchema(t)
+			required := map[string]bool{}
+			for _, m := range sites.required {
+				required[m.String()] = true
+			}
+			doc := baseDoc(t)
+			optional := 0
+			for _, m := range sites.declared {
+				if !required[m.String()] {
+					setMember(t, doc, m.parent, m.name, memberValue(t, m))
+					optional++
+				}
+			}
+			if optional == 0 {
+				t.Fatal("the schema walk found no optional declared member")
+			}
+			return marshal(t, doc)
+		},
 		"example with an unlisted member in every open object": func(t *testing.T) []byte {
 			doc := baseDoc(t)
 			for _, obj := range walkEmbeddedSchema(t).open {
@@ -1289,7 +1309,7 @@ func TestDecodedTypeCarriesTheMembersTheSchemaChecked(t *testing.T) {
 			}
 			c := &decodeComparison{t: t, refs: nil, kept: map[string]bool{}, nested: map[string]bool{}, dropped: map[string]bool{}}
 			c.compare(schema, decodeNumbers(t, raw), decodeNumbers(t, reencoded), nil)
-			if name == "example" {
+			if name != "example with an unlisted member in every open object" {
 				return
 			}
 			for label, got := range map[string]map[string]bool{"kept in place": c.kept, "kept under AdditionalProperties": c.nested, "dropped": c.dropped} {

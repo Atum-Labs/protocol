@@ -576,3 +576,86 @@ func TestCheckBoundsNumbersInUndeclaredCarriedDataByRangeOnly(t *testing.T) {
 		})
 	}
 }
+
+// Inside undeclared carried data the exponent is bounded at 9999 in magnitude; within that bound
+// the verdict is exactly whether a float64 can hold the value.
+func TestCheckBoundsExponentsInUndeclaredCarriedData(t *testing.T) {
+	zeros := strings.Repeat("0", 10000)
+	cases := []struct {
+		name   string
+		number string
+		ok     bool
+	}{
+		{"tiny mantissa with a huge positive exponent", "0." + zeros + "1e1000000000", false},
+		{"huge mantissa with a huge negative exponent", "1" + zeros + "e-1000000000", false},
+		{"tiny mantissa with an exponent of 9999", "0." + zeros + "1e9999", true},
+		{"huge mantissa with an exponent of -9999", "1" + zeros + "e-9999", true},
+		{"exponent of 10000", "1e10000", false},
+		// In range, with the exponent just past the bound: only the bound can refuse these.
+		{"in-range value with an exponent of 10000", "0." + zeros[:9999] + "1e10000", false},
+		{"in-range value with an exponent of -10000", "1" + zeros + "e-10000", false},
+		{"in-range value with an exponent of 9999", "0." + zeros[:9999] + "1e9999", true},
+		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", true},
+		{"zero with an exponent of 500", "0e500", true},
+	}
+	rules := newCarriedRules(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := rules.Check([]byte(`{"ext":{"foo":{"n":` + c.number + `}}}`))
+			if c.ok {
+				if err != nil {
+					t.Fatalf("Check = %v, want nil", err)
+				}
+				return
+			}
+			want := "number at $.ext.foo.n is outside the range a float64 can hold"
+			if err == nil || err.Error() != want {
+				t.Fatalf("Check = %v, want %q", err, want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		})
+	}
+}
+
+// A member of the carried object whose name folds to a declared one is not undeclared carried
+// data: the strict number bounds apply under it.
+func TestCheckTreatsAFoldedDeclaredNameInCarriedDataAsDeclared(t *testing.T) {
+	rules := newCarriedRules(t)
+	for _, name := range []string{"PID", "Pid", "pId"} {
+		t.Run(name, func(t *testing.T) {
+			err := rules.Check([]byte(`{"ext":{"` + name + `":{"a":100000000000000000000000000000000000000000000000000000000000000000000000000000}}}`))
+			if err == nil {
+				t.Fatalf("a folded declared name carrying a 78-digit number was accepted")
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+			// The number check runs before the declared-name rule, so only a name classified as
+			// declared yields the strict length refusal here.
+			want := "number at $.ext." + name + ".a has more than 64 characters"
+			if err.Error() != want {
+				t.Fatalf("error is %q, want %q", err.Error(), want)
+			}
+		})
+	}
+}
+
+// The work is linear in the document: deep nesting holding many numbers is checked quickly. The
+// timer turns a regression into a failure rather than a hang.
+func TestCheckIsFastOnDeepNestingWithManyNumbers(t *testing.T) {
+	const depth, count = 5000, 200000
+	doc := strings.Repeat("[", depth) + strings.Repeat("1,", count) + "1" + strings.Repeat("]", depth)
+	rules := newRules(t)
+	done := make(chan error, 1)
+	go func() { done <- rules.Check([]byte(doc)) }()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, ErrInvalidDocument) {
+			t.Fatalf("Check = %v, want nil or a refusal", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Check did not finish within 10 seconds")
+	}
+}

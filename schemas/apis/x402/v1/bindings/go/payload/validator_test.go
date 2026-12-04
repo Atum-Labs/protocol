@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/atum-labs/protocol/schemas/apis/x402/v1/bindings/go/internal/validation"
@@ -1440,6 +1441,26 @@ func TestValidateBoundsThirdPartyExtensionNumbersByRangeOnly(t *testing.T) {
 func TestDecodedTypeCarriesTheMembersTheSchemaChecked(t *testing.T) {
 	documents := map[string]func(t *testing.T) []byte{
 		"example": baseBytes,
+		// Every optional declared member set, so a broken json tag on an optional field fails.
+		"example with every optional declared member set": func(t *testing.T) []byte {
+			sites := walkEmbeddedSchema(t)
+			required := map[string]bool{}
+			for _, m := range sites.required {
+				required[m.String()] = true
+			}
+			doc := baseDoc(t)
+			optional := 0
+			for _, m := range sites.declared {
+				if !required[m.String()] {
+					setMember(t, doc, m.parent, m.name, memberValue(t, m))
+					optional++
+				}
+			}
+			if optional == 0 {
+				t.Fatal("the schema walk found no optional declared member")
+			}
+			return marshal(t, doc)
+		},
 		"example with an unlisted member in every open object": func(t *testing.T) []byte {
 			doc := baseDoc(t)
 			for _, obj := range walkEmbeddedSchema(t).open {
@@ -1468,7 +1489,7 @@ func TestDecodedTypeCarriesTheMembersTheSchemaChecked(t *testing.T) {
 			}
 			c := &decodeComparison{t: t, refs: nil, kept: map[string]bool{}, nested: map[string]bool{}, dropped: map[string]bool{}}
 			c.compare(schema, decodeNumbers(t, raw), decodeNumbers(t, reencoded), nil)
-			if name == "example" {
+			if name != "example with an unlisted member in every open object" {
 				return
 			}
 			for label, got := range map[string]map[string]bool{"kept in place": c.kept, "kept under AdditionalProperties": c.nested, "dropped": c.dropped} {
@@ -1597,4 +1618,75 @@ func sortedSet(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Inside a third-party extension the exponent is bounded at 9999 in magnitude; within that bound
+// the verdict is exactly whether a float64 can hold the value.
+func TestValidateBoundsThirdPartyExtensionExponents(t *testing.T) {
+	zeros := strings.Repeat("0", 10000)
+	cases := []struct {
+		name   string
+		number string
+		ok     bool
+	}{
+		{"tiny mantissa with a huge positive exponent", "0." + zeros + "1e1000000000", false},
+		{"huge mantissa with a huge negative exponent", "1" + zeros + "e-1000000000", false},
+		{"tiny mantissa with an exponent of 9999", "0." + zeros + "1e9999", true},
+		{"huge mantissa with an exponent of -9999", "1" + zeros + "e-9999", true},
+		{"exponent of 10000", "1e10000", false},
+		// In range, with the exponent just past the bound: only the bound can refuse these.
+		{"in-range value with an exponent of 10000", "0." + zeros[:9999] + "1e10000", false},
+		{"in-range value with an exponent of -10000", "1" + zeros + "e-10000", false},
+		{"in-range value with an exponent of 9999", "0." + zeros[:9999] + "1e9999", true},
+		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", true},
+		{"zero with an exponent of 500", "0e500", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, []string{"extensions"}, "other-ext", map[string]any{"amount": json.Number(c.number)})
+			err := validateNoPanic(t, marshal(t, doc))
+			if c.ok {
+				if err != nil {
+					t.Fatalf("Validate = %v, want nil", err)
+				}
+				return
+			}
+			requireNumber(t, err, "$.extensions.other-ext.amount")
+		})
+	}
+}
+
+// An extension name that folds to the declared payment-identifier is not third-party data, so the
+// strict number bounds apply under it.
+func TestValidateTreatsAFoldedPaymentIdentifierAsDeclared(t *testing.T) {
+	doc := baseDoc(t)
+	extensions := objectAt(t, doc, []string{"extensions"})
+	delete(extensions, "payment-identifier")
+	extensions["Payment-Identifier"] = map[string]any{"info": map[string]any{"n": json.Number("100000000000000000000000000000000000000000000000000000000000000000000000000000")}}
+	err := validateNoPanic(t, marshal(t, doc))
+	if err == nil {
+		t.Fatal("a folded payment-identifier carrying a 78-digit number was accepted")
+	}
+	// The number check runs before the declared-name rule, so only a name classified as declared
+	// yields the strict length refusal here.
+	requireLongNumber(t, err, "$.extensions.Payment-Identifier.info.n")
+}
+
+// The work is linear in the document: deep nesting holding many numbers is judged quickly. The
+// timer turns a regression into a failure rather than a hang.
+func TestValidateIsFastOnDeepNestingWithManyNumbers(t *testing.T) {
+	const depth, count = 5000, 200000
+	doc := strings.Repeat("[", depth) + strings.Repeat("1,", count) + "1" + strings.Repeat("]", depth)
+	done := make(chan error, 1)
+	go func() { done <- Validate([]byte(doc)) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("an array document was accepted")
+		}
+		requireInvalidDocument(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Validate did not finish within 10 seconds")
+	}
 }
