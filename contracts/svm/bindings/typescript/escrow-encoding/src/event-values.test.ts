@@ -18,6 +18,8 @@ const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf
 // The mainnet v4 fixtures come from the served v4 escrow, whose deposit takes the destination string.
 const escrowIdl = load('../idl-history/v4/escrow.json');
 const proxyIdl = load('./generated/fulfillment_proxy.json');
+// The proxy as mainnet served it before strict_fulfill_v2: it still has strict_fulfill and its replay bucket.
+const proxyIdlV4 = load('../idl-history/v4/fulfillment_proxy.json');
 const ESCROW = '5BD9UAUCRCg6Chv6CS5k4sBHGd7CciWpng9u7iJxJFjx';
 const PROXY = 'CMxMPzpmeJPJbyUK4DDSDEhEYdCCAUt7w5cr5SWEHoNJ';
 
@@ -292,7 +294,7 @@ describe('checkValues: StrictFulfilled', () => {
   const { tx } = load('../testdata/mainnet-v4-strict-fulfill.json');
 
   it('agrees with the strict_fulfill args, accounts and transfer', () => {
-    const [fulfilled] = checkValues(proxyIdl, PROXY, tx);
+    const [fulfilled] = checkValues(proxyIdlV4, PROXY, tx);
     expect(fulfilled.name).toBe('StrictFulfilled');
     expect(fulfilled.mismatches).toEqual([]);
     expect(Object.keys(fulfilled.results).sort()).toEqual(
@@ -303,7 +305,7 @@ describe('checkValues: StrictFulfilled', () => {
   // Offsets: quote_hash 0, to 32, token 64, amount 96, nonce 104, issued_at 112, deadline 120.
   it('catches amount and nonce swapped at equal length', () => {
     const drifted = withPayload(tx, 0, (p) => swap(p, 8 + 96, 8 + 104, 8));
-    const [fulfilled] = checkValues(proxyIdl, PROXY, drifted);
+    const [fulfilled] = checkValues(proxyIdlV4, PROXY, drifted);
     expect(fulfilled.mismatches.map((m: { field: string }) => m.field).sort()).toEqual([
       'amount',
       'nonce',
@@ -497,5 +499,67 @@ describe('checkValues: pre-v4 StrictFulfilled', () => {
       'from',
       'to',
     ]);
+  });
+});
+
+describe('checkValues: StrictFulfilled from strict_fulfill_v2', () => {
+  // No mainnet transaction has called strict_fulfill_v2 yet, so this is built by hand. It takes
+  // no nonce argument and its event reports 0 in the nonce field.
+  const accounts = Object.fromEntries(
+    proxyIdl.instructions
+      .find((i: { name: string }) => i.name === 'strict_fulfill_v2')
+      .accounts.map((a: { name: string }, i: number) => [a.name, key(i + 1)]),
+  );
+  const quote = Buffer.alloc(32, 0x44);
+  const strictV2 = (emittedNonce: bigint) =>
+    syntheticTx({
+      programId: PROXY,
+      data: Buffer.concat([
+        discriminatorOf(proxyIdl.instructions, 'strict_fulfill_v2'),
+        quote,
+        u64(1_000n), // issued_at
+        u64(700n), // amount
+        u64(1_060n), // deadline
+      ]),
+      accounts: Object.values(accounts),
+      transfers: [{ source: accounts.from_ata, destination: accounts.to_ata, amount: 700n }],
+      event: Buffer.concat([
+        discriminatorOf(proxyIdl.events, 'StrictFulfilled'),
+        quote,
+        Buffer.from(bs58.decode(accounts.to)),
+        Buffer.from(bs58.decode(accounts.mint)),
+        u64(700n),
+        u64(emittedNonce),
+        u64(1_000n),
+        u64(1_060n),
+      ]),
+    });
+
+  it('has no replay_bucket account and no nonce argument', () => {
+    const v2 = proxyIdl.instructions.find((i: { name: string }) => i.name === 'strict_fulfill_v2');
+    expect(v2.accounts.map((a: { name: string }) => a.name)).not.toContain('replay_bucket');
+    expect(v2.args.map((a: { name: string }) => a.name)).toEqual([
+      'quote_hash',
+      'issued_at',
+      'amount',
+      'deadline',
+    ]);
+    expect(proxyIdl.instructions.map((i: { name: string }) => i.name)).not.toContain(
+      'strict_fulfill',
+    );
+  });
+
+  it('agrees with the v2 args, accounts and transfer, with a nonce of 0', () => {
+    const [fulfilled] = checkValues(proxyIdl, PROXY, strictV2(0n));
+    expect(fulfilled.name).toBe('StrictFulfilled');
+    expect(fulfilled.mismatches).toEqual([]);
+    expect(fulfilled.results.nonce).toBe('ok');
+    expect(fulfilled.results.issued_at).toBe('ok');
+    expect(fulfilled.results.deadline).toBe('ok');
+  });
+
+  it('catches a nonce other than 0 in the event', () => {
+    const [fulfilled] = checkValues(proxyIdl, PROXY, strictV2(7n));
+    expect(fulfilled.mismatches.map((m: { field: string }) => m.field)).toEqual(['nonce']);
   });
 });

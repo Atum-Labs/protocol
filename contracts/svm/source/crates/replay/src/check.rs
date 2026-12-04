@@ -49,6 +49,33 @@ fn set_in_adjacent_slice(bitmap: &[u64; 4], slot: usize, epoch_now: u32) -> bool
     (bitmap[slot >> 6] & (1u64 << (slot & 63))) != 0
 }
 
+/// The time checks of `check_replay` on their own, in the same order and with the same errors:
+/// the deadline has not passed, `deadline >= issued_at`, `issued_at` is not in the future, the
+/// authorization is at most `REPLAY_HORIZON_SECS` old, and its deadline is at most that far after
+/// `issued_at`. It reads no bitmap, so it is for a caller that has another way to refuse a repeat
+/// (the fulfillment proxy's per-settler marker) and still wants the same time rules.
+pub fn check_time_window(issued_at: u64, deadline: u64, now_sec: u64) -> Result<(), ReplayError> {
+    if now_sec > deadline {
+        return Err(ReplayError::DeadlineExpired);
+    }
+    if deadline < issued_at {
+        return Err(ReplayError::InconsistentTimestamps);
+    }
+    if now_sec < issued_at {
+        return Err(ReplayError::FutureTransaction);
+    }
+    let max_horizon = issued_at
+        .checked_add(REPLAY_HORIZON_SECS)
+        .ok_or(ReplayError::InconsistentTimestamps)?;
+    if now_sec > max_horizon {
+        return Err(ReplayError::ExpiredTransaction);
+    }
+    if deadline > max_horizon {
+        return Err(ReplayError::DeadlineTooFarInFuture);
+    }
+    Ok(())
+}
+
 /// Core replay check logic. Validates temporal constraints, checks for duplicate
 /// nonce usage in the bitmap, and marks the nonce as used.
 ///
@@ -68,27 +95,8 @@ pub fn check_replay(
     deadline: u64,
     now_sec: u64,
 ) -> Result<(), ReplayError> {
-    // 1. Deadline gating (explicit time gate)
-    if now_sec > deadline {
-        return Err(ReplayError::DeadlineExpired);
-    }
-    if deadline < issued_at {
-        return Err(ReplayError::InconsistentTimestamps);
-    }
-
-    // 2. Temporal sanity checks (range within replay horizon)
-    if now_sec < issued_at {
-        return Err(ReplayError::FutureTransaction);
-    }
-    let max_horizon = issued_at
-        .checked_add(REPLAY_HORIZON_SECS)
-        .ok_or(ReplayError::InconsistentTimestamps)?;
-    if now_sec > max_horizon {
-        return Err(ReplayError::ExpiredTransaction);
-    }
-    if deadline > max_horizon {
-        return Err(ReplayError::DeadlineTooFarInFuture);
-    }
+    // 1 and 2. Deadline gating and temporal sanity (see `check_time_window`)
+    check_time_window(issued_at, deadline, now_sec)?;
 
     // 3. Derive slot
     let slot = (nonce & 0xFF) as usize;
@@ -429,5 +437,149 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn time_window_returns_each_time_error() {
+        let issued = 1_000_000u64;
+        let deadline = issued + 60;
+        // Inside the window.
+        assert_eq!(check_time_window(issued, deadline, issued), Ok(()));
+        assert_eq!(check_time_window(issued, deadline, deadline), Ok(()));
+        // Past the deadline.
+        assert_eq!(
+            check_time_window(issued, deadline, deadline + 1),
+            Err(ReplayError::DeadlineExpired)
+        );
+        // Deadline before issued_at.
+        assert_eq!(
+            check_time_window(issued, issued - 1, issued - 1),
+            Err(ReplayError::InconsistentTimestamps)
+        );
+        // issued_at in the future.
+        assert_eq!(
+            check_time_window(issued, deadline, issued - 1),
+            Err(ReplayError::FutureTransaction)
+        );
+        // Deadline too far past issued_at.
+        assert_eq!(
+            check_time_window(issued, issued + REPLAY_HORIZON_SECS + 1, issued),
+            Err(ReplayError::DeadlineTooFarInFuture)
+        );
+        // A deadline exactly at the horizon, with now at the horizon, is still inside the window.
+        assert_eq!(
+            check_time_window(
+                issued,
+                issued + REPLAY_HORIZON_SECS,
+                issued + REPLAY_HORIZON_SECS
+            ),
+            Ok(())
+        );
+        // issued_at + horizon overflows.
+        assert_eq!(
+            check_time_window(u64::MAX, u64::MAX, u64::MAX),
+            Err(ReplayError::InconsistentTimestamps)
+        );
+    }
+
+    /// One `check_replay` call on an empty bitmap. The nonce only picks a slot and plays no part in
+    /// the time rules, so the caller derives it from the inputs, reduced to a valid slot, and the
+    /// test does not depend on its value.
+    fn on_fresh_bitmap(
+        slot_key: u64,
+        issued_at: u64,
+        deadline: u64,
+        now_sec: u64,
+    ) -> Result<(), ReplayError> {
+        let mut bitmaps = [[0u64; 4]; 2];
+        check_replay(&mut bitmaps, slot_key, issued_at, deadline, now_sec)
+    }
+
+    /// A frozen copy of the time checks as `check_replay` ran them inline before
+    /// `check_time_window` was extracted. It is the oracle: do not rewrite it to follow a change
+    /// to `check_time_window`, because a test comparing the function with itself cannot fail.
+    fn frozen_inline_time_checks(
+        issued_at: u64,
+        deadline: u64,
+        now_sec: u64,
+    ) -> Result<(), ReplayError> {
+        if now_sec > deadline {
+            return Err(ReplayError::DeadlineExpired);
+        }
+        if deadline < issued_at {
+            return Err(ReplayError::InconsistentTimestamps);
+        }
+        if now_sec < issued_at {
+            return Err(ReplayError::FutureTransaction);
+        }
+        let max_horizon = issued_at
+            .checked_add(REPLAY_HORIZON_SECS)
+            .ok_or(ReplayError::InconsistentTimestamps)?;
+        if now_sec > max_horizon {
+            return Err(ReplayError::ExpiredTransaction);
+        }
+        if deadline > max_horizon {
+            return Err(ReplayError::DeadlineTooFarInFuture);
+        }
+        Ok(())
+    }
+
+    /// `check_time_window` and `check_replay` on a fresh bitmap both match the frozen inline
+    /// checks on every time input, so the proxy, which calls only the window, stays on the rules
+    /// the escrow had.
+    #[test]
+    fn time_window_agrees_with_the_frozen_inline_checks() {
+        let issued_values = [0u64, 1, 255, 256, 1_000_000, u64::MAX - 1, u64::MAX];
+        let offsets = [0u64, 1, 60, REPLAY_HORIZON_SECS, REPLAY_HORIZON_SECS + 1];
+        for &issued in &issued_values {
+            for &d_off in &offsets {
+                let deadline = issued.saturating_add(d_off);
+                for &n_off in &offsets {
+                    let now = issued.saturating_add(n_off);
+                    for now in [now, now.saturating_sub(1), issued.saturating_sub(1)] {
+                        let expected = frozen_inline_time_checks(issued, deadline, now);
+                        assert_eq!(
+                            check_time_window(issued, deadline, now),
+                            expected,
+                            "window: issued={issued} deadline={deadline} now={now}"
+                        );
+                        assert_eq!(
+                            on_fresh_bitmap(
+                                (issued ^ now) % REPLAY_SLOTS as u64,
+                                issued,
+                                deadline,
+                                now
+                            ),
+                            expected,
+                            "check_replay: issued={issued} deadline={deadline} now={now}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The two cases the grid above does not pin by name.
+    #[test]
+    fn time_window_orders_expiry_and_deadline_errors_as_before() {
+        let issued = 1_000_000u64;
+        // Past the horizon with a deadline that is also past it: the age is reported first.
+        let late = issued + REPLAY_HORIZON_SECS + 1;
+        assert_eq!(
+            check_time_window(issued, late, late),
+            Err(ReplayError::ExpiredTransaction)
+        );
+        assert_eq!(
+            frozen_inline_time_checks(issued, late, late),
+            Err(ReplayError::ExpiredTransaction)
+        );
+        // now > deadline and deadline < issued_at: the passed deadline is reported first.
+        assert_eq!(
+            check_time_window(issued, issued - 100, issued - 50),
+            Err(ReplayError::DeadlineExpired)
+        );
+        assert_eq!(
+            frozen_inline_time_checks(issued, issued - 100, issued - 50),
+            Err(ReplayError::DeadlineExpired)
+        );
     }
 }

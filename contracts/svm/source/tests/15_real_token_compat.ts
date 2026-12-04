@@ -26,9 +26,8 @@ import {
   createMessage,
   createPaymentId,
   createStrictFulfillArgs,
-  createStrictFulfillReplayArgs,
+  createStrictFulfillTimingArgs,
   createValidNonce,
-  deriveFulfillmentReplayBucket,
   depositComputeBudgetIx,
   destinationHash,
   ensureFulfillmentProxyInitialized,
@@ -559,7 +558,7 @@ describe("15 Real Token Compatibility", () => {
       }
 
       // The proxy takes any mint (no escrow allowlist), so this runs for every row.
-      it(`15.${row.name}.e fulfillment proxy fulfill and strictFulfill`, async () => {
+      it(`15.${row.name}.e fulfillment proxy fulfill and strictFulfillV2`, async () => {
         const settler = await generateFundedKeypair();
         const to = Keypair.generate();
         const fromAta = await fund(settler.publicKey, DEPOSIT_AMOUNT.muln(2));
@@ -587,22 +586,16 @@ describe("15 Real Token Compatibility", () => {
           DEPOSIT_AMOUNT.toString()
         );
 
-        const replayArgs = createStrictFulfillReplayArgs();
+        const timingArgs = createStrictFulfillTimingArgs();
         await fulfillmentProgram.methods
-          .strictFulfill(
+          .strictFulfillV2(
             ...createStrictFulfillArgs(
               createPaymentId(),
               DEPOSIT_AMOUNT,
-              replayArgs
+              timingArgs
             )
           )
-          .accountsPartial({
-            ...accounts,
-            replayBucket: deriveFulfillmentReplayBucket(
-              replayArgs.nonce,
-              settler.publicKey
-            )[0],
-          })
+          .accountsPartial(accounts)
           .signers([settler])
           .rpc();
 

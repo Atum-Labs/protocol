@@ -285,7 +285,6 @@ export const ESCROW_DELEGATE_SEED = Buffer.from("escrow_delegate");
 export const DEPOSIT_SEED = Buffer.from("deposit");
 export const CONFIG_SEED = Buffer.from("config");
 export const REPLAY_SEED = Buffer.from("replay");
-export const FULFILLMENT_REPLAY_SEED = Buffer.from("replay");
 export const REPLAY_HORIZON_SECS = 128;
 // One replay time slice. It has to be at least twice the horizon, so a nonce's record outlives every
 // authorization that overlapped it (see REPLAY_SLICE_SHIFT in crates/replay).
@@ -454,39 +453,36 @@ export function createValidNonce(): anchor.BN {
   return new anchor.BN(nonceBuffer, "le");
 }
 
-export interface StrictFulfillReplayArgs {
-  nonce: anchor.BN;
+export interface StrictFulfillTimingArgs {
   issuedAt: anchor.BN;
   deadline: anchor.BN;
 }
 
 /**
- * Create strict_fulfill replay/timing arguments aligned with the instruction ABI.
+ * Create strict_fulfill_v2 timing arguments aligned with the instruction ABI. The instruction
+ * takes no nonce: a repeat is refused by the per-(quote_hash, settler) marker.
  * `issuedAt` defaults to 5 seconds in the past to reduce localnet timing flakiness.
  */
-export function createStrictFulfillReplayArgs(
+export function createStrictFulfillTimingArgs(
   options: {
-    nonce?: anchor.BN;
     issuedAt?: anchor.BN;
     ttlSecs?: number;
   } = {}
-): StrictFulfillReplayArgs {
-  const nonce = options.nonce ?? createValidNonce();
+): StrictFulfillTimingArgs {
   const issuedAt =
     options.issuedAt ?? new anchor.BN(Math.floor(Date.now() / 1000) - 5);
   const ttlSecs = options.ttlSecs ?? REPLAY_HORIZON_SECS;
   const deadline = new anchor.BN(issuedAt.toNumber() + ttlSecs);
 
-  return { nonce, issuedAt, deadline };
+  return { issuedAt, deadline };
 }
 
 /**
- * Build strict_fulfill method arguments in ABI order:
- * (payment_id, nonce, issued_at, amount, deadline)
+ * Build strict_fulfill_v2 method arguments in ABI order:
+ * (payment_id, issued_at, amount, deadline)
  */
 export type StrictFulfillArgs = [
   paymentId: number[],
-  nonce: anchor.BN,
   issuedAt: anchor.BN,
   amount: anchor.BN,
   deadline: anchor.BN
@@ -495,14 +491,13 @@ export type StrictFulfillArgs = [
 export function createStrictFulfillArgs(
   paymentId: Uint8Array | Buffer,
   amount: anchor.BN,
-  replayArgs: StrictFulfillReplayArgs = createStrictFulfillReplayArgs()
+  timingArgs: StrictFulfillTimingArgs = createStrictFulfillTimingArgs()
 ): StrictFulfillArgs {
   return [
     Array.from(paymentId),
-    replayArgs.nonce,
-    replayArgs.issuedAt,
+    timingArgs.issuedAt,
     amount,
-    replayArgs.deadline,
+    timingArgs.deadline,
   ];
 }
 
@@ -916,21 +911,6 @@ export async function getOrCreateAssociatedTokenAccount(
     await sendAndConfirmTransaction(provider.connection, tx, [payer]);
   }
   return ata;
-}
-
-/**
- * Derive the replay bucket PDA for a fulfillment settler and nonce.
- * Seed layout mirrors on-chain: ["replay", settler, nonce[4..8]].
- */
-export function deriveFulfillmentReplayBucket(
-  nonce: NonceLike,
-  settler: PublicKey
-): [PublicKey, number] {
-  const bucketSelector = deriveReplayBucketSelectorFromNonce(nonce);
-  return PublicKey.findProgramAddressSync(
-    [FULFILLMENT_REPLAY_SEED, settler.toBuffer(), bucketSelector],
-    fulfillmentProgram.programId
-  );
 }
 
 /**

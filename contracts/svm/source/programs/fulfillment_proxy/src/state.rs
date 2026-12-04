@@ -56,21 +56,6 @@ impl ProtocolConfig {
         8 + 32 + 32 + 1 + 4 + 33 + 9 + 1 + 4 + 32 * Self::MAX_AUTHORIZED_SETTLERS;
 }
 
-/// Replay protection bucket for a specific settler.
-#[account]
-pub struct ReplayBucket {
-    /// Two parity bitmaps; each parity has 256 bits (4x u64 words).
-    /// Word 3 packs control metadata:
-    /// - bit 63: initialization sentinel
-    /// - bits 43..62: 20-bit epoch
-    pub bitmaps: [[u64; 4]; 2],
-}
-
-impl ReplayBucket {
-    // 8 (discriminator) + (4 * 8 bytes * 2 parities) = 72 bytes.
-    pub const LEN: usize = 72;
-}
-
 /// One-time marker that a given settler has strictly fulfilled a given `quote_hash`. Seeded by the
 /// quote hash and the settler, so a strict fulfillment is unique per (quote, settler) across any
 /// nonce. The quote hash is public before the destination fulfill, so a marker seeded by the quote

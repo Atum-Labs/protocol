@@ -14,14 +14,11 @@ import {
   setupMintAndFund,
   getOrCreateAssociatedTokenAccount,
   createStrictFulfillArgs,
-  createStrictFulfillReplayArgs,
-  deriveFulfillmentReplayBucket,
+  createStrictFulfillTimingArgs,
   ensureFulfillmentProxyInitialized,
   getParsedTransaction,
 } from "./helpers";
-import {
-  createTransferInstruction,
-} from "@solana/spl-token";
+import { createTransferInstruction } from "@solana/spl-token";
 import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 
 // CORE-2116: the strict-fulfill settler allowlist is a dark-flagged, admin-toggleable gate.
@@ -67,19 +64,14 @@ describe("14. Strict-fulfill settler allowlist (CORE-2116)", () => {
     paymentId?: Buffer;
     amount?: anchor.BN;
   }) => {
-    const replayArgs = createStrictFulfillReplayArgs();
-    const strictArgs = createStrictFulfillArgs(paymentId, amount, replayArgs);
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settlerSigner.publicKey
-    );
+    const timingArgs = createStrictFulfillTimingArgs();
+    const strictArgs = createStrictFulfillArgs(paymentId, amount, timingArgs);
     return fulfillmentProgram.methods
-      .strictFulfill(...strictArgs)
+      .strictFulfillV2(...strictArgs)
       .accountsPartial({
         protocolConfig,
         settler: settlerSigner.publicKey,
         payer: settlerSigner.publicKey,
-        replayBucket,
         fromAta,
         toAta,
         to: to.publicKey,

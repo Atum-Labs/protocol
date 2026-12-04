@@ -25,12 +25,11 @@ import {
   REPLAY_SEED,
   createValidNonce,
   createStrictFulfillArgs,
-  createStrictFulfillReplayArgs,
+  createStrictFulfillTimingArgs,
   ESCROW_DELEGATE_SEED,
   ensureProtocolInitialized,
   ensureFulfillmentProxyInitialized,
   treasurerKeypair,
-  deriveFulfillmentReplayBucket,
   DEFAULT_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -39,10 +38,7 @@ import {
   createTransferInstruction,
   getAssociatedTokenAddress,
 } from "@solana/spl-token";
-import {
-  Transaction,
-  sendAndConfirmTransaction,
-} from "@solana/web3.js";
+import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 
 describe("9. PDA Interactions", () => {
   let mint: PublicKey;
@@ -230,16 +226,12 @@ describe("9. PDA Interactions", () => {
     ]);
 
     const paymentId = createPaymentId();
-    const pdaReplayArgs = createStrictFulfillReplayArgs();
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      pdaReplayArgs.nonce,
-      pdaSettler
-    );
+    const pdaTimingArgs = createStrictFulfillTimingArgs();
 
     // Create fulfill instruction with PDA as settler
     const fulfillIx = await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, pdaReplayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, pdaTimingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -249,7 +241,6 @@ describe("9. PDA Interactions", () => {
         toAta: recipientAta,
         to: recipient.publicKey,
         mint,
-        replayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
@@ -293,15 +284,11 @@ describe("9. PDA Interactions", () => {
 
     const settlerBefore = await getAccount(provider.connection, eoaSettlerAta);
     const recipientBefore = await getAccount(provider.connection, recipientAta);
-    const eoaReplayArgs = createStrictFulfillReplayArgs();
-    const [eoaReplayBucket] = deriveFulfillmentReplayBucket(
-      eoaReplayArgs.nonce,
-      eoaSettler.publicKey
-    );
+    const eoaTimingArgs = createStrictFulfillTimingArgs();
 
     await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, eoaReplayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, eoaTimingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -311,7 +298,6 @@ describe("9. PDA Interactions", () => {
         toAta: recipientAta,
         to: recipient.publicKey,
         mint,
-        replayBucket: eoaReplayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
@@ -371,19 +357,15 @@ describe("9. PDA Interactions", () => {
     );
 
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settler.publicKey
-    );
+    const timingArgs = createStrictFulfillTimingArgs();
     const settlerBefore = await getAccount(provider.connection, settlerAta);
     const payerBalanceBefore = await provider.connection.getBalance(
       distinctPayer.publicKey
     );
 
     await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, replayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, timingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -393,7 +375,6 @@ describe("9. PDA Interactions", () => {
         toAta: recipientAta,
         to: recipient.publicKey,
         mint,
-        replayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
@@ -462,18 +443,14 @@ describe("9. PDA Interactions", () => {
     );
 
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settler.publicKey
-    );
+    const timingArgs = createStrictFulfillTimingArgs();
     const payerBalanceBefore = await provider.connection.getBalance(
       distinctPayer.publicKey
     );
 
     await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, replayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, timingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -483,7 +460,6 @@ describe("9. PDA Interactions", () => {
         toAta: pdaRecipientAta,
         to: pdaRecipient,
         mint,
-        replayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
@@ -613,11 +589,7 @@ describe("9. PDA Interactions", () => {
     ]);
 
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settler.publicKey
-    );
+    const timingArgs = createStrictFulfillTimingArgs();
     const settlerBefore = await getAccount(provider.connection, settlerAta);
     const recipientBefore = await getAccount(provider.connection, recipientAta);
 
@@ -630,8 +602,8 @@ describe("9. PDA Interactions", () => {
     );
 
     await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, replayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, timingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -641,7 +613,6 @@ describe("9. PDA Interactions", () => {
         toAta: recipientAta,
         to: recipient.publicKey,
         mint,
-        replayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
@@ -718,11 +689,7 @@ describe("9. PDA Interactions", () => {
     ]);
 
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settler.publicKey
-    );
+    const timingArgs = createStrictFulfillTimingArgs();
     const settlerBefore = await getAccount(provider.connection, settlerAta);
     const recipientBefore = await getAccount(
       provider.connection,
@@ -730,8 +697,8 @@ describe("9. PDA Interactions", () => {
     );
 
     await fulfillmentProgram.methods
-      .strictFulfill(
-        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, replayArgs)
+      .strictFulfillV2(
+        ...createStrictFulfillArgs(paymentId, DEPOSIT_AMOUNT, timingArgs)
       )
       .accountsPartial({
         protocolConfig: fulfillmentProtocolConfig,
@@ -741,7 +708,6 @@ describe("9. PDA Interactions", () => {
         toAta: pdaRecipientAta,
         to: pdaRecipient, // PDA as recipient
         mint,
-        replayBucket,
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,

@@ -28,3 +28,26 @@ only the current source has them.
 
 `scripts/check-deployed-events.mjs` decodes the escrow with this IDL by default, and
 `event-values.test.ts` checks the `testdata/mainnet-v4-*.json` transactions against it.
+
+## Fulfillment proxy: `fulfillment_proxy.json`
+
+`fulfillment_proxy.json` is the proxy IDL before `strict_fulfill_v2`, which is also the proxy
+that main served up to then. It describes `strict_fulfill` with a `nonce` argument and a
+`replay_bucket` account. The deployed mainnet build predates
+[#295](https://github.com/Atum-Labs/protocol-old/pull/295) and has 12 accounts in
+`strict_fulfill`. This snapshot has 13, including `legacy_strict_fulfillment`.
+
+| Program | Id | IDL |
+|---|---|---|
+| fulfillment_proxy | `CMxMPzpmeJPJbyUK4DDSDEhEYdCCAUt7w5cr5SWEHoNJ` | `fulfillment_proxy.json` |
+
+`../../src/generated/fulfillment_proxy.json` now describes the build that replaces
+`strict_fulfill` with `strict_fulfill_v2`, so it cannot decode a transaction the served program
+produced. Use this snapshot to pair historical `strict_fulfill` instructions and events. The
+`StrictFulfilled` event has the same 128-byte layout in both. For mainnet transaction building,
+use the account list from the deployed build.
+
+It is `src/generated/fulfillment_proxy.json` as of the commit before `strict_fulfill_v2`, byte
+for byte. A snapshot, not build output: `sync-idl` does not touch it and it must never be
+refreshed from a current build. Keep it while any served proxy still has `strict_fulfill`, including after `strict_fulfill_v2` is
+deployed at a new address; delete it once none does.
