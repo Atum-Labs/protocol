@@ -491,6 +491,49 @@ func TestValidateRefusesANumberBeyondFloat64Range(t *testing.T) {
 	}
 }
 
+// The package's fault sentinel is the shared one.
+func TestErrValidatorFaultIsTheSharedSentinel(t *testing.T) {
+	if ErrValidatorFault == nil {
+		t.Fatal("ErrValidatorFault is nil")
+	}
+	if ErrValidatorFault != validation.ErrValidatorFault {
+		t.Fatal("ErrValidatorFault is not validation.ErrValidatorFault")
+	}
+}
+
+// A panic inside the validator is reported as a fault naming this document type, never as a
+// refused document, and Validate does not panic.
+func TestValidateReportsAPanicAsAValidatorFault(t *testing.T) {
+	previous := validator.BeforeSchema
+	t.Cleanup(func() { validator.BeforeSchema = previous })
+	validator.BeforeSchema = func() { panic("injected fault") }
+
+	err := validateNoPanic(t, baseBytes(t))
+	const want = "extra.atum could not be validated: injected fault"
+	if err == nil {
+		t.Fatalf("expected %q, got nil", want)
+	}
+	if err.Error() != want {
+		t.Fatalf("error is %q, want %q", err.Error(), want)
+	}
+	if !errors.Is(err, ErrValidatorFault) {
+		t.Fatalf("error %v does not unwrap to ErrValidatorFault", err)
+	}
+	if errors.Is(err, ErrInvalidDocument) {
+		t.Fatalf("fault %v also unwraps to ErrInvalidDocument", err)
+	}
+}
+
+// With the hook unset again, the same document validates: the fault came from the hook alone.
+func TestValidateWithoutTheHookAcceptsTheExample(t *testing.T) {
+	if validator.BeforeSchema != nil {
+		t.Fatal("validator.BeforeSchema is set outside a test that sets it")
+	}
+	if err := validateNoPanic(t, baseBytes(t)); err != nil {
+		t.Fatalf("the example must validate: %v", err)
+	}
+}
+
 // validateNoPanic calls Validate and turns a panic into a test failure naming it.
 func validateNoPanic(t *testing.T, doc []byte) error {
 	t.Helper()
@@ -507,6 +550,10 @@ func requireInvalidDocument(t *testing.T, err error) {
 	t.Helper()
 	if !errors.Is(err, ErrInvalidDocument) || !errors.Is(err, validation.ErrInvalidDocument) {
 		t.Fatalf("error %v does not unwrap to ErrInvalidDocument", err)
+	}
+	// Every error is exactly one of a refusal and a fault.
+	if errors.Is(err, ErrValidatorFault) || errors.Is(err, validation.ErrValidatorFault) {
+		t.Fatalf("refusal %v also unwraps to ErrValidatorFault", err)
 	}
 }
 

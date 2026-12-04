@@ -2,8 +2,6 @@ package payload
 
 import (
 	_ "embed"
-	"fmt"
-	"sync"
 
 	"github.com/atum-labs/protocol/schemas/apis/x402/v1/bindings/go/internal/validation"
 	"github.com/xeipuuv/gojsonschema"
@@ -20,28 +18,22 @@ var schemaJSON []byte
 // the embedded schema does not unwrap to it.
 var ErrInvalidDocument = validation.ErrInvalidDocument
 
-var (
-	schemaValidator *gojsonschema.Schema
-	memberRules     *validation.MemberRules
-	schemaOnce      sync.Once
-	schemaErr       error
-)
+// ErrValidatorFault is what an error unwraps to when the validator could not judge the document:
+// its embedded schema failed to load, or something failed inside it. It never unwraps to
+// ErrInvalidDocument, so a caller can answer it as its own fault rather than the sender's.
+var ErrValidatorFault = validation.ErrValidatorFault
+
+// validator is what Validate delegates to.
+var validator = validation.NewValidator("payment payload", func() (*gojsonschema.Schema, error) {
+	return gojsonschema.NewSchema(gojsonschema.NewBytesLoader(schemaJSON))
+}, func() (*validation.MemberRules, error) {
+	// extensions carries other extensions' data, which a client echoes unchanged and this reader
+	// never decodes into a field; only the extension this schema declares is read in full.
+	return validation.NewMemberRules(schemaJSON, nil, "$.extensions")
+})
 
 func getValidator() (*gojsonschema.Schema, error) {
-	schemaOnce.Do(func() {
-		schemaValidator, schemaErr = gojsonschema.NewSchema(gojsonschema.NewBytesLoader(schemaJSON))
-		if schemaErr != nil {
-			schemaErr = fmt.Errorf("failed to load the payment payload schema: %w", schemaErr)
-			return
-		}
-		// extensions carries other extensions' data, which a client echoes unchanged and this reader
-		// never decodes into a field; only the extension this schema declares is read in full.
-		memberRules, schemaErr = validation.NewMemberRules(schemaJSON, nil, "$.extensions")
-		if schemaErr != nil {
-			schemaErr = fmt.Errorf("failed to load the payment payload schema: %w", schemaErr)
-		}
-	})
-	return schemaValidator, schemaErr
+	return validator.Schema()
 }
 
 // Validate checks raw JSON against the full payment payload schema and returns nil only for a
@@ -76,31 +68,9 @@ func getValidator() (*gojsonschema.Schema, error) {
 // matter.
 //
 // The whole document is decoded in memory; bound the size of untrusted input before calling. Every
-// refusal caused by the document unwraps to ErrInvalidDocument. Safe for concurrent use; the schema
-// is compiled once, on first call.
-func Validate(jsonData []byte) (err error) {
-	// A failure inside the schema library becomes a refusal, so validating untrusted input can never
-	// take down the caller.
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = validation.Refused(fmt.Errorf("payment payload could not be validated: %v", recovered))
-		}
-	}()
-
-	validator, err := getValidator()
-	if err != nil {
-		return err
-	}
-	if err := memberRules.Check(jsonData); err != nil {
-		return err
-	}
-
-	result, err := validator.Validate(gojsonschema.NewBytesLoader(jsonData))
-	if err != nil {
-		return validation.Refused(fmt.Errorf("schema validation failed: %w", err))
-	}
-	if !result.Valid() {
-		return validation.FormatErrors(result.Errors())
-	}
-	return nil
+// refusal caused by the document unwraps to ErrInvalidDocument; an error the validator causes (its
+// schema failed to load, or something failed inside it) unwraps to ErrValidatorFault instead, and
+// Validate never panics. Safe for concurrent use; the schema is compiled once, on first call.
+func Validate(jsonData []byte) error {
+	return validator.Validate(jsonData)
 }

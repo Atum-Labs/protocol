@@ -3,7 +3,6 @@ package request
 import (
 	_ "embed"
 	"fmt"
-	"sync"
 
 	"github.com/atum-labs/protocol/schemas/apis/x402/v1/bindings/go/internal/validation"
 	"github.com/xeipuuv/gojsonschema"
@@ -30,38 +29,32 @@ var extraSchemaJSON []byte
 // the embedded schema does not unwrap to it.
 var ErrInvalidDocument = validation.ErrInvalidDocument
 
-var (
-	schemaValidator *gojsonschema.Schema
-	memberRules     *validation.MemberRules
-	schemaOnce      sync.Once
-	schemaErr       error
-)
+// ErrValidatorFault is what an error unwraps to when the validator could not judge the document:
+// its embedded schema failed to load, or something failed inside it. It never unwraps to
+// ErrInvalidDocument, so a caller can answer it as its own fault rather than the sender's.
+var ErrValidatorFault = validation.ErrValidatorFault
 
 func compileSchema() (*gojsonschema.Schema, error) {
 	loader := gojsonschema.NewSchemaLoader()
 	if err := loader.AddSchemas(gojsonschema.NewBytesLoader(extraSchemaJSON)); err != nil {
-		return nil, fmt.Errorf("failed to load the extra.atum schema the request refers to: %w", err)
+		return nil, fmt.Errorf("register the extra.atum schema the request refers to: %w", err)
 	}
 	schema, err := loader.Compile(gojsonschema.NewBytesLoader(schemaJSON))
 	if err != nil {
-		return nil, fmt.Errorf("failed to load the atum-escrow request schema: %w", err)
+		return nil, fmt.Errorf("compile: %w", err)
 	}
 	return schema, nil
 }
 
+// validator is what Validate delegates to.
+var validator = validation.NewValidator("atum-escrow request", compileSchema, requestMemberRules)
+
+func requestMemberRules() (*validation.MemberRules, error) {
+	return validation.NewMemberRules(schemaJSON, map[string][]byte{extraReference: extraSchemaJSON})
+}
+
 func getValidator() (*gojsonschema.Schema, error) {
-	schemaOnce.Do(func() {
-		schemaValidator, schemaErr = compileSchema()
-		if schemaErr != nil {
-			return
-		}
-		refs := map[string][]byte{extraReference: extraSchemaJSON}
-		memberRules, schemaErr = validation.NewMemberRules(schemaJSON, refs)
-		if schemaErr != nil {
-			schemaErr = fmt.Errorf("failed to load the atum-escrow request schema: %w", schemaErr)
-		}
-	})
-	return schemaValidator, schemaErr
+	return validator.Schema()
 }
 
 // Validate checks raw JSON against the full atum-escrow request schema, including the extra.atum
@@ -89,31 +82,9 @@ func getValidator() (*gojsonschema.Schema, error) {
 // matter.
 //
 // The whole document is decoded in memory; bound the size of untrusted input before calling. Every
-// refusal caused by the document unwraps to ErrInvalidDocument. Safe for concurrent use; the schema
-// is compiled once, on first call.
-func Validate(jsonData []byte) (err error) {
-	// A failure inside the schema library becomes a refusal, so validating untrusted input can never
-	// take down the caller.
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = validation.Refused(fmt.Errorf("atum-escrow request could not be validated: %v", recovered))
-		}
-	}()
-
-	validator, err := getValidator()
-	if err != nil {
-		return err
-	}
-	if err := memberRules.Check(jsonData); err != nil {
-		return err
-	}
-
-	result, err := validator.Validate(gojsonschema.NewBytesLoader(jsonData))
-	if err != nil {
-		return validation.Refused(fmt.Errorf("schema validation failed: %w", err))
-	}
-	if !result.Valid() {
-		return validation.FormatErrors(result.Errors())
-	}
-	return nil
+// refusal caused by the document unwraps to ErrInvalidDocument; an error the validator causes (its
+// schema failed to load, or something failed inside it) unwraps to ErrValidatorFault instead, and
+// Validate never panics. Safe for concurrent use; the schema is compiled once, on first call.
+func Validate(jsonData []byte) error {
+	return validator.Validate(jsonData)
 }
