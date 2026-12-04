@@ -57,8 +57,9 @@ func getValidator() (*gojsonschema.Schema, error) {
 // A number beyond the range of a float64, or a non-zero one that rounds to zero, is refused
 // anywhere in the document. Outside the values of extensions this schema does not declare, Validate
 // also refuses a number with an exponent beyond 400 or longer than 64 characters: a limit these
-// validators set, not one of JSON. Inside them, the exponent is bounded at 9999, within which
-// strconv.ParseFloat reads it exactly.
+// validators set, not one of JSON. Inside them, the mantissa is bounded at 800 digits, counting
+// leading zeros and the digits after the point, and the exponent at 9999, within which
+// strconv.ParseFloat decides the range exactly.
 //
 // The payload schema types accepted.extra.atum only as an object; validate that member with
 // extra.Validate.

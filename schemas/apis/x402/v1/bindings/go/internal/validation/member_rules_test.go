@@ -578,45 +578,120 @@ func TestCheckBoundsNumbersInUndeclaredCarriedDataByRangeOnly(t *testing.T) {
 }
 
 // Inside undeclared carried data the exponent is bounded at 9999 in magnitude; within that bound
-// the verdict is exactly whether a float64 can hold the value.
+// the verdict is exactly whether a float64 can hold the value. Every mantissa here stays within the
+// 800-digit bound, so the exponent bound and the range check are what decide. With at most 800
+// digits no non-zero value whose exponent reaches 10000 in magnitude is in range, so only a zero
+// mantissa isolates the exponent bound from the range check; both report the range message.
 func TestCheckBoundsExponentsInUndeclaredCarriedData(t *testing.T) {
-	zeros := strings.Repeat("0", 10000)
+	zeros := strings.Repeat("0", 800)
+	outside := "number at $.ext.foo.n is outside the range a float64 can hold"
 	cases := []struct {
 		name   string
 		number string
-		ok     bool
+		want   string
 	}{
-		{"tiny mantissa with a huge positive exponent", "0." + zeros + "1e1000000000", false},
-		{"huge mantissa with a huge negative exponent", "1" + zeros + "e-1000000000", false},
-		{"tiny mantissa with an exponent of 9999", "0." + zeros + "1e9999", true},
-		{"huge mantissa with an exponent of -9999", "1" + zeros + "e-9999", true},
-		{"exponent of 10000", "1e10000", false},
-		// In range, with the exponent just past the bound: only the bound can refuse these.
-		{"in-range value with an exponent of 10000", "0." + zeros[:9999] + "1e10000", false},
-		{"in-range value with an exponent of -10000", "1" + zeros + "e-10000", false},
-		{"in-range value with an exponent of 9999", "0." + zeros[:9999] + "1e9999", true},
-		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", true},
-		{"zero with an exponent of 500", "0e500", true},
+		{"800-digit tiny mantissa with a huge positive exponent", "0." + zeros[:798] + "1e1000000000", outside},
+		{"800-digit huge mantissa with a huge negative exponent", "1" + zeros[:799] + "e-1000000000", outside},
+		{"800-digit tiny mantissa with an exponent of 10000", "0." + zeros[:798] + "1e10000", outside},
+		{"800-digit huge mantissa with an exponent of -10000", "1" + zeros[:799] + "e-10000", outside},
+		{"800-digit tiny mantissa with an exponent of 9999", "0." + zeros[:798] + "1e9999", outside},
+		{"800-digit huge mantissa with an exponent of -9999", "1" + zeros[:799] + "e-9999", outside},
+		{"exponent of 10000", "1e10000", outside},
+		// Zero is in range at any exponent, so only the exponent bound can refuse these.
+		{"zero with an exponent of 10000", "0e10000", outside},
+		{"zero with an exponent of -10000", "0e-10000", outside},
+		{"zero with an exponent of 9999", "0e9999", ""},
+		{"zero with an exponent of -9999", "0e-9999", ""},
+		{"zero with an exponent of 500", "0e500", ""},
+		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", ""},
 	}
 	rules := newCarriedRules(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			err := rules.Check([]byte(`{"ext":{"foo":{"n":` + c.number + `}}}`))
-			if c.ok {
+			if c.want == "" {
 				if err != nil {
 					t.Fatalf("Check = %v, want nil", err)
 				}
 				return
 			}
-			want := "number at $.ext.foo.n is outside the range a float64 can hold"
-			if err == nil || err.Error() != want {
-				t.Fatalf("Check = %v, want %q", err, want)
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("Check = %v, want %q", err, c.want)
 			}
 			if !errors.Is(err, ErrInvalidDocument) {
 				t.Fatalf("error %v is not ErrInvalidDocument", err)
 			}
 		})
 	}
+}
+
+// Inside undeclared carried data a mantissa (the token before any exponent) holds at most 800
+// decimal digits, counting leading zeros and digits on both sides of the point but not the sign or
+// the point. The bound keeps the range verdict within what a float64 parser resolves exactly, and
+// it is checked before the exponent bound and the range check. Outside carried data the 64-character
+// bound still refuses first.
+func TestCheckBoundsDigitsInUndeclaredCarriedData(t *testing.T) {
+	zeros := strings.Repeat("0", 801)
+	digits := "number at $.ext.foo.n has more than 800 digits"
+	outside := "number at $.ext.foo.n is outside the range a float64 can hold"
+	cases := []struct {
+		name   string
+		number string
+		want   string
+	}{
+		{"800-digit integer mantissa scaled to 1", "1" + zeros[:799] + "e-799", ""},
+		{"negative 800-digit mantissa scaled to -1", "-1" + zeros[:799] + "e-799", ""},
+		{"800 digits around a point", "1." + zeros[:799], ""},
+		{"800-digit fractional mantissa scaled to 1e201", "0." + zeros[:798] + "1e1000", ""},
+		{"800-digit mantissa scaled to 1e308", "1" + zeros[:799] + "e-491", ""},
+		{"800-digit mantissa scaled to 1e-323", "0." + zeros[:798] + "1e476", ""},
+		{"800-digit mantissa scaled to 1e309", "1" + zeros[:799] + "e-490", outside},
+		{"800-digit mantissa scaled to 1e-324", "0." + zeros[:798] + "1e475", outside},
+
+		{"801-digit integer mantissa scaled to 1", "1" + zeros[:800] + "e-800", digits},
+		{"negative 801-digit integer mantissa scaled to -1", "-1" + zeros[:800] + "e-800", digits},
+		{"801 digits around a point", "1." + zeros[:800], digits},
+		{"801-digit mantissa of leading zeros scaled to 1", "0." + zeros[:799] + "1e800", digits},
+		{"801 zero digits", "0." + zeros[:800], digits},
+		{"801-digit mantissa with an upper-case exponent marker", "1" + zeros[:800] + "E-800", digits},
+		// The digit bound is checked first, so it names a number other rules would also refuse.
+		{"801-digit mantissa with an exponent of -10000", "1" + zeros[:800] + "e-10000", digits},
+		{"801-digit mantissa that overflows", "1" + zeros[:800] + "e300", digits},
+		{"801-digit mantissa that underflows", "0." + zeros[:799] + "1e-300", digits},
+	}
+	rules := newCarriedRules(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := rules.Check([]byte(`{"ext":{"foo":{"n":` + c.number + `}}}`))
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("Check = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("Check = %v, want %q", err, c.want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		})
+	}
+	t.Run("801-digit integer outside carried data", func(t *testing.T) {
+		for _, doc := range []struct{ doc, path string }{
+			{`{"ext":{"pid":{"a":1` + zeros[:800] + `}}}`, "$.ext.pid.a"},
+			{`{"other":{"a":1` + zeros[:800] + `}}`, "$.other.a"},
+		} {
+			err := rules.Check([]byte(doc.doc))
+			want := "number at " + doc.path + " has more than 64 characters"
+			if err == nil || err.Error() != want {
+				t.Fatalf("Check at %s = %v, want %q", doc.path, err, want)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("error %v is not ErrInvalidDocument", err)
+			}
+		}
+	})
 }
 
 // A member of the carried object whose name folds to a declared one is not undeclared carried

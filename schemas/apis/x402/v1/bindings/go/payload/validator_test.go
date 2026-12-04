@@ -1621,25 +1621,31 @@ func sortedSet(set map[string]bool) []string {
 }
 
 // Inside a third-party extension the exponent is bounded at 9999 in magnitude; within that bound
-// the verdict is exactly whether a float64 can hold the value.
+// the verdict is exactly whether a float64 can hold the value. Every mantissa here stays within the
+// 800-digit bound, so the exponent bound and the range check are what decide. With at most 800
+// digits no non-zero value whose exponent reaches 10000 in magnitude is in range, so only a zero
+// mantissa isolates the exponent bound from the range check; both report the range message.
 func TestValidateBoundsThirdPartyExtensionExponents(t *testing.T) {
-	zeros := strings.Repeat("0", 10000)
+	zeros := strings.Repeat("0", 800)
 	cases := []struct {
 		name   string
 		number string
 		ok     bool
 	}{
-		{"tiny mantissa with a huge positive exponent", "0." + zeros + "1e1000000000", false},
-		{"huge mantissa with a huge negative exponent", "1" + zeros + "e-1000000000", false},
-		{"tiny mantissa with an exponent of 9999", "0." + zeros + "1e9999", true},
-		{"huge mantissa with an exponent of -9999", "1" + zeros + "e-9999", true},
+		{"800-digit tiny mantissa with a huge positive exponent", "0." + zeros[:798] + "1e1000000000", false},
+		{"800-digit huge mantissa with a huge negative exponent", "1" + zeros[:799] + "e-1000000000", false},
+		{"800-digit tiny mantissa with an exponent of 10000", "0." + zeros[:798] + "1e10000", false},
+		{"800-digit huge mantissa with an exponent of -10000", "1" + zeros[:799] + "e-10000", false},
+		{"800-digit tiny mantissa with an exponent of 9999", "0." + zeros[:798] + "1e9999", false},
+		{"800-digit huge mantissa with an exponent of -9999", "1" + zeros[:799] + "e-9999", false},
 		{"exponent of 10000", "1e10000", false},
-		// In range, with the exponent just past the bound: only the bound can refuse these.
-		{"in-range value with an exponent of 10000", "0." + zeros[:9999] + "1e10000", false},
-		{"in-range value with an exponent of -10000", "1" + zeros + "e-10000", false},
-		{"in-range value with an exponent of 9999", "0." + zeros[:9999] + "1e9999", true},
-		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", true},
+		// Zero is in range at any exponent, so only the exponent bound can refuse these.
+		{"zero with an exponent of 10000", "0e10000", false},
+		{"zero with an exponent of -10000", "0e-10000", false},
+		{"zero with an exponent of 9999", "0e9999", true},
+		{"zero with an exponent of -9999", "0e-9999", true},
 		{"zero with an exponent of 500", "0e500", true},
+		{"78-digit integer", "100000000000000000000000000000000000000000000000000000000000000000000000000000", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1655,6 +1661,70 @@ func TestValidateBoundsThirdPartyExtensionExponents(t *testing.T) {
 			requireNumber(t, err, "$.extensions.other-ext.amount")
 		})
 	}
+}
+
+func requireDigits(t *testing.T, err error, path string) {
+	t.Helper()
+	requireExact(t, err, "number at "+path+" has more than 800 digits")
+}
+
+// Inside a third-party extension a mantissa (the token before any exponent) holds at most 800
+// decimal digits, counting leading zeros and digits on both sides of the point but not the sign or
+// the point. The bound keeps the range verdict within what a float64 parser resolves exactly, and
+// it is checked before the exponent bound and the range check. In the payment-identifier extension
+// and in undeclared root members the 64-character bound still refuses first.
+func TestValidateBoundsThirdPartyExtensionDigits(t *testing.T) {
+	const path = "$.extensions.other-ext.amount"
+	zeros := strings.Repeat("0", 801)
+	cases := []struct {
+		name    string
+		number  string
+		require func(t *testing.T, err error, path string)
+	}{
+		{"800-digit integer mantissa scaled to 1", "1" + zeros[:799] + "e-799", nil},
+		{"negative 800-digit mantissa scaled to -1", "-1" + zeros[:799] + "e-799", nil},
+		{"800 digits around a point", "1." + zeros[:799], nil},
+		{"800-digit fractional mantissa scaled to 1e201", "0." + zeros[:798] + "1e1000", nil},
+		{"800-digit mantissa scaled to 1e308", "1" + zeros[:799] + "e-491", nil},
+		{"800-digit mantissa scaled to 1e-323", "0." + zeros[:798] + "1e476", nil},
+		{"800-digit mantissa scaled to 1e309", "1" + zeros[:799] + "e-490", requireNumber},
+		{"800-digit mantissa scaled to 1e-324", "0." + zeros[:798] + "1e475", requireNumber},
+
+		{"801-digit integer mantissa scaled to 1", "1" + zeros[:800] + "e-800", requireDigits},
+		{"negative 801-digit integer mantissa scaled to -1", "-1" + zeros[:800] + "e-800", requireDigits},
+		{"801 digits around a point", "1." + zeros[:800], requireDigits},
+		{"801-digit mantissa of leading zeros scaled to 1", "0." + zeros[:799] + "1e800", requireDigits},
+		{"801 zero digits", "0." + zeros[:800], requireDigits},
+		{"801-digit mantissa with an upper-case exponent marker", "1" + zeros[:800] + "E-800", requireDigits},
+		// The digit bound is checked first, so it names a number other rules would also refuse.
+		{"801-digit mantissa with an exponent of -10000", "1" + zeros[:800] + "e-10000", requireDigits},
+		{"801-digit mantissa that overflows", "1" + zeros[:800] + "e300", requireDigits},
+		{"801-digit mantissa that underflows", "0." + zeros[:799] + "1e-300", requireDigits},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := baseDoc(t)
+			setMember(t, doc, []string{"extensions"}, "other-ext", map[string]any{"amount": json.Number(c.number)})
+			err := validateNoPanic(t, marshal(t, doc))
+			if c.require == nil {
+				if err != nil {
+					t.Fatalf("Validate = %v, want nil", err)
+				}
+				return
+			}
+			c.require(t, err, path)
+		})
+	}
+	t.Run("801-digit integer in the payment-identifier extension", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, []string{"extensions", "payment-identifier", "info"}, "n", json.Number("1"+zeros[:800]))
+		requireLongNumber(t, validateNoPanic(t, marshal(t, doc)), "$.extensions.payment-identifier.info.n")
+	})
+	t.Run("801-digit integer in an undeclared root member", func(t *testing.T) {
+		doc := baseDoc(t)
+		setMember(t, doc, nil, unlistedMember, json.Number("1"+zeros[:800]))
+		requireLongNumber(t, validateNoPanic(t, marshal(t, doc)), "$.unlistedMember")
+	})
 }
 
 // An extension name that folds to the declared payment-identifier is not third-party data, so the

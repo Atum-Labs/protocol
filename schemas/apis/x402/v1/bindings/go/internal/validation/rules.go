@@ -280,8 +280,8 @@ func (r *MemberRules) checkTwins(document []byte) error {
 }
 
 // isCarriedData reports whether member, inside the root member carried, is one the schema does not
-// declare: data carried for others, which this reader neither scans for twins nor bounds beyond the
-// range of a float64.
+// declare: data carried for others, which this reader does not scan for twins and holds only to the
+// looser number bounds checkNumber applies there.
 func (r *MemberRules) isCarriedData(carried, member string) bool {
 	for _, c := range r.carried {
 		if c.name != carried {
@@ -404,9 +404,16 @@ const maxExponent = 400
 // wrong; within this bound it reads the exponent exactly.
 const maxCarriedExponent = 9999
 
+// maxCarriedDigits bounds the digits of a number's mantissa in data carried for others, counting
+// leading zeros and the digits after the point. strconv.ParseFloat keeps at most this many digits
+// when it cannot decide a value on its fast path, and beyond them it can return a wrong value without
+// an error, so the range verdict would be wrong.
+const maxCarriedDigits = 800
+
 // checkNumber refuses a number beyond the range of a float64, or a non-zero one that rounds to
-// zero. Outside data carried for others it also applies the length and exponent bounds: a
-// third-party extension may legitimately carry, say, a 256-bit integer as a JSON number.
+// zero. Outside data carried for others it also applies the length and exponent bounds; inside it,
+// only the looser digit and exponent bounds within which the range verdict is exact: a third-party
+// extension may legitimately carry, say, a 256-bit integer as a JSON number.
 func checkNumber(token string, path func() string, carriedData bool) error {
 	if !carriedData && len(token) > maxNumberLength {
 		return refuse(nil, "number at %s has more than %d characters", path(), maxNumberLength)
@@ -415,8 +422,14 @@ func checkNumber(token string, path func() string, carriedData bool) error {
 		return refuse(nil, "number at %s is outside the range a float64 can hold", path())
 	}
 	mantissa := token
-	if i := strings.IndexAny(token, "eE"); i >= 0 {
-		mantissa = token[:i]
+	exponentAt := strings.IndexAny(token, "eE")
+	if exponentAt >= 0 {
+		mantissa = token[:exponentAt]
+	}
+	if carriedData && countDigits(mantissa) > maxCarriedDigits {
+		return refuse(nil, "number at %s has more than %d digits", path(), maxCarriedDigits)
+	}
+	if i := exponentAt; i >= 0 {
 		bound := maxExponent
 		if carriedData {
 			bound = maxCarriedExponent
@@ -435,6 +448,16 @@ func checkNumber(token string, path func() string, carriedData bool) error {
 		return outside()
 	}
 	return nil
+}
+
+func countDigits(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if '0' <= s[i] && s[i] <= '9' {
+			n++
+		}
+	}
+	return n
 }
 
 // sameName is the relation under which encoding/json could bind one name to the other. It is the
