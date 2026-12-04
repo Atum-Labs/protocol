@@ -832,7 +832,10 @@ The gateway returns a typed, public error body — `ErrorResponse`
 anything that is not a gateway error with that shape. `payment_id` is present only
 when the error is about a specific payment, so it is absent on the validation and
 authentication failures that happen before a payment exists. For transport-level
-detail (HTTP status, URL), the thrown value is still an `ApiError`.
+detail (HTTP status, URL), the thrown value is still an `ApiError`. Its `message`
+is the gateway's `code` and `message`, as in `QUOTE_NOT_FOUND: The quote request
+holds no quote with this quote_id.`, so a log line names the cause. Branch on
+`getErrorResponse(error).code`, not on the `message` text.
 
 Input validation happens before any request, so those failures are a plain `Error` carrying the
 message and no `ErrorResponse` — `getErrorResponse` returns `undefined` for them. Read
