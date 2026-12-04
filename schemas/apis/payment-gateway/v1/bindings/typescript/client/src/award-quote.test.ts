@@ -987,6 +987,11 @@ describe('awardQuote with an originator', () => {
     ['a challenge', { challenge: '0x01' }, 'challenge is not an input'],
     ['a created time', { created: '2026-04-01T00:00:00.000Z' }, 'created is not an input'],
     [
+      'partner credential contexts',
+      { extraCredentialContexts: { 'https://partner.example/credentials/v1': { '@context': {} } } },
+      'extraCredentialContexts is not an input',
+    ],
+    [
       'a holder that is not a did:pkh',
       { holder: 'did:web:example.com' },
       'holder must be a did:pkh',

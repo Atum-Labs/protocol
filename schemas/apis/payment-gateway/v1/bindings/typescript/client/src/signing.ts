@@ -44,6 +44,17 @@ export type {
   HolderSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
+// Checking an identity envelope someone presents to you, and the credentials in it.
+export { verifyEnvelope, verifyVCProof, VPVCProofError } from './envelope-verify';
+export type {
+  VerifyEnvelopeOptions,
+  VerifiedEnvelope,
+  IssuerKeyResolver,
+  VerificationMethod,
+  VerificationMethodSet,
+  VerifyVCProofOptions,
+  VPVCProofErrorReason,
+} from './envelope-verify';
 // The originator's identity on an award, bound to the award awardQuote signs.
 export {
   createAwardOriginator,

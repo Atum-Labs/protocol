@@ -145,6 +145,23 @@ export interface BuildEnvelopeOptions {
    * reproducible.
    */
   created?: string;
+
+  /**
+   * The JSON-LD contexts of credentials in `holderVCs` that this library does not bundle, such as
+   * a partner's own credential: context URL → the parsed context document, e.g.
+   * `{ 'https://partner.example/credentials/v1': { '@context': { … } } }`. Optional; without
+   * it, a credential under such a context fails with an unknown JSON-LD context error.
+   *
+   * The signature covers only the terms a context defines, and `verifyEnvelope` and
+   * `verifyVCProof` refuse a credential with a member it does not cover. Each URL must be a plain `https://`
+   * URL (printable ASCII, no user part, fragment, backslash or percent-encoded host) outside
+   * `schemas.atum.xyz` and `schemas.atum.network`, and not a context this library already
+   * bundles; each document must be an object with an `@context` member that only adds the
+   * partner's own terms, none mapped into the W3C credentials, security or RDF namespaces or
+   * under Atum's hosts (see docs/signing.md, "Partner credentials"). Anything else is refused
+   * before signing.
+   */
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 /** Builds the did:pkh identifier for a wallet account on a CAIP-2 chain. */
@@ -172,6 +189,7 @@ export async function buildEnvelope(
   if (!options.challenge) {
     throw new Error('buildEnvelope: challenge is required (the request_hash replay binding)');
   }
+  vpSigning.checkCredentialContexts(options.extraCredentialContexts, 'buildEnvelope');
   return signHolderEnvelope(PAYMENT_REQUEST_ENVELOPE, options, ed25519);
 }
 
@@ -273,7 +291,16 @@ export async function signHolderEnvelope(
   options: BuildEnvelopeOptions,
   ed25519: boolean,
 ): Promise<SignedPaymentRequestEnvelope> {
-  const { holderVCs, signer, holder, verificationMethod, challenge, domain, created } = options;
+  const {
+    holderVCs,
+    signer,
+    holder,
+    verificationMethod,
+    challenge,
+    domain,
+    created,
+    extraCredentialContexts,
+  } = options;
   const sign = ed25519 ? vpSigning.signVPEd25519WithSigner : vpSigning.signVPWithSigner;
   return sign(holderVCs, signer, {
     holder,
@@ -289,6 +316,8 @@ export async function signHolderEnvelope(
     declarationType: declaration.type,
     envelopeContextUrl: declaration.contextUrl,
     extraEnvelopeContexts: {
+      // Cloned: the loader freezes what it is given, and these are the caller's objects.
+      ...(extraCredentialContexts && structuredClone(extraCredentialContexts)),
       // Cloned, not passed by reference. The generated context is module state shared by
       // every call, so handing the live object to the signer means anything that mutates it
       // — a caller, or a library reaching into it — changes what this package signs for the

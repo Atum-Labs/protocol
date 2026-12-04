@@ -382,12 +382,12 @@ describe("verifyVP: rejection paths", () => {
   // issuance date is refused however the wire leaves it out. The holder signs
   // every case, so the refusal is the credential check, not the signature.
   describe("rejects a VC without an issuanceDate", () => {
-    const cases: ReadonlyArray<readonly [string, (vc: Record<string, unknown>) => void]> = [
-      ["null", (vc) => { vc.issuanceDate = null; }],
-      ["absent", (vc) => { delete vc.issuanceDate; }],
-      ["empty string", (vc) => { vc.issuanceDate = ""; }],
+    const cases: ReadonlyArray<readonly [string, (vc: Record<string, unknown>) => void, RegExp]> = [
+      ["null", (vc) => { vc.issuanceDate = null; }, /missing or non-string field "issuanceDate"/],
+      ["absent", (vc) => { delete vc.issuanceDate; }, /malformed envelope: verifiableCredential\[0\] issuanceDate is required/],
+      ["empty string", (vc) => { vc.issuanceDate = ""; }, /malformed envelope: verifiableCredential\[0\] issuanceDate is not an RFC 3339 date-time/],
     ];
-    for (const [name, mutate] of cases) {
+    for (const [name, mutate, refusal] of cases) {
       it(`${name} (secp256k1)`, async () => {
         const wallet = Wallet.createRandom();
         const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
@@ -402,7 +402,7 @@ describe("verifyVP: rejection paths", () => {
         });
         await expect(
           verifyVP(signed as unknown as Record<string, unknown>, happyOpts(holder))
-        ).rejects.toThrow(/missing or non-string field "issuanceDate"/);
+        ).rejects.toThrow(refusal);
       });
       it(`${name} (ed25519)`, async () => {
         const kp = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9));
@@ -418,7 +418,7 @@ describe("verifyVP: rejection paths", () => {
         });
         await expect(
           verifyVP(signed as unknown as Record<string, unknown>, happyOpts(holder))
-        ).rejects.toThrow(/missing or non-string field "issuanceDate"/);
+        ).rejects.toThrow(refusal);
       });
     }
   });
@@ -482,19 +482,35 @@ describe("verifyVP: rejection paths", () => {
     }
   });
 
+  // Mirror of Go's TestVerifyVP_AcceptsAnIssuanceDateJustAfterTheZeroInstant: only the zero
+  // instant itself stands for a missing issuanceDate.
+  describe("verifies an issuanceDate just after the zero instant", () => {
+    for (const value of ["0001-01-01T00:00:00.5Z", "0001-01-01T00:00:00.0000005Z"]) {
+      for (const [suite, sign] of signers) {
+        it(`${value} (${suite})`, async () => {
+          const { signed, holder } = await sign((vc) => {
+            vc.issuanceDate = value;
+          });
+          await expect(verifyVP(signed, happyOpts(holder))).resolves.toBeDefined();
+        });
+      }
+    }
+  });
+
   // An expirationDate that is present must be a date string, as Go's decoder
   // requires. Null still means no expiry, and the zero instant is a past
   // expiry, as in Go's TestVerifyVP_ZeroInstantExpirationDateIsExpired.
   describe("expirationDate", () => {
     for (const [suite, sign] of signers) {
-      for (const value of ["", 5]) {
+      for (const [value, refusal] of [
+        ["", /verifiableCredential\[0\] expirationDate is not an RFC 3339 date-time/],
+        [5, /verifiableCredential\[0\] expirationDate has the wrong JSON type/],
+      ] as const) {
         it(`rejects an expirationDate that is not a date string: ${JSON.stringify(value)} (${suite})`, async () => {
           const { signed, holder } = await sign((vc) => {
             vc.expirationDate = value;
           });
-          await expect(verifyVP(signed, happyOpts(holder))).rejects.toThrow(
-            /verifiableCredential\[0\]\.expirationDate is not a date string/
-          );
+          await expect(verifyVP(signed, happyOpts(holder))).rejects.toThrow(refusal);
         });
       }
       for (const value of ["0001-01-01T00:00:00Z", "0001-01-01T01:00:00+01:00"]) {
@@ -784,6 +800,34 @@ describe("verifyVP: rejection paths", () => {
     await expect(verifyVP(signed, opts)).rejects.toThrow(/older than maxProofAgeMs/);
   });
 
+  // Go compares dates to the nanosecond, so a date part of a millisecond after now is after it.
+  async function signedAt(created: string, issuanceDate: string) {
+    const wallet = Wallet.createRandom();
+    const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
+    const signed = await signVP([fixtureVC(holder, { issuanceDate })], wallet.privateKey, {
+      holder,
+      verificationMethod: `${holder}#blockchainAccountId`,
+      challenge: FIXTURE_CHALLENGE,
+      domain: FIXTURE_DOMAIN,
+      created,
+    });
+    return { signed: signed as unknown as Record<string, unknown>, holder };
+  }
+  const NOW = "2026-05-20T00:00:00.000Z";
+  const atNow = (holder: string, now = NOW) => ({ ...happyOpts(holder), now: new Date(now), maxFutureSkewMs: 0 });
+
+  it("rejects a proof created part of a millisecond after now", async () => {
+    const { signed, holder } = await signedAt("2026-05-20T00:00:00.0005Z", "2026-01-01T00:00:00Z");
+    await expect(verifyVP(signed, atNow(holder))).rejects.toThrow(/maxFutureSkewMs/);
+    await expect(verifyVP(signed, atNow(holder, "2026-05-20T00:00:00.001Z"))).resolves.toBeDefined();
+  });
+
+  it("rejects a credential issued part of a millisecond after now", async () => {
+    const { signed, holder } = await signedAt(NOW, "2026-05-20T00:00:00.0005Z");
+    await expect(verifyVP(signed, atNow(holder))).rejects.toThrow(/issuanceDate .* is in the future/);
+    await expect(verifyVP(signed, atNow(holder, "2026-05-20T00:00:00.001Z"))).resolves.toBeDefined();
+  });
+
   it("rejects future-skewed proof.created", async () => {
     const { signed, holder } = await buildSignedSecp();
     const opts = { ...happyOpts(holder), now: new Date("2026-05-19T23:00:00Z") };
@@ -822,6 +866,70 @@ describe("verifyVP: rejection paths", () => {
     await expect(
       verifyVP(signed, opts as VerifyVPOptions)
     ).rejects.toThrow(/options\.now is required/);
+  });
+
+  describe("refuses a clock it can't compare against", () => {
+    it("refuses now = new Date(NaN) for an envelope whose credential has expired", async () => {
+      const wallet = Wallet.createRandom();
+      const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
+      const signed = await signVP(
+        [fixtureVC(holder, { expirationDate: "2026-05-19T00:00:00Z" } as Partial<VerifiableCredential>)],
+        wallet.privateKey,
+        {
+          holder,
+          verificationMethod: `${holder}#blockchainAccountId`,
+          challenge: FIXTURE_CHALLENGE,
+          domain: FIXTURE_DOMAIN,
+          created: FIXTURE_CREATED,
+        }
+      );
+      const opts = { ...happyOpts(holder), now: new Date(Number.NaN) };
+      await expect(
+        verifyVP(signed as unknown as Record<string, unknown>, opts)
+      ).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it.each([
+      ["a number", FIXTURE_NOW.getTime()],
+      ["an ISO string", FIXTURE_NOW.toISOString()],
+    ])("refuses now as %s", async (_label, now) => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: now as unknown as Date };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it("refuses maxFutureSkewMs = NaN for a future-dated proof", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("2026-05-19T23:00:00Z"), maxFutureSkewMs: Number.NaN };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxFutureSkewMs must be a number/);
+    });
+
+    it("refuses maxProofAgeMs = NaN for a stale proof", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("2026-05-20T01:00:00Z"), maxProofAgeMs: Number.NaN };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxProofAgeMs must be a number/);
+    });
+
+    it("refuses a freshness bound that is not a number", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), maxFutureSkewMs: "30000" as unknown as number };
+      await expect(verifyVP(signed, opts)).rejects.toThrow(/options\.maxFutureSkewMs must be a number/);
+    });
+
+    it("recoverHolder refuses an invalid now too", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts = { ...happyOpts(holder), now: new Date("not a date") };
+      await expect(recoverHolder(signed, opts)).rejects.toThrow(/options\.now is required and must be a valid Date/);
+    });
+
+    it("accepts a valid Date and unset freshness bounds", async () => {
+      const { signed, holder } = await buildSignedSecp();
+      const opts: VerifyVPOptions = { ...happyOpts(holder) };
+      delete opts.maxProofAgeMs;
+      delete opts.maxFutureSkewMs;
+      opts.now = new Date(FIXTURE_CREATED);
+      await expect(verifyVP(signed, opts)).resolves.toBeDefined();
+    });
   });
 });
 
