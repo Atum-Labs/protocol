@@ -162,6 +162,7 @@ generate-ts-bindings: deps
 	@pnpm --filter @atum-labs/atum-escrow run generate
 	@pnpm --filter @atum-labs/fulfillment-confirmation run generate
 	@$(MAKE) -C apis generate-wallet-orch-ts-client
+	@$(MAKE) -C apis generate-x402-facilitator-ts
 	@echo "✅ TypeScript bindings generated"
 
 # Go binding files to check
@@ -216,6 +217,7 @@ TS_BINDING_FILES := declarations/PaymentRequest/v1/bindings/typescript/generated
                     apis/x402/v1/bindings/typescript/src/extra.ts \
                     apis/x402/v1/bindings/typescript/src/payload.ts \
                     apis/x402/v1/bindings/typescript/src/request.ts \
+                    apis/x402/v1/facilitator/bindings/typescript/src/types.ts \
                     apis/fulfillment-confirmation/v1/bindings/typescript/src/types.ts \
                     apis/wallet-orch/v1/bindings/typescript/src/types.gen.ts \
                     apis/wallet-orch/v1/bindings/typescript/src/schemas.gen.ts \

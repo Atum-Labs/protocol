@@ -1,18 +1,15 @@
 /**
  * Pins the non-200 answers of the x402-facilitator OpenAPI document. A client
  * generated from the document can only parse what the document declares, so every
- * status the facilitator sends must be listed with a schema, and the wire bodies
- * below, taken from the facilitator's source, must validate against the schema
- * declared for their status. The /supported 400 body is the full serialised error
- * body, so a schema that forbids any of its members fails here.
+ * status the facilitator sends must be listed, each with a schema except the edge's
+ * bodiless 429, and the wire bodies below, taken from the facilitator's source,
+ * must validate against the schema declared for their status. The /supported 400
+ * body is the full serialised error body, so a schema that forbids any of its
+ * members fails here. The description table pins the client-facing wording each
+ * description must carry and the wording it must not.
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
@@ -21,13 +18,11 @@ const openapiPath = fileURLToPath(
   new URL("../../../facilitator/openapi.yaml", import.meta.url),
 );
 
-const facilitatorDir = fileURLToPath(new URL("../../../facilitator/", import.meta.url));
-const committedTypesPath = join(facilitatorDir, "bindings/typescript/src/types.ts");
-const workspaceRootManifest = fileURLToPath(
-  new URL("../../../../../../../package.json", import.meta.url),
-);
-
 type Operation = "verify" | "settle" | "supported";
+
+// strict:false because OpenAPI adds keywords (example, discriminator) JSON Schema does not know.
+const ajv = new Ajv2020({ strict: false, allErrors: true });
+addFormats(ajv);
 
 let api: any;
 
@@ -45,6 +40,18 @@ function responseSchema(op: Operation, status: string): any {
 
 function statusSet(op: Operation): string[] {
   return Object.keys(operation(op).responses ?? {}).sort();
+}
+
+/**
+ * Description at a short path: "<op> <status>" is the response's own description;
+ * "<op> <status> a.b" walks a.b through the response schema's nested `properties`.
+ */
+function desc(path: string): unknown {
+  const [op, status, props] = path.split(" ") as [Operation, string, string | undefined];
+  if (props === undefined) return operation(op).responses[status].description;
+  let node = responseSchema(op, status);
+  for (const name of props.split(".")) node = node.properties[name];
+  return node.description;
 }
 
 describe("x402-facilitator OpenAPI error responses", () => {
@@ -196,9 +203,6 @@ describe("x402-facilitator OpenAPI error responses", () => {
     ];
 
     it.each(cases)("$name", ({ op, status, body }) => {
-      // strict:false because OpenAPI adds keywords (example, discriminator) JSON Schema does not know.
-      const ajv = new Ajv2020({ strict: false, allErrors: true });
-      addFormats(ajv);
       const validate = ajv.compile(responseSchema(op, status));
       const valid = validate(body);
       expect(validate.errors ?? []).toEqual([]);
@@ -260,107 +264,6 @@ describe("x402-facilitator OpenAPI error responses", () => {
     );
   });
 
-  describe("reason-code descriptions name the codes clients will see", () => {
-    it("invalidReason description names invalid_network, unsupported_network and UNAUTHENTICATED", () => {
-      const description: string =
-        responseSchema("verify", "200").properties.invalidReason.description ?? "";
-      expect(description).toContain("invalid_network");
-      expect(description).toContain("unsupported_network");
-      expect(description).toContain("UNAUTHENTICATED");
-    });
-
-    it("errorReason description names settlement_failed, settlement_not_accepted and AUTHORIZATION_UNAVAILABLE", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("settlement_failed");
-      expect(description).toContain("settlement_not_accepted");
-      expect(description).toContain("AUTHORIZATION_UNAVAILABLE");
-    });
-  });
-
-  it("retryClassification description does not claim to cover every non-success answer", () => {
-    const schema = responseSchema("verify", "200").properties.extensions.properties.atum.properties
-      .retryClassification;
-    expect(typeof schema.description).toBe("string");
-    expect(schema.description).not.toContain("every answer that is not a success");
-  });
-
-  describe("generated TypeScript client matches the document", () => {
-    // Runs the pinned CLI exactly as the repo does (same cwd, same relative input) so
-    // any difference is drift between the committed bindings and the document, not
-    // between two ways of invoking the generator. Output goes to the OS temp dir so
-    // the test never writes into the repository.
-    it("committed types.ts is byte-identical to the pinned openapi-typescript CLI output", () => {
-      const requireFromRoot = createRequire(workspaceRootManifest);
-      const pkgJsonPath = requireFromRoot.resolve("openapi-typescript/package.json");
-      const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
-      expect(pkg.version).toBe("7.9.1");
-      const cliPath = join(dirname(pkgJsonPath), pkg.bin["openapi-typescript"]);
-      const outDir = mkdtempSync(join(tmpdir(), "x402-facilitator-types-"));
-      try {
-        const outFile = join(outDir, "types.ts");
-        execFileSync(process.execPath, [cliPath, "openapi.yaml", "-o", outFile], {
-          cwd: facilitatorDir,
-          stdio: "pipe",
-        });
-        const generated = readFileSync(outFile);
-        const committed = readFileSync(committedTypesPath);
-        expect(committed.equals(generated)).toBe(true);
-      } finally {
-        rmSync(outDir, { recursive: true, force: true });
-      }
-    }, 60_000);
-
-    // Parity alone would pass if both the document and the bindings were stale
-    // together, so the bindings must also carry every declared status.
-    const expectedStatuses: Record<Operation, string[]> = {
-      verify: ["200", "400", "500", "503"],
-      settle: ["200", "400", "500"],
-      supported: ["200", "400"],
-    };
-
-    function operationBlock(source: string, op: Operation): string {
-      const opsStart = source.indexOf("export interface operations {");
-      expect(opsStart).toBeGreaterThanOrEqual(0);
-      const ops = source.slice(opsStart);
-      const start = ops.indexOf(`\n    ${op}: {`);
-      expect(start).toBeGreaterThanOrEqual(0);
-      const rest = ops.slice(start + 1);
-      const next = rest.search(/\n {4}[A-Za-z_$][\w$]*: \{|\n\}/);
-      return next === -1 ? rest : rest.slice(0, next);
-    }
-
-    for (const op of ["verify", "settle", "supported"] as const) {
-      it(`committed types.ts declares responses ${expectedStatuses[op].join(", ")} for ${op}`, () => {
-        const block = operationBlock(readFileSync(committedTypesPath, "utf8"), op);
-        const statuses = [...block.matchAll(/^ {12}(\d{3}): \{/gm)].map((m) => m[1]).sort();
-        expect(statuses).toEqual(expectedStatuses[op]);
-      });
-    }
-  });
-
-  it("retryClassification description says where the member is absent: 5xx and /settle 400", () => {
-    const description: string =
-      responseSchema("verify", "200").properties.extensions.properties.atum.properties
-        .retryClassification.description ?? "";
-    expect(description.toLowerCase()).toContain("absent");
-    expect(description).toContain("5xx");
-    expect(description).toContain("/settle 400");
-  });
-
-  it("invalidReason description names the SDK's invalid_version beside the spec's invalid_x402_version", () => {
-    const description: string =
-      responseSchema("verify", "200").properties.invalidReason.description ?? "";
-    expect(description).toContain("invalid_version");
-    expect(description).toContain("invalid_x402_version");
-  });
-
-  it("invalidReason description names unexpected_settle_error among codes the SDK has no constant for", () => {
-    const description: string =
-      responseSchema("verify", "200").properties.invalidReason.description ?? "";
-    expect(description).toContain("unexpected_settle_error");
-  });
-
   describe("/verify fault schemas reject a verdict", () => {
     const cases: Array<{ name: string; status: string; body: unknown }> = [
       {
@@ -376,12 +279,11 @@ describe("x402-facilitator OpenAPI error responses", () => {
     ];
 
     it.each(cases)("$name", ({ status, body }) => {
-      const ajv = new Ajv2020({ strict: false, allErrors: true });
-      addFormats(ajv);
       const validate = ajv.compile(responseSchema("verify", status));
       expect(validate(body)).toBe(false);
     });
   });
+
 
   // A downstream bundler inlines exactly two component entries from the scheme
   // siblings and refuses any other external reference, so each sibling path is
@@ -411,161 +313,124 @@ describe("x402-facilitator OpenAPI error responses", () => {
     expect(offending).toEqual([]);
   });
 
-  describe("descriptions state the client-facing rules", () => {
-    it("/settle 500 description says to confirm the first attempt's outcome before asking the payer again, naming payment-identifier", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      expect(description).toContain(
-        "Confirm the first attempt's outcome before the payer is asked to pay again",
-      );
-      expect(description).toContain("payment-identifier");
-    });
-
-    // A class-level ban rather than one exact phrase, so a reworded promise that
-    // re-presenting recovers the payment is still caught.
-    it("/settle 500 description mentions neither the same idempotency key nor re-presenting", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toMatch(/same idempotency key|re-present/i);
-    });
-
-    it("retryClassification description says it is absent from a 5xx and that a response may omit it", () => {
-      const description: string =
-        responseSchema("verify", "200").properties.extensions.properties.atum.properties
-          .retryClassification.description ?? "";
-      expect(description).toContain("Absent from a 5xx");
-      expect(description).toContain("may omit it");
-    });
-
-    it("errorReason description names UNAUTHENTICATED", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("UNAUTHENTICATED");
-    });
-
-    it("SettleResponse transaction description names settlement_pending", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.transaction.description ?? "";
-      expect(description).toContain("settlement_pending");
-    });
-  });
-
-  describe("descriptions give the client a safe next step", () => {
-    it("/settle 500 description does not tell the client to hold off asking the payer for a new payment", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("Do not ask the payer for a new payment until");
-    });
-
-    // The bare field name also appears in another reason's paragraph, so only the
-    // local phrase proves the pending-settlement pointer is present.
-    it("errorReason description says the pending answer names the payment in extensions.atum.paymentId rather than asking the payer to pay again", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("names the payment in extensions.atum.paymentId");
-      expect(description).toContain("rather than asking the payer to pay again");
-    });
-
-    it("errorReason description mentions neither the same idempotency key nor re-presenting", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toMatch(/same idempotency key|re-present/i);
-    });
-
-    it("errorReason description notes the SDK also exports the settlement_failed string", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("also exports this string");
-    });
-
-    // SDK identifiers are an implementation detail of one client library; the
-    // published contract names wire strings only.
-    it("no description in the document names an SDK Err* identifier", () => {
-      const descriptions: Array<{ at: string; text: string }> = [];
-      const seen = new Set<object>();
-      const walk = (node: unknown, path: string[]): void => {
-        if (node === null || typeof node !== "object" || seen.has(node)) return;
-        seen.add(node);
-        for (const [key, value] of Object.entries(node)) {
-          if (key === "description" && typeof value === "string") {
-            descriptions.push({ at: path.join("/"), text: value });
-          } else {
-            walk(value, [...path, key]);
-          }
+  // SDK identifiers are an implementation detail of one client library; the
+  // published contract names wire strings only.
+  it("no description in the document names an SDK Err* identifier", () => {
+    const descriptions: Array<{ at: string; text: string }> = [];
+    const seen = new Set<object>();
+    const walk = (node: unknown, path: string[]): void => {
+      if (node === null || typeof node !== "object" || seen.has(node)) return;
+      seen.add(node);
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "description" && typeof value === "string") {
+          descriptions.push({ at: path.join("/"), text: value });
+        } else {
+          walk(value, [...path, key]);
         }
-      };
-      walk(api, []);
-      expect(descriptions.length).toBeGreaterThan(0);
-      const offending = descriptions
-        .filter(({ text }) => /\bErr[A-Z][A-Za-z]*/.test(text))
-        .map(({ at, text }) => ({ at, match: text.match(/\bErr[A-Z][A-Za-z]*/)![0] }));
-      expect(offending).toEqual([]);
-    });
-
-    it("invalidReason description does not list AUTHORIZATION_UNAVAILABLE, a no-verdict code", () => {
-      const description: string =
-        responseSchema("verify", "200").properties.invalidReason.description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("AUTHORIZATION_UNAVAILABLE");
-    });
-
-    it("request_id_reusable description says the id is still free", () => {
-      const description: string =
-        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
-      expect(description).toContain("still free");
-    });
-
-    it("request_id_reusable description does not promise the request can be sent again unchanged", () => {
-      const description: string =
-        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
-      // A missing description would satisfy the negative check vacuously.
-      expect(description.length).toBeGreaterThan(0);
-      expect(description).not.toContain("sent again unchanged");
-    });
+      }
+    };
+    walk(api, []);
+    expect(descriptions.length).toBeGreaterThan(0);
+    const offending = descriptions
+      .filter(({ text }) => /\bErr[A-Z][A-Za-z]*/.test(text))
+      .map(({ at, text }) => ({ at, match: text.match(/\bErr[A-Z][A-Za-z]*/)![0] }));
+    expect(offending).toEqual([]);
   });
 
-  describe("descriptions pin the polarity of their claims", () => {
-    it("request_id_reusable description says true means no payment was created and absence reads as false", () => {
-      const description: string =
-        responseSchema("supported", "400").properties.request_id_reusable.description ?? "";
-      expect(description).toContain("True means no payment was created for it");
-      expect(description).toContain("which a caller should read as false");
-    });
+  describe("descriptions carry the client-facing wording and not the retired wording", () => {
+    const rows: Array<{
+      name: string;
+      path: string;
+      includes: Array<string | RegExp>;
+      excludes: Array<string | RegExp>;
+    }> = [
+      {
+        name: "/settle 500 response",
+        path: "settle 500",
+        includes: [
+          "Confirm the first attempt's outcome before the payer is asked to pay again",
+          "payment-identifier",
+          "GET /v1/payments/resolve",
+          "paymentRequest.request_id",
+          "does not by itself show that no payment will be made",
+        ],
+        // A class-level ban rather than one exact phrase, so a reworded promise that
+        // re-presenting recovers the payment is still caught.
+        excludes: [/same idempotency key|re-present/i],
+      },
+      {
+        name: "/verify 200 invalidReason",
+        path: "verify 200 invalidReason",
+        includes: [
+          "invalid_network",
+          "unsupported_network",
+          "UNAUTHENTICATED",
+          "invalid_version",
+          "invalid_x402_version",
+          "unexpected_settle_error",
+          "x402 Go SDK (v2.24.0)",
+        ],
+        // A no-verdict code: it belongs to the fault schema and to /settle.
+        excludes: ["AUTHORIZATION_UNAVAILABLE"],
+      },
+      {
+        name: "/settle 200 errorReason",
+        path: "settle 200 errorReason",
+        includes: [
+          "settlement_failed",
+          "settlement_not_accepted",
+          "AUTHORIZATION_UNAVAILABLE",
+          "UNAUTHENTICATED",
+          // The bare field name also appears in another reason's paragraph, so only
+          // the local phrase proves the pending-settlement pointer is present.
+          "names the payment in extensions.atum.paymentId",
+          "rather than asking the payer to pay again",
+          "also exports this string",
+          "a departure from §9, which requires a non-empty one",
+        ],
+        excludes: [/same idempotency key|re-present/i],
+      },
+      {
+        name: "/verify 200 extensions.atum.retryClassification",
+        path: "verify 200 extensions.atum.retryClassification",
+        includes: [/absent/i, "5xx", "/settle 400", "Absent from a 5xx", "may omit it"],
+        excludes: ["every answer that is not a success"],
+      },
+      {
+        name: "/settle 200 transaction",
+        path: "settle 200 transaction",
+        includes: [
+          "settlement_pending",
+          "Atum's facilitator leaves it empty",
+          "whenever success is false, including on settlement_pending",
+        ],
+        excludes: [],
+      },
+      {
+        name: "/supported 400 request_id_reusable",
+        path: "supported 400 request_id_reusable",
+        includes: [
+          "still free",
+          "True means no payment was created for it",
+          "which a caller should read as false",
+        ],
+        excludes: [],
+      },
+    ];
 
-    it("SettleResponse transaction description says Atum's facilitator leaves it empty whenever success is false, including on settlement_pending", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.transaction.description ?? "";
-      expect(description).toContain("Atum's facilitator leaves it empty");
-      expect(description).toContain("whenever success is false, including on settlement_pending");
-    });
-  });
-
-  describe("descriptions name the recovery lookup, the departure and the SDK version", () => {
-    it("/settle 500 description names GET /v1/payments/resolve keyed by paymentRequest.request_id", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      expect(description).toContain("GET /v1/payments/resolve");
-      expect(description).toContain("paymentRequest.request_id");
-    });
-
-    it("/settle 500 description says the lookup does not by itself show that no payment will be made", () => {
-      const description: string = operation("settle").responses["500"].description ?? "";
-      expect(description).toContain("does not by itself show that no payment will be made");
-    });
-
-    it("errorReason description labels the pending answer's empty transaction a departure from §9", () => {
-      const description: string =
-        responseSchema("settle", "200").properties.errorReason.description ?? "";
-      expect(description).toContain("a departure from §9, which requires a non-empty one");
-    });
-
-    it("invalidReason description names the x402 Go SDK version it was checked against", () => {
-      const description: string =
-        responseSchema("verify", "200").properties.invalidReason.description ?? "";
-      expect(description).toContain("x402 Go SDK (v2.24.0)");
+    it.each(rows)("$name", ({ path, includes, excludes }) => {
+      const description = desc(path);
+      // A missing description would satisfy the excludes vacuously.
+      expect(typeof description).toBe("string");
+      expect((description as string).length).toBeGreaterThan(0);
+      for (const phrase of includes) {
+        if (typeof phrase === "string") expect(description).toContain(phrase);
+        else expect(description).toMatch(phrase);
+      }
+      for (const phrase of excludes) {
+        if (typeof phrase === "string") expect(description).not.toContain(phrase);
+        else expect(description).not.toMatch(phrase);
+      }
     });
   });
 });
