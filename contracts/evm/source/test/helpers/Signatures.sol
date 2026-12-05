@@ -10,9 +10,9 @@ import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol"
 contract Signatures is Test {
     bytes32 internal constant DEFAULT_QUOTE_HASH = keccak256("quoteHash");
 
-    /// @dev A distinct quote hash per deposit. The escrow admits one active deposit per
-    ///      (reserver, quoteHash), so deposits that coexist under one reserver cannot share
-    ///      `DEFAULT_QUOTE_HASH`; every helper and fixture derives the hash from the deposit id.
+    /// @dev A distinct quote hash per deposit. The escrow consumes each (reserver, quoteHash) key
+    ///      once, so deposits under one reserver cannot share `DEFAULT_QUOTE_HASH`; every helper and
+    ///      fixture derives the hash from the deposit id.
     function _quoteHashFor(bytes32 depositId) internal pure returns (bytes32) {
         return keccak256(abi.encode(DEFAULT_QUOTE_HASH, depositId));
     }

@@ -209,9 +209,8 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
     function test_reserve_signatureOverOtherIdReverts() public {
         (IEscrow.DirectDepositInput memory input, bytes32 depositId) = _unreservedDeposit();
         IEscrow.ReserveInput memory reserveInput = _reserveInput(depositId, input);
-        IEscrow.ReserveWitness memory other = _constructReserveWitness(
-            keccak256("some other id"), _quoteHashFor(keccak256("some other id")), settler, DEPOSIT_AMOUNT
-        );
+        IEscrow.ReserveWitness memory other =
+            _constructReserveWitness(keccak256("some other id"), _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
         reserveInput.reserveSignature = _constructReserveSignature(s_escrow, other, reserverPrivateKey);
 
         vm.expectRevert(IEscrow.InvalidSignature.selector);

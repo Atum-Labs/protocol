@@ -365,7 +365,8 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
         );
 
         // Consume the quote key; `_requireReserveWitness` made quoteHash non-zero.
-        // After the store, so a replayed deposit still reports `DepositAlreadyExists`
+        // After the store, so replaying a still-active deposit reports `DepositAlreadyExists`;
+        // replaying a settled one reports `QuoteHashAlreadyActive` naming its own id.
         EscrowReserveLib.claimQuote(
             s_consumedQuoteDeposits,
             depositInput.depositWitness.reserver,

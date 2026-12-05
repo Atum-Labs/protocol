@@ -165,6 +165,17 @@ contract EscrowOneActiveDepositTest is Test, TestHelpers {
         _submit(input);
     }
 
+    // replaying a released deposit hits its own consumed key, and the error names that deposit
+    function test_replayOfAReleasedDeposit_revertsNamingItsOwnId() public {
+        bytes32 q = _quote("q");
+        (IEscrow.DepositInput memory input, bytes32 first) = _input(10, reserver, reserverPrivateKey, q);
+        _submit(input);
+        _release(first, reserver, q);
+
+        vm.expectRevert(abi.encodeWithSelector(IEscrow.QuoteHashAlreadyActive.selector, reserver, q, first));
+        _submit(input);
+    }
+
     // 4a. a different reserver with the same quote hash is unaffected
     function test_differentReserver_unaffected() public {
         bytes32 q = _quote("q");

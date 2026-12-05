@@ -1306,12 +1306,19 @@ table that is silently wrong on every deposit. Run it only after the flip, i.e. 
 
 `--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
 deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
-signature it is **1373 bytes** without the table (141 over the 1232 limit) and **1192 bytes** with it
-(40 bytes of headroom). The settler is the only signer, so the two-signature row is a what-if. A
-deposit alone fits a legacy transaction. That is why the ALT is required rather than an optimisation.
+signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
+(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
+two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
+required rather than an optimisation.
+
+The table must also hold the reserver and releaser keys: `deposit` takes them as read-only accounts
+so the lookup table can compress them. Set `SOLANA_ALT_RESERVER` and `SOLANA_ALT_RELEASER` to their
+public keys when you create or extend the table (`--measure` uses placeholders). Each key left out of the
+table costs 31 bytes more.
 
 `staticAddresses()` tables the accounts that are identical on every deposit — the escrow's
-`protocol_config` PDA, the instructions sysvar, and the per-mint accounts — so each 32-byte key
+`protocol_config` PDA, the instructions sysvar, the reserver and releaser keys, and the per-mint accounts — so each 32-byte key
 becomes a 1-byte index and buys back the room the combined transaction needs. That is why it
 needs to know which mints you will transact.
 

@@ -74,9 +74,9 @@ export {
 export const DEFAULT_QUOTE_HASH = Buffer.alloc(32, 1);
 export const ZERO_QUOTE_HASH = Buffer.alloc(32, 0);
 
-/// A quote hash unique to one deposit. The escrow allows one active deposit per (reserver, quote_hash)
-/// (CORE-3245), and the suites reuse one reserver across many deposits that stay open, so each deposit
-/// takes its own quote hash. DEFAULT_QUOTE_HASH is the shared base.
+/// A quote hash unique to one deposit. The escrow consumes each (reserver, quote_hash) key once on
+/// reserve, and the suites reuse one reserver across many deposits, so each deposit takes its own
+/// quote hash. DEFAULT_QUOTE_HASH is the shared base.
 export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
   return createHash("sha256")
     .update(DEFAULT_QUOTE_HASH)

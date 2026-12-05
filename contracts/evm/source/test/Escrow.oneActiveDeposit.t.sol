@@ -241,6 +241,26 @@ contract EscrowOneActiveDepositTest is Test, TestHelpers {
         s_escrow.reserve(reserveInput);
     }
 
+    // reserve() consumes the key while the reserved direct deposit is still open
+    function test_deposit_quoteConsumedByAnOpenReservedDirectDeposit_reverts() public {
+        (IEscrow.DirectDepositInput memory input, bytes32 idA) = _direct(7, reserver);
+        _reserve(input, idA, reserverPrivateKey, QUOTE);
+
+        (IEscrow.DepositInput memory second,) = _input(1, reserver, reserverPrivateKey, QUOTE);
+        vm.expectRevert(abi.encodeWithSelector(IEscrow.QuoteHashAlreadyActive.selector, reserver, QUOTE, idA));
+        s_escrow.deposit(second);
+    }
+
+    // Replaying a released deposit hits its own consumed key, and the error names that deposit
+    function test_deposit_replayOfAReleasedDeposit_revertsNamingItsOwnId() public {
+        (IEscrow.DepositInput memory input, bytes32 firstId) = _input(1, reserver, reserverPrivateKey, QUOTE);
+        s_escrow.deposit(input);
+        _releaseWithQuote(firstId, reserver, QUOTE);
+
+        vm.expectRevert(abi.encodeWithSelector(IEscrow.QuoteHashAlreadyActive.selector, reserver, QUOTE, firstId));
+        s_escrow.deposit(input);
+    }
+
     // An unreserved direct deposit holds no key, and one that is refunded unreserved frees nothing
     function test_directDeposit_unreservedHoldsNoKey_andReserveStaysConsumedAfterRefund() public {
         (IEscrow.DirectDepositInput memory a, bytes32 idA) = _direct(7, reserver);
