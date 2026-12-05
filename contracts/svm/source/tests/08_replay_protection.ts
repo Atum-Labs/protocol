@@ -29,7 +29,7 @@ import {
   ensureProtocolInitialized,
   getMintFeeConfigAddress,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -193,7 +193,7 @@ describe("8. Replay Protection", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       message,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(message),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -202,7 +202,7 @@ describe("8. Replay Protection", () => {
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(message)), DEPOSIT_AMOUNT)
       .accountsPartial({
         protocolConfig,
         deposit,
@@ -214,7 +214,7 @@ describe("8. Replay Protection", () => {
     // Release the deposit to close the account
     const releaseMessage = await createMessage("release", [
       message,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(message),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1483,7 +1483,7 @@ describe("8. Replay Protection", () => {
     const reserveMsgA = await createMessage("reserve", [
       recipientA.toBuffer(),
       msgA,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(msgA),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveSigA = reserveSigIx(reserver, reserveMsgA);
@@ -1603,7 +1603,7 @@ describe("8. Replay Protection", () => {
     // Attempt to replay reserve signature from A on deposit B
     try {
       await escrowProgram.methods
-        .reserve(recipientA, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipientA, Array.from(quoteHashFor(msgA)), DEPOSIT_AMOUNT)
         .accountsPartial({
           protocolConfig,
           deposit: depositB,

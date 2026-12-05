@@ -12,6 +12,13 @@ contract Signatures is Test {
         keccak256("DepositWitness(bytes32 depositRequestHash,string destination,address reserver,address releaser)");
 
     bytes32 internal constant DEFAULT_QUOTE_HASH = keccak256("quoteHash");
+
+    /// @dev A quote hash unique to one deposit. The escrow allows one active deposit per (reserver,
+    ///      quoteHash) (CORE-3245) and every test deposit has the same reserver, so deposits that are
+    ///      active together need different quote hashes; DEFAULT_QUOTE_HASH is the shared base.
+    function _quoteHashFor(bytes32 depositId) internal pure returns (bytes32) {
+        return keccak256(abi.encode(DEFAULT_QUOTE_HASH, depositId));
+    }
     // Shared CORE-2120 defaults. Live here (not in a derived test) so TestHelpers' release/refund
     // builders can rebuild exactly what the deposit fixture committed to.
     bytes32 internal constant DEFAULT_DEPOSIT_REQUEST_HASH = keccak256("default-deposit-request-hash");

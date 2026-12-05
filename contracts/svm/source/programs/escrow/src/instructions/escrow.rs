@@ -14,7 +14,9 @@ use crate::constants::{
 };
 use crate::errors::ErrorCode;
 use crate::events::{Deposited, Refunded, Released, Reserved};
-use crate::state::{DepositInfo, EscrowDelegate, MintFeeConfig, ProtocolConfig, ReplayBucket};
+use crate::state::{
+    DepositInfo, EscrowDelegate, MintFeeConfig, ProtocolConfig, QuoteLock, ReplayBucket,
+};
 use crate::utils::{
     fees::{compute_fee, rescale_reserved_fee},
     mint::{accepts_plain_credit, check_escrowable_mint, check_pinned_delegate},
@@ -116,6 +118,9 @@ pub struct Deposit<'info> {
 }
 
 #[derive(Accounts)]
+// MUST stay in lockstep with the handler's parameter order, as on `Deposit`: the `quote_lock` seeds
+// read `quote_hash` from the instruction data.
+#[instruction(recipient: Pubkey, quote_hash: [u8; 32], source_amount: u64)]
 pub struct Reserve<'info> {
     #[account(mut, seeds = [b"deposit", deposit.deposit_hash.as_ref()], bump)]
     pub deposit: Account<'info, DepositInfo>,
@@ -134,6 +139,22 @@ pub struct Reserve<'info> {
     /// CHECK: The instructions sysvar is required for ed25519 signature verification.
     #[account(address = instructions::ID)]
     pub instructions: UncheckedAccount<'info>,
+    /// One permanent marker per (reserver, quote_hash). `init_if_needed` rather than `init` so a
+    /// taken key reports `QuoteHashAlreadyActive` instead of the system program's "already in use", and
+    /// so lamports sent to the address in advance cannot block the reserve. The handler refuses a lock
+    /// that is already consumed.
+    #[account(
+        init_if_needed,
+        payer = payer,
+        space = QuoteLock::LEN,
+        seeds = [QuoteLock::SEED, deposit.reserver.as_ref(), quote_hash.as_ref()],
+        bump
+    )]
+    pub quote_lock: Account<'info, QuoteLock>,
+    /// Pays the permanent marker's rent.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -553,6 +574,10 @@ pub fn reserve(
         RESERVE_SIGNING_LABEL,
         &expected_message,
     )?;
+
+    let quote_lock = &mut ctx.accounts.quote_lock;
+    require!(!quote_lock.consumed, ErrorCode::QuoteHashAlreadyActive);
+    quote_lock.consumed = true;
 
     // 3. Update State
     //

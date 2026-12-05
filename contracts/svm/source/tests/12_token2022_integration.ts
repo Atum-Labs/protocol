@@ -31,7 +31,7 @@ import {
   getMintFeeConfigAddress,
   treasurerKeypair,
   MOCK_TRANSFER_HOOK_PROGRAM_ID,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -277,13 +277,13 @@ describe("12 Token-2022 Integration", () => {
     const reserveMessage = await createMessage("reserve", [
       d.recipient.publicKey.toBuffer(),
       d.depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(d.depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .reserve(
         d.recipient.publicKey,
-        Array.from(DEFAULT_QUOTE_HASH),
+        Array.from(quoteHashFor(d.depositHash)),
         DEPOSIT_AMOUNT
       )
       .accountsPartial({
@@ -316,7 +316,7 @@ describe("12 Token-2022 Integration", () => {
   async function releaseDeposit(d: OpenDeposit) {
     const releaseMessage = await createMessage("release", [
       d.depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(d.depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1560,7 +1560,7 @@ describe("12 Token-2022 Integration", () => {
       const partialBefore = await balance(partial.depositorAta);
       const refundMessage = await createMessage("refund", [
         partial.depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(partial.depositHash),
       ]);
       await escrowProgram.methods
         .refund()

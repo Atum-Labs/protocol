@@ -27,7 +27,7 @@ import {
   ESCROW_DELEGATE_SEED,
   ensureProtocolInitialized,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   destinationHash,
   depositComputeBudgetIx,
 } from "./helpers";
@@ -339,12 +339,12 @@ describe("3. Deposit Lifecycle", () => {
     const reserveMessage = await createMessage("reserve", [
       recipientKp.publicKey.toBuffer(),
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseMessage = await createMessage("release", [
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
     ]);
 
     const depositSig = depositSigIx(delegateSigner, depositMessage);
@@ -365,6 +365,15 @@ describe("3. Deposit Lifecycle", () => {
       escrowProgram.programId
     );
     const escrowAta = await getAssociatedTokenAddress(mint, deposit, true);
+    // The deposit does not exist yet, so the client cannot derive the lock from it.
+    const [quoteLock] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quote_lock"),
+        reserver.publicKey.toBuffer(),
+        quoteHashFor(depositMessage),
+      ],
+      escrowProgram.programId
+    );
 
     // Get pre-balances and create recipient ATA
     const depositorAtaBefore = await getAccount(
@@ -412,10 +421,13 @@ describe("3. Deposit Lifecycle", () => {
       .instruction();
 
     const reserveIx = await escrowProgram.methods
-      .reserve(recipientKp.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipientKp.publicKey, Array.from(quoteHashFor(depositMessage)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
+        quoteLock,
+        payer: payer.publicKey,
+        systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .instruction();

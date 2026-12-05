@@ -1795,6 +1795,56 @@ export type Escrow = {
         {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "quoteLock",
+          "docs": [
+            "One permanent marker per (reserver, quote_hash). `init_if_needed` rather than `init` so a",
+            "taken key reports `QuoteHashAlreadyActive` instead of the system program's \"already in use\", and",
+            "so lamports sent to the address in advance cannot block the reserve. The handler refuses a lock",
+            "that is already consumed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  113,
+                  117,
+                  111,
+                  116,
+                  101,
+                  95,
+                  108,
+                  111,
+                  99,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deposit.reserver",
+                "account": "depositInfo"
+              },
+              {
+                "kind": "arg",
+                "path": "quoteHash"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the permanent marker's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -2391,6 +2441,19 @@ export type Escrow = {
       ]
     },
     {
+      "name": "quoteLock",
+      "discriminator": [
+        195,
+        231,
+        162,
+        136,
+        177,
+        160,
+        235,
+        106
+      ]
+    },
+    {
       "name": "replayBucket",
       "discriminator": [
         131,
@@ -2936,6 +2999,11 @@ export type Escrow = {
       "code": 6053,
       "name": "permanentDelegateChanged",
       "msg": "The mint's permanent delegate is not the pinned key"
+    },
+    {
+      "code": 6054,
+      "name": "quoteHashAlreadyActive",
+      "msg": "A deposit already consumed this reserver and quote hash"
     }
   ],
   "types": [
@@ -3492,6 +3560,22 @@ export type Escrow = {
           {
             "name": "defaultAdminDelaySeconds",
             "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quoteLock",
+      "docs": [
+        "Persistent record that a reserver consumed a quote hash.",
+        "Seeds: [\"quote_lock\", reserver, quote_hash]"
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "consumed",
+            "type": "bool"
           }
         ]
       }

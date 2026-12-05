@@ -35,7 +35,7 @@ import {
   AddressLookupTableProgram,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
-import { randomBytes, randomInt } from "crypto";
+import { createHash, randomBytes, randomInt } from "crypto";
 import { Escrow } from "../target/types/escrow";
 import { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 import { MockTransferHook } from "../target/types/mock_transfer_hook";
@@ -67,6 +67,16 @@ export {
 /// Default non-zero offchain quote hash used across reserve/release/refund test flows.
 export const DEFAULT_QUOTE_HASH = Buffer.alloc(32, 1);
 export const ZERO_QUOTE_HASH = Buffer.alloc(32, 0);
+
+/// A quote hash unique to one deposit. The escrow allows one active deposit per (reserver, quote_hash)
+/// (CORE-3245), and the suites reuse one reserver across many deposits that stay open, so each deposit
+/// takes its own quote hash. DEFAULT_QUOTE_HASH is the shared base.
+export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
+  return createHash("sha256")
+    .update(DEFAULT_QUOTE_HASH)
+    .update(depositHash)
+    .digest();
+}
 
 export const pauserKeypair = Keypair.generate();
 

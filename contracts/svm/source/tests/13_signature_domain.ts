@@ -26,7 +26,7 @@ import {
   getOrCreateAssociatedTokenAccount,
   setupMintAndFund,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -209,7 +209,7 @@ describe("13. Signature Domain", () => {
     expectedErrorCode?: string
   ) {
     const builder = escrowProgram.methods
-      .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient, Array.from(quoteHashFor(fixture.depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit: fixture.deposit,
         protocolConfig,
@@ -239,7 +239,7 @@ describe("13. Signature Domain", () => {
     const recipient = await generateFundedKeypair();
     const reserveMessage = await createMessage(
       "reserve",
-      [recipient.publicKey.toBuffer(), fixture.depositHash, DEFAULT_QUOTE_HASH,
+      [recipient.publicKey.toBuffer(), fixture.depositHash, quoteHashFor(fixture.depositHash),
         DEPOSIT_AMOUNT.toBuffer("le", 8),
       ],
       { protocolConfig }
@@ -406,7 +406,7 @@ describe("13. Signature Domain", () => {
 
     const wrongMessage = await createMessage(
       "reserve",
-      [recipient.publicKey.toBuffer(), fixture.depositHash, DEFAULT_QUOTE_HASH,
+      [recipient.publicKey.toBuffer(), fixture.depositHash, quoteHashFor(fixture.depositHash),
         DEPOSIT_AMOUNT.toBuffer("le", 8),
       ],
       { protocolConfig, clusterId: wrongClusterId }
@@ -424,7 +424,7 @@ describe("13. Signature Domain", () => {
     const fixture = await buildReservedFixture();
     const wrongMessage = await createMessage(
       "release",
-      [fixture.depositHash, DEFAULT_QUOTE_HASH],
+      [fixture.depositHash, quoteHashFor(fixture.depositHash)],
       {
         protocolConfig,
         signatureDomainVersion: ESCROW_SIGNATURE_DOMAIN_VERSION + 1,

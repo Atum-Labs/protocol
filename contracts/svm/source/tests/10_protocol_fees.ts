@@ -30,7 +30,7 @@ import {
   assertBalanceDelta,
   computeExpectedFeeAtoms,
   findProgramEvent,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -232,11 +232,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -266,7 +266,7 @@ describe("10. Protocol Fees", () => {
     // Release
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -406,11 +406,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -438,7 +438,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -578,11 +578,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -610,7 +610,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -750,11 +750,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -782,7 +782,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -925,11 +925,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -957,7 +957,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1105,11 +1105,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1138,7 +1138,7 @@ describe("10. Protocol Fees", () => {
     // Release - fee should match original config (1%), not new config (10%)
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1277,11 +1277,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1314,7 +1314,7 @@ describe("10. Protocol Fees", () => {
     // Release
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const txSig = await escrowProgram.methods
       .release()
@@ -1756,11 +1756,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1788,7 +1788,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -2082,11 +2082,11 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       charge.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), charge)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), charge)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -2189,13 +2189,13 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       tooMuch.toBuffer("le", 8),
     ]);
 
     try {
       await escrowProgram.methods
-        .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), tooMuch)
+        .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), tooMuch)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -2282,7 +2282,7 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       signedFor.toBuffer("le", 8),
     ]);
 
@@ -2291,7 +2291,7 @@ describe("10. Protocol Fees", () => {
       await escrowProgram.methods
         .reserve(
           recipient.publicKey,
-          Array.from(DEFAULT_QUOTE_HASH),
+          Array.from(quoteHashFor(depositHash)),
           new BN(80_000_000)
         )
         .accountsPartial({

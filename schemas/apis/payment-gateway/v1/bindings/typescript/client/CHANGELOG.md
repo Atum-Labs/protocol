@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so the client's requests, signatures and types are unchanged.
+- The bundled Solana escrow v5 IDL adds a permanent quote marker to `reserve`. Callers that build v5 reserve account lists explicitly must provide `quote_lock`, `payer` and `system_program` after `instructions`. `release` and `refund` keep their account lists.
 - `SignedPaymentRequestEnvelope`, what `buildEnvelope` and `buildEnvelopeForAccount` return, is now the generated `PaymentRequestEnvelope`: `proof.proofPurpose` is typed `'authentication'` and `verifiableCredential` as `VerifiableCredential[]`. What they build is unchanged. Code that builds a `SignedPaymentRequestEnvelope` itself must give those fields those types.
 - The deprecation note on `VerifiableCredentialAuth` (`originator_auth`, `sender_auth.verifiable_credential`) names `presentation` as the replacement on `POST /v1/payments`, `/v1/payments/authorizations`, `/v1/payments/quote-requests` and `/v1/payments/awards`, and `sender_auth.verifiable_credential` no longer carries its own note. Types and runtime behaviour are unchanged; only what the types say about them.
 - The `domain` of a presentation is documented per environment, in `buildEnvelope`'s docs, the signing guide and the `VPDataIntegrityProof` type: `did:web:atum.network` on Mainnet, `did:web:testnet.atum.network` on Testnet.

@@ -20,7 +20,7 @@ import {
   getOrCreateAssociatedTokenAccount,
   setupMintAndFund,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -237,7 +237,7 @@ describe("16. Signed text forms", () => {
       [
         f.recipient.publicKey.toBuffer(),
         f.depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(f.depositHash),
         DEPOSIT_AMOUNT.toBuffer("le", 8),
       ],
       { protocolConfig }
@@ -248,7 +248,7 @@ describe("16. Signed text forms", () => {
     return escrowProgram.methods
       .reserve(
         f.recipient.publicKey,
-        Array.from(DEFAULT_QUOTE_HASH),
+        Array.from(quoteHashFor(f.depositHash)),
         DEPOSIT_AMOUNT
       )
       .accountsPartial({
@@ -312,7 +312,7 @@ describe("16. Signed text forms", () => {
   }
 
   function releaseHash(f: Fixture) {
-    return createMessage("release", [f.depositHash, DEFAULT_QUOTE_HASH], {
+    return createMessage("release", [f.depositHash, quoteHashFor(f.depositHash)], {
       protocolConfig,
     });
   }

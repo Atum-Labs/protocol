@@ -1452,6 +1452,7 @@ Escrow deposit/settlement errors:
 | `InvalidWitnessValues(bytes32,bytes32,bytes32)` | `0x6896e030` |
 | `NotReserved(bytes32)` | `0x33529975` |
 | `Permit2CannotBeZeroAddress()` | `0x0207dd3e` |
+| `QuoteHashAlreadyActive(address,bytes32,bytes32)` | `0x8b382b5d` |
 | `QuoteHashCannotBeEmpty()` | `0x7b59c1fd` |
 | `ReleaserCannotBeZeroAddress()` | `0x8346757c` |
 | `ReserverCannotBeZeroAddress()` | `0x36f18e62` |
@@ -1618,8 +1619,8 @@ that slot. The unreserved refund now includes a library delegatecall too.
 
 ### Contract size and the reserve library
 
-`Escrow` is 24,537 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
-Solidity 0.8.27), 39 bytes under EIP-170. `EscrowReserveLib` is 4,401 bytes. Both `reserve()` and
+`Escrow` is 24,381 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
+Solidity 0.8.27), 195 bytes under EIP-170. `EscrowReserveLib` is 5,055 bytes. Both `reserve()` and
 `refundUnreserved()` delegate their raw calldata after the selector (`msg.data[4:]`) to this
 external library. Moving the unreserved refund body into the library makes room for the
 per-deposit fee snapshot and its getter without changing the optimizer profile or the existing
@@ -1636,6 +1637,19 @@ must deploy first and link. Its address is part of the escrow's initcode hash, s
 pins change with this fix. The library's reserve-witness typehash mirrors the escrow's private
 one and test/EncodingExamples.verify.t.sol ties both copies to source. Any subsequent change must
 recheck the small remaining EIP-170 margin.
+
+The quote consumption check fits because `validateFeeConfig`, the pure fee-bounds
+checks of `setTokenFeeConfig` and `allowTokenAndSetFeeConfig`, moved into the library unchanged
+(external, so its reverts are the escrow's own errors). That move is what paid for the check; it
+costs the two admin functions one delegatecall and no deposit path anything.
+
+### One use per reserver and quote hash
+
+`deposit()`, `depositMany()` and `reserve()` revert `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)`
+if a deposit already consumed the `(reserver, quoteHash)` key. The key is
+`keccak256(abi.encode(reserver, quoteHash))`. Release and refund clear the active deposit without
+clearing the quote key. The error still identifies the deposit that consumed it. An unreserved direct deposit consumes no key.
+
 
 ### The batch settlement events re-publish the whole witness — a deliberate trade
 

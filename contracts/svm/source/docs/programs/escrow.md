@@ -332,11 +332,25 @@ Sets the recipient for an existing deposit via Ed25519 signature from reserver. 
 
 | Account           | Type   | Mut | Description                   |
 | ----------------- | ------ | --- | ----------------------------- |
-| `protocol_config` | PDA    |     | Protocol config (pause check) |
 | `deposit`         | PDA    | Yes | The deposit being reserved    |
+| `protocol_config` | PDA    |     | Protocol config (pause check) |
 | `instructions`    | Sysvar |     | For Ed25519 verification      |
+| `quote_lock`      | PDA | Yes | Permanent marker for `(reserver, quote_hash)` |
+| `payer`           | Signer | Yes | Pays the marker's rent |
+| `system_program`  | Program | | System program |
 
 **Payload:** `recipient, deposit_hash, quote_hash, source_amount`
+
+**One use per `(reserver, quote_hash)`.** A successful reserve creates a permanent
+`quote_lock` PDA (`[b"quote_lock", reserver, quote_hash]`). A later reserve using that key
+fails with `QuoteHashAlreadyActive`. Release and refund leave the marker in place and do not
+take it as an account. A deposit refunded before reserve never creates a marker. The
+9-byte marker locks the rent-exempt minimum for each successful reserve.
+
+The lookup-table sizing script measured 1,227 bytes for the one-signature combined v0-text
+deposit and bare-text reserve, leaving 5 bytes below the 1,232-byte packet limit. With
+v0-text signatures for both instructions, it measured 1,280 bytes. Integrators must verify
+their concrete transaction shapes before enabling this escrow version.
 
 ### release
 
@@ -483,6 +497,14 @@ Fee configuration for an allowlisted mint.
 
 **PDA Seeds:** `[b"replay", authority, nonce[4..8]]`
 
+### QuoteLock
+
+| Field          | Type       | Description                                              |
+| -------------- | ---------- | -------------------------------------------------------- |
+| `consumed` | `bool` | Set by the successful reserve and retained permanently |
+
+**PDA Seeds:** `[b"quote_lock", reserver, quote_hash]`
+
 ## Error Codes
 
 Written from the committed IDL by `pnpm run gen:error-tables` in
@@ -551,6 +573,7 @@ declared.
 | `6051` | `MintExtensionNotAllowed` | The mint carries a Token-2022 extension the escrow does not accept |
 | `6052` | `HookAccountSignerNotAllowed` | A transfer hook account other than the transfer authority is a signer |
 | `6053` | `PermanentDelegateChanged` | The mint's permanent delegate is not the pinned key |
+| `6054` | `QuoteHashAlreadyActive` | A deposit already consumed this reserver and quote hash |
 
 <!-- END GENERATED ERROR TABLE -->
 
