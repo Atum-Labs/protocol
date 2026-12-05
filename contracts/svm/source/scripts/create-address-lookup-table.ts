@@ -44,6 +44,7 @@
  *
  * Environment:
  * - ESCROW_ID: Escrow program id for the target cluster (REQUIRED, no default)
+ * - SOLANA_ALT_RESERVER / SOLANA_ALT_RELEASER: public role keys for compact escrow deposits.
  * - FP_ID: FulfillmentProxy program id for the target cluster (REQUIRED, no default)
  * - ALLOW_RETIRED_PROGRAM_IDS: "true" to permit the v1/v3 ids, which are otherwise refused
  * - SOLANA_RPC_URL / SOLANA_WS_URL: endpoints, as everywhere else in scripts/
@@ -184,6 +185,7 @@ export interface StaticAddressArgs {
    * owners it actually observed on chain so a Token-2022 mint's program id gets tabled too.
    */
   tokenPrograms?: PublicKey[];
+  roleKeys?: PublicKey[];
 }
 
 /**
@@ -247,6 +249,9 @@ export function staticAddresses(args: StaticAddressArgs): TabledAddress[] {
     });
   }
 
+  for (const address of args.roleKeys ?? []) {
+    entries.push({ address, label: "compact-deposit role key" });
+  }
   return dedupeAddresses(entries);
 }
 
@@ -501,6 +506,7 @@ interface ModelContext {
   mint: PublicKey;
   mintFeeConfig: PublicKey;
   tokenProgram: PublicKey;
+  roleKeys: { reserver: PublicKey; releaser: PublicKey };
 }
 
 /**
@@ -530,6 +536,9 @@ function modelAccountKey(account: IdlAccount, ctx: ModelContext): PublicKey {
     return pinned;
   }
   switch (account.name) {
+    case "reserver":
+    case "releaser":
+      return ctx.roleKeys[account.name];
     case "protocol_config":
       return ctx.protocolConfig;
     case "mint":
@@ -1118,6 +1127,17 @@ async function main(): Promise<void> {
   );
   const protocolConfig = getProtocolConfigAddress(escrowProgramId);
   const idl = loadEscrowIdl();
+  const compact = escrowInstruction(idl, "deposit").accounts.some(
+    (account) => account.name === "reserver"
+  );
+  const roleKeys = {
+    reserver: args.mode === "measure" || !compact
+      ? placeholderKey("reserver")
+      : requireProgramId("SOLANA_ALT_RESERVER", "reserver"),
+    releaser: args.mode === "measure" || !compact
+      ? placeholderKey("releaser")
+      : requireProgramId("SOLANA_ALT_RELEASER", "releaser"),
+  };
   const mints = args.mints.map((mint) => new PublicKey(mint));
 
   console.log("Escrow: Address Lookup Table");
@@ -1149,6 +1169,7 @@ async function main(): Promise<void> {
       escrowProgramId,
       fulfillmentProxyProgramId,
       mints: mints.length > 0 ? mints : [modelMint],
+      roleKeys: compact ? Object.values(roleKeys) : [],
     });
     printSizeReport(
       idl,
@@ -1158,6 +1179,7 @@ async function main(): Promise<void> {
         mint: modelMint,
         mintFeeConfig: getMintFeeConfigAddress(escrowProgramId, modelMint),
         tokenProgram: TOKEN_PROGRAM_ID,
+        roleKeys,
       },
       tabled
     );
@@ -1201,6 +1223,7 @@ async function main(): Promise<void> {
     escrowProgramId,
     fulfillmentProxyProgramId,
     mints,
+    roleKeys: compact ? Object.values(roleKeys) : [],
     tokenPrograms: dedupeAddresses(
       inspected.map((entry) => ({
         address: entry.tokenProgram,
@@ -1237,6 +1260,7 @@ async function main(): Promise<void> {
       mint: modelMint,
       mintFeeConfig: getMintFeeConfigAddress(escrowProgramId, modelMint),
       tokenProgram: inspected[0]?.tokenProgram ?? TOKEN_PROGRAM_ID,
+      roleKeys,
     },
     tabled
   );

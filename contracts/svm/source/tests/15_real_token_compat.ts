@@ -219,14 +219,13 @@ describe("15 Real Token Compatibility", () => {
             Array.from(paymentId),
             Array.from(await destinationHash()),
             DEPOSIT_AMOUNT,
-            reserver.publicKey,
-            releaser.publicKey,
             nonce,
             issuedAt,
-            deadline,
-            Array.from(depositHash)
+            deadline
           )
           .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
             escrowDelegate: PublicKey.findProgramAddressSync(
               [
                 ESCROW_DELEGATE_SEED,

@@ -1,3 +1,9 @@
+import {
+  escrowEd25519Instruction,
+  escrowMessage,
+  type EscrowLabel,
+  type EscrowMessageForm,
+} from "../../bindings/typescript/escrow-encoding/src/signed-text";
 import * as anchor from "@coral-xyz/anchor";
 import { Program, Wallet } from "@coral-xyz/anchor";
 import {
@@ -612,6 +618,25 @@ export function rawSigIx(
   return anchor.web3.Ed25519Program.createInstructionWithPrivateKey({
     privateKey: signer.secretKey,
     message: Buffer.from(message),
+  });
+}
+
+/** Signs `escrowMessage(form, ...)` and wraps it with the shared builder. */
+export function formSigIx(
+  signer: Keypair,
+  label: EscrowLabel,
+  hash: Buffer,
+  form: EscrowMessageForm
+): anchor.web3.TransactionInstruction {
+  const pk = signer.publicKey.toBytes();
+  const message = escrowMessage(form, label, hash, pk);
+  // web3.js signs; its instruction keeps the signature at offset 48.
+  const signed = rawSigIx(signer, message);
+  const signature = Uint8Array.from(signed.data.subarray(48, 112));
+  return new anchor.web3.TransactionInstruction({
+    programId: anchor.web3.Ed25519Program.programId,
+    keys: [],
+    data: Buffer.from(escrowEd25519Instruction(form, pk, message, signature)),
   });
 }
 

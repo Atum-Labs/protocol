@@ -155,14 +155,13 @@ describe("7. Edge Cases", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -228,14 +227,13 @@ describe("7. Edge Cases", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           new anchor.BN(0),
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -304,14 +302,13 @@ describe("7. Edge Cases", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,

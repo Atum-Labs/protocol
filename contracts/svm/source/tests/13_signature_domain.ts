@@ -153,14 +153,13 @@ describe("13. Signature Domain", () => {
         Array.from(fixture.paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        fixture.reserver.publicKey,
-        fixture.releaser.publicKey,
         fixture.nonce,
         fixture.issuedAt,
-        fixture.deadline,
-        Array.from(fixture.depositHash)
+        fixture.deadline
       )
       .accountsPartial({
+        reserver: fixture.reserver.publicKey,
+        releaser: fixture.releaser.publicKey,
         escrowDelegate: fixture.delegate,
         authority: fixture.depositor.publicKey,
         replayBucket: fixture.replayBucket,

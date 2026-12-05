@@ -25,6 +25,7 @@ import {
   destinationHash,
   depositComputeBudgetIx,
   rawSigIx,
+  formSigIx,
   escrowSignedText,
   RELEASE_LABEL,
 } from "./helpers";
@@ -33,11 +34,9 @@ import {
   ESCROW_LABEL_REFUND,
   ESCROW_LABEL_RELEASE,
   ESCROW_LABEL_RESERVE,
-  escrowEd25519Instruction,
   escrowMessage,
 } from "../../bindings/typescript/escrow-encoding/src/signed-text";
 import type {
-  EscrowLabel,
   EscrowMessageForm,
 } from "../../bindings/typescript/escrow-encoding/src/signed-text";
 import { createTransferInstruction } from "@solana/spl-token";
@@ -52,25 +51,6 @@ import {
 const FORMS: EscrowMessageForm[] = ["bare", "v1", "v0"];
 
 const LEGACY_TX_LIMIT = 1232;
-
-/** Signs `escrowMessage(form, ...)` and wraps it with the shared builder. */
-function formSigIx(
-  signer: Keypair,
-  label: EscrowLabel,
-  hash: Buffer,
-  form: EscrowMessageForm
-): TransactionInstruction {
-  const pk = signer.publicKey.toBytes();
-  const message = escrowMessage(form, label, hash, pk);
-  // web3.js signs; its instruction keeps the signature at offset 48.
-  const signed = rawSigIx(signer, message);
-  const signature = Uint8Array.from(signed.data.subarray(48, 112));
-  return new TransactionInstruction({
-    programId: anchor.web3.Ed25519Program.programId,
-    keys: [],
-    data: Buffer.from(escrowEd25519Instruction(form, pk, message, signature)),
-  });
-}
 
 describe("16. Signed text forms", () => {
   let protocolConfig: PublicKey;
@@ -204,14 +184,13 @@ describe("16. Signed text forms", () => {
         Array.from(f.paymentId),
         Array.from(f.destHash),
         DEPOSIT_AMOUNT,
-        f.reserver.publicKey,
-        f.releaser.publicKey,
         f.nonce,
         f.issuedAt,
-        f.deadline,
-        Array.from(f.depositHash)
+        f.deadline
       )
       .accountsPartial({
+        reserver: f.reserver.publicKey,
+        releaser: f.releaser.publicKey,
         escrowDelegate: f.delegate,
         authority: f.depositor.publicKey,
         replayBucket: f.replayBucket,

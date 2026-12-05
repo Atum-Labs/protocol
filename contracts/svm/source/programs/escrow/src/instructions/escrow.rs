@@ -33,12 +33,9 @@ use crate::utils::{
     // for every later argument.
     destination_hash: [u8; 32],
     amount: u64,
-    reserver: Pubkey,
-    releaser: Pubkey,
     nonce: u64,
     issued_at: u64,
-    deadline: u64,
-    deposit_hash: [u8; 32]
+    deadline: u64
 )]
 pub struct Deposit<'info> {
     #[account(
@@ -71,12 +68,34 @@ pub struct Deposit<'info> {
         associated_token::token_program = token_program,
     )]
     pub authority_ata: InterfaceAccount<'info, TokenAccount>,
+    /// Protocol configuration - required for pause check
+    #[account(
+        seeds = [ProtocolConfig::SEED],
+        bump,
+        constraint = !protocol_config.paused @ ErrorCode::ProtocolPaused
+    )]
+    pub protocol_config: Account<'info, ProtocolConfig>,
+    /// CHECK: Bound to the deposit delegate's signature through the deposit hash.
+    pub reserver: UncheckedAccount<'info>,
+    /// CHECK: Bound to the deposit delegate's signature through the deposit hash.
+    pub releaser: UncheckedAccount<'info>,
     #[account(
         init,
         payer = payer,
         space = DepositInfo::LEN,
-        // Use the deposit_hash as the unique seed for the deposit PDA
-        seeds = [b"deposit", deposit_hash.as_ref()],
+        seeds = [b"deposit".as_ref(), &compute_deposit_hash(
+            &protocol_config,
+            deposit_request_hash,
+            destination_hash,
+            escrow_delegate.authority,
+            escrow_delegate.allowed_mint,
+            amount,
+            reserver.key(),
+            releaser.key(),
+            nonce,
+            issued_at,
+            deadline,
+        )[..]],
         bump
     )]
     // Boxed to keep `try_accounts` inside the 4 KiB SBF stack frame. CORE-2120 grew DepositInfo from
@@ -93,13 +112,6 @@ pub struct Deposit<'info> {
     )]
     pub escrow_ata: InterfaceAccount<'info, TokenAccount>,
     pub mint: InterfaceAccount<'info, Mint>,
-    /// Protocol configuration - required for pause check
-    #[account(
-        seeds = [ProtocolConfig::SEED],
-        bump,
-        constraint = !protocol_config.paused @ ErrorCode::ProtocolPaused
-    )]
-    pub protocol_config: Account<'info, ProtocolConfig>,
     /// Mint fee configuration - must exist for allowlist
     /// CHECK: Validated manually in handler to return MintNotAllowed error
     #[account(
@@ -362,15 +374,14 @@ pub fn deposit<'a>(
     deposit_request_hash: [u8; 32],
     destination_hash: [u8; 32],
     amount: u64,
-    reserver: Pubkey,
-    releaser: Pubkey,
     nonce: u64,
     issued_at: u64,
     deadline: u64,
-    deposit_hash: [u8; 32],
 ) -> Result<()> {
     let delegate = &mut ctx.accounts.escrow_delegate;
     let now = Clock::get()?.unix_timestamp as u64;
+    let reserver = ctx.accounts.reserver.key();
+    let releaser = ctx.accounts.releaser.key();
 
     // 1. Simple Validations
     require!(amount > 0, ErrorCode::AmountMustBeGreaterThanZero);
@@ -419,7 +430,7 @@ pub fn deposit<'a>(
     )?;
 
     // 4. Signature Verification
-    let message = compute_deposit_hash(
+    let deposit_hash = compute_deposit_hash(
         &ctx.accounts.protocol_config,
         deposit_request_hash,
         destination_hash,
@@ -433,13 +444,11 @@ pub fn deposit<'a>(
         deadline,
     );
 
-    // Ensure the provided deposit_hash matches the computed one
-    require!(deposit_hash == message, ErrorCode::DepositHashMismatch);
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,
         &delegate.delegate_signer,
         DEPOSIT_SIGNING_LABEL,
-        &message,
+        &deposit_hash,
     )?;
 
     // 5. Fee Calculation - mint_fee_config must exist (allowlist check)
@@ -473,7 +482,7 @@ pub fn deposit<'a>(
     deposit.reserver = reserver;
     deposit.releaser = releaser;
     deposit.recipient = None;
-    deposit.deposit_hash = message;
+    deposit.deposit_hash = deposit_hash;
     deposit.quote_hash = [0u8; 32]; // set by the reserver at reserve time
     deposit.deposit_request_hash = deposit_request_hash;
     deposit.destination_hash = destination_hash;
@@ -520,7 +529,7 @@ pub fn deposit<'a>(
     require!(received == amount, ErrorCode::NonExactTransfer);
 
     emit!(Deposited {
-        deposit_hash: message,
+        deposit_hash,
         depositor,
         reserver,
         releaser,

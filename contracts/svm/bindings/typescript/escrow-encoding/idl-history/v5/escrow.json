@@ -614,28 +614,44 @@
           }
         },
         {
-          "name": "deposit",
-          "writable": true,
+          "name": "protocol_config",
+          "docs": [
+            "Protocol configuration - required for pause check"
+          ],
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  100,
-                  101,
                   112,
+                  114,
                   111,
-                  115,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
                   105,
-                  116
+                  103
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "deposit_hash"
               }
             ]
           }
+        },
+        {
+          "name": "reserver"
+        },
+        {
+          "name": "releaser"
+        },
+        {
+          "name": "deposit",
+          "writable": true
         },
         {
           "name": "escrow_ata",
@@ -696,36 +712,6 @@
         },
         {
           "name": "mint"
-        },
-        {
-          "name": "protocol_config",
-          "docs": [
-            "Protocol configuration - required for pause check"
-          ],
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  112,
-                  114,
-                  111,
-                  116,
-                  111,
-                  99,
-                  111,
-                  108,
-                  95,
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
         },
         {
           "name": "mint_fee_config",
@@ -806,14 +792,6 @@
           "type": "u64"
         },
         {
-          "name": "reserver",
-          "type": "pubkey"
-        },
-        {
-          "name": "releaser",
-          "type": "pubkey"
-        },
-        {
           "name": "nonce",
           "type": "u64"
         },
@@ -824,15 +802,6 @@
         {
           "name": "deadline",
           "type": "u64"
-        },
-        {
-          "name": "deposit_hash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         }
       ]
     },

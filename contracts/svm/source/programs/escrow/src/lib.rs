@@ -48,24 +48,18 @@ pub mod escrow {
         deposit_request_hash: [u8; 32],
         destination_hash: [u8; 32],
         amount: u64,
-        reserver: Pubkey,
-        releaser: Pubkey,
         nonce: u64,
         issued_at: u64,
         deadline: u64,
-        deposit_hash: [u8; 32],
     ) -> Result<()> {
         instructions::escrow::deposit(
             ctx,
             deposit_request_hash,
             destination_hash,
             amount,
-            reserver,
-            releaser,
             nonce,
             issued_at,
             deadline,
-            deposit_hash,
         )
     }
 

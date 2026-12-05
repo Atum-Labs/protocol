@@ -620,28 +620,44 @@ export type Escrow = {
           }
         },
         {
-          "name": "deposit",
-          "writable": true,
+          "name": "protocolConfig",
+          "docs": [
+            "Protocol configuration - required for pause check"
+          ],
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  100,
-                  101,
                   112,
+                  114,
                   111,
-                  115,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
                   105,
-                  116
+                  103
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "depositHash"
               }
             ]
           }
+        },
+        {
+          "name": "reserver"
+        },
+        {
+          "name": "releaser"
+        },
+        {
+          "name": "deposit",
+          "writable": true
         },
         {
           "name": "escrowAta",
@@ -702,36 +718,6 @@ export type Escrow = {
         },
         {
           "name": "mint"
-        },
-        {
-          "name": "protocolConfig",
-          "docs": [
-            "Protocol configuration - required for pause check"
-          ],
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  112,
-                  114,
-                  111,
-                  116,
-                  111,
-                  99,
-                  111,
-                  108,
-                  95,
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
         },
         {
           "name": "mintFeeConfig",
@@ -812,14 +798,6 @@ export type Escrow = {
           "type": "u64"
         },
         {
-          "name": "reserver",
-          "type": "pubkey"
-        },
-        {
-          "name": "releaser",
-          "type": "pubkey"
-        },
-        {
           "name": "nonce",
           "type": "u64"
         },
@@ -830,15 +808,6 @@ export type Escrow = {
         {
           "name": "deadline",
           "type": "u64"
-        },
-        {
-          "name": "depositHash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         }
       ]
     },
