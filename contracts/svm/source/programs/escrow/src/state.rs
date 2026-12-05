@@ -99,6 +99,19 @@ impl DepositInfo {
     pub const LEN: usize = 313;
 }
 
+/// Persistent record that a reserver consumed a quote hash.
+/// Seeds: ["quote_lock", reserver, quote_hash]
+#[account]
+pub struct QuoteLock {
+    pub consumed: bool,
+}
+
+impl QuoteLock {
+    pub const SEED: &'static [u8] = b"quote_lock";
+    // 8-byte discriminator and one boolean.
+    pub const LEN: usize = 9;
+}
+
 /// Per-mint fee configuration and allowlist entry
 /// Seeds: ["mint_fee_config", mint_pubkey]
 /// Existence of this PDA = mint is allowlisted

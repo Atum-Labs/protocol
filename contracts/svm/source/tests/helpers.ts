@@ -1,3 +1,9 @@
+import {
+  escrowEd25519Instruction,
+  escrowMessage,
+  type EscrowLabel,
+  type EscrowMessageForm,
+} from "../../bindings/typescript/escrow-encoding/src/signed-text";
 import * as anchor from "@coral-xyz/anchor";
 import { Program, Wallet } from "@coral-xyz/anchor";
 import {
@@ -35,7 +41,7 @@ import {
   AddressLookupTableProgram,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
-import { randomBytes, randomInt } from "crypto";
+import { createHash, randomBytes, randomInt } from "crypto";
 import { Escrow } from "../target/types/escrow";
 import { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 import { MockTransferHook } from "../target/types/mock_transfer_hook";
@@ -67,6 +73,16 @@ export {
 /// Default non-zero offchain quote hash used across reserve/release/refund test flows.
 export const DEFAULT_QUOTE_HASH = Buffer.alloc(32, 1);
 export const ZERO_QUOTE_HASH = Buffer.alloc(32, 0);
+
+/// A quote hash unique to one deposit. The escrow consumes each (reserver, quote_hash) key once on
+/// reserve, and the suites reuse one reserver across many deposits, so each deposit takes its own
+/// quote hash. DEFAULT_QUOTE_HASH is the shared base.
+export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
+  return createHash("sha256")
+    .update(DEFAULT_QUOTE_HASH)
+    .update(depositHash)
+    .digest();
+}
 
 export const pauserKeypair = Keypair.generate();
 
@@ -602,6 +618,25 @@ export function rawSigIx(
   return anchor.web3.Ed25519Program.createInstructionWithPrivateKey({
     privateKey: signer.secretKey,
     message: Buffer.from(message),
+  });
+}
+
+/** Signs `escrowMessage(form, ...)` and wraps it with the shared builder. */
+export function formSigIx(
+  signer: Keypair,
+  label: EscrowLabel,
+  hash: Buffer,
+  form: EscrowMessageForm
+): anchor.web3.TransactionInstruction {
+  const pk = signer.publicKey.toBytes();
+  const message = escrowMessage(form, label, hash, pk);
+  // web3.js signs; its instruction keeps the signature at offset 48.
+  const signed = rawSigIx(signer, message);
+  const signature = Uint8Array.from(signed.data.subarray(48, 112));
+  return new anchor.web3.TransactionInstruction({
+    programId: anchor.web3.Ed25519Program.programId,
+    keys: [],
+    data: Buffer.from(escrowEd25519Instruction(form, pk, message, signature)),
   });
 }
 

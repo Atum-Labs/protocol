@@ -5,10 +5,11 @@
  *
  * WHY THIS EXISTS. A legacy Solana transaction caps at PACKET_DATA_SIZE = 1232 bytes. A v4 deposit
  * fits on its own, but deposit and reserve in one transaction, each with its signed-text ed25519
- * instruction, do not: `--measure` puts it at 1373 bytes with one signature. The overrun is not a
+ * instruction, do not: `--measure` puts it at 1377 bytes with one signature. The overrun is not a
  * clean error: it surfaces as `RangeError: encoding overruns Uint8Array` thrown inside
  * `simulateTransaction`, naming neither the limit nor the field that grew. An ALT replaces each
- * tabled 32-byte account key with a 1-byte index and buys that room back (1192 bytes with the table).
+ * tabled 32-byte account key with a 1-byte index and buys that room back (1134 bytes with the table,
+ * 1187 if the reserve is signed in the longest form).
  *
  * ORDERING. Run this AFTER the program-id flip (deploy guide step 6a), never before. The table is
  * keyed on the escrow program id: run it against the old id and it holds the old `protocol_config`
@@ -44,6 +45,7 @@
  *
  * Environment:
  * - ESCROW_ID: Escrow program id for the target cluster (REQUIRED, no default)
+ * - SOLANA_ALT_RESERVER / SOLANA_ALT_RELEASER: public role keys for compact escrow deposits.
  * - FP_ID: FulfillmentProxy program id for the target cluster (REQUIRED, no default)
  * - ALLOW_RETIRED_PROGRAM_IDS: "true" to permit the v1/v3 ids, which are otherwise refused
  * - SOLANA_RPC_URL / SOLANA_WS_URL: endpoints, as everywhere else in scripts/
@@ -184,6 +186,7 @@ export interface StaticAddressArgs {
    * owners it actually observed on chain so a Token-2022 mint's program id gets tabled too.
    */
   tokenPrograms?: PublicKey[];
+  roleKeys?: PublicKey[];
 }
 
 /**
@@ -247,6 +250,9 @@ export function staticAddresses(args: StaticAddressArgs): TabledAddress[] {
     });
   }
 
+  for (const address of args.roleKeys ?? []) {
+    entries.push({ address, label: "compact-deposit role key" });
+  }
   return dedupeAddresses(entries);
 }
 
@@ -501,6 +507,7 @@ interface ModelContext {
   mint: PublicKey;
   mintFeeConfig: PublicKey;
   tokenProgram: PublicKey;
+  roleKeys: { reserver: PublicKey; releaser: PublicKey };
 }
 
 /**
@@ -530,6 +537,9 @@ function modelAccountKey(account: IdlAccount, ctx: ModelContext): PublicKey {
     return pinned;
   }
   switch (account.name) {
+    case "reserver":
+    case "releaser":
+      return ctx.roleKeys[account.name];
     case "protocol_config":
       return ctx.protocolConfig;
     case "mint":
@@ -1118,6 +1128,17 @@ async function main(): Promise<void> {
   );
   const protocolConfig = getProtocolConfigAddress(escrowProgramId);
   const idl = loadEscrowIdl();
+  const compact = escrowInstruction(idl, "deposit").accounts.some(
+    (account) => account.name === "reserver"
+  );
+  const roleKeys = {
+    reserver: args.mode === "measure" || !compact
+      ? placeholderKey("reserver")
+      : requireProgramId("SOLANA_ALT_RESERVER", "reserver"),
+    releaser: args.mode === "measure" || !compact
+      ? placeholderKey("releaser")
+      : requireProgramId("SOLANA_ALT_RELEASER", "releaser"),
+  };
   const mints = args.mints.map((mint) => new PublicKey(mint));
 
   console.log("Escrow: Address Lookup Table");
@@ -1149,6 +1170,7 @@ async function main(): Promise<void> {
       escrowProgramId,
       fulfillmentProxyProgramId,
       mints: mints.length > 0 ? mints : [modelMint],
+      roleKeys: compact ? Object.values(roleKeys) : [],
     });
     printSizeReport(
       idl,
@@ -1158,6 +1180,7 @@ async function main(): Promise<void> {
         mint: modelMint,
         mintFeeConfig: getMintFeeConfigAddress(escrowProgramId, modelMint),
         tokenProgram: TOKEN_PROGRAM_ID,
+        roleKeys,
       },
       tabled
     );
@@ -1201,6 +1224,7 @@ async function main(): Promise<void> {
     escrowProgramId,
     fulfillmentProxyProgramId,
     mints,
+    roleKeys: compact ? Object.values(roleKeys) : [],
     tokenPrograms: dedupeAddresses(
       inspected.map((entry) => ({
         address: entry.tokenProgram,
@@ -1237,6 +1261,7 @@ async function main(): Promise<void> {
       mint: modelMint,
       mintFeeConfig: getMintFeeConfigAddress(escrowProgramId, modelMint),
       tokenProgram: inspected[0]?.tokenProgram ?? TOKEN_PROGRAM_ID,
+      roleKeys,
     },
     tabled
   );

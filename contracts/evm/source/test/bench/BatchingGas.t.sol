@@ -143,7 +143,7 @@ contract BatchingGasBench is Test, TestHelpers {
         view
         returns (IEscrow.ReserveWitness memory)
     {
-        return _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, _settler, DEPOSIT_AMOUNT);
+        return _constructReserveWitness(depositId, _quoteHashFor(depositId), _settler, DEPOSIT_AMOUNT);
     }
 
     function _releaseWitness(bytes32 depositId, address _depositor, uint256 feeAmount)
@@ -153,7 +153,7 @@ contract BatchingGasBench is Test, TestHelpers {
     {
         return IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: _depositor,
@@ -173,7 +173,7 @@ contract BatchingGasBench is Test, TestHelpers {
     {
         return IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: _depositor,

@@ -31,7 +31,7 @@ import {
   ensureFulfillmentProxyInitialized,
   treasurerKeypair,
   deriveFulfillmentReplayBucket,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   destinationHash,
   depositComputeBudgetIx,
 } from "./helpers";
@@ -898,14 +898,13 @@ describe("9. PDA Interactions", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositMessage)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -946,13 +945,13 @@ describe("9. PDA Interactions", () => {
     const reserveMessage = await createMessage("reserve", [
       pdaRecipient.toBuffer(),
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveSig = reserveSigIx(reserver, reserveMessage);
 
     await escrowProgram.methods
-      .reserve(pdaRecipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(pdaRecipient, Array.from(quoteHashFor(depositMessage)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -977,7 +976,7 @@ describe("9. PDA Interactions", () => {
 
     const releaseMessage = await createMessage("release", [
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
     ]);
     const releaseSig = releaseSigIx(releaser, releaseMessage);
 
