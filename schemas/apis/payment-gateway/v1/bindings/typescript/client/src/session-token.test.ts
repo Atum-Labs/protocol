@@ -1,4 +1,5 @@
 import { createHash, webcrypto } from 'crypto';
+import { runInNewContext } from 'vm';
 import bs58 from 'bs58';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
@@ -252,6 +253,36 @@ describe('signSessionPresentation for Tron and Solana holders', () => {
         options(solanaHolder, { keyType: 'ed25519', signMessage: () => new Uint8Array(63) }),
       ),
     ).rejects.toThrow(/64-byte ed25519 signature/);
+  });
+
+  // A signer in another realm, such as a vm context or an iframe, returns that realm's
+  // Uint8Array, which the signing library takes by its tag.
+  const fromAnotherRealm = (secretKey: Uint8Array) => ({
+    keyType: 'ed25519' as const,
+    signMessage: (message: Uint8Array) => {
+      const signature = runInNewContext('new Uint8Array(64)') as Uint8Array;
+      signature.set(nacl.sign.detached(message, secretKey));
+      return signature;
+    },
+  });
+
+  it('signs a Solana holder with a signature from another realm', async () => {
+    const realmSigner = fromAnotherRealm(solanaKeypair.secretKey);
+    expect(realmSigner.signMessage(new Uint8Array(1)) instanceof Uint8Array).toBe(false);
+    const presentation = await signSessionPresentation(options(solanaHolder, realmSigner));
+    await expect(verifyVP(presentation, verifyAs(solanaHolder))).resolves.toMatchObject({
+      holder: solanaHolder,
+    });
+  });
+
+  it("refuses another key's signature from another realm as not the holder's", async () => {
+    await expect(
+      signSessionPresentation(
+        options(solanaHolder, fromAnotherRealm(otherSolanaKeypair.secretKey)),
+      ),
+    ).rejects.toThrow(
+      /the signer's key is not .*, the Solana account the credentials are issued to/,
+    );
   });
 
   it('refuses a Stellar holder, naming the holders a session takes', async () => {

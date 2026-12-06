@@ -194,7 +194,9 @@ export async function signSessionPresentation(
 // does not verify is refused here, before the presentation is sent, rather than by the
 // authorization service once the nonce is spent. An ed25519 signer need not expose its public
 // key, so the signature is the only way to tell. Anything but a 64-byte signature is passed back
-// for the signing library to refuse with its own message.
+// for the signing library to refuse with its own message. A signature is taken by its tag, as the
+// library takes it, so one from another realm (a vm context, an iframe) passes; tweetnacl insists
+// on its own realm's Uint8Array, so it checks a copy.
 function holderKeySigner(
   signer: Ed25519EnvelopeSigner,
   key: Uint8Array,
@@ -206,7 +208,7 @@ function holderKeySigner(
       const signature = await signer.signMessage(message);
       const tag = Object.prototype.toString.call(signature).slice(8, -1);
       if (ArrayBuffer.isView(signature) && tag === 'Uint8Array' && signature.length === 64) {
-        if (!nacl.sign.detached.verify(message, signature, key)) {
+        if (!nacl.sign.detached.verify(message, new Uint8Array(signature), key)) {
           throw new Error(
             `signSessionPresentation: the signer's key is not ${account}, the Solana account ` +
               'the credentials are issued to; sign with the key the credentials name',
