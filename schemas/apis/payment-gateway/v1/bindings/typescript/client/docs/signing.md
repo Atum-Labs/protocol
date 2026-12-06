@@ -495,7 +495,7 @@ requests as that account. The signer is the one `signDeclaration` takes:
 | Holder | Signer |
 | --- | --- |
 | `did:pkh:eip155:<chain>:<0x address>` | a secp256k1 signer, such as `signerFromEthersWallet(wallet)` |
-| `did:pkh:tron:<network>:<T address>` | a secp256k1 signer whose address, written in Tron's base58check, is the account |
+| `did:pkh:tron:<network>:<T address>` | a secp256k1 signer whose `getAddress` returns the 0x address of the account's key. The SDK writes it in Tron's base58check and compares it with the account |
 | `did:pkh:solana:<network>:<base58 account>` | an ed25519 signer for that account, such as `ed25519SignerFromSecretKey(keypair.secretKey)` |
 
 ```ts
