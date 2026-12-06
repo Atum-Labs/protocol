@@ -330,12 +330,14 @@ var proofSuiteContexts = map[string]string{
 
 // checkCredentialProofsDefined refuses verifiableCredential[i] when one of its
 // proofs is of the other suite than the presentation, whose suite context is
-// the last entry of ctxArr, and does not name that suite's context in its own
-// @context. The presentation's contexts would not define that proof's type, so
-// the holder's signature would not cover it the same way in every
-// implementation. Every credential these libraries sign names it. A proof of
-// the presentation's own suite, or of a type neither suite defines, is left to
-// the existing checks. The TypeScript twin is assertCredentialProofsDefined.
+// the last entry of ctxArr, and neither the proof's own @context nor the
+// credential's names that suite's context. JSON-LD carries a credential's
+// @context into its proof, so either one defines the proof's type; with
+// neither, the presentation's contexts would not define it, and the holder's
+// signature would not cover it the same way in every implementation. Every
+// credential these libraries sign names it on its proof. A proof of the
+// presentation's own suite, or of a type neither suite defines, is left to the
+// existing checks. The TypeScript twin is assertCredentialProofsDefined.
 func checkCredentialProofsDefined(i int, vc any, ctxArr []any) error {
 	presentationSuite, _ := ctxArr[len(ctxArr)-1].(string)
 	m, ok := vc.(map[string]any)
@@ -353,10 +355,10 @@ func checkCredentialProofsDefined(i int, vc any, ctxArr []any) error {
 		}
 		proofType, _ := proof["type"].(string)
 		suite, known := proofSuiteContexts[proofType]
-		if !known || suite == presentationSuite || namesContext(proof["@context"], suite) {
+		if !known || suite == presentationSuite || namesContext(proof["@context"], suite) || namesContext(m["@context"], suite) {
 			continue
 		}
-		return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof must name %s in its own @context, since this presentation is signed under %s: %w",
+		return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof must name %s in its own @context or the credential's, since this presentation is signed under %s: %w",
 			i, proofType, suite, presentationSuite, ErrVPVCUnsupportedProofType)
 	}
 	return nil

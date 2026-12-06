@@ -11,9 +11,10 @@ import (
 )
 
 // A presentation names one signature suite, so a credential whose proof is of
-// the other suite must name that suite's context in its own proof, as every
-// credential these libraries sign does. Both presentation signers refuse one
-// that doesn't, before signing anything. The TypeScript twin is
+// the other suite must name that suite's context, in the proof's own @context,
+// as every credential these libraries sign does, or in the credential's, which
+// JSON-LD carries into its proof. Both presentation signers refuse one that
+// names it in neither, before signing anything. The TypeScript twin is
 // sign-vp-credential-proofs.test.ts.
 
 func credentialProofsVC(t *testing.T, holder, proofType string, proofContext any) json.RawMessage {
@@ -78,7 +79,7 @@ func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
 	t.Run("the ed25519 signer refuses a secp256k1 proof with no context of its own", func(t *testing.T) {
 		refused(t, signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil)),
 			"verifiableCredential[0]: its EcdsaSecp256k1RecoverySignature2020 proof must name "+secp256k1Recovery2020V2CtxURL+
-				" in its own @context, since this presentation is signed under "+ed25519Signature2020V1CtxURL)
+				" in its own @context or the credential's, since this presentation is signed under "+ed25519Signature2020V1CtxURL)
 	})
 	t.Run("the ed25519 signer refuses a secp256k1 proof whose context names another suite", func(t *testing.T) {
 		refused(t, signEd(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, ed25519Signature2020V1CtxURL)),
@@ -87,7 +88,7 @@ func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
 	t.Run("the secp256k1 signer refuses an ed25519 proof with no context of its own", func(t *testing.T) {
 		refused(t, signSecp(credentialProofsVC(t, evmHolder, ProofTypeEd25519Signature2020, nil)),
 			"verifiableCredential[0]: its Ed25519Signature2020 proof must name "+ed25519Signature2020V1CtxURL+
-				" in its own @context, since this presentation is signed under "+secp256k1Recovery2020V2CtxURL)
+				" in its own @context or the credential's, since this presentation is signed under "+secp256k1Recovery2020V2CtxURL)
 	})
 	t.Run("names the credential's position, and reads each proof of a proof set", func(t *testing.T) {
 		var bad map[string]any
@@ -113,6 +114,36 @@ func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
 				t.Fatalf("refused: %v", err)
 			}
 		}
+	})
+	// The usual W3C shape: the credential names the suite at its top level and
+	// its proof names none. Both libraries read the proof's type from the
+	// credential's context, so they canonicalize it alike.
+	topLevel := func(raw json.RawMessage, suite string) json.RawMessage {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["@context"] = append(m["@context"].([]any), suite)
+		out, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	t.Run("signs a proof of the other suite whose credential names that suite's context", func(t *testing.T) {
+		for _, err := range []error{
+			signEd(topLevel(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil), secp256k1Recovery2020V2CtxURL)),
+			signSecp(topLevel(credentialProofsVC(t, evmHolder, ProofTypeEd25519Signature2020, nil), ed25519Signature2020V1CtxURL)),
+		} {
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+		}
+	})
+	t.Run("refuses one whose credential names only the presentation's suite", func(t *testing.T) {
+		refused(t, signEd(topLevel(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil), ed25519Signature2020V1CtxURL)),
+			"proof must name "+secp256k1Recovery2020V2CtxURL)
 	})
 	t.Run("signs a proof of the presentation's own suite with or without a context, as before", func(t *testing.T) {
 		for _, err := range []error{

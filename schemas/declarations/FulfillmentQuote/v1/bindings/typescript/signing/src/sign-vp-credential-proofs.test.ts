@@ -1,7 +1,9 @@
 // A presentation names one signature suite, so a credential whose proof is of
-// the other suite must name that suite's context in its own proof, as every
-// credential signed with these libraries does. Both presentation signers refuse
-// one that doesn't before signing anything.
+// the other suite must name that suite's context, in the proof's own @context,
+// as every credential signed with these libraries does, or in the credential's,
+// which JSON-LD carries into its proof. Both presentation signers refuse one
+// that names it in neither before signing anything. The Go twin is
+// sign_vp_credential_proofs_test.go.
 import { describe, it, expect } from "vitest";
 import { Wallet } from "ethers";
 import nacl from "tweetnacl";
@@ -68,7 +70,7 @@ const signSecp = (vc: VerifiableCredential) =>
 describe("a credential proof of the other suite must name its suite's context", () => {
   it("the ed25519 signer refuses a secp256k1 proof with no context of its own", async () => {
     await expect(signEd(credential(solanaHolder, secpType))).rejects.toThrow(
-      `verifiableCredential[0]: its ${secpType} proof must name ${SECP256K1_RECOVERY_CONTEXT_URL} in its own @context, since this presentation is signed under ${ED25519_2020_CONTEXT_URL}`,
+      `verifiableCredential[0]: its ${secpType} proof must name ${SECP256K1_RECOVERY_CONTEXT_URL} in its own @context or the credential's, since this presentation is signed under ${ED25519_2020_CONTEXT_URL}`,
     );
   });
 
@@ -80,7 +82,7 @@ describe("a credential proof of the other suite must name its suite's context", 
 
   it("the secp256k1 signer refuses an ed25519 proof with no context of its own", async () => {
     await expect(signSecp(credential(evmHolder, edType))).rejects.toThrow(
-      `verifiableCredential[0]: its ${edType} proof must name ${ED25519_2020_CONTEXT_URL} in its own @context, since this presentation is signed under ${SECP256K1_RECOVERY_CONTEXT_URL}`,
+      `verifiableCredential[0]: its ${edType} proof must name ${ED25519_2020_CONTEXT_URL} in its own @context or the credential's, since this presentation is signed under ${SECP256K1_RECOVERY_CONTEXT_URL}`,
     );
   });
 
@@ -110,6 +112,29 @@ describe("a credential proof of the other suite must name its suite's context", 
     await expect(
       signSecp(credential(evmHolder, edType, ED25519_2020_CONTEXT_URL)),
     ).resolves.toBeDefined();
+  });
+
+  // The usual W3C shape: the credential names the suite at its top level and
+  // its proof names none. Both libraries read the proof's type from the
+  // credential's context, so they canonicalize it alike.
+  const namingAtTop = (vc: VerifiableCredential, suite: string): VerifiableCredential => {
+    const raw = vc as unknown as { "@context": string[] };
+    return { ...raw, "@context": [...raw["@context"], suite] } as unknown as VerifiableCredential;
+  };
+
+  it("signs a proof of the other suite whose credential names that suite's context", async () => {
+    await expect(
+      signEd(namingAtTop(credential(solanaHolder, secpType), SECP256K1_RECOVERY_CONTEXT_URL)),
+    ).resolves.toBeDefined();
+    await expect(
+      signSecp(namingAtTop(credential(evmHolder, edType), ED25519_2020_CONTEXT_URL)),
+    ).resolves.toBeDefined();
+  });
+
+  it("refuses one whose credential names only the presentation's suite", async () => {
+    await expect(
+      signEd(namingAtTop(credential(solanaHolder, secpType), ED25519_2020_CONTEXT_URL)),
+    ).rejects.toThrow(`its ${secpType} proof must name ${SECP256K1_RECOVERY_CONTEXT_URL}`);
   });
 
   it("signs a proof of the presentation's own suite with or without a context, as before", async () => {

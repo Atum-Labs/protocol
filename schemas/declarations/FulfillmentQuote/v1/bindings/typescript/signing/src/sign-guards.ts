@@ -20,8 +20,9 @@ export function rejectCallerSuppliedVC(quote: {
 // The suite context that defines each proof type these signers produce. A
 // credential's proof is read under the presentation's contexts, and each
 // presentation names one suite, so a proof of the other suite is defined only
-// when it names its own suite's context in its own @context, as every
-// credential signed with these libraries does.
+// when its suite's context is named in the proof's own @context, as every
+// credential signed with these libraries does, or in the credential's, which
+// JSON-LD carries into its proof.
 const PROOF_SUITE_CONTEXTS: Record<string, string> = {
   EcdsaSecp256k1RecoverySignature2020: SECP256K1_RECOVERY_CONTEXT_URL,
   Ed25519Signature2020: ED25519_2020_CONTEXT_URL,
@@ -33,11 +34,12 @@ function namesContext(context: unknown, url: string): boolean {
 }
 
 // assertCredentialProofsDefined throws when a credential's proof is of the
-// other suite than the presentation and does not name that suite's context in
-// its own @context: its type would be a term no context of the presentation
-// defines, so the holder's signature would not cover it the same way in every
-// implementation. A proof of the presentation's own suite, or of a type
-// neither suite defines, is left to the existing checks.
+// other suite than the presentation and neither the proof's own @context nor
+// the credential's names that suite's context: its type would be a term no
+// context of the presentation defines, so the holder's signature would not
+// cover it the same way in every implementation. A proof of the presentation's
+// own suite, or of a type neither suite defines, is left to the existing
+// checks. The Go twin is checkCredentialProofsDefined.
 export function assertCredentialProofsDefined(
   verifiableCredentials: readonly unknown[],
   presentationSuiteContext: string,
@@ -52,9 +54,10 @@ export function assertCredentialProofsDefined(
       const suite = typeof type === "string" ? PROOF_SUITE_CONTEXTS[type] : undefined;
       if (suite === undefined || suite === presentationSuiteContext) continue;
       if (namesContext((proof as { "@context"?: unknown })["@context"], suite)) continue;
+      if (namesContext((vc as { "@context"?: unknown })["@context"], suite)) continue;
       throw new Error(
-        `verifiableCredential[${i}]: its ${type} proof must name ${suite} in its own @context, ` +
-          `since this presentation is signed under ${presentationSuiteContext}`,
+        `verifiableCredential[${i}]: its ${type} proof must name ${suite} in its own @context ` +
+          `or the credential's, since this presentation is signed under ${presentationSuiteContext}`,
       );
     }
   });
