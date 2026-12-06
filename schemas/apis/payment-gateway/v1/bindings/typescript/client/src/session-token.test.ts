@@ -211,6 +211,29 @@ describe('signSessionPresentation for Tron and Solana holders', () => {
     expect(signDigest).not.toHaveBeenCalled();
   });
 
+  // A Tron account is base58check, so the same letters in another case are another spelling,
+  // no one's account: the signer is compared with it exactly, as the verifiers compare it.
+  it("refuses a Tron holder whose account differs from the signer's only in letter case", async () => {
+    const account = tronBase58(wallet.address);
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const i = [...account].findIndex((c, at) => {
+      const other = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase();
+      return at > 0 && other !== c && alphabet.includes(other);
+    });
+    const c = account[i];
+    const cased =
+      account.slice(0, i) +
+      (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()) +
+      account.slice(i + 1);
+    const signDigest = jest.fn(signer.signDigest);
+    await expect(
+      signSessionPresentation(
+        options(`did:pkh:tron:shasta:${cased}`, { getAddress: signer.getAddress, signDigest }),
+      ),
+    ).rejects.toThrow(/which is not the Tron account/);
+    expect(signDigest).not.toHaveBeenCalled();
+  });
+
   it('refuses a Tron holder named by its hex address', async () => {
     await expect(
       signSessionPresentation(options(`did:pkh:tron:shasta:${wallet.address}`, signer)),

@@ -465,6 +465,20 @@ describe('signDeclaration for a Tron account', () => {
     });
   });
 
+  // The verifiers read a did:pkh prefix in any case, so a method written did:pkh:TRON signs and
+  // verifies as the same account.
+  it('takes a Tron verificationMethod whose prefix is written in another case', async () => {
+    const method = tronMethod.replace('did:pkh:tron:', 'did:pkh:TRON:');
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: method,
+      created: CREATED,
+    });
+    expect(signed.proof.verificationMethod).toBe(method);
+    await expect(verifyDeclaration(signed)).resolves.toMatchObject({
+      signer: { address: wallet.address.toLowerCase() },
+    });
+  });
+
   it('refuses a document whose Tron account was changed after signing', async () => {
     const signed = await signDeclaration(tronRequest(), signer, {
       verificationMethod: tronMethod,
