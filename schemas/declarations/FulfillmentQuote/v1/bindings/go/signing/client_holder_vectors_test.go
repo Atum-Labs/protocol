@@ -38,8 +38,8 @@ func readClientHolderVectors(t *testing.T) clientHolderVectors {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
-	if len(v.SessionPresentations) != 2 {
-		t.Fatalf("want the tron and solana session presentations, got %d", len(v.SessionPresentations))
+	if len(v.SessionPresentations) != 3 {
+		t.Fatalf("want the tron and solana session presentations, and the solana one over a credential naming its suite at its top level, got %d", len(v.SessionPresentations))
 	}
 	return v
 }
@@ -66,6 +66,7 @@ func TestClientHolderVectors_SessionPresentationsVerifyAsTheirHolder(t *testing.
 	want := map[string]struct{ suite, network string }{
 		"tron session presentation":   {ProofTypeSecp256k1Recovery2020, "tron:shasta"},
 		"solana session presentation": {ProofTypeEd25519Signature2020, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"},
+		solanaTopLevelSuiteVector:     {ProofTypeEd25519Signature2020, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"},
 	}
 	for _, p := range v.SessionPresentations {
 		t.Run(p.Name, func(t *testing.T) {
@@ -118,27 +119,43 @@ func TestClientHolderVectors_SessionPresentationsAreBound(t *testing.T) {
 	}
 }
 
-// Both vectors carry a credential with a secp256k1 issuer proof, as Atum's issuer signs it; the
-// Solana presentation is signed under the ed25519 suite, so its credential's proof names its own
-// suite context, which is what lets the two presentations verify above.
+// solanaTopLevelSuiteVector is the Solana session presentation whose credential names its proof's
+// suite context at the credential's top level, the usual W3C shape, rather than on the proof.
+const solanaTopLevelSuiteVector = "solana session presentation, its credential naming the suite at its top level"
+
+// Every vector carries a credential with a secp256k1 issuer proof, as Atum's issuer signs it. The
+// Solana presentations are signed under the ed25519 suite, so the credential names the proof's
+// suite context: on its proof, as Atum's issuer writes it, or at its top level, which JSON-LD
+// carries into the proof. Either is what lets the presentations verify above, so a TypeScript
+// signer and these verifiers read that shape alike.
 func TestClientHolderVectors_CredentialsCarryASecp256k1IssuerProof(t *testing.T) {
 	v := readClientHolderVectors(t)
 	for _, p := range v.SessionPresentations {
 		t.Run(p.Name, func(t *testing.T) {
 			var vp struct {
 				VerifiableCredential []struct {
-					Proof map[string]any `json:"proof"`
+					Context []any          `json:"@context"`
+					Proof   map[string]any `json:"proof"`
 				} `json:"verifiableCredential"`
 			}
 			if err := json.Unmarshal(p.Presentation, &vp); err != nil || len(vp.VerifiableCredential) != 1 {
 				t.Fatalf("want one credential: %v", err)
 			}
-			proof := vp.VerifiableCredential[0].Proof
+			credential := vp.VerifiableCredential[0]
+			proof := credential.Proof
 			if proof["type"] != ProofTypeSecp256k1Recovery2020 {
 				t.Fatalf("credential proof type = %v, want %s", proof["type"], ProofTypeSecp256k1Recovery2020)
 			}
-			if strings.HasPrefix(p.Name, "solana") && proof["@context"] != secp256k1Recovery2020V2CtxURL {
-				t.Fatalf("solana credential proof @context = %v, want %s", proof["@context"], secp256k1Recovery2020V2CtxURL)
+			switch {
+			case p.Name == solanaTopLevelSuiteVector:
+				if _, named := proof["@context"]; named || !namesContext(credential.Context, secp256k1Recovery2020V2CtxURL) {
+					t.Fatalf("credential @context = %v, proof @context = %v; want %s at the top level and none on the proof",
+						credential.Context, proof["@context"], secp256k1Recovery2020V2CtxURL)
+				}
+			case strings.HasPrefix(p.Name, "solana"):
+				if proof["@context"] != secp256k1Recovery2020V2CtxURL {
+					t.Fatalf("solana credential proof @context = %v, want %s", proof["@context"], secp256k1Recovery2020V2CtxURL)
+				}
 			}
 		})
 	}

@@ -75,7 +75,8 @@ const didOf = (holder: Holder) => `did:pkh:${holder.chain}:${holder.account}`;
 //
 // Both credentials carry a secp256k1 issuer proof, as Atum's issuer signs them. The Solana one
 // travels in an ed25519 presentation, so its proof names its suite's context in its own @context,
-// as the issuer writes it; the presentation signers refuse such a proof without it.
+// as the issuer writes it; the presentation signers refuse such a proof when neither it nor the
+// credential names that context.
 const SECP256K1_SUITE_CONTEXT = 'https://w3id.org/security/suites/secp256k1recovery-2020/v2';
 
 function credentialFor(holder: Holder) {
@@ -97,6 +98,18 @@ function credentialFor(holder: Holder) {
       proofPurpose: 'assertionMethod',
     },
   };
+}
+
+// The same credential in the usual W3C shape: the suite's context named at the credential's top
+// level, none on its proof. JSON-LD carries the credential's context into its proof, so Go and
+// TypeScript read the proof's type alike, and the Go verifiers must accept the presentation.
+function credentialNamingItsSuiteAtTheTop(holder: Holder) {
+  const { '@context': context, proof, ...rest } = credentialFor(holder);
+  const { '@context': _proofContext, ...bareProof } = proof as typeof proof & {
+    '@context'?: string;
+  };
+  void _proofContext;
+  return { '@context': [...context, SECP256K1_SUITE_CONTEXT], ...rest, proof: bareProof };
 }
 
 function paymentRequestFor(holder: Holder): PaymentRequest {
@@ -197,12 +210,24 @@ async function buildVectors(): Promise<HolderVectors> {
       });
     }
   }
+  const solana = HOLDERS.find((h) => h.name === 'solana')!;
+  sessionPresentations.push({
+    name: 'solana session presentation, its credential naming the suite at its top level',
+    holder: didOf(solana),
+    presentation: await signSessionPresentation({
+      credentials: [credentialNamingItsSuiteAtTheTop(solana)],
+      signer: solana.signer,
+      nonce: NONCE,
+      created: CREATED,
+    }),
+  });
   return {
     description:
       'Session presentations, payment requests and quote requests that payment-gateway-client ' +
       'signs for a Tron holder (secp256k1) and a Solana holder (ed25519). Each presentation must ' +
-      'verify as its holder against the nonce and domain below; each request must recover its ' +
-      'signer as that account on its source chain.',
+      'verify as its holder against the nonce and domain below, the Solana one also with its ' +
+      "credential's secp256k1 suite context named at the credential's top level rather than on " +
+      'its proof; each request must recover its signer as that account on its source chain.',
     regenerate: REGEN,
     created: CREATED,
     nonce: NONCE,
@@ -226,7 +251,7 @@ describe('Solana and Tron holder vectors', () => {
     expect(committed).toEqual(built);
   });
 
-  it('refuses a Solana presentation whose secp256k1 credential proof names no suite context', async () => {
+  it('refuses a Solana presentation whose secp256k1 credential proof has its suite context nowhere', async () => {
     const solana = HOLDERS.find((h) => h.name === 'solana')!;
     const credential = credentialFor(solana) as { proof: Record<string, unknown> };
     delete credential.proof['@context'];
@@ -238,7 +263,7 @@ describe('Solana and Tron holder vectors', () => {
         created: CREATED,
       }),
     ).rejects.toThrow(
-      `its EcdsaSecp256k1RecoverySignature2020 proof must name ${SECP256K1_SUITE_CONTEXT} in its own @context`,
+      `its EcdsaSecp256k1RecoverySignature2020 proof must name ${SECP256K1_SUITE_CONTEXT} in its own @context or the credential's`,
     );
   });
 

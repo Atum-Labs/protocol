@@ -519,9 +519,11 @@ these throw before the presentation is sent.
 
 A Solana holder's presentation is signed under the ed25519 suite, while a Known to Atum credential
 carries a secp256k1 issuer proof. That proof names its suite's context in its own `@context`, as
-Atum's issuer writes it, which is what lets it travel in an ed25519 presentation. A credential whose
-proof is of the other suite than the presentation and names no such context is refused before
-anything is signed, whatever the holder.
+Atum's issuer writes it, which is what lets it travel in an ed25519 presentation. A credential that
+names the suite's context at its top level instead, with none on its proof, travels too: JSON-LD
+carries a credential's `@context` into its proof. A credential whose proof is of the other suite
+than the presentation, with that suite's context named neither on the proof nor on the credential,
+is refused before anything is signed, whatever the holder.
 
 The requests the session vouches for are signed by the same account. A Solana holder passes its
 `verificationMethod` to `signDeclaration`, as for [the identity envelope](#the-identity-envelope).

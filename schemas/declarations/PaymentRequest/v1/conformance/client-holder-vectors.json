@@ -1,5 +1,5 @@
 {
-  "description": "Session presentations, payment requests and quote requests that payment-gateway-client signs for a Tron holder (secp256k1) and a Solana holder (ed25519). Each presentation must verify as its holder against the nonce and domain below; each request must recover its signer as that account on its source chain.",
+  "description": "Session presentations, payment requests and quote requests that payment-gateway-client signs for a Tron holder (secp256k1) and a Solana holder (ed25519). Each presentation must verify as its holder against the nonce and domain below, the Solana one also with its credential's secp256k1 suite context named at the credential's top level rather than on its proof; each request must recover its signer as that account on its source chain.",
   "regenerate": "REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/holder-vectors.test.ts",
   "created": "2026-04-01T00:00:00.000Z",
   "nonce": {
@@ -89,6 +89,56 @@
             },
             "proof": {
               "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+              "type": "EcdsaSecp256k1RecoverySignature2020",
+              "created": "2026-04-01T00:00:00.000Z",
+              "verificationMethod": "did:web:issuer.example#issuer-key-1",
+              "proofPurpose": "assertionMethod"
+            }
+          }
+        ],
+        "proof": {
+          "type": "Ed25519Signature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8#blockchainAccountId",
+          "proofPurpose": "authentication",
+          "challenge": "client-holder-vectors-nonce",
+          "domain": "did:web:auth.example",
+          "proofValue": "z4CNkjohDkJbBVbtf8ykTnA8zh5pMiKMBegt1QkCsvjPNEYZiEjZAiRMr1KuAb5kAFB78zCqHBQ9vRGJa3H3u3q35"
+        }
+      }
+    },
+    {
+      "name": "solana session presentation, its credential naming the suite at its top level",
+      "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+      "presentation": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "type": [
+          "VerifiablePresentation"
+        ],
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+        "verifiableCredential": [
+          {
+            "@context": [
+              "https://www.w3.org/2018/credentials/v1",
+              "https://schemas.atum.xyz/credentials/known-to-atum/v2",
+              "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+            ],
+            "id": "urn:uuid:00000000-0000-4000-8000-00000000501a",
+            "type": [
+              "VerifiableCredential",
+              "KnownToAtumVerifiableCredential"
+            ],
+            "issuer": "did:web:issuer.example",
+            "issuanceDate": "2026-04-01T00:00:00.000Z",
+            "credentialSubject": {
+              "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+              "role": "psp"
+            },
+            "proof": {
               "type": "EcdsaSecp256k1RecoverySignature2020",
               "created": "2026-04-01T00:00:00.000Z",
               "verificationMethod": "did:web:issuer.example#issuer-key-1",
