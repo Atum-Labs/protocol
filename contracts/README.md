@@ -168,7 +168,7 @@ hand, not in CI.
   path, `@atum-labs/evm-escrow-encoding/dist/generated/abi`. They are kept out of the
   package index so the packages that bundle it do not ship them.
 - **SVM:** `svm/bindings/typescript/escrow-encoding/src/generated/{escrow,fulfillment_proxy}.json`
-  describe the v4 programs. Events emitted by the pre-v4 programs have a different layout;
+  describe the current source. Events emitted by the pre-v4 programs have a different layout;
   decode them with `svm/bindings/typescript/escrow-encoding/idl-history/pre-v4/`. The IDLs' `address`
   is the crate's `declare_id!`, not a served program id. Take program ids from
   `svm/deployments-v*.json`.
@@ -178,8 +178,9 @@ hand, not in CI.
   for as long as any served proxy still has `strict_fulfill`, not only until v2 is deployed.
   `idl-history/v4/fulfillment_proxy.json` snapshots main's pre-v2 IDL. Mainnet predates
   [#295](https://github.com/Atum-Labs/protocol-old/pull/295) and uses a 12-account
-  `strict_fulfill` list. The snapshot has 13 accounts and is for event checks, not for building
-  mainnet transactions. Check a proxy that still serves `strict_fulfill` with
-  `check-deployed-events.mjs --program <proxy id> --idl idl-history/v4/fulfillment_proxy.json`;
-  the default run pairs events with the new instruction and reports them unpaired. The
-  `StrictFulfilled` layout is the same in both.
+  `strict_fulfill` list. The snapshot has a 13th account at the end. The event checker only uses
+  accounts in the first 12 positions, so the snapshot also works for mainnet event checks. Use
+  the deployed build's account list to build mainnet transactions. By default
+  `check-deployed-events.mjs` uses the v4 snapshots for both programs. To check a v2 proxy, use
+  `check-deployed-events.mjs --program <proxy id> --idl src/generated/fulfillment_proxy.json`
+  from the encoding package. The `StrictFulfilled` layout is the same in both.

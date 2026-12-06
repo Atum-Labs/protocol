@@ -36,7 +36,7 @@ that main served up to then. It describes `strict_fulfill` with a `nonce` argume
 
 `../../src/generated/fulfillment_proxy.json` now describes the build that replaces
 `strict_fulfill` with `strict_fulfill_v2`, so it cannot decode a transaction the served program
-produced. Use this snapshot to pair historical `strict_fulfill` instructions and events. The
+produced. The event checker uses this snapshot by default to pair v4 instructions and events. The
 `StrictFulfilled` event has the same 128-byte layout in both. For mainnet transaction building,
 use the account list from the deployed build.
 

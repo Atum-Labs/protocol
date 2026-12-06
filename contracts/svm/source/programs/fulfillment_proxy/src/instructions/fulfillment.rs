@@ -92,8 +92,8 @@ pub fn strict_fulfill_v2<'a>(
     // [strict_fulfilled, quote_hash]. Nothing creates an account there any more, so it is empty
     // unless the quote was paid under the old build, which makes it a set marker. This settler's own
     // marker is absent for such a quote even though it paid, so without this check it could pay the
-    // quote a second time at a fresh nonce. Prefunding the address does not matter: only a program
-    // owned account has data.
+    // quote a second time with fresh timing. Prefunding the address does not matter: only a
+    // program-owned account has data.
     // Both this marker and the one below are derived under the running program's id. A proxy
     // deployed at a new address sees neither for a quote paid on another proxy, so this check
     // closes the gap only for the same address. Keeping a payment on one proxy is the settler's
@@ -103,7 +103,7 @@ pub fn strict_fulfill_v2<'a>(
         ErrorCode::AlreadyFulfilled
     );
 
-    // Idempotency per settler: one strict fulfillment per (quote_hash, settler), across any nonce.
+    // Idempotency per settler: one strict fulfillment per (quote_hash, settler).
     // The marker's seeds include the settler, so another account that strict-fulfills the same
     // public quote_hash sets only its own marker and cannot block this settler.
     require!(
@@ -117,8 +117,8 @@ pub fn strict_fulfill_v2<'a>(
 
     // Only the time rules. Nothing here needs a replay record: the marker above is permanent and
     // per (quote_hash, settler), the settler signs the transaction, and the runtime refuses a
-    // resent one, so a second payment of the same quote by this settler is already refused at
-    // any nonce. The window is kept so the authorization time bounds are unchanged.
+    // resent one. The marker blocks a second payment of the same quote by this settler regardless
+    // of timing. The window keeps the authorization time bounds unchanged.
     check_time_window(issued_at, deadline, now)?;
 
     let to_balance_before = ctx.accounts.to_ata.amount;

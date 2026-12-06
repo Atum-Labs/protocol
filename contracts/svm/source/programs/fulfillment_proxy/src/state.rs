@@ -24,11 +24,11 @@ pub struct ProtocolConfig {
     pub pending_default_admin: Option<Pubkey>,
     /// Timestamp after which pending admin can accept transfer.
     pub pending_default_admin_accept_after_ts: Option<i64>,
-    /// When true, `strict_fulfill` requires the settler to be in `authorized_settlers`.
+    /// When true, `strict_fulfill_v2` requires the settler to be in `authorized_settlers`.
     /// Ships false (dormant) so a fresh redeploy behaves exactly like the prior program; the admin
     /// flips it on after the allowlist is provisioned, and can flip it back off (instant rollback).
     pub enforce_settler_allowlist: bool,
-    /// Settlers authorized to call `strict_fulfill` when enforcement is on. Bounded by
+    /// Settlers authorized to call `strict_fulfill_v2` when enforcement is on. Bounded by
     /// MAX_AUTHORIZED_SETTLERS; the account is pre-sized for the maximum at init so no realloc is
     /// needed as entries are added/removed.
     pub authorized_settlers: Vec<Pubkey>,
@@ -56,11 +56,11 @@ impl ProtocolConfig {
 }
 
 /// One-time marker that a given settler has strictly fulfilled a given `quote_hash`. Seeded by the
-/// quote hash and the settler, so a strict fulfillment is unique per (quote, settler) across any
-/// nonce. The quote hash is public before the destination fulfill, so a marker seeded by the quote
+/// quote hash and the settler, so a strict fulfillment is unique per (quote, settler).
+/// The quote hash is public before the destination fulfill, so a marker seeded by the quote
 /// hash alone could be set by any account to block the assigned settler; with the settler in the
 /// seeds, another account only marks its own slot. Never closed. Markers written before the
-/// settler joined the seeds sit at ["strict_fulfilled", quote_hash]; `strict_fulfill` refuses a quote
+/// settler joined the seeds sit at ["strict_fulfilled", quote_hash]; `strict_fulfill_v2` refuses a quote
 /// whose address there is not empty.
 /// Seeds: ["strict_fulfilled", quote_hash, settler]
 #[account]

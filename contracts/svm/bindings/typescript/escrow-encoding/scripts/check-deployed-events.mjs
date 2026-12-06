@@ -43,18 +43,18 @@ import { checkEvents, coverage, eventLayouts, programData } from './lib/deployed
 import { checkValues, crossCheck, summarize } from './lib/event-values.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const idlDir = join(here, '..', 'src', 'generated');
+const v4IdlDir = join(here, '..', 'idl-history', 'v4');
 const deployments = join(here, '..', '..', '..', '..', 'deployments-v4.json');
 
 const DEFAULT_RPC = {
   mainnet: 'https://api.mainnet-beta.solana.com',
   devnet: 'https://api.devnet.solana.com',
 };
-// The served v4 escrow's deposit takes the destination string, which src/generated no longer does,
-// so the escrow decodes with the idl-history/v4 snapshot of that program.
+// The programs in deployments-v4.json still use the v4 deposit and strict_fulfill instructions.
+// To check a newer deployment, pass its program address and IDL with --program and --idl.
 const IDL_BY_CONTRACT = {
-  Escrow: join(here, '..', 'idl-history', 'v4', 'escrow.json'),
-  FulfillmentProxy: join(idlDir, 'fulfillment_proxy.json'),
+  Escrow: join(v4IdlDir, 'escrow.json'),
+  FulfillmentProxy: join(v4IdlDir, 'fulfillment_proxy.json'),
 };
 // The accounting events v4 mainnet has actually emitted. Refunded and Fulfilled never have, so
 // requiring them would fail every mainnet run; they are reported, and --signature can cover them.
