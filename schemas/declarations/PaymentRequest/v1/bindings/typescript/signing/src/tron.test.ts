@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
-import { Wallet } from "ethers";
+import { Wallet, getBytes } from "ethers";
 import bs58 from "bs58";
 
+import { PAYMENT_REQUEST_CONTEXT_URL, SECP256K1_RECOVERY_CONTEXT_URL } from "./canonicalize.js";
+import { hashPaymentRequest } from "./hash.js";
+import { createDetachedJws } from "./jws.js";
 import { signPaymentRequest } from "./sign.js";
 import { verifyPaymentRequest } from "./verify.js";
 import { tronAddressOf, verificationMethodNamesSecp256k1Signer } from "./tron.js";
@@ -37,6 +40,41 @@ function tronDoc(): Record<string, unknown> {
       message_scheme: "TRON",
       signed_messages: [{ message: "0xdead", signature: "0xbeef" }],
     },
+  };
+}
+
+// The account with one letter in the other case that is still base58: a spelling of no one's
+// account, since base58check is case-sensitive.
+function inOtherCase(account: string): string {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  for (let i = 1; i < account.length; i++) {
+    const c = account[i];
+    const swapped = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase();
+    if (swapped !== c && alphabet.includes(swapped)) {
+      return account.slice(0, i) + swapped + account.slice(i + 1);
+    }
+  }
+  throw new Error(`${account} has no letter whose other case is base58`);
+}
+
+// A Tron document signed by the wallet with a proof naming `method`, built here rather than by
+// signPaymentRequest, which refuses a method that does not name the signer.
+async function signedNaming(method: string): Promise<Record<string, unknown>> {
+  const proofOptions = {
+    type: "EcdsaSecp256k1RecoverySignature2020" as const,
+    created: PINNED_CREATED,
+    verificationMethod: method,
+    proofPurpose: "assertionMethod",
+  };
+  const hashes = await hashPaymentRequest(tronDoc(), {
+    cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
+    proofOptions,
+  });
+  const signature = getBytes(wallet.signingKey.sign(hashes.signingInput).serialized);
+  return {
+    "@context": [PAYMENT_REQUEST_CONTEXT_URL, SECP256K1_RECOVERY_CONTEXT_URL],
+    ...tronDoc(),
+    proof: { ...proofOptions, jws: createDetachedJws(signature) },
   };
 }
 
@@ -99,6 +137,28 @@ describe("a Tron verificationMethod", () => {
         created: PINNED_CREATED,
       })
     ).rejects.toThrow(/does not name the signer's account/);
+  });
+
+  // The verifier compares a Tron account exactly and reads the namespace in any case, as Go's
+  // verificationMethodNamesSecp256k1Signer does. The Go twin is
+  // TestTypedProof_TronVerificationMethodSpelling.
+  it("refuses a method naming the signer's Tron account in another letter case", async () => {
+    await expect(verifyPaymentRequest(JSON.stringify(await signedNaming(TRON_METHOD)))).resolves.toMatchObject({
+      signerDID: `did:pkh:tron:shasta:${TRON}`,
+    });
+    const cased = inOtherCase(TRON);
+    await expect(
+      verifyPaymentRequest(JSON.stringify(await signedNaming(`did:pkh:tron:shasta:${cased}#blockchainAccountId`)))
+    ).rejects.toThrow(`signature recovers ${TRON} but the document claims ${cased}`);
+  });
+
+  it("verifies a method whose namespace is written TRON", async () => {
+    const signed = await signPaymentRequest(tronDoc() as never, KEY, {
+      verificationMethod: `did:pkh:TRON:shasta:${TRON}#blockchainAccountId`,
+      created: PINNED_CREATED,
+    });
+    const res = await verifyPaymentRequest(JSON.stringify(signed));
+    expect(res.signerAddress).toBe(wallet.address.toLowerCase());
   });
 
   it("refuses chainId beside it", async () => {
