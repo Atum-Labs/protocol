@@ -198,8 +198,13 @@ the program has no instruction to close them.
 
 This check covers the address the program runs at. Solana derives both marker addresses from the
 program id, so a proxy deployed at a new address sees empty markers for a quote paid on the old
-proxy and would accept it again. The program cannot close that gap: the settler must pin each
-payment to one proxy and keep its retries on it (CORE-4289).
+proxy and would accept it again. The same holds the other way: a quote paid through
+`strict_fulfill_v2` at the new address leaves its marker under the new program id, which the old
+proxy's `strict_fulfill` never reads, so the old proxy would accept it again too. This program does
+not close either gap. Closing the first would take a further read-only account derived under the old
+program's id, which this change does not add; the second cannot be closed from this program at all,
+because the old build is already deployed. Until then the settler must pin each payment to one proxy
+and keep its retries on it (CORE-4289).
 
 ### No replay bucket
 

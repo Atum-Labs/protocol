@@ -96,8 +96,9 @@ pub fn strict_fulfill_v2<'a>(
     // program-owned account has data.
     // Both this marker and the one below are derived under the running program's id. A proxy
     // deployed at a new address sees neither for a quote paid on another proxy, so this check
-    // closes the gap only for the same address. Keeping a payment on one proxy is the settler's
-    // job (CORE-4289).
+    // closes the gap only for the same address. The same holds the other way: the old proxy never
+    // reads the markers this instruction sets. Keeping a payment on one proxy is the settler's job
+    // (CORE-4289).
     require!(
         ctx.accounts.legacy_strict_fulfillment.data_is_empty(),
         ErrorCode::AlreadyFulfilled
