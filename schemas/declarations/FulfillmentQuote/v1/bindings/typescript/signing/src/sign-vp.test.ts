@@ -30,7 +30,10 @@ function fixtureVC(id = "urn:uuid:vc-1"): VerifiableCredential {
       id: "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
       knownToAtum: true,
     },
+    // An issuer's proof names its suite's context, so the credential travels
+    // in an ed25519 presentation as well as a secp256k1 one.
     proof: {
+      "@context": SECP256K1_RECOVERY_CONTEXT_URL,
       type: "EcdsaSecp256k1RecoverySignature2020",
       created: "2026-01-01T00:00:00Z",
       verificationMethod:

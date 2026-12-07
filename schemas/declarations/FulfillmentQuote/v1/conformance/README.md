@@ -164,8 +164,8 @@ Its document must be the parsed context, an object with an `@context` member.
 `credential-context-document-refusals.json` lists context documents, each as
 JSON text, and whether the same checks refuse them. A document is accepted only
 when its `@context` (an object, a URL or a list of them, scoped contexts
-included) sets no keyword but `@version`, `@protected`, `@propagate`,
-`@language` and `@direction`, and every term:
+included) sets no keyword but `@version`, `@protected`, `@language` and
+`@direction` (`@propagate` is refused, `true` or `false`), and every term:
 
 - has a name that is not empty and has no colon;
 - maps to an IRI, written in full or as a compact IRI whose prefix is a prefix

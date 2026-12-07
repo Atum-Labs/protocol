@@ -100,7 +100,10 @@ function contextValueProblem(ctx: unknown): string | undefined {
 function contextObjectProblem(ctx: Members): string | undefined {
   for (const key of sortedKeys(ctx)) {
     if (key.startsWith("@")) {
-      if (!["@version", "@protected", "@propagate", "@language", "@direction"].includes(key)) {
+      // @propagate is refused, whatever its value: a context that stops
+      // propagating changes which contexts a credential's subject and proof
+      // are read under, and jsonld.js and json-gold disagree on what it drops.
+      if (!["@version", "@protected", "@language", "@direction"].includes(key)) {
         return `must not set ${key}`;
       }
       continue;

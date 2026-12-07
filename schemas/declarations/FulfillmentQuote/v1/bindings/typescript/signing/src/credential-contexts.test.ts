@@ -33,3 +33,23 @@ describe("checkCredentialContexts: context documents", () => {
     expect(() => checkCredentialContexts({}, "test")).not.toThrow();
   });
 });
+
+// Mirror of credential_contexts_test.go's TestCheckCredentialContexts_RefusesPropagate:
+// a supplied context that sets @propagate is refused, false or true, at its top
+// level or in a scoped context. With @propagate false, jsonld.js and json-gold read
+// a credential's proof and subject under different contexts.
+describe("checkCredentialContexts: @propagate", () => {
+  const url = "https://partner.example/credentials/v1";
+  it.each([
+    ["@propagate false", { "@propagate": false, pt: `${url}#`, riskScore: "pt:riskScore" }],
+    ["@propagate true", { "@propagate": true, pt: `${url}#`, riskScore: "pt:riskScore" }],
+    [
+      "@propagate false in a scoped context",
+      { Card: { "@id": `${url}#Card`, "@context": { "@propagate": false, last4: `${url}#last4` } } },
+    ],
+  ])("refuses %s", (_name, context) => {
+    expect(() => checkCredentialContexts({ [url]: { "@context": context } }, "test")).toThrow(
+      new Error(`test: credential context refused: "${url}" must not set @propagate`),
+    );
+  });
+});

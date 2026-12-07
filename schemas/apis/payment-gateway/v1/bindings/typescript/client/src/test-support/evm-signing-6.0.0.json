@@ -1,0 +1,85 @@
+{
+  "version": "6.0.0",
+  "sessionPresentation": {
+    "@context": [
+      "https://www.w3.org/2018/credentials/v1",
+      "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+      "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+    ],
+    "type": ["VerifiablePresentation"],
+    "holder": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+    "verifiableCredential": [
+      {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.xyz/credentials/known-to-atum/v1"
+        ],
+        "id": "urn:uuid:1f1c1b3a-0000-4000-8000-00000000acce",
+        "type": ["VerifiableCredential", "KnownToAtumVerifiableCredential"],
+        "issuer": "did:web:issuer.example",
+        "issuanceDate": "2026-04-01T00:00:00.000Z",
+        "credentialSubject": {
+          "id": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+          "role": "psp"
+        },
+        "proof": {
+          "type": "EcdsaSecp256k1RecoverySignature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:web:issuer.example#issuer-key-1",
+          "proofPurpose": "assertionMethod"
+        }
+      }
+    ],
+    "proof": {
+      "type": "EcdsaSecp256k1RecoverySignature2020",
+      "created": "2026-04-01T00:00:00.000Z",
+      "verificationMethod": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266#blockchainAccountId",
+      "proofPurpose": "authentication",
+      "challenge": "R2lwbmZ0c2Z3c2Z3c2Z3c2Z3c2Z3c2Z3c2Z3c2Z3c2Z",
+      "domain": "did:web:auth.example",
+      "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..P1VvjSoF_krhArk9z24OePhYQ9qqo3xZwdcPgDLnNAghvtgcOUI-Ag-jFo_Yfk6VKobj4aW5aNAW2vYYz0rI0hw"
+    }
+  },
+  "declaration": {
+    "@context": [
+      "https://schemas.atum.network/declarations/PaymentRequest/v1/context.jsonld",
+      "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+    ],
+    "version": "1.0",
+    "request_id": "req-declaration-1",
+    "source": {
+      "account": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+      "asset_identifier": "eip155:1/erc20:0xA0b86a33E6441E13acB9c4A4948ee8C4605A6a5A"
+    },
+    "destination": [
+      {
+        "account": "0x0000000000000000000000000000000000000002",
+        "asset_identifier": "eip155:1/erc20:0xbbb"
+      }
+    ],
+    "fulfillment_amount": "1000000",
+    "quote_deadline": "2030-01-01T00:00:00Z",
+    "fulfillment_deadline": "2030-01-02T00:00:00Z",
+    "escrow_contract_address": "0x0000000000000000000000000000000000000003",
+    "fulfillment_verifier": {
+      "account": "0x0000000000000000000000000000000000000004",
+      "endpoint": "https://veri-fill.example.com"
+    },
+    "sender_auth": {
+      "message_scheme": "EVM_PERMIT2",
+      "signed_messages": [
+        {
+          "message": "0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f",
+          "signature": "0xabcdef1234567890"
+        }
+      ]
+    },
+    "proof": {
+      "type": "EcdsaSecp256k1RecoverySignature2020",
+      "created": "2026-04-01T00:00:00.000Z",
+      "verificationMethod": "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266#blockchainAccountId",
+      "proofPurpose": "assertionMethod",
+      "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..qLAUKzDr7pzGBbbSALfuHlL_1TJPoC8kUj3NoimKFPxguRoTibzgYKR_lDCVZDqhOzzJwGEGEtA5jGeDe4-nFBw"
+    }
+  }
+}

@@ -95,6 +95,7 @@ export type {
   SessionNonce,
   SignedSessionPresentation,
   SignSessionPresentationOptions,
+  SessionSigner,
   RequestSessionTokenOptions,
   SessionToken,
   SessionFetch,
