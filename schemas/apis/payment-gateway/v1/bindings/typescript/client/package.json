@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/payment-gateway-client",
-  "version": "6.0.0",
+  "version": "6.1.0-rc.2",
   "description": "TypeScript client for Atum Payment Gateway API",
   "author": "Atum Labs, Inc.",
   "homepage": "https://github.com/Atum-Labs/protocol/tree/main/schemas/apis/payment-gateway/v1/bindings/typescript/client#readme",
