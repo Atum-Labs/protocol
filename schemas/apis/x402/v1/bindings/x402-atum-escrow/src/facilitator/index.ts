@@ -432,7 +432,11 @@ export class AtumEscrowFacilitatorScheme implements SchemeNetworkFacilitator {
     return [];
   }
 
-  /** No mechanism-specific `/supported` extra at this layer (the host injects token lists). */
+  /**
+   * No mechanism-specific `/supported` extra at this layer. Atum's hosted facilitator adds
+   * `extra.tokens`: the network's token addresses, each in the form `PaymentRequirements.asset`
+   * takes. A host built on this scheme publishes no list unless it adds one.
+   */
   getExtra(_network: Network): Record<string, unknown> | undefined {
     return undefined;
   }

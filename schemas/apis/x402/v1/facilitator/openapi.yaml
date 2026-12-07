@@ -163,7 +163,12 @@ paths:
         - name: token
           in: query
           required: false
-          description: Filter to a token by symbol or CAIP-19 asset id.
+          description: >-
+            Filter by token. Accepts a symbol (case-insensitive), a CAIP-19 asset type, or a bare
+            token address, at most 200 bytes after percent-decoding. A bare address is compared
+            under the address rules of each kind's network, so the same address can match kinds on
+            several networks. Only kinds that publish a token list can match; a kind without one is
+            never kept.
           schema:
             type: string
         - name: limit
@@ -596,9 +601,20 @@ components:
           description: CAIP-2 chain id.
         extra:
           type: object
-          description: Per-kind detail; supported tokens for the network are listed here.
+          description: >-
+            Per-kind detail beyond scheme and network; the extension point for anything a kind
+            adds. Absent when the facilitator publishes nothing for the kind.
           properties:
             tokens:
               type: array
+              minItems: 1
+              uniqueItems: true
+              description: >-
+                The token addresses the facilitator accepts for settlement on this network,
+                sorted by byte order. Each entry is a bare address in the form
+                PaymentRequirements.asset takes, so a client can copy it into asset unchanged; the
+                kind's network supplies the chain, so an entry is not a CAIP-19 asset type. When
+                tokens is absent, no list is published for the network; that does not mean no
+                token is accepted.
               items:
                 type: string
