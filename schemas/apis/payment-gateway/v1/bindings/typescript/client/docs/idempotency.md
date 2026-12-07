@@ -45,7 +45,7 @@ created the first time and creates nothing new:
 | Endpoint | A repeat returns | And does not |
 | -- | -- | -- |
 | `submitPayment` | the original payment — same `payment_id`, status and receipt | create a second payment or broadcast a second deposit |
-| `createQuoteRequest` | the original batch — same `quote_request_id` and its quotes | open a second batch or re-broadcast to settlement agents |
+| `createQuoteRequest` | the original batch — same `quote_request_id` and its quotes, with its `status` now | open a second batch or re-broadcast to settlement agents |
 
 This holds whether you use the SDK or call the API directly, as long as you send a
 stable `request_id` and reuse it on retry.
@@ -182,6 +182,11 @@ If you lose the create response, re-send the request. You get your
 your `quote_deadline` has expired while holding no id to look the batch up with.
 The collection window is short, so by the time you retry it usually *has* expired;
 that is exactly the case the deadline exemption exists to cover.
+
+`status` on that answer is the batch's state now, the value `getQuoteRequestStatus`
+returns: `awarded` means one of its quotes was already awarded, and `expired` means
+it holds quotes and every one is past its `award_deadline`, so a new attempt needs a
+new `request_id`.
 
 ## Chain-specific behavior
 

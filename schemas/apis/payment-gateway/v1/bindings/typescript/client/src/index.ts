@@ -127,6 +127,12 @@ export type {
 
 // Re-export all auto-generated code except the client we're extending
 export * from './generated/types.gen';
+// The generator numbers inline enums and merges identical ones, so these two names left its
+// output when the create-response statuses widened. Kept so imports resolve.
+/** @deprecated Use `QuoteRequestAccepted['status']`: all four statuses, not only `'collecting'`. */
+export type status4 = import('./generated/types.gen').QuoteRequestAccepted['status'];
+/** @deprecated Use `QuoteRequestStatusResponse['status']`. */
+export type status5 = import('./generated/types.gen').QuoteRequestStatusResponse['status'];
 export { parseAssetIdentifier, assetChainId } from './asset-identifier';
 export type { ParsedAssetIdentifier } from './asset-identifier';
 export { capFromQuote } from './cap-from-quote';

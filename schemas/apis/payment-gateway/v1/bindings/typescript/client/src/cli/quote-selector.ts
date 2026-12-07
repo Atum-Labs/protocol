@@ -4,7 +4,7 @@
  */
 
 import type { TokenInfos } from './token-amount';
-import { alignRows, awardDeadlineOf, quoteCells, type ListedQuote } from './quote-table';
+import { alignRows, awardDeadlineOf, isAwarded, quoteCells, type ListedQuote } from './quote-table';
 import { printable } from './terminal';
 
 /** `up`, `down`, `enter`, `quit`, or a digit `1`-`9` that moves to that row. */
@@ -40,7 +40,7 @@ export function createQuoteSelector<T extends ListedQuote>(
     const quote = quotes[i];
     if (quote === undefined) return false;
     // An awarded quote is the retry of its award, which the gateway replays after the deadline.
-    if ('awarded_payment_id' in quote && quote.awarded_payment_id) return true;
+    if (isAwarded(quote)) return true;
     const deadline = awardDeadlineOf(quote);
     return !Number.isNaN(deadline) && deadline > at;
   };

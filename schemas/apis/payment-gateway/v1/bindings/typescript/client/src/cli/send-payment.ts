@@ -31,6 +31,7 @@ import { loadTurnkeyConfigFromEnv } from './turnkey-env';
 import { promptPrivateKey } from './prompt-private-key';
 import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
+import { gatewayLine, isNotFound } from './gateway-line';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -265,6 +266,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
     // Hoisted for the same reason as requestId: the failure path reads the document's deadline to
     // decide which recovery to advise.
     let submittedRequest: PaymentRequest | undefined;
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -310,7 +312,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           `submitting request_id ${requestId} (quote_deadline ${prepared.quote_deadline})`,
         );
         const submittedCode = await submitAndReport({
-          client: new PaymentGatewayClient({ BASE: options.gateway }),
+          client,
           paymentRequest: prepared,
           requestId,
           autoAccept: options.autoAccept,
@@ -374,7 +376,6 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           ? getSenderAuthAdapter(sourceChainId).deriveDelegateSigner?.(privateKey)
           : undefined;
 
-      const client = new PaymentGatewayClient({ BASE: options.gateway });
       const allowed: string[] = [...options.allowSettler, ...options.whitelistSettler];
       const paymentRequest = await client.preparePaymentRequest({
         depositor: sender,
@@ -468,6 +469,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // For non-API errors (network, parsing, etc.), use human-readable output
         console.error('\n❌ Error:', error instanceof Error ? error.message : String(error));
       }
+      if (isNotFound(error)) console.error(gatewayLine(client));
 
       // The failure path is exactly when a retry matters — surface the id to reuse. (This is not
       // a claim the payment failed cleanly; a submit may have reached the gateway. Reusing the id
