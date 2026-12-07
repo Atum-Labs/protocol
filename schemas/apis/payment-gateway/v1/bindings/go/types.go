@@ -149,6 +149,11 @@ const (
 	TimelineStepStatusSkipped    TimelineStepStatus = "skipped"
 )
 
+// AuthorizationErrorBody The body of a `401` or `500` from POST /v1/payments/authorizations, in one of two shapes. An `ErrorResponse` when the request was refused, or failed, before authorization was attempted. An `AuthorizationResult` with `status: error` when it carries an authorization outcome. `code`, which only the first defines, tells them apart.
+type AuthorizationErrorBody struct {
+	union json.RawMessage
+}
+
 // AuthorizationResult The result of a counterparty authorization request. Contains either
 // the PSP's authorization decision (authorized/declined with proof) or
 // an error indicating why authorization could not be completed.
@@ -2182,6 +2187,68 @@ type PreparePaymentJSONRequestBody = PreparePaymentRequest
 
 // CreateQuoteRequestJSONRequestBody defines body for CreateQuoteRequest for application/json ContentType.
 type CreateQuoteRequestJSONRequestBody = CreateQuoteRequest
+
+// AsErrorResponse returns the union data inside the AuthorizationErrorBody as a ErrorResponse
+func (t AuthorizationErrorBody) AsErrorResponse() (ErrorResponse, error) {
+	var body ErrorResponse
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromErrorResponse overwrites any union data inside the AuthorizationErrorBody as the provided ErrorResponse
+func (t *AuthorizationErrorBody) FromErrorResponse(v ErrorResponse) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeErrorResponse performs a merge with any union data inside the AuthorizationErrorBody, using the provided ErrorResponse
+func (t *AuthorizationErrorBody) MergeErrorResponse(v ErrorResponse) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsAuthorizationResult returns the union data inside the AuthorizationErrorBody as a AuthorizationResult
+func (t AuthorizationErrorBody) AsAuthorizationResult() (AuthorizationResult, error) {
+	var body AuthorizationResult
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAuthorizationResult overwrites any union data inside the AuthorizationErrorBody as the provided AuthorizationResult
+func (t *AuthorizationErrorBody) FromAuthorizationResult(v AuthorizationResult) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAuthorizationResult performs a merge with any union data inside the AuthorizationErrorBody, using the provided AuthorizationResult
+func (t *AuthorizationErrorBody) MergeAuthorizationResult(v AuthorizationResult) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t AuthorizationErrorBody) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *AuthorizationErrorBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
 
 // AsChainDefaults returns the union data inside the GetDefaultsResult as a ChainDefaults
 func (t GetDefaultsResult) AsChainDefaults() (ChainDefaults, error) {

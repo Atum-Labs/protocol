@@ -74,6 +74,18 @@ indefinitely.
     }
 } as const;
 
+export const $AuthorizationErrorBody = {
+    description: 'The body of a `401` or `500` from POST /v1/payments/authorizations, in one of two shapes. An `ErrorResponse` when the request was refused, or failed, before authorization was attempted. An `AuthorizationResult` with `status: error` when it carries an authorization outcome. `code`, which only the first defines, tells them apart.',
+    oneOf: [
+        {
+            '$ref': '#/components/schemas/ErrorResponse'
+        },
+        {
+            '$ref': '#/components/schemas/AuthorizationResult'
+        }
+    ]
+} as const;
+
 export const $PaymentRequest = {
     description: 'Structured payment request with sender authorization and optional W3C Verifiable Credentials',
     type: 'object',

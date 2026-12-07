@@ -276,9 +276,11 @@ export class AuthorizationsService {
                 400: `The request was rejected before authorization was attempted, so no
 authorization outcome exists.
 `,
-                401: `The counterparty's proof was rejected (\`PROOF_INVALID\` or \`PROOF_STALE\`).
-This is an authorization outcome, so the body is an \`AuthorizationResult\`
-with \`status: error\`.
+                401: `Either shape, depending on what was refused. A request refused before
+authorization was attempted, because it does not prove its originator, returns
+\`ErrorResponse\` with \`code\` \`UNAUTHENTICATED\`, as on POST /v1/payments. A
+rejected counterparty proof (\`PROOF_INVALID\` or \`PROOF_STALE\`) is an
+authorization outcome, so it returns \`AuthorizationResult\` with \`status: error\`.
 `,
                 404: `Counterparty not found (no registration for the resolved DID). An
 authorization outcome, so the body is an \`AuthorizationResult\` with
