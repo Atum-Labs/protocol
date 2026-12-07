@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client resolves the Known to Atum v2 credential context, `https://schemas.atum.xyz/credentials/known-to-atum/v2`, beside v1. v2 adds the `quoteAwarder` and `merchant` roles.
 - The bundled payment gateway client can attach a partner's credential to the identity envelope and check an envelope and a credential's proof, and its signing library's presentation verifier refuses an invalid clock and reads a presentation as the Go verifier does. This package builds no identity envelopes and verifies no presentations, so its payments are unchanged.
 - The bundled payment gateway client types the optional `settler_identity` that GET status and a completed payment return, the winning settler as it presented itself on its quote, and adds `verifySettlerIdentity` to its signing entry point. `settle` does not read either, so payments made through this package behave as before.
+- The bundled payment gateway client signs session presentations for Tron and Solana holders, signs and verifies payment and quote requests that name a Tron account, and refuses a credential in a presentation whose proof is of the other signature suite unless that suite's context is named. This package requests no session tokens and signs or verifies no presentations or declarations, so its payments are unchanged.
 
 ## [0.7.1] - 2026-11-16
 
