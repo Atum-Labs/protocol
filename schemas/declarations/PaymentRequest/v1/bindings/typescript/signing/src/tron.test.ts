@@ -98,6 +98,36 @@ describe("verificationMethodNamesSecp256k1Signer", () => {
     expect(verificationMethodNamesSecp256k1Signer(`did:pkh:tron:shasta:${address}`, address)).toBe(false);
     expect(verificationMethodNamesSecp256k1Signer(`did:pkh:solana:devnet:${TRON}`, address)).toBe(false);
   });
+
+  it("names no other eip155 account, and no malformed one", () => {
+    const address = wallet.address;
+    const other = new Wallet(OTHER_KEY).address;
+    expect(verificationMethodNamesSecp256k1Signer(`did:pkh:eip155:1:${other}`, address)).toBe(false);
+    expect(verificationMethodNamesSecp256k1Signer(`did:pkh:eip155:1:${address.slice(0, -1)}`, address)).toBe(false);
+  });
+});
+
+describe("an eip155 verificationMethod", () => {
+  function evmDoc(): Record<string, unknown> {
+    return {
+      ...tronDoc(),
+      source: { asset_identifier: "eip155:1/erc20:0xaaa", account: wallet.address },
+      sender_auth: {
+        message_scheme: "EVM_PERMIT2",
+        signed_messages: [{ message: "0xdead", signature: "0xbeef" }],
+      },
+    };
+  }
+
+  it("refuses a method naming another account", async () => {
+    const other = new Wallet(OTHER_KEY).address.toLowerCase();
+    await expect(
+      signPaymentRequest(evmDoc() as never, KEY, {
+        verificationMethod: `did:pkh:eip155:1:${other}#blockchainAccountId`,
+        created: PINNED_CREATED,
+      })
+    ).rejects.toThrow(`does not name the signer's account ${wallet.address} on eip155 or tron`);
+  });
 });
 
 describe("a Tron verificationMethod", () => {
