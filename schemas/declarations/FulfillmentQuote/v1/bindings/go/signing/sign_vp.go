@@ -335,7 +335,10 @@ var proofSuiteContexts = map[string]string{
 // @context into its proof, so either one defines the proof's type; with
 // neither, the presentation's contexts would not define it, and the holder's
 // signature would not cover it the same way in every implementation. Every
-// credential these libraries sign names it on its proof. A proof of the
+// credential these libraries sign names it on its proof. It also refuses,
+// before reading the credential's context, such a proof whose @context is not
+// a URL or a list of URLs: a null one drops the context the proof inherits
+// from its credential, and an inline one can redefine its terms. A proof of the
 // presentation's own suite, or of a type neither suite defines, is left to the
 // existing checks. The TypeScript twin is assertCredentialProofsDefined.
 func checkCredentialProofsDefined(i int, vc any, ctxArr []any) error {
@@ -355,13 +358,35 @@ func checkCredentialProofsDefined(i int, vc any, ctxArr []any) error {
 		}
 		proofType, _ := proof["type"].(string)
 		suite, known := proofSuiteContexts[proofType]
-		if !known || suite == presentationSuite || namesContext(proof["@context"], suite) || namesContext(m["@context"], suite) {
+		if !known || suite == presentationSuite {
+			continue
+		}
+		if proofContext, present := proof["@context"]; present && !isContextURLs(proofContext) {
+			return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof's @context must be a URL or a list of URLs, since a null context drops the credential's and an inline one can redefine its terms: %w",
+				i, proofType, ErrVPVCUnsupportedProofType)
+		}
+		if namesContext(proof["@context"], suite) || namesContext(m["@context"], suite) {
 			continue
 		}
 		return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof must name %s in its own @context or the credential's, since this presentation is signed under %s: %w",
 			i, proofType, suite, presentationSuite, ErrVPVCUnsupportedProofType)
 	}
 	return nil
+}
+
+func isContextURLs(context any) bool {
+	switch c := context.(type) {
+	case string:
+		return true
+	case []any:
+		for _, e := range c {
+			if _, ok := e.(string); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func namesContext(context any, url string) bool {

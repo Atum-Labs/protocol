@@ -145,6 +145,26 @@ func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
 		refused(t, signEd(topLevel(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, nil), ed25519Signature2020V1CtxURL)),
 			"proof must name "+secp256k1Recovery2020V2CtxURL)
 	})
+	// A null @context on the proof drops the context it inherits from its
+	// credential, and an inline one can redefine its terms, so the credential
+	// naming the suite no longer settles what the proof's type means. Both
+	// signers refuse such a proof before they read the credential's context.
+	for _, tc := range []struct {
+		name         string
+		proofContext any
+	}{
+		{"null", json.RawMessage("null")},
+		{"an inline object", map[string]any{}},
+		{"a list holding an inline object", []any{map[string]any{}}},
+	} {
+		t.Run("refuses a proof whose @context is "+tc.name+", though its credential names the suite", func(t *testing.T) {
+			refused(t, signEd(topLevel(credentialProofsVC(t, solanaHolder, ProofTypeSecp256k1Recovery2020, tc.proofContext), secp256k1Recovery2020V2CtxURL)),
+				"verifiableCredential[0]: its EcdsaSecp256k1RecoverySignature2020 proof's @context must be a URL or a list of URLs, "+
+					"since a null context drops the credential's and an inline one can redefine its terms")
+			refused(t, signSecp(topLevel(credentialProofsVC(t, evmHolder, ProofTypeEd25519Signature2020, tc.proofContext), ed25519Signature2020V1CtxURL)),
+				"verifiableCredential[0]: its Ed25519Signature2020 proof's @context must be a URL or a list of URLs")
+		})
+	}
 	t.Run("signs a proof of the presentation's own suite with or without a context, as before", func(t *testing.T) {
 		for _, err := range []error{
 			signEd(credentialProofsVC(t, solanaHolder, ProofTypeEd25519Signature2020, nil)),

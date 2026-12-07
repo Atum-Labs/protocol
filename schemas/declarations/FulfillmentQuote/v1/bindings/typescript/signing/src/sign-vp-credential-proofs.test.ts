@@ -137,6 +137,26 @@ describe("a credential proof of the other suite must name its suite's context", 
     ).rejects.toThrow(`its ${secpType} proof must name ${SECP256K1_RECOVERY_CONTEXT_URL}`);
   });
 
+  // A null @context on the proof drops the context it inherits from its
+  // credential, and an inline one can redefine its terms, so the credential
+  // naming the suite no longer settles what the proof's type means. Both
+  // signers refuse such a proof before they read the credential's context.
+  it.each([
+    ["null", null],
+    ["an inline object", {}],
+    ["a list holding an inline object", [{}]],
+  ])("refuses a proof whose @context is %s, though its credential names the suite", async (_name, proofContext) => {
+    await expect(
+      signEd(namingAtTop(credential(solanaHolder, secpType, proofContext), SECP256K1_RECOVERY_CONTEXT_URL)),
+    ).rejects.toThrow(
+      `verifiableCredential[0]: its ${secpType} proof's @context must be a URL or a list of URLs, ` +
+        "since a null context drops the credential's and an inline one can redefine its terms",
+    );
+    await expect(
+      signSecp(namingAtTop(credential(evmHolder, edType, proofContext), ED25519_2020_CONTEXT_URL)),
+    ).rejects.toThrow(`verifiableCredential[0]: its ${edType} proof's @context must be a URL or a list of URLs`);
+  });
+
   it("signs a proof of the presentation's own suite with or without a context, as before", async () => {
     await expect(signEd(credential(solanaHolder, edType))).resolves.toBeDefined();
     await expect(signSecp(credential(evmHolder, secpType))).resolves.toBeDefined();

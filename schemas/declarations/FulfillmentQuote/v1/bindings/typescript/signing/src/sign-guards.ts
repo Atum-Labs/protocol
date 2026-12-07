@@ -33,13 +33,21 @@ function namesContext(context: unknown, url: string): boolean {
   return Array.isArray(context) && context.includes(url);
 }
 
+function isContextURLs(context: unknown): boolean {
+  if (typeof context === "string") return true;
+  return Array.isArray(context) && context.every((c) => typeof c === "string");
+}
+
 // assertCredentialProofsDefined throws when a credential's proof is of the
 // other suite than the presentation and neither the proof's own @context nor
 // the credential's names that suite's context: its type would be a term no
 // context of the presentation defines, so the holder's signature would not
-// cover it the same way in every implementation. A proof of the presentation's
-// own suite, or of a type neither suite defines, is left to the existing
-// checks. The Go twin is checkCredentialProofsDefined.
+// cover it the same way in every implementation. It also throws, before
+// reading the credential's context, when such a proof has an @context that is
+// not a URL or a list of URLs: a null one drops the context the proof inherits
+// from its credential, and an inline one can redefine its terms. A proof of the
+// presentation's own suite, or of a type neither suite defines, is left to the
+// existing checks. The Go twin is checkCredentialProofsDefined.
 export function assertCredentialProofsDefined(
   verifiableCredentials: readonly unknown[],
   presentationSuiteContext: string,
@@ -53,7 +61,14 @@ export function assertCredentialProofsDefined(
       const type = (proof as { type?: unknown }).type;
       const suite = typeof type === "string" ? PROOF_SUITE_CONTEXTS[type] : undefined;
       if (suite === undefined || suite === presentationSuiteContext) continue;
-      if (namesContext((proof as { "@context"?: unknown })["@context"], suite)) continue;
+      const proofContext = (proof as { "@context"?: unknown })["@context"];
+      if (proofContext !== undefined && !isContextURLs(proofContext)) {
+        throw new Error(
+          `verifiableCredential[${i}]: its ${type} proof's @context must be a URL or a list of URLs, ` +
+            "since a null context drops the credential's and an inline one can redefine its terms",
+        );
+      }
+      if (namesContext(proofContext, suite)) continue;
       if (namesContext((vc as { "@context"?: unknown })["@context"], suite)) continue;
       throw new Error(
         `verifiableCredential[${i}]: its ${type} proof must name ${suite} in its own @context ` +
