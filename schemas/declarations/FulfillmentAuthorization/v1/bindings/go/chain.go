@@ -24,7 +24,7 @@ import (
 // has code and may also sign with its own key.
 //
 //   - Code first. Circle's SignatureChecker (USDC's FiatTokenV2_2, and the copy in USAT's
-//     TetherTokenV2 on Avalanche and Celo) tests isContract(signer) and recovers a key only when
+//     TetherTokenOFTExtension on Avalanche and CeloOFTExtension on Celo) tests isContract(signer) and recovers a key only when
 //     there is no code, so a delegated account's own-key signature goes to its delegate. ValidateWithChain reads the code first and always, and reaches that verdict.
 //   - Key first. OpenZeppelin 4.9's SignatureChecker tries ECDSA recovery and calls ERC-1271 only
 //     when that fails. PYUSD's two listed deployments use it, so a delegated settler whose own key
