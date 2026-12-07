@@ -132,6 +132,14 @@ the reserve must be signed by that account's key. Pass its signer as `selectorSi
 `quote_selector` is the payer's own account and the payer is its own delegate. A reserve signed by
 any other key is refused before the award is sent. The award is verifiable offline only when the payer is its own delegate (see above).
 
+On Solana each deposit and reserve signature is checked against the escrow's message scheme before
+the award is sent, so a signer that ignores `svmMessageScheme` (and signs the raw hash for an
+`escrow-text-v1` escrow) is refused here, not on chain. On a text escrow it also refuses a deposit
+and a reserve that are both v0 off-chain messages (the form a Ledger signs): together they make the
+settler's transaction about 1245 bytes, over Solana's 1232 byte limit even with the cluster's lookup
+table, so it could never be sent after the award. Sign the reserve bare or as a v1 off-chain
+message instead. Every other pair of forms fits.
+
 When it reads the record, `preparePaymentRequest` also refuses one the escrow would reject at
 `deposit`, so the request does not pass the gateway and the auction only to revert: a record that has
 expired at `issued_at`, one with no capacity left (renounced or spent), and, when you pass
@@ -460,7 +468,9 @@ them.
 Signing (`PRIVATE_KEY`, the prompt, or `--provider turnkey`), `--wait` and the exit codes are those
 of `send-payment`. Running the same award again resolves to the payment the first run made, and a
 quote request is awarded once. Awarding for another account, when the quote request names a
-different `quote_selector`, needs the SDK. See [docs/awarding.md](docs/awarding.md).
+different `quote_selector`, needs the SDK. `--credential <file> --envelope-domain <did>` adds your
+identity, a presentation of your credentials bound to the award. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Removing the command-line tools
 
@@ -806,6 +816,11 @@ Solana signs with Ed25519, which does not let a verifier recover the signer's ke
 the signature, so the key travels with the message as `payload.delegate_signer`.
 `signPaymentRequest` and the command-line tools set it for you.
 
+What the key signs is chosen per escrow: v4 escrows sign the raw 32-byte hash in `message`,
+v5 escrows sign the readable text `atum deposit v1 <base64url of the deposit hash>`. The client
+picks the form from the escrow the request names and signs the raw hash when it does not know
+the escrow's form. A custom `SenderSigner` for Solana signs the bytes it is given, verbatim.
+
 The key you sign with must be the payment's source account, which is what `pinnedAddress`
 checks — see [Signing provider](#signing-provider).
 
@@ -817,7 +832,11 @@ The gateway returns a typed, public error body — `ErrorResponse`
 anything that is not a gateway error with that shape. `payment_id` is present only
 when the error is about a specific payment, so it is absent on the validation and
 authentication failures that happen before a payment exists. For transport-level
-detail (HTTP status, URL), the thrown value is still an `ApiError`.
+detail (HTTP status, URL), the thrown value is still an `ApiError`. When the body
+carries both, its `message` is the gateway's `code` and `message`, as in
+`QUOTE_NOT_FOUND: The quote request holds no quote with this quote_id.`, so a log
+line names the cause. Branch on `getErrorResponse(error).code`, not on the `message`
+text.
 
 Input validation happens before any request, so those failures are a plain `Error` carrying the
 message and no `ErrorResponse` — `getErrorResponse` returns `undefined` for them. Read
@@ -1290,6 +1309,11 @@ a custodial provider works without leaving its boundary; `signerFromEthersWallet
 key. See [docs/signing.md](docs/signing.md) for which signature to use when, what the proof does
 and does not cover, and the two details a custodial signer must get right. An award signs the
 deposit and a reserve; see [docs/awarding.md](docs/awarding.md).
+
+An identity envelope can carry a partner's credential about the originator, under the partner's
+own JSON-LD context. `buildEnvelope` attaches it, and a party the envelope is presented to checks
+it with `verifyEnvelope` and `verifyVCProof`; see
+[Partner credentials](docs/signing.md#partner-credentials).
 
 ## What is in the package
 

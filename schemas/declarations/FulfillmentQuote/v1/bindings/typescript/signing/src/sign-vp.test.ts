@@ -3,7 +3,7 @@ import { Wallet } from "ethers";
 import nacl from "tweetnacl";
 
 import { signVP } from "./sign-vp.js";
-import { signVPEd25519 } from "./sign-vp-ed25519.js";
+import { signVPEd25519, signVPEd25519WithSigner } from "./sign-vp-ed25519.js";
 import { hashQuote, type HashableProofOptions } from "./hash.js";
 import {
   assertDeclarationContextSupplied,
@@ -30,7 +30,10 @@ function fixtureVC(id = "urn:uuid:vc-1"): VerifiableCredential {
       id: "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
       knownToAtum: true,
     },
+    // An issuer's proof names its suite's context, so the credential travels
+    // in an ed25519 presentation as well as a secp256k1 one.
     proof: {
+      "@context": SECP256K1_RECOVERY_CONTEXT_URL,
       type: "EcdsaSecp256k1RecoverySignature2020",
       created: "2026-01-01T00:00:00Z",
       verificationMethod:
@@ -298,6 +301,70 @@ describe("signVPEd25519: envelope shape and determinism", () => {
     const seed = new Uint8Array(32).fill(7);
     const { opts } = ed25519Fixture();
     await expect(signVPEd25519([fixtureVC()], seed, opts)).rejects.toThrow(/64 bytes/);
+  });
+
+  it("rejects a secret key whose public half is not its seed's", async () => {
+    const { secretKey, opts } = ed25519Fixture();
+    const other = nacl.sign.keyPair.fromSeed(new Uint8Array(32).fill(9)).publicKey;
+    const mismatched = Uint8Array.from([...secretKey.subarray(0, 32), ...other]);
+    await expect(signVPEd25519([fixtureVC()], mismatched, opts)).rejects.toThrow(
+      /not the public key of its seed/
+    );
+  });
+
+  it("signs through a signer byte for byte as with the secret key", async () => {
+    const { secretKey, opts } = ed25519Fixture();
+    const signer = {
+      signMessage: async (message: Uint8Array) => nacl.sign.detached(message, secretKey),
+    };
+    const withKey = await signVPEd25519([fixtureVC()], secretKey, opts);
+    const withSigner = await signVPEd25519WithSigner([fixtureVC()], signer, opts);
+    expect(withSigner).toEqual(withKey);
+  });
+
+  it("refuses a signer without signMessage", async () => {
+    const { opts } = ed25519Fixture();
+    await expect(
+      signVPEd25519WithSigner([fixtureVC()], {} as never, opts)
+    ).rejects.toThrow(/must implement signMessage/);
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ["65 bytes", new Uint8Array(65), /got 65 bytes/],
+    ["a Uint16Array of 64 elements", new Uint16Array(64), /got Uint16Array/],
+    ["a Uint16Array of 64 bytes", new Uint16Array(32), /got Uint16Array/],
+    ["a plain array of 64 numbers", Array(64).fill(0), /got Array/],
+    [
+      "a fake-tagged object",
+      { [Symbol.toStringTag]: "Uint8Array", length: 64 },
+      /64-byte ed25519 signature as a Uint8Array/,
+    ],
+  ])("refuses a signer that returns %s", async (_label, signature, error) => {
+    const { opts } = ed25519Fixture();
+    await expect(
+      signVPEd25519WithSigner([fixtureVC()], { signMessage: () => signature as Uint8Array }, opts)
+    ).rejects.toThrow(error);
+  });
+
+  // A KMS or wallet signer often returns a Node Buffer, which may be a view into a shared pool.
+  it.each<[string, (sig: Uint8Array) => Uint8Array]>([
+    ["a Buffer from hex", (sig) => Buffer.from(Buffer.from(sig).toString("hex"), "hex")],
+    [
+      "a view into a larger buffer",
+      (sig) => {
+        const pool = new Uint8Array(200).fill(0xff);
+        pool.set(sig, 7);
+        return pool.subarray(7, 71);
+      },
+    ],
+  ])("accepts a signature returned as %s", async (_label, wrap) => {
+    const { secretKey, opts } = ed25519Fixture();
+    const signer = {
+      signMessage: (message: Uint8Array) => wrap(nacl.sign.detached(message, secretKey)),
+    };
+    const withKey = await signVPEd25519([fixtureVC()], secretKey, opts);
+    const withSigner = await signVPEd25519WithSigner([fixtureVC()], signer, opts);
+    expect(withSigner).toEqual(withKey);
   });
 });
 

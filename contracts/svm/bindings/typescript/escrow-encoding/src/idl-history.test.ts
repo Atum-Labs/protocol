@@ -13,3 +13,21 @@ describe('idl-history/v4', () => {
     );
   });
 });
+
+// idl-history/v5/escrow.json is the v5 escrow IDL (escrow-text-v1), which consumers pick for a v5
+// escrow so a later source change can't rewrite how live v5 instructions are built. Until v5 deploys
+// it also equals src/generated: a source change then updates both deliberately. Once v5 is deployed,
+// a change to its interface is a new program and a new version, and this snapshot stays.
+describe('idl-history/v5', () => {
+  const raw = readFileSync(resolve(__dirname, '../idl-history/v5/escrow.json'));
+
+  it('escrow.json is the frozen v5 IDL', () => {
+    expect(createHash('sha256').update(raw).digest('hex')).toBe(
+      'edc78b3daab60088ba29c96a48423b6d4d512e5e6e13ac1eeda58e410bbf732d',
+    );
+  });
+
+  it('equals the current source IDL until v5 deploys', () => {
+    expect(raw.equals(readFileSync(resolve(__dirname, 'generated/escrow.json')))).toBe(true);
+  });
+});

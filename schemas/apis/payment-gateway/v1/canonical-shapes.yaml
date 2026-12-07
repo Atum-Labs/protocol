@@ -26,25 +26,28 @@ source: ../../../declarations/PaymentRequest/v1/schema.json
 # constraint dropped without a line here fails the build rather than being printed and
 # scrolled past.
 #
-# Both are `contains` assertions on a credential: the signed form requires the W3C
-# credentials context and the VerifiableCredential type to be present in their arrays. A
-# credential that omits either is still refused where it is verified; the published schema
-# simply cannot state the requirement, so a client validating only against this file will
-# not catch it locally.
+# All are `contains` assertions: the signed form requires a credential's arrays to hold the
+# W3C credentials context and the VerifiableCredential type, and a presentation's `type` to
+# hold VerifiablePresentation. A document that omits one is still refused where the request
+# is checked; the published schema simply cannot state the requirement, so a client
+# validating only against this file will not catch it locally.
 expected_drops:
   - VerifiableCredential.properties.@context.contains
   - VerifiableCredential.properties.type.contains
+  - PaymentRequestEnvelope.properties.type.contains
 
 shapes:
   - name: PaymentRequest
     from: .
     reason: |
-      The HTTP contract serves the payment request itself, not the JSON-LD credential
-      envelope the declaration also describes, so the envelope fields are not published
-      here. sender_auth is required in this shape: it is what /v1/payments/prepare returns
-      and /v1/payments/authorizations accepts, and both always carry it, whereas the
-      declaration describes the object before the signature exists. The POST /v1/payments
-      body is SubmitPaymentRequest, where it is optional.
+      The HTTP contract serves the payment request itself, not the inline JSON-LD signing
+      envelope the declaration also describes (`@context`, `proof`, `verifiableCredential`),
+      so those fields are not published here. The payer's credentials travel in
+      `presentation`, whose description lives on PaymentRequestEnvelope: OpenAPI 3.0.3
+      ignores a description written beside a $ref. sender_auth is required in this shape: it
+      is what /v1/payments/prepare returns and /v1/payments/authorizations accepts, and both
+      always carry it, whereas the declaration describes the object before the signature
+      exists. The POST /v1/payments body is SubmitPaymentRequest, where it is optional.
 
       SubmitPaymentRequest reuses the `remove` list and overlay properties below through
       their YAML anchors, so the two shapes cannot drift apart.
@@ -52,7 +55,7 @@ shapes:
     remove: &payment_request_remove
       - properties.@context
       - properties.originator_auth.description
-      - properties.presentation
+      - properties.presentation.description
       - properties.proof
       - properties.verifiableCredential
     overlay:
@@ -212,6 +215,11 @@ shapes:
 
   - name: SenderAuth
     from: $defs/SenderAuth
+    reason: |
+      verifiable_credential's text moves to VerifiableCredentialAuth, the same as
+      originator_auth's: OpenAPI 3.0.3 ignores a description written beside a $ref.
+    remove:
+      - properties.verifiable_credential.description
 
   - name: SenderAuthMessageScheme
     from: $defs/SenderAuthMessageScheme
@@ -245,16 +253,17 @@ shapes:
       Every field that carries this shape is deprecated, and OpenAPI 3.0.3 ignores a
       description written beside a $ref, so a notice written at a field reaches only some
       generators. Saying it on the shape is the one place the text reaches all of them, and
-      the one place it is true for all three sites: this contract publishes no replacement
-      field, so the notice must not name one.
+      it must stay true at every site: it names a replacement only where this contract
+      publishes one, the request's or the award's `presentation`.
     overlay:
       description: |-
         Optional identity verification using cryptographic credentials.
 
-        DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-        travels alongside a request rather than inside it. That envelope is not part of this
-        HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
-        carrier, and do not build a new integration on it.
+        DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
+        POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+        the request's `presentation`, and on POST /v1/payments/awards the award's
+        `presentation`. Treat this as a legacy carrier, and do not build a new integration on
+        it.
 
   - name: VerifiableCredential
     from: $defs/VerifiableCredential
@@ -291,3 +300,143 @@ shapes:
           example: did:pkh:eip155:42161:0xabc...#blockchainAccountId
         proofPurpose:
           example: assertionMethod
+
+  - name: PaymentRequestEnvelope
+    from: $defs/PaymentRequestEnvelope
+    reason: |
+      The declaration's text is written for implementers of the format; this is the text an
+      integrator reads in the API reference, with an example. proof's description moves to
+      VPDataIntegrityProof because OpenAPI 3.0.3 ignores one written beside a $ref.
+
+      The Go binding keeps the presentation as raw JSON: it is a signed document, and parsing
+      it into typed fields and serializing it again can change the spelling of proof.created
+      and break the signature.
+    remove:
+      - properties.proof.description
+    overlay:
+      description: |-
+        Optional. The originator's credentials, presented with this request: a W3C Verifiable
+        Presentation that holds one or more issuer-signed credentials and is signed by its
+        `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+        The holder is the account that signed the request's own `proof`, which
+        `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+        account signed, does not verify. `proof.challenge` binds it to this request and
+        `proof.domain` to the environment.
+        `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
+        a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
+
+        Send it as it was signed: parsing it into typed fields and serializing it again can
+        change the spelling of `proof.created` and break the signature.
+      x-go-type: json.RawMessage
+      properties:
+        version:
+          description: |-
+            Version of the PaymentRequestEnvelope format, e.g. `1.0`.
+        "@context":
+          description: |-
+            JSON-LD context URLs: the W3C credentials context, the PaymentRequestEnvelope
+            context and the context of the proof's suite
+            (https://w3id.org/security/suites/secp256k1recovery-2020/v2 or
+            https://w3id.org/security/suites/ed25519-2020/v1). `buildEnvelope` adds all three.
+          example:
+            - https://www.w3.org/2018/credentials/v1
+            - https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld
+            - https://w3id.org/security/suites/secp256k1recovery-2020/v2
+        type:
+          description: |-
+            Must contain `VerifiablePresentation` and `PaymentRequestEnvelope`. The second names
+            the declaration the holder signed: a presentation without it does not verify.
+            `buildEnvelope` adds both.
+          example:
+            - VerifiablePresentation
+            - PaymentRequestEnvelope
+        holder:
+          description: |-
+            did:pkh of the account presenting the credentials and signing this presentation. It
+            must be the account that signed the request's own `proof`.
+          example: did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360
+        verifiableCredential:
+          description: |-
+            The issuer-signed credentials, 1 to 16.
+      example:
+        "@context":
+          - https://www.w3.org/2018/credentials/v1
+          - https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld
+          - https://w3id.org/security/suites/secp256k1recovery-2020/v2
+        type:
+          - VerifiablePresentation
+          - PaymentRequestEnvelope
+        holder: did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360
+        verifiableCredential:
+          - "@context":
+              - https://www.w3.org/2018/credentials/v1
+            id: urn:uuid:3f1c2a9e-6b7d-4e21-9a8f-0c5d7e4b2a16
+            type:
+              - VerifiableCredential
+            issuer: did:web:issuer.example.com
+            issuanceDate: "2026-11-02T09:00:00Z"
+            expirationDate: "2027-11-02T09:00:00Z"
+            credentialSubject:
+              id: did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360
+            proof:
+              type: Ed25519Signature2020
+              created: "2026-11-02T09:00:00Z"
+              verificationMethod: did:web:issuer.example.com#key-1
+              proofPurpose: assertionMethod
+              proofValue: z3FXQjecWufY46yg5abdVZsXqLhxhueuSoZgNSARiKBk9czhSePTFehP8c3PGfb6a22gkfUKods5D2UAUL5n2Brbx
+        proof:
+          type: EcdsaSecp256k1RecoverySignature2020
+          created: "2026-12-03T10:15:30Z"
+          verificationMethod: did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId
+          proofPurpose: authentication
+          challenge: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+          domain: did:web:atum.network
+          jws: eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..W3uJ7h6Xc2tEw0n1pq8Fz5rK4bLs9mVd3yA0eHgT6iNoQ1aRkZc7xUjB2fMlSp4vY8wDnE5hCtGq0rI9uO6PbAE
+
+  - name: VPDataIntegrityProof
+    from: $defs/VPDataIntegrityProof
+    reason: |
+      The declaration states "exactly one of jws or proofValue" as a oneOf of required/not
+      pairs. OpenAPI 3.0.3 renders that as two alternative objects in the reference and as an
+      untyped union in the SDKs, so the rule is stated in the text instead, the way
+      DataIntegrityProof already states it; the request is still checked against the
+      declaration. The other descriptions are rewritten for integrators. Like the envelope, the
+      Go binding keeps it as raw JSON, so created is never re-spelled.
+    remove:
+      - oneOf
+    overlay:
+      x-go-type: json.RawMessage
+      description: |-
+        The holder's signature over the presentation, a W3C Data Integrity proof with
+        `challenge` and `domain`. It carries exactly one of `jws` or `proofValue`, as its `type`
+        requires; that pairing is checked where the request is checked rather than by this
+        schema.
+      properties:
+        type:
+          description: |-
+            `EcdsaSecp256k1RecoverySignature2020` for a secp256k1 holder (EVM, Tron) or
+            `Ed25519Signature2020` for an ed25519 holder (Solana, Stellar).
+          example: EcdsaSecp256k1RecoverySignature2020
+        created:
+          description: |-
+            When the holder signed, as an ISO 8601 date-time. It is part of the signed data:
+            keep its spelling exactly as signed.
+          example: "2026-12-03T10:15:30Z"
+        verificationMethod:
+          description: |-
+            DID URL of the holder's signing key. It names the `holder`'s account.
+          example: did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId
+        proofPurpose:
+          description: |-
+            Always `authentication`.
+        challenge:
+          description: |-
+            The request's `request_hash`, the content hash of the request this presentation is
+            sent with. `computeRequestHash` from `@atumlabs/payment-gateway-client/signing`
+            derives it.
+          example: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+        domain:
+          description: |-
+            Names the environment the presentation is for: `did:web:atum.network` on Mainnet,
+            `did:web:testnet.atum.network` on Testnet.
+          example: did:web:atum.network

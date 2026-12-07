@@ -548,7 +548,7 @@ export interface components {
          *     130-character signature.
          *
          *     The mapping is a closed bijection on the `chain_id` namespace - `eip155` to
-         *     `eip712-secp256k1`, `tron` to `tip191-secp256k1`, `solana` to `ed25519-raw` - and
+         *     `eip712-secp256k1`, `tron` to `tip712-secp256k1`, `solana` to `ed25519-raw` - and
          *     a consumer MUST reject a verdict whose scheme does not match its namespace.
          *
          *     `eip712-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over the EIP-712
@@ -570,10 +570,22 @@ export interface components {
          *     validate the verdict against every member's pattern and the outcome rule before
          *     signing.
          *
-         *     `tip191-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over
-         *     `keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
-         *     preimage)`. Note the length is in BYTES; the preimage is all-ASCII so a
-         *     code-unit length coincides, but only because every member's pattern is ASCII.
+         *     `tip712-secp256k1`: 65 bytes, `r || s || v`. TIP-712, which is byte-identical to
+         *     `eip712-secp256k1` - same domain type, name, version, primary types and digest - with
+         *     two differences. The domain chainId is the Tron cluster's TVM `block.chainid` from this
+         *     table, and a cluster not in it MUST be rejected:
+         *
+         *       * `tron:mainnet`: 728126428
+         *       * `tron:shasta`: 2494104990
+         *
+         *     An `address` member (`fulfiller`, `escrowAddress`) is spelled on the wire as a
+         *     base58check `T` address and encoded as the 20 account bytes that follow its 0x41
+         *     version byte, decoded as described below for the served address. In the typed data
+         *     handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+         *     A consumer MUST reject the Tron zero address `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb` in
+         *     either member, which an empty member already encodes. The `chainId` string member
+         *     carries the whole CAIP-2 `chain_id`, so a `tron:*` verdict and an `eip155:*` verdict
+         *     under the same numeric chainId never share a digest.
          *
          *     `ed25519-raw`: 64 bytes, verified over the preimage BYTES with no hashing step.
          *
@@ -604,7 +616,7 @@ export interface components {
          *     into a second distinct signature over the same verdict.
          *
          *     Domain separation for `ed25519-raw` rests entirely on the preimage's first line,
-         *     because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+         *     because unlike the two secp256k1 schemes it adds no typed-data domain of
          *     its own. That is sufficient against any payload that cannot begin with those bytes,
          *     and a key this service holds for a chain also signs escrow witnesses for that chain
          *     when it is the source. A signer MUST therefore never raw-sign a
@@ -614,7 +626,7 @@ export interface components {
          * @example eip712-secp256k1
          * @enum {string}
          */
-        VerdictSignatureScheme: "eip712-secp256k1" | "tip191-secp256k1" | "ed25519-raw";
+        VerdictSignatureScheme: "eip712-secp256k1" | "tip712-secp256k1" | "ed25519-raw";
         /** @description A signed attestation of what this service observed about a payment's escrow deposit
          *     on the SOURCE chain, so a consumer can act on the signature instead of repeating the
          *     chain read.
@@ -655,11 +667,14 @@ export interface components {
          *     CAIP-2 `chain_id` string and `blockNumber` the decimal `block_number`. An empty
          *     `transaction_hash` is encoded as the zero bytes32. That is unambiguous because the
          *     member is populated exactly when `outcome` is `held`, and a producer never spells
-         *     the zero value explicitly. A consumer MUST reject an eip155 verdict whose
+         *     the zero value explicitly. A consumer MUST reject an eip155 or tron verdict whose
          *     `transaction_hash` spells the zero hash, since it signs the same digest as an empty
          *     one.
          *
-         *     On `tron:*` and `solana:*` it is a preimage on the same framing as
+         *     On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+         *     on `VerdictSignatureScheme`.
+         *
+         *     On `solana:*` it is a preimage on the same framing as
          *     `FulfillmentVerdict`: UTF-8, one LF (0x0A) terminating every line including the last,
          *     no 0x0D, `<n>` the length in bytes of the value that follows in base-10 with no
          *     leading zeros, and `<n>:` present even when the value is empty. See that object for
@@ -1018,12 +1033,15 @@ export interface components {
          *     `transaction_hash` is encoded as the zero bytes32 and an empty `fulfiller` as the
          *     zero address. That is unambiguous because both members are populated exactly when
          *     `outcome` is `delivered`, and a producer never spells a zero value explicitly. A
-         *     consumer MUST reject an eip155 verdict whose `transaction_hash` or `fulfiller`
+         *     consumer MUST reject an eip155 or tron verdict whose `transaction_hash` or `fulfiller`
          *     spells the zero value, since it signs the same digest as an empty one. The primary
          *     type names the attestation kind, so typed data for one kind never hashes to the
          *     digest of another.
          *
-         *     On `tron:*` and `solana:*` it is a preimage. The preimage is UTF-8 and consists of
+         *     On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+         *     on `VerdictSignatureScheme`.
+         *
+         *     On `solana:*` it is a preimage. The preimage is UTF-8 and consists of
          *     exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
          *     contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
          *     The order is fixed and no other line may appear:
@@ -1102,7 +1120,7 @@ export interface components {
          *          read. Without this step a verdict issued by one deployment verifies as a verdict
          *          from another whenever they derive from a shared signing backend.
          *       6. Derive what was signed from the members of THIS object: the typed data for
-         *          `eip712-secp256k1`, the preimage for the other schemes.
+         *          `eip712-secp256k1` and `tip712-secp256k1`, the preimage for `ed25519-raw`.
          *       7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
          *          fulfillment verifier endpoint the payment names.
          *       8. Verify per `signature_scheme`, and treat an unrecognised scheme as a rejection

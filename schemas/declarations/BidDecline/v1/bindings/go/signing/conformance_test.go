@@ -32,6 +32,7 @@ var reasonCodes = []string{
 	"AGENT_NOT_READY", "UNSUPPORTED_DESTINATION_ASSET", "QUOTE_GENERATION_FAILED", "AWARD_WINDOW_TOO_SHORT",
 	"QUOTE_WINDOW_TOO_LONG", "SETTLER_UNSUPPORTED_ESCROW", "VERIFIER_UNSUPPORTED_ESCROW",
 	"MAX_SOURCE_AMOUNT_TOO_LOW", "QUOTE_WINDOW_TOO_SHORT", "ASSET_PAUSED", "DESTINATION_ACCOUNT_RESTRICTED",
+	"SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
 }
 
 type vector struct {
@@ -63,6 +64,11 @@ func goldenVectors() []vector {
 		vs = append(vs, vector{"reason-" + code, with(map[string]string{"reason_code": code, "message": "declined: " + code})})
 	}
 	return append(vs,
+		vector{"reason-SOURCE_AMOUNT_BELOW_FEE_MINIMUM-with-min_source_amount", with(map[string]string{
+			"reason_code":       "SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+			"message":           "escrow fee 10000 covers the quoted source amount 9000, minimum 10001",
+			"min_source_amount": "10001",
+		})},
 		vector{"quote-request-flow", with(map[string]string{"payment_id": "", "quote_request_id": "qr-7f3e2a91-4b6c-4d1e-9a8f-2c5b7e9d0f13"})},
 		vector{"empty-message", with(map[string]string{"message": ""})},
 		vector{"non-ascii-message", with(map[string]string{

@@ -18,7 +18,7 @@ Each case holds `{name, declaration, content_hash}`. Every implementation recomp
 - TypeScript: `common/ld-data-integrity/typescript/src/content-hash.test.ts`
 - the settler's own port, which reads this file through its `protocol` submodule
 
-The vectors cover every `apis/decline/v1/catalog.json` code, the quote-request flow (empty `payment_id`), an empty `message`, and non-ASCII and control characters in `message`. A protocol Go test fails if a proto value gains no vector.
+The vectors cover every `apis/decline/v1/catalog.json` code, the quote-request flow (empty `payment_id`), a declaration carrying the optional `min_source_amount`, an empty `message`, and non-ASCII and control characters in `message`. A protocol Go test fails if a proto value gains no vector.
 
 A string value holding a raw TAB is refused before hashing (Go and TypeScript write it
 differently in N-Quads), so a producer must not put one in a declared field.

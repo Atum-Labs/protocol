@@ -4,10 +4,12 @@
 //	FQ side:
 //	  - secp256k1-go-signed.json
 //	  - ed25519-go-signed.json
+//	  - ed25519-go-signed-text.json (TextProof)
 //
 //	VP side:
 //	  - secp256k1-go-vp.json
 //	  - ed25519-go-vp.json
+//	  - ed25519-go-vp-text.json, ed25519-go-pre-vp-text.json (TextProof)
 //	  - secp256k1-go-vp-null-issuance-date.json  (negative: VerifyVP must refuse)
 //	  - ed25519-go-vp-null-issuance-date.json    (negative: VerifyVP must refuse)
 //	  - {secp256k1,ed25519}-go-vp-pass-through.json (a third-party VC a reserved set passes through)
@@ -28,6 +30,12 @@
 //	  - secp256k1-go-vc-proof.json
 //	  - ed25519-go-vc-proof.json
 //	  - {secp256k1,ed25519}-go-vc-proof-kta-v2-{quote-awarder,merchant}.json
+//	  - {secp256k1,ed25519}-go-vc-proof-partner.json (a credential under a
+//	    partner's own context, signed with that context supplied)
+//
+//	Partner PaymentRequestEnvelope side:
+//	  - {secp256k1,ed25519}-go-pre-vp-partner.json (a PaymentRequestEnvelope
+//	    carrying the pinned credential and a signed partner credential)
 //	  - vc-issuer-secp256k1.jwk.json  (JWK sidecar — single file, shared by both sides)
 //	  - vc-issuer-ed25519.jwk.json
 //
@@ -109,14 +117,19 @@ func main() {
 	if err := genSecp256k1(outDir); err != nil {
 		die("secp256k1: %v", err)
 	}
-	if err := genEd25519(outDir); err != nil {
-		die("ed25519: %v", err)
+	for _, text := range []bool{false, true} {
+		if err := genEd25519(outDir, text); err != nil {
+			die("ed25519: %v", err)
+		}
+		if err := genEd25519VP(outDir, "ed25519-go-vp"+textSuffix(text)+".json", pinnedVCIssuanceDate, vpExtras{text: text}); err != nil {
+			die("ed25519 VP: %v", err)
+		}
+		if err := genEd25519PREVP(outDir, text); err != nil {
+			die("ed25519 PRE VP: %v", err)
+		}
 	}
 	if err := genSecp256k1VP(outDir, "secp256k1-go-vp.json", pinnedVCIssuanceDate, vpExtras{}); err != nil {
 		die("secp256k1 VP: %v", err)
-	}
-	if err := genEd25519VP(outDir, "ed25519-go-vp.json", pinnedVCIssuanceDate, vpExtras{}); err != nil {
-		die("ed25519 VP: %v", err)
 	}
 	// Negative fixtures: the same envelopes with the credential's
 	// issuanceDate set to JSON null. The holder signature verifies; the
@@ -156,9 +169,6 @@ func main() {
 	if err := genSecp256k1PREVP(outDir); err != nil {
 		die("secp256k1 PRE VP: %v", err)
 	}
-	if err := genEd25519PREVP(outDir); err != nil {
-		die("ed25519 PRE VP: %v", err)
-	}
 	if err := genSecp256k1TypedPREVP(outDir); err != nil {
 		die("secp256k1 typed PRE VP: %v", err)
 	}
@@ -171,6 +181,11 @@ func main() {
 	for _, f := range knownToAtumV2Fixtures {
 		if err := genKnownToAtumV2VCProofs(outDir, f); err != nil {
 			die("known-to-atum v2 %s VC proofs: %v", f.role, err)
+		}
+	}
+	for _, suite := range []string{ldverification.ProofTypeSecp256k1Recovery2020, ldverification.ProofTypeEd25519Signature2020} {
+		if err := genPartnerFixtures(outDir, suite); err != nil {
+			die("partner %s: %v", suite, err)
 		}
 	}
 	if err := genJWKSidecars(outDir); err != nil {
@@ -215,7 +230,16 @@ func genSecp256k1(outDir string) error {
 	return writeFile(outDir, "secp256k1-go-signed.json", append(signed, '\n'))
 }
 
-func genEd25519(outDir string) error {
+// textSuffix names the TextProof variant of an ed25519 fixture.
+func textSuffix(text bool) string {
+	if text {
+		return "-text"
+	}
+	return ""
+}
+
+// genEd25519 signs the raw SigningInput, or its text form when text is set.
+func genEd25519(outDir string, text bool) error {
 	// 32 zero bytes as the seed → deterministic keypair. This is the
 	// canonical "all-zero" RFC 8032 test vector; the only thing it has
 	// going for it is universal reproducibility across languages and
@@ -245,21 +269,24 @@ func genEd25519(outDir string) error {
 	signed, err := ldverification.SignEd25519WithCreatedString(doc, priv, ldverification.SignEd25519Options{
 		VerificationMethod: "did:pkh:solana:devnet:" + pubBase58 + "#blockchainAccountId",
 		ProofPurpose:       "assertionMethod",
+		TextProof:          text,
 	}, pinnedCreated)
 	if err != nil {
 		return fmt.Errorf("sign: %w", err)
 	}
 
-	return writeFile(outDir, "ed25519-go-signed.json", append(signed, '\n'))
+	return writeFile(outDir, "ed25519-go-signed"+textSuffix(text)+".json", append(signed, '\n'))
 }
 
 // vpExtras is what a VP fixture carries after the pinned Known-to-Atum
-// credential: further credentials built for the fixture's holder, and the
-// contexts the envelope is canonicalized with. The zero value adds nothing.
+// credential: further credentials built for the fixture's holder, the
+// contexts the envelope is canonicalized with, and whether the holder signs
+// the text form. The zero value adds nothing.
 // MUST mirror the TS generator's genSecp256k1VP / genEd25519VP options.
 type vpExtras struct {
 	vcs      func(holder string) ([]json.RawMessage, error)
 	contexts map[string]any
+	text     bool
 }
 
 // envelopeVCs is the pinned credential followed by the extras' credentials.
@@ -324,6 +351,7 @@ func genEd25519VP(outDir, name string, issuanceDate any, extras vpExtras) error 
 		Challenge:             pinnedVPChallenge,
 		Domain:                pinnedVPDomain,
 		ExtraEnvelopeContexts: extras.contexts,
+		TextProof:             extras.text,
 	}, pinnedCreated)
 	if err != nil {
 		return fmt.Errorf("SignVPEd25519: %w", err)
@@ -466,7 +494,7 @@ func genSecp256k1TypedPREVP(outDir string) error {
 // (pinned by TestConformance_Ed25519PREVPFixturesAreByteIdentical on both
 // sides), which is the strongest proof the declarationType-set canonical form
 // agrees across languages.
-func genEd25519PREVP(outDir string) error {
+func genEd25519PREVP(outDir string, text bool) error {
 	var seed [32]byte
 	priv := ed25519.NewKeyFromSeed(seed[:])
 	pub := priv.Public().(ed25519.PublicKey)
@@ -491,12 +519,13 @@ func genEd25519PREVP(outDir string) error {
 		DeclarationType:       preEnvelopeType,
 		EnvelopeContextURL:    preContextURL,
 		ExtraEnvelopeContexts: map[string]any{preContextURL: preCtx},
+		TextProof:             text,
 	}, pinnedCreated)
 	if err != nil {
 		return fmt.Errorf("SignVPEd25519 (PRE): %w", err)
 	}
 
-	return writeFile(outDir, "ed25519-go-pre-vp.json", append(signed, '\n'))
+	return writeFile(outDir, "ed25519-go-pre-vp"+textSuffix(text)+".json", append(signed, '\n'))
 }
 
 // genVCProofSecp256k1 signs vcBody under
@@ -1052,4 +1081,120 @@ func resolveOutDir() (string, error) {
 func die(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
+}
+
+// The partner fixtures: a credential under a partner's own context, signed by
+// the pinned issuer key with that context supplied, alone and inside a
+// PaymentRequestEnvelope. Its subject is the holder and it is valid at the
+// conformance clock, so a verifier with no reserved set checks it and accepts
+// it. riskScore is a term the partner context defines, so the signatures
+// cover it. MUST exactly mirror the TS generator's genPartnerFixtures.
+const (
+	pinnedPartnerVCID             = "urn:uuid:vc-partner-conformance"
+	pinnedPartnerVCExpirationDate = "2027-01-01T00:00:00Z"
+)
+
+func buildPartnerVCBody(subject string) map[string]any {
+	return map[string]any{
+		"@context":       []any{ldverification.W3CVCV1ContextURL, partnerContextURL},
+		"id":             pinnedPartnerVCID,
+		"type":           []any{"VerifiableCredential", "PartnerAttestationCredential"},
+		"issuer":         pinnedVCIssuer,
+		"issuanceDate":   pinnedVCIssuanceDate,
+		"expirationDate": pinnedPartnerVCExpirationDate,
+		"credentialSubject": map[string]any{
+			"id":        subject,
+			"riskScore": "low",
+		},
+	}
+}
+
+// genPartnerFixtures writes <suite>-go-vc-proof-partner.json, the credential
+// about the secp256k1 holder, and <suite>-go-pre-vp-partner.json, the suite's
+// holder presenting a credential about itself.
+func genPartnerFixtures(outDir, suite string) error {
+	raw, err := os.ReadFile(filepath.Join(outDir, partnerContextFile))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", partnerContextFile, err)
+	}
+	var partnerCtx any
+	if err := json.Unmarshal(raw, &partnerCtx); err != nil {
+		return fmt.Errorf("parse %s: %w", partnerContextFile, err)
+	}
+	contexts := map[string]any{partnerContextURL: partnerCtx}
+	preCtx, err := loadPREContext(outDir)
+	if err != nil {
+		return err
+	}
+	secpPriv, secpHolder, err := hardhatHolder()
+	if err != nil {
+		return err
+	}
+	edPriv, edHolder := zeroSeedHolder()
+	opts := ldverification.SignVCProofOptions{
+		VerificationMethod:      pinnedVCIssuer + "#key-1",
+		ProofPurpose:            "assertionMethod",
+		Created:                 pinnedVCIssuanceDate,
+		ExtraCredentialContexts: contexts,
+	}
+	signVC := func(subject string) (map[string]any, error) {
+		if suite == ldverification.ProofTypeSecp256k1Recovery2020 {
+			return ldverification.SignVCProofSecp256k1WithOptions(buildPartnerVCBody(subject), secpPriv, opts)
+		}
+		return ldverification.SignVCProofEd25519WithOptions(buildPartnerVCBody(subject), edPriv, opts)
+	}
+	prefix := "secp256k1"
+	holder := secpHolder
+	if suite == ldverification.ProofTypeEd25519Signature2020 {
+		prefix, holder = "ed25519", edHolder
+	}
+
+	alone, err := signVC(secpHolder)
+	if err != nil {
+		return err
+	}
+	if err := writeFixture(outDir, prefix+"-go-vc-proof-partner.json", alone); err != nil {
+		return err
+	}
+
+	presented, err := signVC(holder)
+	if err != nil {
+		return err
+	}
+	partnerVC, err := json.Marshal(presented)
+	if err != nil {
+		return fmt.Errorf("marshal partner VC: %w", err)
+	}
+	vcs, err := pinnedVCsFor(holder, suite, pinnedVCIssuanceDate)
+	if err != nil {
+		return err
+	}
+	vcs = append(vcs, partnerVC)
+	envelopeContexts := map[string]any{preContextURL: preCtx, partnerContextURL: partnerCtx}
+	var signed []byte
+	if suite == ldverification.ProofTypeSecp256k1Recovery2020 {
+		signed, err = ldverification.SignVPWithCreatedString(vcs, secpPriv, ldverification.SignVPOptions{
+			Holder:                holder,
+			VerificationMethod:    holder + "#blockchainAccountId",
+			Challenge:             pinnedVPChallenge,
+			Domain:                pinnedVPDomain,
+			DeclarationType:       preEnvelopeType,
+			EnvelopeContextURL:    preContextURL,
+			ExtraEnvelopeContexts: envelopeContexts,
+		}, pinnedCreated)
+	} else {
+		signed, err = ldverification.SignVPEd25519WithCreatedString(vcs, edPriv, ldverification.SignVPEd25519Options{
+			Holder:                holder,
+			VerificationMethod:    holder + "#blockchainAccountId",
+			Challenge:             pinnedVPChallenge,
+			Domain:                pinnedVPDomain,
+			DeclarationType:       preEnvelopeType,
+			EnvelopeContextURL:    preContextURL,
+			ExtraEnvelopeContexts: envelopeContexts,
+		}, pinnedCreated)
+	}
+	if err != nil {
+		return fmt.Errorf("sign partner PRE: %w", err)
+	}
+	return writeFile(outDir, prefix+"-go-pre-vp-partner.json", append(signed, '\n'))
 }

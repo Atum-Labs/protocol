@@ -325,13 +325,12 @@ type VerifyVPOptions struct {
 	// example a reviewed file in its repository), never as a URL to fetch.
 	//
 	// Overlaid on the per-call loader together with ExtraEnvelopeContexts,
-	// for the holder signature and for reserved-type matching. A key that
-	// equals a bundled context URL or an ExtraEnvelopeContexts key is
-	// refused before anything is verified, so a supplied context can never
-	// replace one of Atum's. A supplied context can't redefine a protected
-	// term of Atum's contexts either (expansion fails, and the credential
-	// is checked), and a term it defines that stands for a reserved type's
-	// IRI makes the credential reserved (see ReservedVCTypes).
+	// for the holder signature and for reserved-type matching, and on the
+	// loader of each credential's own proof check (VerifyVCProofs). An entry
+	// CheckCredentialContexts refuses, or a key that is also an
+	// ExtraEnvelopeContexts key, is refused before anything is verified, so
+	// a supplied context can never replace one of Atum's contexts or give a
+	// W3C, security or Atum term a second name.
 	ExtraCredentialContexts map[string]any
 
 	// AcceptPaymentRequestEnvelopeTypedProof also accepts a secp256k1 holder
@@ -751,7 +750,8 @@ func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []jso
 		return VPResult{}, err
 	}
 
-	if err := lddataintegrity.VerifyEd25519(pubKey, hash.SigningInput, signature); err != nil {
+	// The proof signs the raw SigningInput or its Ed25519ProofMessage text.
+	if err := lddataintegrity.VerifyEd25519Proof(pubKey, hash.SigningInput, signature); err != nil {
 		return VPResult{}, fmt.Errorf("ed25519 VP signature verification failed")
 	}
 
@@ -1015,8 +1015,9 @@ func verifyVCPolicies(vcs []fqe.VerifiableCredential, rawVCs []json.RawMessage, 
 			// the holder's address instead of hitting the did:web
 			// resolver — see VerifyVCProofOptions.HolderDID.
 			if err := VerifyVCProof(vc, rawVCs[i], opts.VerifyVCProofs, VerifyVCProofOptions{
-				Context:   ctx,
-				HolderDID: opts.ExpectedHolder,
+				Context:                 ctx,
+				HolderDID:               opts.ExpectedHolder,
+				ExtraCredentialContexts: opts.ExtraCredentialContexts,
 			}); err != nil {
 				return nil, nil, fmt.Errorf("verifiableCredential[%d]: %w", i, err)
 			}
@@ -1094,20 +1095,20 @@ func verifyLoader(opts VerifyVPOptions) *lddataintegrity.DocumentLoader {
 	return loaderWithExtraEnvelopeContexts(merged)
 }
 
-// checkExtraContexts refuses a supplied context, in ExtraEnvelopeContexts or
-// ExtraCredentialContexts, whose URL is a bundled context, and an
-// ExtraCredentialContexts key that is also an ExtraEnvelopeContexts key: a
-// caller may add a vocabulary, never replace one of Atum's.
+// checkExtraContexts refuses an ExtraEnvelopeContexts URL that is a bundled
+// context, an ExtraCredentialContexts entry CheckCredentialContexts refuses,
+// and an ExtraCredentialContexts key that is also an ExtraEnvelopeContexts
+// key: a caller may add a vocabulary, never replace or rename one of Atum's.
 func checkExtraContexts(opts VerifyVPOptions) error {
 	for url := range opts.ExtraEnvelopeContexts {
 		if _, err := fqLoader.LoadDocument(url); err == nil {
 			return fmt.Errorf("VerifyVPOptions.ExtraEnvelopeContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)
 		}
 	}
+	if err := CheckCredentialContexts(opts.ExtraCredentialContexts); err != nil {
+		return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %w: %w", ErrMalformedProof, err)
+	}
 	for url := range opts.ExtraCredentialContexts {
-		if _, err := fqLoader.LoadDocument(url); err == nil {
-			return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %q is a bundled context and can't be replaced: %w", url, ErrMalformedProof)
-		}
 		if _, ok := opts.ExtraEnvelopeContexts[url]; ok {
 			return fmt.Errorf("VerifyVPOptions.ExtraCredentialContexts: %q is also an ExtraEnvelopeContexts key: %w", url, ErrMalformedProof)
 		}

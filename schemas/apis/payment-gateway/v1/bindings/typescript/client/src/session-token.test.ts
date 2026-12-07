@@ -1,18 +1,23 @@
 import { createHash, webcrypto } from 'crypto';
+import { runInNewContext } from 'vm';
+import bs58 from 'bs58';
 import { ethers } from 'ethers';
+import nacl from 'tweetnacl';
 import {
   createDPoPKey,
   createDPoPProof,
   createSessionTokenSource,
   DEFAULT_MAX_WAIT_MS,
   DEFAULT_RETRY_AFTER_MS,
+  ed25519SignerFromSecretKey,
   requestSessionToken,
   signSessionPresentation,
   signerFromEthersWallet,
   SessionTokenError,
 } from './signing';
 import { jwkThumbprint } from './session-token';
-import type { SessionFetch, SessionNonce } from './signing';
+import type { SessionFetch, SessionNonce, SessionSigner } from './signing';
+import { tronBase58 } from './test-support/quotes';
 
 // The verifier the authorization service runs. Asserting against it is what makes these tests
 // about the presentation rather than about this file's own expectations.
@@ -47,7 +52,10 @@ function credential(subject = holder) {
     issuer: 'did:web:issuer.example',
     issuanceDate: CREATED,
     credentialSubject: { id: subject, role: 'psp' },
+    // As Atum's issuer writes it: the proof names its suite's context, so the credential also
+    // travels in a Solana holder's ed25519 presentation.
     proof: {
+      '@context': 'https://w3id.org/security/suites/secp256k1recovery-2020/v2',
       type: 'EcdsaSecp256k1RecoverySignature2020',
       created: CREATED,
       verificationMethod: 'did:web:issuer.example#issuer-key-1',
@@ -134,7 +142,7 @@ describe('signSessionPresentation', () => {
     ).rejects.toThrow(/sign with the wallet the credentials name/);
   });
 
-  it('refuses a holder that is not an EVM wallet', async () => {
+  it('refuses a secp256k1 signer for a Solana holder', async () => {
     await expect(
       signSessionPresentation({
         credentials: [
@@ -145,7 +153,7 @@ describe('signSessionPresentation', () => {
         signer,
         nonce: NONCE,
       }),
-    ).rejects.toThrow(/must be an EVM wallet/);
+    ).rejects.toThrow(/signs with an ed25519 key: pass an ed25519 signer/);
   });
 
   it('refuses a nonce without its expected_domain', async () => {
@@ -156,6 +164,186 @@ describe('signSessionPresentation', () => {
         nonce: { ...NONCE, expected_domain: '' },
       }),
     ).rejects.toThrow(/expected_domain is required/);
+  });
+});
+
+// A Tron account is the EVM key's address in base58check; a Solana account is an ed25519 key.
+const tronHolder = `did:pkh:tron:shasta:${tronBase58(wallet.address)}`;
+const solanaKeypair = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7));
+const otherSolanaKeypair = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 8));
+const solanaHolder = `did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:${bs58.encode(solanaKeypair.publicKey)}`;
+const solanaSigner = ed25519SignerFromSecretKey(solanaKeypair.secretKey);
+
+describe('signSessionPresentation for Tron and Solana holders', () => {
+  const options = (presentationHolder: string, s: SessionSigner) => ({
+    credentials: [credential(presentationHolder)],
+    signer: s,
+    nonce: NONCE,
+    created: CREATED,
+  });
+  const verifyAs = (expectedHolder: string) => ({ ...verifyOptions(), expectedHolder });
+
+  it('signs a Tron holder with its secp256k1 key, and the verifier accepts it', async () => {
+    const presentation = await signSessionPresentation(options(tronHolder, signer));
+    await expect(verifyVP(presentation, verifyAs(tronHolder))).resolves.toMatchObject({
+      holder: tronHolder,
+    });
+    expect(presentation.proof).toMatchObject({
+      type: 'EcdsaSecp256k1RecoverySignature2020',
+      challenge: NONCE.nonce,
+      domain: NONCE.expected_domain,
+      proofPurpose: 'authentication',
+      verificationMethod: `${tronHolder}#blockchainAccountId`,
+    });
+  });
+
+  it('refuses a Tron holder whose account is not the signer, before signing', async () => {
+    const signDigest = jest.fn(signer.signDigest);
+    const other = new ethers.Wallet(OTHER_KEY);
+    await expect(
+      signSessionPresentation(
+        options(`did:pkh:tron:shasta:${tronBase58(other.address)}`, {
+          getAddress: signer.getAddress,
+          signDigest,
+        }),
+      ),
+    ).rejects.toThrow(/which is not the Tron account/);
+    expect(signDigest).not.toHaveBeenCalled();
+  });
+
+  // A Tron account is base58check, so the same letters in another case are another spelling,
+  // no one's account: the signer is compared with it exactly, as the verifiers compare it.
+  it("refuses a Tron holder whose account differs from the signer's only in letter case", async () => {
+    const account = tronBase58(wallet.address);
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const i = [...account].findIndex((c, at) => {
+      const other = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase();
+      return at > 0 && other !== c && alphabet.includes(other);
+    });
+    const c = account[i];
+    const cased =
+      account.slice(0, i) +
+      (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()) +
+      account.slice(i + 1);
+    const signDigest = jest.fn(signer.signDigest);
+    await expect(
+      signSessionPresentation(
+        options(`did:pkh:tron:shasta:${cased}`, { getAddress: signer.getAddress, signDigest }),
+      ),
+    ).rejects.toThrow(/which is not the Tron account/);
+    expect(signDigest).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Tron holder named by its hex address', async () => {
+    await expect(
+      signSessionPresentation(options(`did:pkh:tron:shasta:${wallet.address}`, signer)),
+    ).rejects.toThrow(/must be an EVM, Tron or Solana account/);
+  });
+
+  it('refuses an ed25519 signer for a Tron holder', async () => {
+    await expect(signSessionPresentation(options(tronHolder, solanaSigner))).rejects.toThrow(
+      /signs with a secp256k1 key, but the signer is ed25519/,
+    );
+  });
+
+  it('signs a Solana holder with its ed25519 key, and the verifier accepts it', async () => {
+    const presentation = await signSessionPresentation(options(solanaHolder, solanaSigner));
+    await expect(verifyVP(presentation, verifyAs(solanaHolder))).resolves.toMatchObject({
+      holder: solanaHolder,
+    });
+    expect(presentation.proof).toMatchObject({
+      type: 'Ed25519Signature2020',
+      challenge: NONCE.nonce,
+      domain: NONCE.expected_domain,
+      proofPurpose: 'authentication',
+      verificationMethod: `${solanaHolder}#blockchainAccountId`,
+    });
+  });
+
+  it('refuses a Solana signer whose key is not the holder', async () => {
+    await expect(
+      signSessionPresentation(
+        options(solanaHolder, ed25519SignerFromSecretKey(otherSolanaKeypair.secretKey)),
+      ),
+    ).rejects.toThrow(
+      /the signer's key is not .*, the Solana account the credentials are issued to/,
+    );
+  });
+
+  it('refuses a signature that is not 64 bytes from an ed25519 signer', async () => {
+    await expect(
+      signSessionPresentation(
+        options(solanaHolder, { keyType: 'ed25519', signMessage: () => new Uint8Array(63) }),
+      ),
+    ).rejects.toThrow(/64-byte ed25519 signature/);
+  });
+
+  // A signer in another realm, such as a vm context or an iframe, returns that realm's
+  // Uint8Array, which the signing library takes by its tag.
+  const fromAnotherRealm = (secretKey: Uint8Array) => ({
+    keyType: 'ed25519' as const,
+    signMessage: (message: Uint8Array) => {
+      const signature = runInNewContext('new Uint8Array(64)') as Uint8Array;
+      signature.set(nacl.sign.detached(message, secretKey));
+      return signature;
+    },
+  });
+
+  it('signs a Solana holder with a signature from another realm', async () => {
+    const realmSigner = fromAnotherRealm(solanaKeypair.secretKey);
+    expect(realmSigner.signMessage(new Uint8Array(1)) instanceof Uint8Array).toBe(false);
+    const presentation = await signSessionPresentation(options(solanaHolder, realmSigner));
+    await expect(verifyVP(presentation, verifyAs(solanaHolder))).resolves.toMatchObject({
+      holder: solanaHolder,
+    });
+  });
+
+  it("refuses another key's signature from another realm as not the holder's", async () => {
+    await expect(
+      signSessionPresentation(
+        options(solanaHolder, fromAnotherRealm(otherSolanaKeypair.secretKey)),
+      ),
+    ).rejects.toThrow(
+      /the signer's key is not .*, the Solana account the credentials are issued to/,
+    );
+  });
+
+  it('refuses a Stellar holder, naming the holders a session takes', async () => {
+    const stellar =
+      'did:pkh:stellar:testnet:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
+    await expect(signSessionPresentation(options(stellar, solanaSigner))).rejects.toThrow(
+      /must be an EVM, Tron or Solana account/,
+    );
+  });
+
+  it('exchanges a Solana presentation, and sends nothing for a signer that is not the holder', async () => {
+    const good = fakeFetch([
+      { status: 200, body: NONCE },
+      { status: 200, body: TOKEN_ANSWER },
+    ]);
+    await expect(
+      requestSessionToken({
+        authUrl: 'https://auth.example',
+        credentials: [credential(solanaHolder)],
+        signer: solanaSigner,
+        fetch: good.fetch,
+      }),
+    ).resolves.toMatchObject({ accessToken: TOKEN_ANSWER.access_token });
+    const sent = JSON.parse(new URLSearchParams(good.calls[1].init.body).get('subject_token')!);
+    await expect(
+      verifyVP(sent, { ...verifyAs(solanaHolder), now: new Date() }),
+    ).resolves.toMatchObject({ holder: solanaHolder });
+
+    const refused = fakeFetch([{ status: 200, body: NONCE }]);
+    await expect(
+      requestSessionToken({
+        authUrl: 'https://auth.example',
+        credentials: [credential(solanaHolder)],
+        signer: ed25519SignerFromSecretKey(otherSolanaKeypair.secretKey),
+        fetch: refused.fetch,
+      }),
+    ).rejects.toThrow(/the signer's key is not/);
+    expect(refused.calls.map((c) => c.url)).toEqual(['https://auth.example/v1/auth/nonce']);
   });
 });
 
@@ -452,6 +640,21 @@ describe('createSessionTokenSource', () => {
     await expect(tokens.token()).resolves.toBe('test-access-token-1');
     await eventually(() => tokens.current?.accessToken === 'test-access-token-2');
     await expect(tokens.token()).resolves.toBe('test-access-token-2');
+  });
+
+  it("keeps a Solana holder's session, signed by its ed25519 signer, and renews it", async () => {
+    const service = authService();
+    const tokens = createSessionTokenSource({
+      authUrl: 'https://auth.example',
+      credentials: [credential(solanaHolder)],
+      signer: solanaSigner,
+      fetch: service.fetch,
+    });
+    await expect(tokens.token()).resolves.toBe('test-access-token-1');
+    clock += 59 * MINUTE;
+    await expect(tokens.token()).resolves.toBe('test-access-token-1');
+    await eventually(() => tokens.current?.accessToken === 'test-access-token-2');
+    expect(service.calls.filter((url) => url.endsWith('/v1/auth/token'))).toHaveLength(2);
   });
 
   it('shares one session between callers that have no token yet', async () => {

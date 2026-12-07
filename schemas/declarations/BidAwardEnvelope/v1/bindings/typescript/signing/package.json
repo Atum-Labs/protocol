@@ -2,7 +2,7 @@
   "name": "@atum-labs/award-hash",
   "private": true,
   "version": "1.0.0",
-  "description": "Single cross-language source of the BidAwardEnvelope award_hash binding (the proof.challenge of an award-authority VP): keccak256 over a domain-separated (payment_id, quote_hash, settler_id) preimage. Pinned byte-for-byte to the Go binding by conformance/award-hash-golden.json.",
+  "description": "Single cross-language source of the award_hash binding (the proof.challenge of an award-authority BidAwardEnvelope and of an originator's AwardRequestEnvelope): keccak256 over a domain-separated (payment_id, quote_hash, settler_id) preimage. Pinned byte-for-byte to the Go binding by conformance/award-hash-golden.json.",
   "type": "module",
   "main": "dist-cjs/index.js",
   "module": "dist/index.js",
@@ -22,6 +22,7 @@
     "build:esm": "tsc -p tsconfig.json",
     "build:cjs": "tsc -p tsconfig.cjs.json && node scripts/cjs-marker.mjs",
     "build": "npm run build:esm && npm run build:cjs",
+    "prepare": "pnpm run build",
     "test": "vitest run"
   },
   "dependencies": {

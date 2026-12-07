@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
 
 #[error_code]
@@ -79,9 +80,10 @@ pub enum ErrorCode {
     InsufficientEscrowBalance,
     #[msg("The depositor-signed deposit-request commitment cannot be zero")]
     DepositRequestHashCannotBeEmpty,
-    #[msg("The committed destination cannot be empty")]
+    #[msg("The committed destination hash cannot be zero")]
     DestinationEmpty,
-    #[msg("The committed destination exceeds 256 bytes")]
+    // Kept so later error codes keep their numbers.
+    #[msg("Not raised by this program: the 256-byte destination limit is enforced off chain")]
     DestinationTooLong,
     #[msg("The reserved source amount cannot be zero")]
     AmountCannotBeZero,
@@ -142,10 +144,8 @@ pub enum ErrorCode {
     #[msg("A timestamp calculation overflowed")]
     TimestampOverflow,
 
-    /// The Ed25519 instruction is well formed and its signature verifies, but the message it signed
-    /// is not the 32 bytes this program hashes. Split from `MalformedSignatureData` because nothing
-    /// here falls outside the instruction's data — the instruction is intact and simply signed the
-    /// wrong shape, which points at the caller's message construction rather than at the signer.
+    /// Reserved, not raised: a signed message of the wrong shape is `InvalidMessage`. Kept, with its
+    /// message, so the codes after it and the IDL do not move.
     #[msg("The signed message is not 32 bytes")]
     SignatureMessageSizeInvalid,
 
@@ -155,9 +155,25 @@ pub enum ErrorCode {
     #[msg("Depositor token account is not the depositor's associated token account")]
     InvalidDepositorAta,
 
-    /// The mint carries Token-2022's PermanentDelegate extension. Its delegate can transfer or burn
-    /// from any token account of the mint, the escrow's included, without the escrow's say-so, so a
-    /// credited deposit could be emptied and neither release nor refund could pay it out.
+    /// Reserved, not raised: a permanent delegate is pinned instead, see `PermanentDelegateChanged`.
+    /// Kept so the codes after it do not move.
     #[msg("Mints with a permanent delegate are not allowed")]
     PermanentDelegateMintNotAllowed,
+
+    /// The mint carries a Token-2022 extension outside the accepted set in
+    /// `docs/architecture/security.md`.
+    #[msg("The mint carries a Token-2022 extension the escrow does not accept")]
+    MintExtensionNotAllowed,
+
+    /// A `remaining_accounts` entry other than the transfer authority is a signer. A transfer hook
+    /// would receive it able to sign, so a hook naming the fee payer could spend from it.
+    #[msg("A transfer hook account other than the transfer authority is a signer")]
+    HookAccountSignerNotAllowed,
+
+    /// The mint's live permanent delegate is not the key pinned for it, or not the key the caller
+    /// expected. Its delegate can transfer or burn from the escrow's token accounts, so deposits stop
+    /// until `token_config_authority` reviews the new key and runs `pin_mint_permanent_delegate`, or the
+    /// issuer clears the delegate.
+    #[msg("The mint's permanent delegate is not the pinned key")]
+    PermanentDelegateChanged,
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
 
 #[account]
@@ -51,11 +52,11 @@ pub struct DepositInfo {
     // parity with EVM and TVM, which call the same value `depositRequestHash`. Its derivation is
     // defined by the offchain protocol layer, not by this program.
     pub deposit_request_hash: [u8; 32],
-    // keccak256 of the depositor-committed destination string. Only the hash is stored: it keeps
-    // this account fixed-width. See MAX_DESTINATION_LEN for the transaction-size ceiling.
+    // keccak256 of the depositor-committed destination string. The deposit instruction carries only
+    // this hash, so the account stays fixed-width and the string never reaches the program.
     //
-    // RECOVERING THE PLAINTEXT: the deposit INSTRUCTION DATA is the only source. This program emits
-    // no event carrying either commitment -- `Deposited` (events.rs) carries neither
+    // RECOVERING THE PLAINTEXT: it is not on chain; it lives in the off-chain deposit request. This
+    // program emits no event carrying either commitment -- `Deposited` (events.rs) carries neither
     // `deposit_request_hash` nor `destination_hash`, and there is no sibling commitments event. An
     // earlier revision of this comment pointed at a `DepositCommitments` event; that event exists on
     // EVM and TVM and was never ported here, so the reference was unresolvable.
@@ -111,6 +112,10 @@ pub struct MintFeeConfig {
     pub min_fee_6: u64,
     /// Maximum fee in 6-decimal normalized units (0 = disabled)
     pub max_fee_6: u64,
+    /// The mint's permanent delegate reviewed at `allow_mint` or `pin_mint_permanent_delegate`, or
+    /// `Pubkey::default()` when it had none. A deposit is refused while the live delegate is another
+    /// key. A live delegate is never the default key, so default means none or cleared.
+    pub permanent_delegate: Pubkey,
 }
 
 impl MintFeeConfig {
@@ -122,8 +127,10 @@ impl MintFeeConfig {
     // fee_percentage_6: 8
     // min_fee_6: 8
     // max_fee_6: 8
-    // Total: 8 + 32 + 8 + 8 + 8 = 64
-    pub const SIZE: usize = 8 + 32 + 8 + 8 + 8;
+    // permanent_delegate: 32
+    // Total: 8 + 32 + 8 + 8 + 8 + 32 = 96
+    // Deployed only at a fresh program id, see the v5 checklist in contracts/svm/deploy/README.md.
+    pub const SIZE: usize = 8 + 32 + 8 + 8 + 8 + 32;
 }
 
 /// Global protocol configuration PDA

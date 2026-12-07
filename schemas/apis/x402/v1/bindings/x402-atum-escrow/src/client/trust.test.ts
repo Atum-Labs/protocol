@@ -271,6 +271,65 @@ describe('atumGatewayTrust — vouched tokens', () => {
   });
 });
 
+describe('atumGatewayTrust — the escrow message scheme', () => {
+  const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+  const ESCROW = baseDefaults.escrow_contract;
+  const on = (network: string, entries: unknown) => ({
+    ...baseDefaults,
+    chain_id: network,
+    escrows: entries,
+  });
+  const answer = (body: unknown) =>
+    fakeFetch((gateway) => (gateway === MAINNET_GW ? json(body) : notFound())).fetch;
+  const resolve = (network: string, body: unknown) =>
+    atumGatewayTrust({ fetch: answer(body), now: fixedNow })(network);
+
+  it('carries the svm_message of the escrows entry for the trusted escrow on Solana', async () => {
+    const body = on(SOLANA, [
+      { escrow_contract: 'OtherEscrow', svm_message: '' },
+      { escrow_contract: ESCROW, svm_message: 'escrow-text-v1' },
+    ]);
+    await expect(resolve(SOLANA, body)).resolves.toEqual({
+      ...baseRoles,
+      svmMessageScheme: 'escrow-text-v1',
+    });
+  });
+
+  it('carries no scheme when escrows is absent, names another escrow, or omits svm_message', async () => {
+    const withoutEscrows: Record<string, unknown> = { ...baseDefaults, chain_id: SOLANA };
+    for (const body of [
+      withoutEscrows,
+      on(SOLANA, [{ escrow_contract: 'OtherEscrow', svm_message: 'escrow-text-v1' }]),
+      on(SOLANA, [{ escrow_contract: ESCROW }]),
+    ]) {
+      await expect(resolve(SOLANA, body)).resolves.toEqual(baseRoles);
+    }
+  });
+
+  for (const [label, entries] of [
+    ['escrows is an object', { a: 1 }],
+    ['an entry is null', [null]],
+    ['svm_message is a number', [{ escrow_contract: ESCROW, svm_message: 5 }]],
+    ['escrow_contract is missing', [{ svm_message: '' }]],
+    [
+      'a malformed entry follows the match',
+      [{ escrow_contract: ESCROW, svm_message: '' }, { escrow_contract: 7 }],
+    ],
+  ] as Array<[string, unknown]>) {
+    it(`rejects TRUST_SOURCE_UNAVAILABLE on Solana when ${label}`, async () => {
+      const err = await trustFailure(resolve(SOLANA, on(SOLANA, entries)));
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+    });
+  }
+
+  it('ignores escrows on a non Solana network, malformed or not', async () => {
+    await expect(resolve(BASE, on(BASE, [null]))).resolves.toEqual(baseRoles);
+    await expect(
+      resolve(BASE, on(BASE, [{ escrow_contract: ESCROW, svm_message: 'escrow-text-v1' }])),
+    ).resolves.toEqual(baseRoles);
+  });
+});
+
 describe('atumGatewayTrust — an authoritative refusal', () => {
   it('rejects CHAIN_NOT_TRUSTED when every gateway answers 404', async () => {
     const { fetch } = fakeFetch(() => notFound());
@@ -694,4 +753,262 @@ describe('atumGatewayTrust — concurrent lookups', () => {
     const secondRound = requests.slice(firstRound.length).map((r) => r.url);
     expect(secondRound).toContain(defaultsUrl(MAINNET_GW, BASE));
   });
+});
+
+describe('atumGatewayTrust — gateway URL normalisation', () => {
+  /** Records the exact string handed to fetch, without URL parsing, and answers 404. */
+  function recordingFetch() {
+    const urls: string[] = [];
+    const fn = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      urls.push(urlOf(input));
+      return notFound();
+    });
+    return { fetch: fn as unknown as typeof fetch, urls };
+  }
+
+  // Outer whitespace and control characters go first, then trailing slashes: whitespace left
+  // after a slash would shield the slash from trimming, and whitespace or a doubled slash carried
+  // into the request names a different resource from the one the gateway serves. A path prefix
+  // is part of the gateway's address and is kept. The long trailing run checks only that the run
+  // is removed in full: a backtracking pattern matches an all-trailing run in one pass, so it
+  // cannot tell linear from quadratic; the two linear-time tests below are the ones that do.
+  it.each([
+    ['a path prefix with a trailing slash', 'https://gw.example/base/', 'https://gw.example/base'],
+    [
+      'a long run of trailing slashes',
+      `https://gw.example${'/'.repeat(100_000)}`,
+      'https://gw.example',
+    ],
+    ['a leading space', ' https://gw.example', 'https://gw.example'],
+    ['a trailing slash then a space', 'https://gw.example/ ', 'https://gw.example'],
+    ['a trailing slash then a newline', 'https://gw.example/\n', 'https://gw.example'],
+    ['control characters at both ends', '\u0001https://gw.example/\u001f', 'https://gw.example'],
+  ])(
+    'normalises a gateway with %s before building the request URL',
+    async (_label, configured, expectedBase) => {
+      const { fetch, requests } = fakeFetch(() => json(baseDefaults));
+      await atumGatewayTrust({ gateways: [configured], fetch, now: fixedNow })(BASE);
+      expect(requests.map((r) => r.url)).toEqual([defaultsUrl(expectedBase, BASE)]);
+    },
+    500,
+  );
+
+  it('leaves a long run of non-trailing slashes intact and completes', async () => {
+    // A long slash run followed by another character has nothing trailing to strip. A
+    // backtracking normaliser rescans the run from every offset before concluding so, which is
+    // quadratic and takes seconds at this size; a linear scan takes well under a millisecond.
+    // The explicit per-test timeout is what catches the former, since the default would not.
+    // Recorded without URL parsing: the gateway is not an absolute URL, and only the string the
+    // resolver hands to fetch matters here.
+    const { fetch, urls } = recordingFetch();
+    const gateway = `${'/'.repeat(100_000)}x`;
+    const err = await trustFailure(
+      atumGatewayTrust({ gateways: [gateway], fetch, now: fixedNow })(BASE),
+    );
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual([defaultsUrl(gateway, BASE)]);
+  }, 500);
+
+  it('accepts a relative path prefix and requests the defaults beneath it', async () => {
+    // A same-origin reverse proxy in a browser is a legitimate deployment: a relative prefix that
+    // is non-empty after trimming is accepted, not mistaken for the empty-gateway misconfiguration.
+    const { fetch, urls } = recordingFetch();
+    const resolve = atumGatewayTrust({ gateways: ['/proxy/atum/'], fetch, now: fixedNow });
+    const err = await trustFailure(resolve(BASE));
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual(['/proxy/atum/v1/defaults?chain_id=eip155%3A8453']);
+  });
+
+  it('keeps a long interior whitespace run and completes in linear time', async () => {
+    // Only outer whitespace is removed, so an interior run reaches the request unchanged. A
+    // backtracking trailing-trim pattern tries the run from every offset and fails at the final
+    // character each time, which is quadratic and takes seconds at this size; a run at either end
+    // is matched in one pass and would not show it. The explicit per-test timeout catches the
+    // quadratic case, since the default would not.
+    const { fetch, urls } = recordingFetch();
+    const gateway = `x${' '.repeat(100_000)}x`;
+    const err = await trustFailure(
+      atumGatewayTrust({ gateways: [gateway], fetch, now: fixedNow })(BASE),
+    );
+    expect(err.code).toBe('CHAIN_NOT_TRUSTED');
+    expect(urls).toEqual([`${gateway}/v1/defaults?chain_id=eip155%3A8453`]);
+  }, 500);
+});
+
+describe('atumGatewayTrust — gateway validation at construction', () => {
+  // A gateway that is empty once its outer whitespace and control characters (U+0000–U+0020, what
+  // URL parsing strips) and then its trailing slashes are removed has no origin, so every lookup
+  // would request a bare relative path. That is a misconfiguration, refused when the resolver is
+  // built rather than surfacing later as an unexplained per-payment failure.
+  function expectRefusedAtConstruction(gateways: readonly string[]): string {
+    const { fetch, spy } = fakeFetch(() => json(baseDefaults));
+    let thrown: unknown;
+    try {
+      atumGatewayTrust({ gateways, fetch, now: fixedNow });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const message = (thrown as Error).message;
+    expect(message.startsWith('atum-escrow: ')).toBe(true);
+    expect(message).toMatch(/gateway/i);
+    expect(spy).not.toHaveBeenCalled();
+    return message;
+  }
+
+  it.each([
+    ['an empty string', ['']],
+    ['a single slash', ['/']],
+    ['only slashes', ['///']],
+    ['an empty entry among valid gateways', ['https://gw.example', '']],
+    ['a single space', [' ']],
+    ['a tab', ['\t']],
+    ['a newline', ['\n']],
+    ['a space then a slash', [' /']],
+    ['a slash then a space', ['/ ']],
+    ['a slash wrapped in a tab and a newline', ['\t/\n']],
+    ['a whitespace-and-slash entry among valid gateways', ['https://gw.example', ' /']],
+    ['a control character then a slash', ['\u0001/']],
+    ['a lone unit separator', ['\u001f']],
+    ['a lone NUL', ['\u0000']],
+  ])('refuses %s synchronously, before any lookup', (_label, gateways) => {
+    expectRefusedAtConstruction(gateways);
+  });
+
+  // The option is typed as strings, but an untyped caller (plain JavaScript, parsed config) can
+  // hand over anything; a non-string has no address to ask, so it is refused the same way rather
+  // than coerced into a URL such as "undefined/v1/defaults".
+  it.each([
+    ['an empty array', [[]]],
+    ['undefined', [undefined]],
+    ['null', [null]],
+    ['a number', [42]],
+  ])('refuses %s as a gateway entry synchronously, before any lookup', (_label, gateways) => {
+    expectRefusedAtConstruction(gateways as unknown as string[]);
+  });
+
+  // A hole reads as undefined but is skipped by forEach, map, filter and every, so a validator
+  // built on those passes over it while an indexed loop later requests "undefined/v1/defaults".
+  // Each array is built inside the test so the table cannot densify it on the way in.
+  it.each([
+    // eslint-disable-next-line no-sparse-arrays -- the hole is the input under test
+    ['a sparse literal with a leading hole', (): string[] => [, 'https://gw.example'] as string[]],
+    [
+      'an array assigned past its end',
+      (): string[] => {
+        const g: string[] = [];
+        g[1] = 'https://gw.example';
+        return g;
+      },
+    ],
+    ['an array of one hole', (): string[] => new Array<string>(1)],
+  ])('refuses %s synchronously, before any lookup', (_label, build) => {
+    const gateways = build();
+    expect(0 in gateways).toBe(false);
+    expectRefusedAtConstruction(gateways);
+  });
+
+  // The option is typed as an array, but an untyped caller can pass a bare string or another
+  // iterable. A string would be walked character by character into one-letter gateways, and a
+  // Set has no index access, so neither is coerced: both are refused as a misconfiguration. The
+  // string has no '/' or whitespace, so no one-letter piece is empty and only the not-an-array
+  // refusal, which names the array, can fire.
+  it.each([
+    ['a bare string', 'gw.example'],
+    ['a Set', new Set(['https://gw.example'])],
+    // An explicit null is a value, not an omission: falling back to the default gateways would
+    // silently trust an operator the caller never chose.
+    ['null', null],
+  ])('refuses gateways given as %s synchronously, before any lookup', (_label, gateways) => {
+    const message = expectRefusedAtConstruction(gateways as unknown as string[]);
+    expect(message).toMatch(/array/i);
+  });
+
+  it('accepts a valid gateway list at construction', () => {
+    const { fetch } = fakeFetch(() => json(baseDefaults));
+    expect(() =>
+      atumGatewayTrust({ gateways: ['https://gw.example/'], fetch, now: fixedNow }),
+    ).not.toThrow();
+  });
+
+  it('accepts the default gateways at construction', () => {
+    const { fetch } = fakeFetch(() => json(baseDefaults));
+    expect(() => atumGatewayTrust({ fetch, now: fixedNow })).not.toThrow();
+  });
+});
+
+describe('atumGatewayTrust — a whitespace-only role address', () => {
+  // Whitespace names no contract any more than '' does, so it is as unusable as a missing field.
+  // Each case pairs it with a 404 from the other gateway: the verdict must be "could not find
+  // out", never trusted roles carrying a blank address and never the authoritative refusal.
+  const blankRoleWith404: Array<[string, Record<string, unknown>]> = [
+    ['escrow_contract is a space', { ...baseDefaults, escrow_contract: ' ' }],
+    ['quote_selector is a tab', { ...baseDefaults, quote_selector: '\t' }],
+    ['fulfillment_proxy is a space and a newline', { ...baseDefaults, fulfillment_proxy: ' \n' }],
+    [
+      'fulfillment_verifier.account is a space',
+      {
+        ...baseDefaults,
+        fulfillment_verifier: { ...baseDefaults.fulfillment_verifier, account: ' ' },
+      },
+    ],
+  ];
+
+  for (const [label, body] of blankRoleWith404) {
+    it(`rejects TRUST_SOURCE_UNAVAILABLE on a 200 whose ${label} alongside a 404`, async () => {
+      const { fetch } = fakeFetch((gateway) => (gateway === MAINNET_GW ? json(body) : notFound()));
+      const err = await trustFailure(atumGatewayTrust({ fetch, now: fixedNow })(BASE));
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+      expect(err.network).toBe(BASE);
+    });
+  }
+
+  it('does not cache an answer with a whitespace-only role, so the next lookup asks again', async () => {
+    // An unusable answer is a failure, not a verdict; caching it for the TTL would keep refusing
+    // a chain the gateway serves correctly as soon as it answers well. The clock never moves, so
+    // the second lookup is well inside the TTL and only a non-cached failure explains a request.
+    let mainnetCalls = 0;
+    const { fetch, spy } = fakeFetch((gateway) => {
+      if (gateway !== MAINNET_GW) return notFound();
+      mainnetCalls += 1;
+      return mainnetCalls === 1
+        ? json({ ...baseDefaults, escrow_contract: ' ' })
+        : json(baseDefaults);
+    });
+    const resolve = atumGatewayTrust({ fetch, now: fixedNow });
+
+    const err = await trustFailure(resolve(BASE));
+    expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+    const afterFirst = spy.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    await expect(resolve(BASE)).resolves.toEqual(baseRoles);
+    expect(spy.mock.calls.length).toBeGreaterThan(afterFirst);
+    expect(mainnetCalls).toBe(2);
+  });
+});
+
+describe('atumGatewayTrust — whitespace-only token fields', () => {
+  // A token's symbol and address are blank when only whitespace, the same as ''; an entry that
+  // cannot be trusted makes the whole answer unusable rather than being silently dropped.
+  const usdc = {
+    symbol: 'USDC',
+    address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    decimals: 6,
+  };
+  const blankToken: Array<[string, unknown]> = [
+    ['an entry has a space for its symbol', [{ ...usdc, symbol: ' ' }]],
+    ['an entry has a tab for its address', [{ ...usdc, address: '\t' }]],
+  ];
+
+  for (const [label, tokens] of blankToken) {
+    it(`rejects TRUST_SOURCE_UNAVAILABLE when ${label}, alongside a 404`, async () => {
+      const { fetch } = fakeFetch((gateway) =>
+        gateway === MAINNET_GW ? json({ ...baseDefaults, tokens }) : notFound(),
+      );
+      const err = await trustFailure(atumGatewayTrust({ fetch, now: fixedNow })(BASE));
+      expect(err.code).toBe('TRUST_SOURCE_UNAVAILABLE');
+      expect(err.network).toBe(BASE);
+    });
+  }
 });

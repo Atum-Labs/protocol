@@ -12,11 +12,12 @@ import {
   recoverSecp256k1ProofSignerFrom,
 } from "@atum-labs/ld-data-integrity";
 import bs58 from "bs58";
-import nacl from "tweetnacl";
+import { verifyEd25519Proof } from "@atum-labs/ld-data-integrity";
 
 import { hashPaymentRequest, type Cryptosuite, type HashResult } from "./hash.js";
 import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount } from "./strkey.js";
+import { tronAddressOf } from "./tron.js";
 import {
   SECP256K1_RECOVERY_CONTEXT_URL,
   ED25519_2020_CONTEXT_URL,
@@ -168,6 +169,13 @@ async function verifySecp256k1(
     throw new Error(`verify: JWS signature length = ${signature.length}, want 65`);
   }
   const { network, address: claimedAddress } = parseDIDPKH(verificationMethod);
+  // A Tron verificationMethod names the key's account in base58check, the same key hash as the
+  // recovered 0x address written another way, and compared exactly: base58 is case-sensitive. Any
+  // other names the hex address, compared in any case. Mirror of
+  // verificationMethodNamesSecp256k1Signer in verify.go for those two namespaces.
+  const tron = network.toLowerCase() === "tron";
+  const namesSigner = (a: string): boolean =>
+    tron ? tronAddressOf(a) === claimedAddress : a.toLowerCase() === claimedAddress.toLowerCase();
 
   // The raw form signs signingInput, the 32-byte keccak256(proofHash || docHash). Where the
   // caller accepts it, a wallet's typed form, PaymentRequestProof{proofHash, docHash} under the
@@ -178,7 +186,7 @@ async function verifySecp256k1(
   const recovered = recoverSecp256k1ProofSignerFrom(
     hashes,
     signature,
-    (a) => a.toLowerCase() === claimedAddress.toLowerCase(),
+    namesSigner,
     options.acceptPaymentRequestTypedProof === true ? [paymentRequestProofTypedDigest] : []
   ).toLowerCase();
 
@@ -195,11 +203,11 @@ async function verifySecp256k1(
   // address in a sealed type. Note this binding is meaningful for recovery suites alone: an
   // Ed25519Signature2020 proof is verified against a key taken from the document itself, so it
   // stays self-asserted and the caller must still bind it to a trusted source.
-  const claimed = claimedAddress.toLowerCase();
-  if (claimed !== recovered) {
+  if (!namesSigner(recovered)) {
+    const claimed = tron ? claimedAddress : claimedAddress.toLowerCase();
     throw new Error(
-      `verify: signature recovers ${recovered} but the document claims ${claimed} — ` +
-        `the document has been altered since it was signed`
+      `verify: signature recovers ${tron ? tronAddressOf(recovered) : recovered} but the ` +
+        `document claims ${claimed} — the document has been altered since it was signed`
     );
   }
 
@@ -243,7 +251,8 @@ async function verifyEd25519(
     "Ed25519Signature2020"
   );
 
-  if (!nacl.sign.detached.verify(signingInput, sig, pubkey)) {
+  // The proof signs the raw signingInput or its ed25519ProofMessage text.
+  if (!verifyEd25519Proof(pubkey, signingInput, sig)) {
     throw new Error("verify: ed25519 signature verification failed");
   }
 

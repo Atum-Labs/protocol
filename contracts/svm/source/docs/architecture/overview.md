@@ -23,7 +23,7 @@
 
 ```
 Authority -> create_delegate(delegate_signer, remaining_capacity, max_transfer_size, expiration)  # mint is an account
-Delegate Signer -> deposit(deposit_request_hash, destination, amount, reserver, releaser, nonce, issued_at, deadline, deposit_hash)  # last arg is checked (DepositHashMismatch)
+Delegate Signer -> deposit(deposit_request_hash, destination_hash, amount, reserver, releaser, nonce, issued_at, deadline, deposit_hash)  # last arg is checked (DepositHashMismatch)
 Reserver -> reserve(recipient, quote_hash, source_amount)
 Releaser -> release() OR refund()
 ```
@@ -40,7 +40,7 @@ to the treasury when the depositor's token account cannot take a plain credit.
 | Delegate    | `create_delegate`, `revoke_delegate`, `renounce_delegate`                     |
 | Escrow      | `deposit`, `reserve`, `release`, `refund`                                     |
 | Protocol    | `initialize_protocol`, `pause`, `unpause`, role setters (`set_*`)             |
-| Mint Config | `allow_mint`, `disallow_mint`, `set_mint_fee_config`, `clear_mint_fee_config` |
+| Mint Config | `allow_mint`, `disallow_mint`, `set_mint_fee_config`, `clear_mint_fee_config`, `pin_mint_permanent_delegate` |
 
 ## State Transitions
 
@@ -113,6 +113,7 @@ Per-mint fee configuration and allowlist entry. Existence = mint is allowlisted.
 | fee_percentage_6 | u64    | Fee % × 1e6 (1_000_000 = 1%) |
 | min_fee_6        | u64    | Min fee × 1e6                |
 | max_fee_6        | u64    | Max fee × 1e6                |
+| permanent_delegate | Pubkey | Pinned permanent delegate, default when none |
 
 ### DepositInfo
 
@@ -132,8 +133,10 @@ means Reserved. Account closure indicates Released/Refunded.
 
 ## Message Formats
 
-All escrow messages are Keccak-256 hashes verified via an Ed25519 pre-instruction and bound to the
-on-chain signing domain stored in `ProtocolConfig`:
+All escrow messages are Keccak-256 hashes bound to the on-chain signing domain stored in
+`ProtocolConfig`, and signed as the text `<label> <base64url-nopad(hash)>` verified via an Ed25519
+pre-instruction (labels and the accepted `v1`/`v0` envelopes are in `programs/escrow.md`, "Signed
+text"):
 
 `keccak(b"escrow", [signature_domain_version], cluster_id, program_id, action, payload...)`
 

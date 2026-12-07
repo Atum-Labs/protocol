@@ -30,6 +30,8 @@ import { caipEqual } from '../internal';
 import {
   AtumEscrowTrustError,
   atumGatewayTrust,
+  readTrustRefusal,
+  readTrustedRoles,
   type AtumEscrowTrustErrorCode,
   type TrustResolver,
   type TrustedRoles,
@@ -241,6 +243,7 @@ export class AtumEscrowClientScheme implements SchemeNetworkClient {
     // Before the payer's key is touched: these addresses decide where the deposit can go and who
     // may release it, so a corridor the payer does not trust is never signed.
     const corridor = await this.assertTrustedCorridor(paymentRequirements, atum);
+    assertRawHashEscrow(paymentRequirements.network, atum.escrow, corridor.source);
     assertCapWithinBound({
       sourceNetwork: paymentRequirements.network,
       sourceAsset: paymentRequirements.asset,
@@ -508,18 +511,91 @@ export class AtumEscrowClientScheme implements SchemeNetworkClient {
   }
 
   private async resolveTrust(network: string): Promise<TrustedRoles> {
+    let answer: unknown;
     try {
-      return await this.trust(network);
+      answer = await this.trust(network);
     } catch (err) {
-      if (err instanceof AtumEscrowTrustError) throw err;
+      if (isOwnTrustError(err)) throw err;
+      // A refusal from another copy of the error class keeps its verdict: relabelling a permanent
+      // refusal such as CHAIN_NOT_TRUSTED as unavailable would present it as retryable.
+      const refusal = readTrustRefusal(err);
+      if (refusal) {
+        throw new AtumEscrowTrustError({
+          code: refusal.code,
+          network,
+          field: refusal.field,
+          expected: refusal.expected,
+          actual: refusal.actual,
+          cause: err,
+          message: refusal.message.startsWith('atum-escrow:')
+            ? refusal.message
+            : `atum-escrow: ${refusal.message}`,
+        });
+      }
       throw new AtumEscrowTrustError({
         code: 'TRUST_SOURCE_UNAVAILABLE',
         network,
         cause: err,
-        message: `atum-escrow: the trust source failed for ${network}: ${err instanceof Error ? err.message : String(err)}`,
+        message: `atum-escrow: the trust source failed for ${network}: ${describeFailure(err)}`,
       });
     }
+    // A custom resolver's answer is typed but arrives unchecked: it can be `undefined` for a chain
+    // the resolver has no entry for, or roles with a field missing, and neither is the same as
+    // vouching for nothing. A getter or iterator on the answer that throws makes it just as unusable.
+    let roles: TrustedRoles | undefined;
+    let readFailure: unknown;
+    try {
+      roles = readTrustedRoles(answer);
+    } catch (err) {
+      readFailure = err;
+    }
+    if (!roles) {
+      throw new AtumEscrowTrustError({
+        code: 'TRUST_SOURCE_UNAVAILABLE',
+        network,
+        ...(readFailure !== undefined ? { cause: readFailure } : {}),
+        message: `atum-escrow: the trust source answered ${network} with something other than well-formed roles`,
+      });
+    }
+    return roles;
   }
+}
+
+// A rejected value is arbitrary: a proxy's getPrototypeOf trap makes `instanceof` itself throw.
+function isOwnTrustError(err: unknown): boolean {
+  try {
+    return err instanceof AtumEscrowTrustError;
+  } catch {
+    return false;
+  }
+}
+
+// Describing a rejected value must not throw, or it would replace the refusal being built: a
+// null-prototype object has no string form, and a message getter or Symbol.toPrimitive can throw.
+function describeFailure(err: unknown): string {
+  try {
+    return err instanceof Error ? String(err.message) : String(err);
+  } catch {
+    return 'a value that cannot be described';
+  }
+}
+
+/**
+ * x402 signs a Solana deposit as the 32-byte hash, so it refuses an escrow whose trusted message
+ * scheme is anything else (an `escrow-text-v1` escrow refuses the hash on chain). Other chains
+ * carry no scheme.
+ */
+function assertRawHashEscrow(network: string, escrow: string, roles: TrustedRoles): void {
+  const scheme = roles.svmMessageScheme ?? '';
+  if (network.split(':')[0] !== 'solana' || scheme === '') return;
+  throw new AtumEscrowTrustError({
+    code: 'UNSUPPORTED_ESCROW_SCHEME',
+    network,
+    field: 'extra.atum.escrow',
+    expected: '',
+    actual: scheme,
+    message: `atum-escrow: escrow ${escrow} on ${network} signs with svm_message ${JSON.stringify(scheme)}, and x402 signs only the 32-byte hash, so it refuses to pay it`,
+  });
 }
 
 /**

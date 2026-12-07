@@ -117,8 +117,107 @@ and `partner-type-alias-v1-context.jsonld`
 | File | The second credential | Both verifiers |
 |---|---|---|
 | `secp256k1-{go,ts}-vp-partner-context.json` | a `PartnerAttestationCredential` from an unlisted issuer, expired, about another account | pass it through, byte-identical, with the context supplied; refuse the presentation without it |
-| `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: it is reserved |
+| `secp256k1-{go,ts}-vp-partner-alias.json` | a `PartnerMembershipCredential`, a partner term for the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse its context before verifying: the term maps under Atum's schemas host |
 | `secp256k1-{go,ts}-vp-partner-type-alias.json` | a credential whose `type` declares only `VerifiableCredential` and whose `vctype` holds the Known-to-Atum type's IRI, from an unlisted issuer about the holder | refuse it on its issuer: JSON-LD gives it the Known-to-Atum type, so it is reserved |
+
+## Partner credential fixtures
+
+A credential under a partner's own context
+(`https://partner.example/credentials/v1`, read from
+`partner-credentials-v1-context.jsonld`), signed by the pinned issuer keys
+with that context supplied (`SignVCProof{Secp256k1,Ed25519}WithOptions` in Go,
+`signVCProof{Secp256k1,Ed25519}` with `extraCredentialContexts` in
+TypeScript). Its subject is the holder, it is valid at the conformance clock,
+and its `riskScore` is a term the partner context defines, so the signature
+covers it. Each language verifies the other's with `VerifyVCProof` /
+`verifyVCProof` and the context supplied, refuses it without the context, and
+refuses it on its signature once `riskScore` changes. The ed25519 pairs are
+byte-identical; the secp256k1 pairs are pinned by cross-language verification
+(see "Determinism invariants").
+
+| File | What it is | Signed by |
+|---|---|---|
+| `{secp256k1,ed25519}-{go,ts}-vc-proof-partner.json` | the partner credential alone | Go, TS |
+| `{secp256k1,ed25519}-{go,ts}-pre-vp-partner.json` | a PaymentRequestEnvelope carrying the pinned credential and the partner credential, signed with the PRE and partner contexts supplied | Go, TS |
+
+The envelopes verify with the PaymentRequestEnvelope settings, the partner
+context in `ExtraCredentialContexts` / `extraCredentialContexts` and no
+reserved set, so both credentials are checked; they are refused without the
+partner context and for any other challenge.
+
+## Supplied credential contexts
+
+`credential-context-refusals.json` lists context URLs and whether
+`VerifyVCProof` / `verifyVCProof` and the VC signers refuse them when a caller
+supplies them as a credential context.
+`CheckCredentialContexts` (Go) and `checkCredentialContexts` (TypeScript) must
+both give every row its verdict. A supplied context URL is accepted only when:
+
+- it is printable ASCII, starts with `https://`, names a host, and has no user
+  part, fragment, backslash or percent-encoded host;
+- its host is not `schemas.atum.xyz`, `schemas.atum.network` or a subdomain of
+  either, in any letter case, with or without a trailing dot or a port;
+- it is not a context the verifier already bundles.
+
+Its document must be the parsed context, an object with an `@context` member.
+
+`credential-context-document-refusals.json` lists context documents, each as
+JSON text, and whether the same checks refuse them. A document is accepted only
+when its `@context` (an object, a URL or a list of them, scoped contexts
+included) sets no keyword but `@version`, `@protected`, `@language` and
+`@direction` (`@propagate` is refused, `true` or `false`), and every term:
+
+- has a name that is not empty and has no colon;
+- maps to an IRI, written in full or as a compact IRI whose prefix is a prefix
+  term of the same context object (one mapped to an IRI ending in `:`, `/`, `?`,
+  `#`, `[`, `]` or `@`, or defined with `"@prefix": true`), that is outside the W3C credentials, security and RDF
+  namespaces (in any letter case) and outside Atum's schemas hosts, or aliases
+  `@id` or `@type`;
+- as an expanded definition, has `@id` or `@reverse` and sets nothing but
+  `@id`, `@reverse`, `@type` (an IRI or `@id`), `@container` (`@set`, `@list`
+  or `@language`), a scoped `@context`, `@protected` and `@prefix` (booleans),
+  `@language` and `@direction`.
+
+So a supplied context adds a partner's terms and never renames a W3C or Atum
+term.
+
+`credential-member-refusals.json` lists changes to the credential in
+`secp256k1-ts-vc-proof-partner.json` and the reason `CheckCredentialMembersSigned` /
+`checkCredentialMembersSigned` refuse the result, checked under
+`partner-credentials-v1-context.jsonld`. A credential whose `@context` names a
+supplied context is refused when canonicalization would drop one of its members,
+so that no signature covers it: a null or an empty list (reported first), a
+member no context defines or named like a keyword, or an id or type that is not
+an absolute IRI. Its `proof` member is not read, and a credential that names no
+supplied context is not checked. The payment gateway client's `verifyEnvelope` and
+`verifyVCProof` run it on every credential they accept.
+
+## Presentation shapes
+
+`envelope-decode-refusals.json` lists changes to
+`secp256k1-ts-pre-vp-partner.json`, whether `VerifyVP` / `verifyVP` refuse
+the result while reading it, before any signature or policy check, and whether
+they accept it. A credential row's `refused` holds for that credential checked on
+its own too. Both verifiers read a presentation as the envelope schema's types:
+
+- every member the schema requires is present under its exact name: on the
+  presentation `@context`, `holder`, `proof`, `type` and
+  `verifiableCredential`; on its proof `challenge`, `created`, `domain`,
+  `proofPurpose`, `type` and `verificationMethod`; on each credential
+  `@context`, `credentialSubject`, `id`, `issuanceDate`, `issuer`, `proof` and
+  `type`;
+- a member has the JSON type the schema gives it, found under any letter case;
+  `null` leaves a string, list, object or date member empty;
+- a date (`issuanceDate`, `expirationDate`, the proof's `created`) is an RFC
+  3339 date-time as Go's `time.Time` reads it: a one- or two-digit hour, a
+  period or comma before the fraction, and a zone offset of at most 24 hours
+  and 60 minutes. `2026-04-01` and `2026-04-01T00:00:00` are refused;
+- `holder` is a `did:pkh` identifier, `version` (when present) is `1.<minor>`,
+  the proof's `challenge` and `domain` are not empty, and there are 1 to 16
+  credentials.
+
+A date written with a JSON escape, such as `\u002d` for `-`, is the one
+difference: Go refuses it and the TypeScript verifier reads the unescaped date.
 
 ## Which credentials can ride along
 
@@ -254,6 +353,14 @@ recovered address rather than diffing bytes. (In practice both libraries today
 use RFC-6979 deterministic nonces — go-ethereum's `crypto.Sign` and ethers'
 `SigningKey.sign` — so the committed go/ts secp256k1 pairs *happen* to be
 byte-identical; the tests deliberately do not depend on that.)
+
+The ed25519 quote and VP fixtures sign the raw SigningInput, what the signers
+sign by default. The `ed25519-*-text.json` fixtures (`ed25519-{go,ts}-signed-text.json`,
+`-pre-vp-text.json`, `-vp-text.json`) sign `Ed25519ProofMessage(SigningInput)`
+(`"atum ld-proof v1 "` + base64url of the 64-byte SigningInput, pinned by
+`common/ld-data-integrity/conformance/ed25519-proof-message.json`), what the
+signers sign with the text proof option; the verifiers accept both. The
+`ed25519-*-vc-proof.json` fixtures sign the raw SigningInput.
 
 The ed25519 signatures are deterministic per RFC 8032, so each
 Go-signed / TS-signed pair MUST be byte-identical (modulo JSON key

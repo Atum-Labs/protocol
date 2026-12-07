@@ -21,6 +21,14 @@
 // identity envelope authorizes a transfer by an unidentified originator; the reverse
 // identifies an originator who has authorized nothing.
 //
+// # Partner credentials
+//
+// An envelope can carry a partner's credential about the originator, signed under the partner's
+// own JSON-LD context: BuildEnvelope takes that context in EnvelopeOptions.ExtraCredentialContexts.
+// A party the envelope is presented to checks it with VerifyEnvelope, and each credential it
+// relies on with VerifyVCProof. Only the terms a context defines are signed, and both checks refuse
+// a credential with a member no signature covers.
+//
 // # Cryptography
 //
 // No cryptography is implemented here. Every primitive comes from the library that the

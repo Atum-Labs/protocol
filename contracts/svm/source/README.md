@@ -84,4 +84,4 @@ testing requirements, and pull request process.
 
 ## License
 
-[License information]
+MIT. See [LICENSING.md](../../../LICENSING.md) for the license of each path.

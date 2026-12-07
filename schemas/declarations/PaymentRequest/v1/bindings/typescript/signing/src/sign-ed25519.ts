@@ -8,6 +8,7 @@
 
 import bs58 from "bs58";
 import nacl from "tweetnacl";
+import { ed25519ProofMessage } from "@atum-labs/ld-data-integrity";
 
 import {
   ED25519_2020_CONTEXT_URL,
@@ -51,6 +52,15 @@ export interface SignEd25519Options {
   // timestamp pass an explicit ISO-8601 UTC string here; production
   // callers leave it undefined.
   created?: string;
+  // Signs ed25519ProofMessage(signingInput) instead of the raw signingInput.
+  // Verifiers accept both. Default false.
+  textProof?: boolean;
+}
+
+// Signs the 64-byte ed25519 signature over `message`. A holder whose key sits in a KMS, an HSM or
+// a wallet implements this over its own signing call, so the key never enters this process.
+export interface PaymentRequestEd25519Signer {
+  signMessage(message: Uint8Array): Promise<Uint8Array> | Uint8Array;
 }
 
 // signPaymentRequestEd25519 canonicalizes the document and proof options,
@@ -60,7 +70,8 @@ export interface SignEd25519Options {
 //
 // secretKey is the 64-byte ed25519 secret key — the same shape the Solana
 // Keypair.secretKey property exposes. Throws if it isn't 64 bytes (a
-// 32-byte seed alone is rejected to keep the contract crisp).
+// 32-byte seed alone is rejected to keep the contract crisp). Implemented over
+// the signer path, so both emit identical bytes.
 export async function signPaymentRequestEd25519(
   request: PaymentRequest,
   secretKey: Uint8Array,
@@ -70,6 +81,31 @@ export async function signPaymentRequestEd25519(
     throw new Error(
       `Ed25519 secretKey must be 64 bytes (got ${secretKey.length}); pass the full Solana Keypair secret`
     );
+  }
+  // nacl signs with the seed and the stored public half without checking that they belong
+  // together, so a mismatched key would sign a proof no verifier accepts.
+  const derived = nacl.sign.keyPair.fromSeed(secretKey.subarray(0, 32)).publicKey;
+  if (!nacl.verify(derived, secretKey.subarray(32))) {
+    throw new Error("Ed25519 secretKey: its last 32 bytes are not the public key of its seed");
+  }
+  return signPaymentRequestEd25519WithSigner(
+    request,
+    { signMessage: (message) => nacl.sign.detached(message, secretKey) },
+    options
+  );
+}
+
+// signPaymentRequestEd25519WithSigner is signPaymentRequestEd25519 with the
+// signature produced by `signer`, which is handed the exact bytes the proof
+// covers: the raw signingInput, or its ed25519ProofMessage text when
+// `textProof` is set.
+export async function signPaymentRequestEd25519WithSigner(
+  request: PaymentRequest,
+  signer: PaymentRequestEd25519Signer,
+  options: SignEd25519Options
+): Promise<SignedPaymentRequestEd25519> {
+  if (!signer || typeof signer.signMessage !== "function") {
+    throw new Error("signPaymentRequestEd25519WithSigner: signer must implement signMessage");
   }
   if (!options.verificationMethod) {
     // Caller-side guard against an easy mistake (empty/undefined DID would
@@ -102,12 +138,19 @@ export async function signPaymentRequestEd25519(
     }
   );
 
-  const signature = nacl.sign.detached(signingInput, secretKey);
-  if (signature.length !== 64) {
-    throw new Error(`expected 64-byte ed25519 signature, got ${signature.length}`);
+  const signature = await signer.signMessage(
+    options.textProof === true ? ed25519ProofMessage(signingInput) : signingInput
+  );
+  // By tag, not instanceof: a signer in another realm returns its own Uint8Array (or a Buffer).
+  const tag = Object.prototype.toString.call(signature).slice(8, -1);
+  if (!ArrayBuffer.isView(signature) || tag !== "Uint8Array" || signature.length !== 64) {
+    throw new Error(
+      `expected 64-byte ed25519 signature as a Uint8Array, got ${tag === "Uint8Array" ? `${signature.length} bytes` : tag}`
+    );
   }
   const proofValue =
-    MULTIBASE_BASE58BTC_PREFIX + bs58.encode(Buffer.from(signature));
+    MULTIBASE_BASE58BTC_PREFIX +
+    bs58.encode(Buffer.from(signature.buffer, signature.byteOffset, signature.byteLength));
 
   return {
     ...(bareRequest as Omit<PaymentRequest, "proof">),

@@ -7,7 +7,10 @@ import {
   Keypair,
   PublicKey,
   SystemProgram,
-  createEd25519Instruction,
+  depositSigIx,
+  refundSigIx,
+  releaseSigIx,
+  reserveSigIx,
   createPaymentId,
   createValidNonce,
   DEPOSIT_AMOUNT,
@@ -31,9 +34,10 @@ import {
   DEFAULT_QUOTE_HASH,
   ZERO_QUOTE_HASH,
   destinationHash,
-  TEST_DESTINATION,
   depositComputeBudgetIx,
   MINT_DECIMALS,
+  sendV0WithLookupTable,
+  findProgramEvent,
 } from "./helpers";
 import {
   AuthorityType,
@@ -174,7 +178,7 @@ describe("12 Token-2022 Integration", () => {
     ]);
     const depositHash = depositMessage;
 
-    const depositEd25519Instruction = createEd25519Instruction(
+    const depositEd25519Instruction = depositSigIx(
       delegateSigner,
       depositMessage
     );
@@ -198,10 +202,10 @@ describe("12 Token-2022 Integration", () => {
       tokenProgram
     );
 
-    await escrowProgram.methods
+    const depositBuilder = escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
         reserver.publicKey,
         releaser.publicKey,
@@ -227,14 +231,19 @@ describe("12 Token-2022 Integration", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .remainingAccounts(remainingAccounts)
-      // A hooked deposit drops the budget instruction to fit the 1232-byte packet, see 12.3.
-      .preInstructions(
-        remainingAccounts.length > 0
-          ? [depositEd25519Instruction]
-          : [depositComputeBudgetIx(), depositEd25519Instruction]
-      )
-      .signers([payer])
-      .rpc();
+      .preInstructions([depositComputeBudgetIx(), depositEd25519Instruction])
+      .signers([payer]);
+    // A hooked deposit exceeds the 1232-byte legacy limit and ships as v0 with a lookup table, see 12.3.
+    if (remainingAccounts.length > 0) {
+      await sendV0WithLookupTable(
+        (
+          await depositBuilder.transaction()
+        ).instructions,
+        [payer]
+      );
+    } else {
+      await depositBuilder.rpc();
+    }
 
     // Verify deposit was created
     const depositAccount = await escrowProgram.account.depositInfo.fetch(
@@ -282,7 +291,7 @@ describe("12 Token-2022 Integration", () => {
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(d.reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(d.reserver, reserveMessage)])
       .rpc();
   }
 
@@ -335,7 +344,7 @@ describe("12 Token-2022 Integration", () => {
       .remainingAccounts(d.remainingAccounts)
       .preInstructions([
         depositComputeBudgetIx(),
-        createEd25519Instruction(d.releaser, releaseMessage),
+        releaseSigIx(d.releaser, releaseMessage),
       ])
       .signers([d.payer])
       .rpc();
@@ -364,7 +373,7 @@ describe("12 Token-2022 Integration", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .remainingAccounts(d.remainingAccounts)
-      .preInstructions([createEd25519Instruction(d.releaser, refundMessage)])
+      .preInstructions([refundSigIx(d.releaser, refundMessage)])
       .signers([d.payer])
       .rpc();
     expect(await provider.connection.getAccountInfo(d.deposit)).to.be.null;
@@ -469,7 +478,7 @@ describe("12 Token-2022 Integration", () => {
     ]);
     const depositHash = depositMessage;
 
-    const depositEd25519Instruction = createEd25519Instruction(
+    const depositEd25519Instruction = depositSigIx(
       delegateSigner,
       depositMessage
     );
@@ -498,7 +507,7 @@ describe("12 Token-2022 Integration", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
           reserver.publicKey,
           releaser.publicKey,
@@ -610,7 +619,7 @@ describe("12 Token-2022 Integration", () => {
     ]);
     const depositHash = depositMessage;
 
-    const depositEd25519Instruction = createEd25519Instruction(
+    const depositEd25519Instruction = depositSigIx(
       delegateSigner,
       depositMessage
     );
@@ -635,10 +644,10 @@ describe("12 Token-2022 Integration", () => {
     );
 
     // Perform deposit WITH remaining_accounts for TransferHook
-    await escrowProgram.methods
+    const depositTx = await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
         reserver.publicKey,
         releaser.publicKey,
@@ -675,16 +684,11 @@ describe("12 Token-2022 Integration", () => {
           isWritable: false,
         },
       ])
-      // NO compute-budget instruction here, deliberately. This is the only deposit in the
-      // suite that also carries transfer-hook remaining_accounts, and the legacy transaction is
-      // already at the 1232-byte ceiling: adding the budget instruction takes it to 1257 and it
-      // fails to serialize before it ever reaches the validator. It does not need the raised limit
-      // either -- the hook path deploys no ATA, which is the incidental work that pushes an
-      // ordinary v4 deposit past 200k CU. If this test ever does need more compute, it has to move
-      // to a versioned transaction with an address lookup table rather than gain an instruction.
-      .preInstructions([depositEd25519Instruction])
-      .signers([payer])
-      .rpc();
+      // A transfer-hook deposit exceeds the 1232-byte legacy limit, so it ships as a v0
+      // transaction with an address lookup table, as the settler sends it.
+      .preInstructions([depositComputeBudgetIx(), depositEd25519Instruction])
+      .transaction();
+    await sendV0WithLookupTable(depositTx.instructions, [payer]);
 
     // Verify deposit was created successfully
     const depositAccount = await escrowProgram.account.depositInfo.fetch(
@@ -710,9 +714,9 @@ describe("12 Token-2022 Integration", () => {
     );
   });
 
-  function allowMint(mint: PublicKey) {
+  function allowMint(mint: PublicKey, permanentDelegate = PublicKey.default) {
     return escrowProgram.methods
-      .allowMint()
+      .allowMint(permanentDelegate)
       .accountsPartial({
         tokenConfigAuthority: provider.wallet.publicKey,
         protocolConfig,
@@ -1053,6 +1057,7 @@ describe("12 Token-2022 Integration", () => {
   // still settles. The strict mock hook fails when its validation PDA is not forwarded.
   it("12.11 hooked mint releases with surplus and refunds when the hook accounts are passed", async () => {
     const authority = provider.wallet.payer as Keypair;
+    // A permanent delegate too, so the pinned-delegate check also runs on a hooked deposit.
     const {
       mint,
       mintFeeConfig,
@@ -1062,7 +1067,8 @@ describe("12 Token-2022 Integration", () => {
       escrowProgram,
       provider,
       authority,
-      authority
+      authority,
+      { permanentDelegate: Keypair.generate().publicKey }
     );
     const hookAccounts =
       buildTransferHookRemainingAccounts(extraAccountMetaList);
@@ -1138,43 +1144,466 @@ describe("12 Token-2022 Integration", () => {
     );
   });
 
-  // 12.12 A mint with a permanent delegate is rejected on allowMint, whatever else it carries
-  it("12.12 PermanentDelegate mint rejected on allowMint", async () => {
-    const delegate = Keypair.generate().publicKey;
+  // The anchor error code a failed call carries, for exact matching.
+  async function expectCode(action: () => Promise<unknown>, code: string) {
+    let err: any;
+    try {
+      await action();
+    } catch (e) {
+      err = e;
+    }
+    expect(err, `expected ${code}`).to.exist;
+    expect(err.error?.errorCode?.code, String(err)).to.equal(code);
+  }
 
-    const plain = await setupToken2022MintAndFund(
-      escrowProgram,
-      provider,
+  // Moves (or, with null, clears) the mint's permanent delegate. Signed by the current delegate.
+  async function setPermanentDelegate(
+    mint: PublicKey,
+    current: Keypair,
+    next: PublicKey | null
+  ) {
+    await setAuthority(
+      provider.connection,
       provider.wallet.payer as Keypair,
-      { skipAllowlist: true, permanentDelegate: delegate }
+      mint,
+      current,
+      AuthorityType.PermanentDelegate,
+      next,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
     );
-    await expectRejected(
-      () => allowMint(plain.mint),
-      /PermanentDelegateMintNotAllowed/
-    );
+  }
 
+  function pinPermanentDelegate(
+    mint: PublicKey,
+    expected: PublicKey,
+    signer?: Keypair
+  ) {
+    const builder = escrowProgram.methods
+      .pinMintPermanentDelegate(expected)
+      .accountsPartial({
+        tokenConfigAuthority: signer?.publicKey ?? provider.wallet.publicKey,
+        protocolConfig,
+        mintAccount: mint,
+        mintFeeConfig: getMintFeeConfigAddress(mint, escrowProgram.programId),
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+      });
+    return signer ? builder.signers([signer]).rpc() : builder.rpc();
+  }
+
+  function setFees(mint: PublicKey, pct: number, min: number, max: number) {
+    return escrowProgram.methods
+      .setMintFeeConfig(
+        new anchor.BN(pct),
+        new anchor.BN(min),
+        new anchor.BN(max)
+      )
+      .accountsPartial({
+        tokenConfigAuthority: provider.wallet.publicKey,
+        protocolConfig,
+        mintAccount: mint,
+        mintFeeConfig: getMintFeeConfigAddress(mint, escrowProgram.programId),
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+      })
+      .rpc();
+  }
+
+  function fetchMintFeeConfig(mint: PublicKey) {
+    return escrowProgram.account.mintFeeConfig.fetch(
+      getMintFeeConfigAddress(mint, escrowProgram.programId)
+    );
+  }
+
+  // 12.12 A permanent delegate is pinned at allowMint. A rotation to another key stops new deposits
+  // until the new key is pinned, while deposits already open still settle.
+  it("12.12 PermanentDelegate pinned at allowMint, rotation stops deposits until re-pinned", async () => {
+    const delegate = Keypair.generate();
+    const rotated = Keypair.generate();
     // The PYUSD / USDG shape: a zero-fee TransferFeeConfig next to a PermanentDelegate
-    const withZeroFee = await setupToken2022MintAndFund(
+    const { mint, authorityAta } = await setupToken2022MintAndFund(
       escrowProgram,
       provider,
       provider.wallet.payer as Keypair,
       {
         skipAllowlist: true,
         transferFee: { feeBasisPoints: 0, maxFee: 0n },
-        permanentDelegate: delegate,
+        permanentDelegate: delegate.publicKey,
       }
     );
-    await expectRejected(
-      () => allowMint(withZeroFee.mint),
-      /PermanentDelegateMintNotAllowed/
+    const mintFeeConfig = getMintFeeConfigAddress(
+      mint,
+      escrowProgram.programId
     );
 
-    // Nothing was allowlisted by either attempt
-    for (const { mint } of [plain, withZeroFee]) {
-      const info = await provider.connection.getAccountInfo(
-        getMintFeeConfigAddress(mint, escrowProgram.programId)
-      );
-      expect(info).to.equal(null);
-    }
+    // allowMint pins only the key the caller reviewed.
+    await expectCode(() => allowMint(mint), "PermanentDelegateChanged");
+    await expectCode(
+      () => allowMint(mint, rotated.publicKey),
+      "PermanentDelegateChanged"
+    );
+    expect(await provider.connection.getAccountInfo(mintFeeConfig)).to.equal(
+      null
+    );
+    const allowSig = await allowMint(mint, delegate.publicKey);
+    const allowed = await findProgramEvent(
+      escrowProgram,
+      allowSig,
+      "MintAllowed"
+    );
+    expect(allowed.permanentDelegate.toBase58()).to.equal(
+      delegate.publicKey.toBase58()
+    );
+    expect(
+      (await fetchMintFeeConfig(mint)).permanentDelegate.toBase58()
+    ).to.equal(delegate.publicKey.toBase58());
+    expect(
+      (await provider.connection.getAccountInfo(mintFeeConfig))!.data.length
+    ).to.equal(96);
+
+    const toRelease = await openDeposit(mint, mintFeeConfig, authorityAta);
+    const toRefund = await openDeposit(mint, mintFeeConfig, authorityAta);
+
+    await setPermanentDelegate(mint, delegate, rotated.publicKey);
+    await expectCode(
+      () => openDeposit(mint, mintFeeConfig, authorityAta),
+      "PermanentDelegateChanged"
+    );
+
+    // A fee change neither checks nor re-pins the delegate.
+    await setFees(mint, 10_000, 1, 1_000_000_000);
+    let config = await fetchMintFeeConfig(mint);
+    expect(config.permanentDelegate.toBase58()).to.equal(
+      delegate.publicKey.toBase58()
+    );
+    expect(config.feePercentage6.toNumber()).to.equal(10_000);
+
+    // Deposits opened before the rotation still settle exactly.
+    await reserveDeposit(toRelease);
+    await releaseDeposit(toRelease);
+    expect(
+      (await balance(await ata(mint, toRelease.recipient.publicKey))).toString()
+    ).to.equal(DEPOSIT_AMOUNT.toString());
+    const refundBefore = await balance(toRefund.depositorAta);
+    await refundDeposit(toRefund);
+    expect((await balance(toRefund.depositorAta)) - refundBefore).to.equal(
+      BigInt(DEPOSIT_AMOUNT.toString())
+    );
+
+    // Re-pin: only token_config_authority, and only the live key.
+    const stranger = await generateFundedKeypair();
+    await expectCode(
+      () => pinPermanentDelegate(mint, rotated.publicKey, stranger),
+      "Unauthorized"
+    );
+    // Another mint's live delegate can never be pinned on this mint's config.
+    const other = Keypair.generate();
+    const otherMint = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      provider.wallet.payer as Keypair,
+      { permanentDelegate: other.publicKey }
+    );
+    await expectCode(
+      () =>
+        escrowProgram.methods
+          .pinMintPermanentDelegate(other.publicKey)
+          .accountsPartial({
+            tokenConfigAuthority: provider.wallet.publicKey,
+            protocolConfig,
+            mintAccount: otherMint.mint,
+            mintFeeConfig,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+          })
+          .rpc(),
+      "InvalidMint"
+    );
+    await expectCode(
+      () => pinPermanentDelegate(mint, delegate.publicKey),
+      "PermanentDelegateChanged"
+    );
+    const pinSig = await pinPermanentDelegate(mint, rotated.publicKey);
+    const pinned = await findProgramEvent(
+      escrowProgram,
+      pinSig,
+      "MintPermanentDelegatePinned"
+    );
+    expect(pinned.previous.toBase58()).to.equal(delegate.publicKey.toBase58());
+    expect(pinned.delegate.toBase58()).to.equal(rotated.publicKey.toBase58());
+    config = await fetchMintFeeConfig(mint);
+    expect(config.permanentDelegate.toBase58()).to.equal(
+      rotated.publicKey.toBase58()
+    );
+    expect(config.feePercentage6.toNumber()).to.equal(10_000);
+    expect(config.minFee6.toNumber()).to.equal(1);
+    expect(config.maxFee6.toNumber()).to.equal(1_000_000_000);
+    await openDeposit(mint, mintFeeConfig, authorityAta);
+
+    // A cleared delegate holds no power, so deposits keep working without a re-pin.
+    await setPermanentDelegate(mint, rotated, null);
+    await openDeposit(mint, mintFeeConfig, authorityAta);
+    await escrowProgram.methods
+      .clearMintFeeConfig()
+      .accountsPartial({
+        tokenConfigAuthority: provider.wallet.publicKey,
+        protocolConfig,
+        mintFeeConfig,
+      })
+      .rpc();
+    expect(
+      (await fetchMintFeeConfig(mint)).permanentDelegate.toBase58()
+    ).to.equal(rotated.publicKey.toBase58());
+    await pinPermanentDelegate(mint, PublicKey.default);
+    expect(
+      (await fetchMintFeeConfig(mint)).permanentDelegate.toBase58()
+    ).to.equal(PublicKey.default.toBase58());
   });
+
+  // 12.13 A mint extension outside the accepted set is rejected on allowMint
+  it("12.13 NonTransferable mint rejected on allowMint", async () => {
+    const { mint } = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      provider.wallet.payer as Keypair,
+      { skipAllowlist: true, nonTransferable: true }
+    );
+    await expectRejected(() => allowMint(mint), /MintExtensionNotAllowed/);
+    const info = await provider.connection.getAccountInfo(
+      getMintFeeConfigAddress(mint, escrowProgram.programId)
+    );
+    expect(info).to.equal(null);
+  });
+
+  // A transaction marks its fee payer a signer whatever the client sets, and Token-2022 strips the
+  // signer flag only from the base transfer accounts, so a hook naming the payer would get to sign.
+  it("12.14 hooked deposit refused when the hook's list names a signer", async () => {
+    const authority = provider.wallet.payer as Keypair;
+    const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
+      await setupTransferHookMint(
+        escrowProgram,
+        provider,
+        authority,
+        authority,
+        {
+          hookSigner: provider.wallet.publicKey,
+        }
+      );
+    await expectRejected(
+      () =>
+        openDeposit(
+          mint,
+          mintFeeConfig!,
+          depositorAta,
+          undefined,
+          TOKEN_2022_PROGRAM_ID,
+          buildTransferHookRemainingAccounts(extraAccountMetaList, [
+            provider.wallet.publicKey,
+          ])
+        ),
+      /HookAccountSignerNotAllowed/
+    );
+  });
+  // 12.15 Disallow and allow again pins the new key, and a mint whose delegate was cleared is
+  // allowed with no delegate.
+  it("12.15 PermanentDelegate re-allowed with the new key, cleared delegate allowed", async () => {
+    const delegate = Keypair.generate();
+    const rotated = Keypair.generate();
+    const { mint, authorityAta } = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      provider.wallet.payer as Keypair,
+      { skipAllowlist: true, permanentDelegate: delegate.publicKey }
+    );
+    const mintFeeConfig = getMintFeeConfigAddress(
+      mint,
+      escrowProgram.programId
+    );
+    await allowMint(mint, delegate.publicKey);
+    await setPermanentDelegate(mint, delegate, rotated.publicKey);
+    await escrowProgram.methods
+      .disallowMint()
+      .accountsPartial({
+        tokenConfigAuthority: provider.wallet.publicKey,
+        protocolConfig,
+        mintFeeConfig,
+      })
+      .rpc();
+    await expectCode(
+      () => pinPermanentDelegate(mint, rotated.publicKey),
+      "AccountNotInitialized"
+    );
+    await expectCode(
+      () => allowMint(mint, delegate.publicKey),
+      "PermanentDelegateChanged"
+    );
+    await allowMint(mint, rotated.publicKey);
+    await openDeposit(mint, mintFeeConfig, authorityAta);
+
+    const cleared = Keypair.generate();
+    const clearedMint = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      provider.wallet.payer as Keypair,
+      { skipAllowlist: true, permanentDelegate: cleared.publicKey }
+    );
+    await setPermanentDelegate(clearedMint.mint, cleared, null);
+    await expectCode(
+      () => allowMint(clearedMint.mint, cleared.publicKey),
+      "PermanentDelegateChanged"
+    );
+    const allowSig = await allowMint(clearedMint.mint);
+    const allowed = await findProgramEvent(
+      escrowProgram,
+      allowSig,
+      "MintAllowed"
+    );
+    expect(allowed.permanentDelegate.toBase58()).to.equal(
+      PublicKey.default.toBase58()
+    );
+    await openDeposit(
+      clearedMint.mint,
+      getMintFeeConfigAddress(clearedMint.mint, escrowProgram.programId),
+      clearedMint.authorityAta
+    );
+  });
+
+  // 12.16 A permanent delegate seizes from open deposits. An underfunded deposit cannot release and
+  // refunds what is left, another deposit of the mint still releases in full, and an emptied deposit
+  // refunds and closes with no transfer, also on a mint whose hook refuses a 0 transfer.
+  for (const hooked of [false, true]) {
+    it(`12.16 PermanentDelegate seizure, partial then full, ${
+      hooked ? "hooked" : "plain"
+    } mint`, async () => {
+      const authority = provider.wallet.payer as Keypair;
+      const delegate = Keypair.generate();
+      let mint: PublicKey;
+      let authorityAta: PublicKey;
+      let hookAccounts: anchor.web3.AccountMeta[] = [];
+      if (hooked) {
+        const setup = await setupTransferHookMint(
+          escrowProgram,
+          provider,
+          authority,
+          authority,
+          { permanentDelegate: delegate.publicKey }
+        );
+        mint = setup.mint;
+        authorityAta = setup.depositorAta;
+        hookAccounts = buildTransferHookRemainingAccounts(
+          setup.extraAccountMetaList
+        );
+      } else {
+        const setup = await setupToken2022MintAndFund(
+          escrowProgram,
+          provider,
+          authority,
+          { permanentDelegate: delegate.publicKey }
+        );
+        mint = setup.mint;
+        authorityAta = setup.authorityAta;
+      }
+      const mintFeeConfig = getMintFeeConfigAddress(
+        mint,
+        escrowProgram.programId
+      );
+      const open = () =>
+        openDeposit(
+          mint,
+          mintFeeConfig,
+          authorityAta,
+          undefined,
+          TOKEN_2022_PROGRAM_ID,
+          hookAccounts
+        );
+      const seized = (
+        await splGetOrCreateAssociatedTokenAccount(
+          provider.connection,
+          authority,
+          mint,
+          delegate.publicKey,
+          false,
+          undefined,
+          undefined,
+          TOKEN_2022_PROGRAM_ID
+        )
+      ).address;
+      const seize = (d: OpenDeposit, amount: bigint) =>
+        transferCheckedWithTransferHook(
+          provider.connection,
+          authority,
+          d.escrowAta,
+          mint,
+          seized,
+          delegate,
+          amount,
+          MINT_DECIMALS,
+          [],
+          undefined,
+          TOKEN_2022_PROGRAM_ID
+        );
+      const amount = BigInt(DEPOSIT_AMOUNT.toString());
+
+      const partial = await open();
+      const intact = await open();
+      const emptied = await open();
+      const part = amount / 4n;
+      await seize(partial, part);
+      await seize(emptied, amount);
+
+      await reserveDeposit(partial);
+      await expectCode(
+        () => releaseDeposit(partial),
+        "InsufficientEscrowBalance"
+      );
+
+      // Refunded with the reserved quote hash, which is what the deposit now carries.
+      const partialBefore = await balance(partial.depositorAta);
+      const refundMessage = await createMessage("refund", [
+        partial.depositHash,
+        DEFAULT_QUOTE_HASH,
+      ]);
+      await escrowProgram.methods
+        .refund()
+        .accountsPartial({
+          protocolConfig,
+          deposit: partial.deposit,
+          escrowAta: partial.escrowAta,
+          depositor: partial.depositor.publicKey,
+          depositorAta: partial.depositorAta,
+          mint,
+          payer: partial.payer.publicKey,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+        })
+        .remainingAccounts(hookAccounts)
+        .preInstructions([refundSigIx(partial.releaser, refundMessage)])
+        .signers([partial.payer])
+        .rpc();
+      expect((await balance(partial.depositorAta)) - partialBefore).to.equal(
+        amount - part
+      );
+      expect(await provider.connection.getAccountInfo(partial.escrowAta)).to.be
+        .null;
+
+      await reserveDeposit(intact);
+      const fee = BigInt(
+        (
+          await escrowProgram.account.depositInfo.fetch(intact.deposit)
+        ).feeAmount.toString()
+      );
+      await releaseDeposit(intact);
+      expect(
+        await balance(await ata(mint, intact.recipient.publicKey))
+      ).to.equal(amount - fee);
+
+      const emptiedBefore = await balance(emptied.depositorAta);
+      await refundDeposit(emptied);
+      expect(await balance(emptied.depositorAta)).to.equal(emptiedBefore);
+      expect(await provider.connection.getAccountInfo(emptied.escrowAta)).to.be
+        .null;
+      expect(await balance(seized)).to.equal(part + amount);
+    });
+  }
 });

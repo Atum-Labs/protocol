@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	fqsigning "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/FulfillmentQuote/v1/bindings/go/signing"
@@ -107,6 +108,13 @@ type Options struct {
 	// so a test can pin an instant; it is inside the signed payload, so two
 	// signatures over the same inputs differ unless it is fixed.
 	Now time.Time
+
+	// ExtraCredentialContexts holds the JSON-LD contexts of credentials in HolderVCs that this
+	// package does not bundle, such as a partner's own credential: context URL → the parsed
+	// context document. Optional; without it, a credential under such a context fails to
+	// canonicalize. The signature covers only the terms a context defines. Checked by
+	// fqsigning.CheckCredentialContexts.
+	ExtraCredentialContexts map[string]any
 }
 
 // HolderDID returns the did:pkh identifier the envelope's holder is named by.
@@ -154,12 +162,21 @@ func BuildEnvelope(opts Options) ([]byte, error) {
 		// json-gold mutates it is not the point: the cost of one parse is small enough that
 		// the safety of every later envelope in the process should not rest on a third
 		// party's internals while the accessor beside it takes the opposite view.
-		ExtraEnvelopeContexts: map[string]any{paymentrequestenvelope.ContextURL: envelopeCtx},
+		ExtraEnvelopeContexts: envelopeContexts(opts.ExtraCredentialContexts, envelopeCtx),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("pre: sign PaymentRequestEnvelope: %w", err)
 	}
 	return envelopeJSON, nil
+}
+
+// envelopeContexts is the caller's credential contexts plus the PRE context. The PRE entry is
+// set last, although CheckCredentialContexts already refuses its URL.
+func envelopeContexts(credentialContexts map[string]any, envelopeCtx any) map[string]any {
+	contexts := make(map[string]any, len(credentialContexts)+1)
+	maps.Copy(contexts, credentialContexts)
+	contexts[paymentrequestenvelope.ContextURL] = envelopeCtx
+	return contexts
 }
 
 // SignInnerPaymentRequest signs ONLY the inner PaymentRequest and returns its
@@ -196,6 +213,9 @@ func validateEnvelopeOptions(opts Options) error {
 	}
 	if opts.Domain == "" {
 		return errors.New("pre: Domain required (network-wide env-suffixed did:web replay binding)")
+	}
+	if err := fqsigning.CheckCredentialContexts(opts.ExtraCredentialContexts); err != nil {
+		return fmt.Errorf("pre: %w", err)
 	}
 	return nil
 }

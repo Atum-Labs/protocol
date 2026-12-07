@@ -31,6 +31,7 @@ export {
 export {
   buildEnvelope,
   buildEnvelopeForAccount,
+  ed25519SignerFromSecretKey,
   didForAccount,
   verificationMethodForAccount,
   PAYMENT_REQUEST_ENVELOPE_CONTEXT_URL,
@@ -39,9 +40,34 @@ export {
 export type {
   BuildEnvelopeOptions,
   EnvelopeSigner,
+  Ed25519EnvelopeSigner,
+  HolderSigner,
   SignedPaymentRequestEnvelope,
 } from './envelope-signing';
+// Checking an identity envelope someone presents to you, and the credentials in it.
+export { verifyEnvelope, verifyVCProof, VPVCProofError } from './envelope-verify';
 export type {
+  VerifyEnvelopeOptions,
+  VerifiedEnvelope,
+  IssuerKeyResolver,
+  VerificationMethod,
+  VerificationMethodSet,
+  VerifyVCProofOptions,
+  VPVCProofErrorReason,
+} from './envelope-verify';
+// The originator's identity on an award, bound to the award awardQuote signs.
+export {
+  createAwardOriginator,
+  AWARD_REQUEST_ENVELOPE_CONTEXT_URL,
+  AWARD_REQUEST_ENVELOPE_TYPE,
+} from './award-envelope';
+export type {
+  AwardOriginator,
+  AwardOriginatorOptions,
+  SignedAwardRequestEnvelope,
+} from './award-envelope';
+export type {
+  DeclarationRequest,
   SignedDeclaration,
   SignDeclarationOptions,
   VerifyDeclarationResult,
@@ -69,6 +95,7 @@ export type {
   SessionNonce,
   SignedSessionPresentation,
   SignSessionPresentationOptions,
+  SessionSigner,
   RequestSessionTokenOptions,
   SessionToken,
   SessionFetch,
@@ -82,6 +109,15 @@ export type {
 // the quote's hash. Here rather than at the root because it canonicalizes the quote with JSON-LD.
 export { verifyFulfillmentQuote } from './quote-verify';
 export type { FulfillmentQuoteVerification } from './quote-verify';
+
+// Checking who settled a payment: the winning settler's presentation on its status or completed
+// response, bound to the payment's quote. Here rather than at the root because it canonicalizes
+// with JSON-LD.
+export { verifySettlerIdentity, SETTLER_PRESENTATION_DOMAINS } from './settler-identity-verify';
+export type {
+  VerifySettlerIdentityOptions,
+  SettlerIdentityVerification,
+} from './settler-identity-verify';
 
 // Checking what a sender_auth signature actually commits to, BEFORE signing it. The signing
 // path is deliberately blind — signPaymentRequest signs every signed_messages[] entry exactly

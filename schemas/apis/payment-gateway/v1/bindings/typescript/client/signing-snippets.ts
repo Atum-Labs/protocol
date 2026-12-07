@@ -25,7 +25,7 @@ import {
   signPaymentRequest,
   createSenderSigner,
   type PaymentRequest,
-} from '@atum-labs/payment-gateway-client';
+} from '@atumlabs/payment-gateway-client';
 import {
   signDeclaration,
   verifyDeclaration,
@@ -33,18 +33,33 @@ import {
   signerFromEthersWallet,
   buildEnvelopeForAccount,
   computeRequestHash,
+  didForAccount,
+  verifyEnvelope,
+  verifyVCProof,
+  type IssuerKeyResolver,
+  ed25519SignerFromSecretKey,
+  verificationMethodForAccount,
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
-} from '@atum-labs/payment-gateway-client/signing';
+} from '@atumlabs/payment-gateway-client/signing';
 
 // --- Shared setup ----------------------------------------------------------------
 const wallet = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
 const gateway = 'https://payment-gw.production-testnet.atum.xyz';
 declare const request: PaymentRequest;
 declare const knownToAtumCredential: unknown;
+declare const partnerCredential: unknown;
+declare const partnerContext: unknown;
+declare const payerAddress: string;
+declare function keysYouTrustFor(
+  issuerDID: string,
+): Promise<{ id: string; type: string; publicKeyJwk?: Record<string, unknown> }[]>;
+declare const keypair: { publicKey: { toBase58(): string }; secretKey: Uint8Array };
 declare const agreedTokenAddress: string;
 declare const agreedMaxAmount: string;
+declare const solanaKnownToAtumCredential: unknown;
+declare const tronAddress: string;
 
 // --- Keys never reach this package -----------------------------------------------
 // The doc reproduces the DeclarationSigner interface. These two assignments bind that
@@ -114,10 +129,70 @@ export async function buildIdentityEnvelope() {
     holderVCs: [knownToAtumCredential],
     signer: signerFromEthersWallet(wallet),
     challenge: await computeRequestHash(request),
+    domain: 'did:web:atum.network',
+  });
+
+  return envelope;
+}
+
+// --- Partner credentials ----------------------------------------------------------
+export async function attachPartnerCredential() {
+  const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+    holderVCs: [knownToAtumCredential, partnerCredential],
+    extraCredentialContexts: { 'https://partner.example/credentials/v1': partnerContext },
+    signer: signerFromEthersWallet(wallet),
+    challenge: await computeRequestHash(request),
     domain: 'did:web:devnet.atum.network',
   });
 
   return envelope;
+}
+
+// --- The identity envelope, ed25519 holder ---------------------------------------
+export async function buildEd25519IdentityEnvelope() {
+  const envelope = await buildEnvelopeForAccount(
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    keypair.publicKey.toBase58(),
+    {
+      holderVCs: [knownToAtumCredential],
+      signer: ed25519SignerFromSecretKey(keypair.secretKey),
+      challenge: await computeRequestHash(request),
+      domain: 'did:web:devnet.atum.network',
+    },
+  );
+
+  return envelope;
+}
+
+export async function checkPartnerCredential(envelope: unknown) {
+  const contexts = { 'https://partner.example/credentials/v1': partnerContext };
+
+  const { credentials } = await verifyEnvelope(envelope as object, {
+    challenge: await computeRequestHash(request),
+    domain: 'did:web:devnet.atum.network',
+    holder: didForAccount('eip155:1', payerAddress),
+    extraCredentialContexts: contexts,
+    maxProofAgeMs: 5 * 60 * 1000,
+  });
+
+  const issuerKeys: IssuerKeyResolver = {
+    resolve: async (issuerDID) => keysYouTrustFor(issuerDID),
+  };
+  await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
+    extraCredentialContexts: contexts,
+  });
+}
+
+// --- The document proof, ed25519 holder ------------------------------------------
+export async function signEd25519Declaration() {
+  const signed = await signDeclaration(request, ed25519SignerFromSecretKey(keypair.secretKey), {
+    verificationMethod: verificationMethodForAccount(
+      'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      keypair.publicKey.toBase58(),
+    ),
+  });
+
+  return signed;
 }
 
 // --- Session tokens ---------------------------------------------------------------
@@ -141,4 +216,21 @@ export function keepASessionTokenCurrent() {
 
   const client = new PaymentGatewayClient({ session });
   return client;
+}
+
+// --- Solana and Tron holders --------------------------------------------------------
+export function keepASolanaSessionCurrent() {
+  const session = createSessionTokenSource({
+    authUrl: 'https://auth.production-testnet.atum.xyz',
+    credentials: [solanaKnownToAtumCredential],
+    signer: ed25519SignerFromSecretKey(keypair.secretKey),
+  });
+  return session;
+}
+
+export async function signTronDeclaration() {
+  const signed = await signDeclaration(request, signerFromEthersWallet(wallet), {
+    verificationMethod: verificationMethodForAccount('tron:<network>', tronAddress),
+  });
+  return signed;
 }

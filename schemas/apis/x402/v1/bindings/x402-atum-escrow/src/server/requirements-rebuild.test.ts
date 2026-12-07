@@ -24,6 +24,7 @@ import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentPayload, PaymentRequirements } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
 import { PAYMENT_IDENTIFIER } from '../payment-identifier';
+import { pricedRequirement } from './test-support';
 
 const SOLANA_NETWORK = 'solana:localnet';
 const RESOURCE = { url: 'https://example.test/paid' } as never;
@@ -78,16 +79,7 @@ const atumOf = (r: PaymentRequirements) => (r.extra as { atum: Record<string, un
  * No facilitator client is needed: `createPaymentRequiredResponse` takes pre-built requirements.
  */
 async function build(server: x402ResourceServer, scheme: AtumEscrowServerScheme) {
-  const priced = await scheme.parsePrice(atumEscrowPrice(config), SOLANA_NETWORK as never);
-  const base = await scheme.enhancePaymentRequirements({
-    scheme: 'atum-escrow',
-    network: SOLANA_NETWORK as never,
-    asset: priced.asset,
-    amount: priced.amount,
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  });
+  const base = await pricedRequirement(scheme, atumEscrowPrice(config), SOLANA_NETWORK as never);
   return server.createPaymentRequiredResponse([base], RESOURCE);
 }
 

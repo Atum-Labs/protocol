@@ -190,6 +190,7 @@ export type PaymentRequest = {
          */
         blacklist?: Array<(string)>;
     };
+    presentation?: PaymentRequestEnvelope;
 };
 
 export type deposit = 'settler' | 'originator';
@@ -327,6 +328,7 @@ export type SubmitPaymentRequest = {
          */
         blacklist?: Array<(string)>;
     };
+    presentation?: PaymentRequestEnvelope;
 };
 
 /**
@@ -405,7 +407,6 @@ export type OwnedAsset = {
  */
 export type SenderAuth = {
     /**
-     * DEPRECATED: inner-document credential carrier. Credentials MUST ride ONLY in the holder-signed PaymentRequestEnvelope (PRE); the inner PaymentRequest carries no credential and its Data Integrity signature EXCLUDES this field (stripped before canonicalization on both producer and verifier). Populated only for one back-compat rollout cycle, then removed.
      * @deprecated
      */
     verifiable_credential?: VerifiableCredentialAuth;
@@ -454,10 +455,11 @@ export type SignedMessage = {
 /**
  * Optional identity verification using cryptographic credentials.
  *
- * DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
- * travels alongside a request rather than inside it. That envelope is not part of this
- * HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
- * carrier, and do not build a new integration on it.
+ * DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
+ * POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+ * the request's `presentation`, and on POST /v1/payments/awards the award's
+ * `presentation`. Treat this as a legacy carrier, and do not build a new integration on
+ * it.
  */
 export type VerifiableCredentialAuth = {
     verifiable_credential: VerifiableCredential;
@@ -771,6 +773,13 @@ export type PaymentResponse = {
     fulfillment_authorization?: {
         [key: string]: unknown;
     };
+    /**
+     * The winning settler, as it presented itself on its quote. Present when `status` is
+     * `completed` and the settler presented credentials the gateway verified; absent when it
+     * presented none. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     error?: PaymentFailure;
     /**
      * Why the settler did not deliver, as it reported when it gave up. Present only when
@@ -873,6 +882,13 @@ export type GetPaymentStatusResponse = {
     fulfillment_authorization?: {
         [key: string]: unknown;
     };
+    /**
+     * The winning settler, as it presented itself on its quote. Present once a quote has been
+     * awarded and the settler presented credentials the gateway verified; absent when it
+     * presented none. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     error?: PaymentFailure;
     /**
      * Why the settler did not deliver, as it reported when it gave up. Present only when
@@ -926,6 +942,46 @@ export type GetPaymentStatusResponse = {
 };
 
 /**
+ * Who settled the payment, as the winning settler presented itself on its quote.
+ *
+ * `did` is the holder whose signature over `presentation` the gateway verified when the
+ * quote arrived, and the account the gateway found had signed the quote. A caller holding
+ * the quote (`fulfillment_quote`, where the response carries it) can check that link
+ * itself. `roles` lists the Known to Atum roles the gateway vouches for: those of Known to
+ * Atum credentials whose signature it verified and whose issuer it trusts. It is absent
+ * when it vouches for none. `presentation` is the settler's signed presentation: its Known
+ * to Atum credential and any other credentials the settler chose to present. The gateway
+ * does not check those other credentials; verify them, and the presentation, yourself.
+ *
+ */
+export type SettlerIdentity = {
+    /**
+     * The settler's DID, the presentation's verified holder.
+     */
+    did: string;
+    /**
+     * The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
+     * vouches for none.
+     *
+     */
+    roles?: Array<(string)>;
+    /**
+     * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
+     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * settler domain of the network: `did:web:settler.atum.network` on mainnet and
+     * `did:web:settler.testnet.atum.network` on testnet.
+     *
+     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
+     * escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+     * unaffected by either. Never re-serialized through a typed representation.
+     *
+     */
+    presentation: {
+        [key: string]: unknown;
+    };
+};
+
+/**
  * Why a payment failed, why its settler gave up, or why a quote request has no quotes. On a
  * payment, as `error` it is present only when `status` is `failed`, as `refund_reason` only
  * on the refund statuses, and it is identical however you ask about the payment. On a quote
@@ -946,6 +1002,7 @@ export type PaymentFailure = {
      * - `SERVICE_BUSY`: no capacity was available to start an auction
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
+     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
      * On a payment, an auction that closes without a usable quote fails it here, under
@@ -1087,6 +1144,13 @@ export type PreparePaymentRequest = {
      * a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
      * failed, reissue it with a larger value. See quote_deadline.
      *
+     * The deadline is stamped when the request is prepared, and settlers get only what is
+     * left of the window when the request is submitted. That window still has to respect
+     * both of quote_deadline's bounds, so add only the time you expect to spend signing,
+     * and submit promptly. A request
+     * submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
+     * needs a fresh prepare and a new signature.
+     *
      */
     quote_deadline_seconds?: number;
     /**
@@ -1103,22 +1167,87 @@ export type PreparePaymentRequest = {
 };
 
 /**
- * Complete unsigned PaymentRequest ready for signing.
- * Contains all resolved technical details and typed data ready for signing.
+ * An unsigned PaymentRequest, its content hash, and the steps left to submit it.
+ * Preparing a request submits nothing and moves no funds.
  *
  */
 export type PreparePaymentResponse = {
     /**
-     * Complete PaymentRequest with signature field set to null.
-     * Client should fill in the signature field(s) in
-     * sender_auth.signed_messages, either by signing the message_hash
-     * field in signed_messages or by using typed data signing on the
-     * message_prehash field in signed messages, and then submit the full
-     * object to POST /v1/payments.
+     * The complete PaymentRequest, with every `signature` in
+     * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+     * signs each entry.
+     *
+     * The EIP-712 typed data in `message_prehash` is the transfer the signature
+     * authorizes, so check it against your own request and `GET /v1/defaults` for the
+     * source chain before signing. Then sign the typed data, or sign the 32-byte digest in
+     * `message` once you have checked that it is the EIP-712 hash of that typed data.
+     *
+     * An account that signs with its own key signs the digest without a message prefix,
+     * since a signature over it as a personal message is refused, and writes it as `0x` and
+     * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+     * compact signature. A smart contract account that is already deployed on the source
+     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest. An
+     * account with an EIP-7702 delegation on the source chain has code there too, so it puts
+     * what its delegate's `isValidSignature` accepts for the digest. An account with no code
+     * there yet cannot sign this permit. Put each signature in its `signature`, then submit
+     * the request to `submit_endpoint`.
      *
      */
     payment_request: PaymentRequest;
+    /**
+     * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
+     * the `challenge` that a holder-signed presentation (an identity envelope) sent with
+     * the request binds to, so a client that builds one does not have to canonicalize the
+     * request itself. Filling in the `sender_auth` signatures, adding the request's own
+     * `proof`, or attaching that presentation does not change it, so it is also the hash
+     * of the request you submit when you submit it as returned with only those added.
+     * Changing any of the payment's terms changes it, such as an amount, an account or the
+     * deadline, and so does writing a value in another form, for example a deadline at a
+     * different precision.
+     *
+     */
+    request_hash: string;
+    /**
+     * The steps left, in order. `sign_sender_auth`: the sender signs the entries of
+     * `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+     * `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
+     * (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
+     * does not know must not submit the request.
+     *
+     */
+    next_steps: Array<PrepareNextStep>;
+    submit_endpoint: PrepareSubmitEndpoint;
+    /**
+     * Always `false`: preparing a request moves no funds. Funds move only after the signed
+     * request is submitted.
+     *
+     */
+    funds_moved: boolean;
 };
+
+/**
+ * A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
+ * entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
+ * submit endpoint. More steps may be added; a client that meets a step it does not know
+ * must not submit the request.
+ *
+ */
+export type PrepareNextStep = 'sign_sender_auth' | 'submit';
+
+/**
+ * Where to send a signed prepared request: the HTTP method, and the path to append to the
+ * base URL the prepare request was sent to.
+ *
+ */
+export type PrepareSubmitEndpoint = {
+    method: PrepareSubmitMethod;
+    path: string;
+};
+
+/**
+ * The HTTP method to submit a signed prepared request with.
+ */
+export type PrepareSubmitMethod = 'POST';
 
 export type ResolvePaymentResponse = {
     /**
@@ -1364,6 +1493,7 @@ export type CreateQuoteRequest = {
         [key: string]: (boolean);
     };
     originator_auth?: VerifiableCredentialAuth;
+    presentation?: PaymentRequestEnvelope;
     /**
      * The account that picks the settler at award: the award's `sender_auth` names it as
      * the `reserver`, and it signs the award's `reserve_auth`. Name it on every quote
@@ -1550,16 +1680,19 @@ export type QuoteRequestResponse = {
      */
     quote_request_id: string;
     /**
-     * Collection-phase outcome of the create call:
+     * For a new batch, the collection-phase outcome of the create call:
      * - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
      * `ready` with an empty `quotes` array (a successful "no quotes available" result —
      * distinct from `expired`, which only applies to collected quotes that later lapse).
      * When the gateway can tell why no settler was asked, `error` says why.
      * - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
-     * The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+     *
+     * On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+     * GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+     * or `expired`. The status endpoint defines each value.
      *
      */
-    status: 'collecting' | 'ready';
+    status: 'collecting' | 'ready' | 'awarded' | 'expired';
     /**
      * Whether this response describes a batch that already existed, rather than one opened
      * by this request. `true` means the `request_id` had been used before and you are being
@@ -1574,8 +1707,7 @@ export type QuoteRequestResponse = {
      * Re-signing with fresh deadlines is equally fine and returns the same batch.
      *
      * The window is NOT extended either way: it belongs to the batch, and `quote_deadline`
-     * in this response is the batch's own. Read `status` to see whether collection is
-     * still running.
+     * in this response is the batch's own. `status` is the batch's state now.
      *
      * What you must not change under one `request_id` is the corridor's economics —
      * accounts, assets, or amounts — which are rejected with 409
@@ -1625,16 +1757,19 @@ export type QuoteRequestResponse = {
 };
 
 /**
- * Collection-phase outcome of the create call:
+ * For a new batch, the collection-phase outcome of the create call:
  * - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
  * `ready` with an empty `quotes` array (a successful "no quotes available" result —
  * distinct from `expired`, which only applies to collected quotes that later lapse).
  * When the gateway can tell why no settler was asked, `error` says why.
  * - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
- * The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+ *
+ * On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+ * GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+ * or `expired`. The status endpoint defines each value.
  *
  */
-export type status3 = 'collecting' | 'ready';
+export type status3 = 'collecting' | 'ready' | 'awarded' | 'expired';
 
 /**
  * Asynchronous (202) response to POST /v1/payments/quote-requests. Returns the batch handle
@@ -1648,12 +1783,13 @@ export type status3 = 'collecting' | 'ready';
 export type QuoteRequestAccepted = {
     quote_request_id: string;
     /**
-     * Always `collecting` — a constant on this response, not a report of the batch's state.
-     * On an idempotent replay the batch's window may already have closed; read
-     * GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+     * `collecting` for a new batch. On a replay (`idempotent_replay` `true`), the batch's
+     * state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+     * `collecting`, `ready`, `awarded` or `expired`, as the status endpoint defines them.
+     * This response carries no quotes; read them from the status endpoint.
      *
      */
-    status: 'collecting';
+    status: 'collecting' | 'ready' | 'awarded' | 'expired';
     /**
      * Whether this response describes a batch that already existed, rather than one opened
      * by this request. `true` means the `request_id` had been used before and you are being
@@ -1663,8 +1799,8 @@ export type QuoteRequestAccepted = {
      * The idempotency contract is the same as on the synchronous (200) response: a
      * re-submission may carry expired deadlines and is resolved onto the existing batch
      * rather than rejected, the collection window is the batch's own and is not extended,
-     * and differing economics are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH rather than
-     * collapsed onto the first batch.
+     * `status` is the batch's state now, and differing economics are rejected with 409
+     * IDEMPOTENCY_TERMS_MISMATCH rather than collapsed onto the first batch.
      *
      * Present on every response, `false` for a newly opened batch. A response without the
      * field is from a gateway predating it, not a newly opened batch.
@@ -1678,14 +1814,6 @@ export type QuoteRequestAccepted = {
     fulfillment_deadline?: string;
     quote_deadline?: string;
 };
-
-/**
- * Always `collecting` — a constant on this response, not a report of the batch's state.
- * On an idempotent replay the batch's window may already have closed; read
- * GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
- *
- */
-export type status4 = 'collecting';
 
 /**
  * Response to GET /v1/payments/quote-requests/{quoteRequestId}. The `status` enum describes
@@ -1772,24 +1900,6 @@ export type QuoteRequestStatusResponse = {
     error?: PaymentFailure;
 };
 
-/**
- * Derived batch lifecycle, computed at read time (not a stored state machine). Disjoint
- * from the payment-status enum returned by the award and payment-status endpoints.
- * - `collecting` — collection window still open; `quotes` lists those collected so far
- * (a quote is awardable from arrival, by its own `award_deadline`; more may arrive until
- * `collection_close`).
- * - `ready` — collection complete; none awarded yet; either at least one quote is still
- * within its `award_deadline`, or no settler bid (empty `quotes` array — the successful
- * "no quotes available" result). When the gateway can tell why no settler was asked,
- * `error` says why.
- * - `awarded` — a quote produced a payment row; no further awards accepted (MVP).
- * - `expired` — collection closed, nothing awarded, and every collected quote is now past
- * its `award_deadline` ("quotes lapsed"). An empty batch is `ready`, not `expired` — the
- * two are deliberately distinct ("no quotes available" vs "quotes lapsed").
- *
- */
-export type status5 = 'collecting' | 'ready' | 'awarded' | 'expired';
-
 export type DeclineSummaryEntry = {
     reason: DeclineReason;
     /**
@@ -1817,6 +1927,16 @@ export type DeclineSummaryEntry = {
      *
      */
     docs_url?: string;
+    /**
+     * Lowest minimum source amount reported by settlers that declined for this reason, in the
+     * source asset's smallest unit as a decimal string. Present only for
+     * SOURCE_AMOUNT_BELOW_FEE_MINIMUM when at least one of those settlers reported a minimum.
+     * Raise the payment amount, or max_source_amount when it caps the quote, until the quoted
+     * source amount is at least this amount. Settlers may still decline at that amount for
+     * other reasons.
+     *
+     */
+    min_source_amount?: string;
 };
 
 /**
@@ -1875,6 +1995,25 @@ export type AwardRequest = {
      *
      */
     reserve_auth?: ReserveAuth;
+    /**
+     * Optional. The originator's identity for this award: a W3C VerifiablePresentation
+     * holding the originator's own credentials, signed by the holder it names, in the
+     * AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
+     * `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
+     * string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
+     * `payment_id` is the id of the deposit this request's `sender_auth` signs, as `0x` and
+     * 64 lowercase hex digits, and `quote_id` (this body's) and `settler_address` (the
+     * quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+     * Stellar retry does, binds the new deposit's id, which differs from the `payment_id` of
+     * the payment it replays.
+     * `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
+     * it was signed: parsing it into typed fields and serializing it again can change the
+     * spelling of `proof.created` and break the signature.
+     *
+     */
+    presentation?: {
+        [key: string]: unknown;
+    };
     originator_auth?: VerifiableCredentialAuth;
 };
 
@@ -2001,6 +2140,28 @@ export type ChainDefaults = {
      * The depositRequestHash version this gateway derives an originator-executed (direct) deposit's id at, and so the version that deposit's witness must commit: 1 is keccak256 of the request_id, 2 is the hash of the payment terms. Present on the chains a direct deposit can be made from (EVM). A deposit whose witness commits another version is still accepted by the escrow, under an id that names no payment, and comes back only through `refundUnreserved`. Absent from a gateway that predates this member: obtain the version from the gateway operator. Version 1 is deprecated for direct deposits. The gateway can change the version it derives at, so read this member for each direct deposit: a deposit funded at the old version and submitted after the change names no payment. A client that does not know the version must not make a direct deposit, since its deposit would name no payment: it upgrades instead. Unrelated to `deposit_request_hash_version` and `deposit_request_hash_versions`, which describe Permit2 signatures.
      */
     direct_deposit_request_hash_version?: number;
+    /**
+     * Every escrow the gateway accepts a payment into on this chain, the default `escrow_contract` first. Absent from a gateway that predates this member, which accepts only `escrow_contract`. A request that names another listed escrow is signed with that escrow's own fields here: on Solana its `svm_signature_domain_version` and `svm_message`.
+     */
+    escrows?: Array<ChainEscrow>;
+};
+
+/**
+ * One escrow the gateway accepts a payment into, with how its signers sign.
+ */
+export type ChainEscrow = {
+    /**
+     * The escrow's address, or on Solana its program id.
+     */
+    escrow_contract: string;
+    /**
+     * Solana only. This escrow's signature domain version, which its deposit and reserve hashes commit to. Absent for EVM and Tron.
+     */
+    svm_signature_domain_version?: number;
+    /**
+     * Solana only. What a signer signs over this escrow's deposit or reserve hash. Absent or empty: the 32-byte hash itself. `escrow-text-v1`: the text `atum deposit v1 <base64url hash>` (or `atum reserve v1` for a reserve), bare or inside a single-signer Solana off-chain message; the hash itself is refused. A client that does not know the value must not sign for this escrow.
+     */
+    svm_message?: string;
 };
 
 /**
@@ -2014,6 +2175,101 @@ export type GetDefaultsResult = ChainDefaults | ChainDefaultsByChain;
 export type ChainDefaultsByChain = {
     [key: string]: ChainDefaults;
 };
+
+/**
+ * Optional. The originator's credentials, presented with this request: a W3C Verifiable
+ * Presentation that holds one or more issuer-signed credentials and is signed by its
+ * `holder` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+ * The holder is the account that signed the request's own `proof`, which
+ * `signDeclaration` attaches: a presentation on an unsigned request, or on one another
+ * account signed, does not verify. `proof.challenge` binds it to this request and
+ * `proof.domain` to the environment.
+ * `buildEnvelope` from `@atumlabs/payment-gateway-client/signing` builds and signs it for
+ * a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
+ *
+ * Send it as it was signed: parsing it into typed fields and serializing it again can
+ * change the spelling of `proof.created` and break the signature.
+ */
+export type PaymentRequestEnvelope = {
+    /**
+     * Version of the PaymentRequestEnvelope format, e.g. `1.0`.
+     */
+    version?: string;
+    /**
+     * JSON-LD context URLs: the W3C credentials context, the PaymentRequestEnvelope
+     * context and the context of the proof's suite
+     * (https://w3id.org/security/suites/secp256k1recovery-2020/v2 or
+     * https://w3id.org/security/suites/ed25519-2020/v1). `buildEnvelope` adds all three.
+     */
+    '@context': Array<(string)>;
+    /**
+     * Must contain `VerifiablePresentation` and `PaymentRequestEnvelope`. The second names
+     * the declaration the holder signed: a presentation without it does not verify.
+     * `buildEnvelope` adds both.
+     */
+    type: Array<(string)>;
+    /**
+     * did:pkh of the account presenting the credentials and signing this presentation. It
+     * must be the account that signed the request's own `proof`.
+     */
+    holder: string;
+    /**
+     * The issuer-signed credentials, 1 to 16.
+     */
+    verifiableCredential: Array<VerifiableCredential>;
+    proof: VPDataIntegrityProof;
+};
+
+/**
+ * The holder's signature over the presentation, a W3C Data Integrity proof with
+ * `challenge` and `domain`. It carries exactly one of `jws` or `proofValue`, as its `type`
+ * requires; that pairing is checked where the request is checked rather than by this
+ * schema.
+ */
+export type VPDataIntegrityProof = {
+    /**
+     * `EcdsaSecp256k1RecoverySignature2020` for a secp256k1 holder (EVM, Tron) or
+     * `Ed25519Signature2020` for an ed25519 holder (Solana, Stellar).
+     */
+    type: string;
+    /**
+     * When the holder signed, as an ISO 8601 date-time. It is part of the signed data:
+     * keep its spelling exactly as signed.
+     */
+    created: string;
+    /**
+     * DID URL of the holder's signing key. It names the `holder`'s account.
+     */
+    verificationMethod: string;
+    /**
+     * Always `authentication`.
+     */
+    proofPurpose: 'authentication';
+    /**
+     * The request's `request_hash`, the content hash of the request this presentation is
+     * sent with. `computeRequestHash` from `@atumlabs/payment-gateway-client/signing`
+     * derives it.
+     */
+    challenge: string;
+    /**
+     * Names the environment the presentation is for: `did:web:atum.network` on Mainnet,
+     * `did:web:testnet.atum.network` on Testnet.
+     */
+    domain: string;
+    /**
+     * Detached JWS signature in <base64url(header)>..<base64url(sig)> form, header {alg:ES256K-R, b64:false, crit:[b64]}. Used by the EcdsaSecp256k1RecoverySignature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.
+     */
+    jws?: string;
+    /**
+     * Multibase z-base58btc-encoded 64-byte signature. Used by the Ed25519Signature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.
+     */
+    proofValue?: string;
+};
+
+/**
+ * Always `authentication`.
+ */
+export type proofPurpose = 'authentication';
 
 export type SubmitPaymentData = {
     /**
@@ -2175,6 +2431,11 @@ export type $OpenApiTs = {
                  * re-submitting the same `request_id` answers `200` with `status` `failed` and
                  * `idempotent_replay` `true`.
                  *
+                 * With `code` `QUOTE_NOT_HONORED`, the settler reported that it declined the payment
+                 * before making any deposit because it could no longer pay it out. Submit with a new
+                 * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
+                 * and `idempotent_replay` `true`.
+                 *
                  */
                 422: ErrorResponse;
                 /**
@@ -2277,9 +2538,26 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
+                 * With `code` `PAYLOAD_TOO_LARGE`, the request body is over the size limit. Nothing was
+                 * prepared.
+                 *
+                 */
+                413: ErrorResponse;
+                /**
+                 * Internal server error. Nothing was prepared and there is nothing to sign.
+                 *
+                 */
+                500: ErrorResponse;
+                /**
                  * Endpoint not yet implemented
                  */
                 501: ErrorResponse;
+                /**
+                 * A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+                 * delay.
+                 *
+                 */
+                503: ErrorResponse;
             };
         };
     };
@@ -2341,13 +2619,16 @@ export type $OpenApiTs = {
             req: CreateQuoteRequestData;
             res: {
                 /**
-                 * Quote-request resolved synchronously. `status` is `ready` when quotes were collected,
-                 * or `collecting` when the sync wait cap fired before the quote deadline.
+                 * Quote-request resolved synchronously. For a new batch, `status` is `ready` when
+                 * collection completed, or `collecting` when the sync wait cap fired before the quote
+                 * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
                  *
                  */
                 200: QuoteRequestResponse;
                 /**
-                 * Quote-request accepted; collection continues asynchronously.
+                 * Quote-request accepted; collection continues asynchronously. On a replay
+                 * (`idempotent_replay` `true`), `status` is the batch's state now.
+                 *
                  */
                 202: QuoteRequestAccepted;
                 /**
@@ -2471,6 +2752,11 @@ export type $OpenApiTs = {
                  * the chosen quote's `source_amount`. The quote request stays awarded, so fix the paying
                  * account, then open a new quote request; re-sending the same award answers `200` with
                  * `status` `failed` and `idempotent_replay` `true`.
+                 *
+                 * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
+                 * before making any deposit because it could no longer pay the chosen quote out. The quote
+                 * request stays awarded, so open a new quote request; re-sending the same award answers
+                 * `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;

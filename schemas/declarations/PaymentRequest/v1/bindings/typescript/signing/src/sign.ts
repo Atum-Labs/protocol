@@ -12,6 +12,7 @@ import {
 } from "./canonicalize.js";
 import { hashPaymentRequest, type HashResult } from "./hash.js";
 import { createDetachedJws } from "./jws.js";
+import { verificationMethodNamesSecp256k1Signer } from "./tron.js";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
 interface ProofOptions {
@@ -34,6 +35,11 @@ export interface SignedPaymentRequest
 export interface SignOptions {
   // EVM chain id used in the verificationMethod DID. Defaults to 1.
   chainId?: number;
+  // A did:pkh verificationMethod naming the signer's own account, used verbatim in place of the
+  // eip155 one chainId builds: a Tron holder passes did:pkh:tron:<network>:<T address>. Refused
+  // when it names any other account, on eip155 or tron, and when chainId is also set. Mirror of
+  // the Go SignOptions.VerificationMethod.
+  verificationMethod?: string;
   // Optional override for proof.created. Defaults to new Date().toISOString().
   // Conformance fixtures and any other caller that needs a deterministic
   // timestamp pass an explicit ISO-8601 UTC string here; production
@@ -128,10 +134,26 @@ async function signWith(
     );
   }
 
+  let verificationMethod = `did:pkh:eip155:${chainId}:${address.toLowerCase()}#blockchainAccountId`;
+  if (options.verificationMethod !== undefined) {
+    if (options.chainId !== undefined) {
+      throw new Error("signPaymentRequest: pass chainId or verificationMethod, not both");
+    }
+    // The verifiers bind the recovered signer to the account this names, so a method naming
+    // another account would sign a proof no verifier accepts.
+    if (!verificationMethodNamesSecp256k1Signer(options.verificationMethod, address)) {
+      throw new Error(
+        `signPaymentRequest: verificationMethod ${JSON.stringify(options.verificationMethod)} ` +
+          `does not name the signer's account ${address} on eip155 or tron`
+      );
+    }
+    verificationMethod = options.verificationMethod;
+  }
+
   const proofOptions: ProofOptions = {
     type: "EcdsaSecp256k1RecoverySignature2020",
     created: options.created ?? new Date().toISOString(),
-    verificationMethod: `did:pkh:eip155:${chainId}:${address.toLowerCase()}#blockchainAccountId`,
+    verificationMethod,
     proofPurpose: "assertionMethod",
   };
 

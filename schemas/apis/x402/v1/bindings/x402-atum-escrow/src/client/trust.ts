@@ -42,14 +42,20 @@ export interface TrustedRoles {
   fulfillmentProxy: string;
   /** The tokens payable on this chain; a payment in any other token is refused. */
   tokens: ReadonlyArray<TrustedToken>;
+  /**
+   * Solana only. What a signer signs for `escrowContract`: `''` or absent is the 32-byte hash, which
+   * is the only form x402 signs, so the client refuses any other value (`escrow-text-v1`).
+   */
+  svmMessageScheme?: string;
 }
 
 /**
  * Answers which addresses the payer trusts on a chain, given its CAIP-2 id.
  *
  * Rejects with {@link AtumEscrowTrustError} `CHAIN_NOT_TRUSTED` when it vouches for nothing on the
- * chain, and `TRUST_SOURCE_UNAVAILABLE` when it cannot find out. Any other rejection is reported by
- * the client as `TRUST_SOURCE_UNAVAILABLE`.
+ * chain, and `TRUST_SOURCE_UNAVAILABLE` when it cannot find out. A rejection with another Atum
+ * package's `AtumEscrowTrustError` keeps its code; any other rejection, and an answer that is not
+ * well-formed roles, is reported by the client as `TRUST_SOURCE_UNAVAILABLE`.
  *
  * @public
  */
@@ -70,7 +76,8 @@ export type AtumEscrowTrustErrorCode =
   | 'ASSETS_NOT_COMPARABLE'
   | 'MARKUP_EXCEEDED'
   | 'CHAIN_NOT_TRUSTED'
-  | 'TRUST_SOURCE_UNAVAILABLE';
+  | 'TRUST_SOURCE_UNAVAILABLE'
+  | 'UNSUPPORTED_ESCROW_SCHEME';
 
 /**
  * A payment the client refused to sign because its corridor is not one the payer trusts.
@@ -128,6 +135,11 @@ export interface AtumGatewayTrustOptions {
    * Each chain must be served by at most one gateway in the list: the first trusted answer is
    * used, so two gateways vouching for different roles on one chain would make the outcome depend
    * on which answers first.
+   *
+   * Leading and trailing ASCII whitespace and control characters (U+0000 to U+0020), then trailing
+   * slashes, are removed. A value that is not an array, an entry that is not a string, or an entry
+   * with nothing left once trimmed (`''`, `'/'`, `' '`) is refused when the resolver is built. An
+   * empty list trusts no chain.
    */
   gateways?: readonly string[];
   /** The `fetch` to use. Defaults to the global one, read at call time. */
@@ -157,12 +169,39 @@ type GatewayAnswer =
  * Trusted answers are cached per chain, and concurrent lookups for a chain share one round of
  * requests; failures are never cached, so recovery needs no wait.
  *
+ * @throws `Error` when `gateways` is not an array, or a configured gateway is not a string or is
+ *   empty once its leading and trailing ASCII whitespace and control characters (U+0000 to U+0020)
+ *   and its trailing slashes are removed.
+ *
  * @public
  */
 export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustResolver {
-  const gateways = (options.gateways ?? ATUM_DEFAULT_TRUST_GATEWAYS).map((g) =>
-    g.replace(/\/+$/, ''),
-  );
+  // An entry with nothing left once trimmed ('', '/', ' /') would make every lookup request the bare
+  // path '/v1/defaults', which a browser resolves against the page's own origin; refusing it here
+  // reports the misconfiguration once instead of on every payment. Other malformed URLs are left to
+  // fetch to reject.
+  // Only an absent option means "use the defaults": `??` would also read `null` as absent.
+  const configured: unknown =
+    options.gateways === undefined ? ATUM_DEFAULT_TRUST_GATEWAYS : options.gateways;
+  // Array.from would also accept any iterable, and would split a single URL string into one entry
+  // per character, so anything other than an array is refused first.
+  if (!Array.isArray(configured)) {
+    throw new Error('atum-escrow: trust gateways must be an array of URLs');
+  }
+  // Array.from rather than map: map skips a sparse array's holes and keeps them, so a hole would
+  // pass the check below and later be requested as "undefined/v1/defaults".
+  const gateways = Array.from(configured, (g: unknown) => {
+    if (typeof g !== 'string') {
+      throw new Error('atum-escrow: a trust gateway URL must be a string');
+    }
+    const trimmed = trimGateway(g);
+    if (trimmed === '') {
+      throw new Error(
+        'atum-escrow: a trust gateway URL is empty once its surrounding whitespace, control characters and trailing slashes are removed',
+      );
+    }
+    return trimmed;
+  });
   const now = options.now ?? (() => Date.now());
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -283,6 +322,133 @@ export function atumGatewayTrust(options: AtumGatewayTrustOptions = {}): TrustRe
   };
 }
 
+// The gateway without leading and trailing whitespace and control characters (U+0000 to U+0020),
+// then without trailing slashes. A scan rather than /\/+$/: a backtracking regex rescans a slash
+// run from every offset before failing at `$`, which is quadratic in the run's length.
+function trimGateway(url: string): string {
+  let start = 0;
+  let end = url.length;
+  while (start < end && url.charCodeAt(start) <= 0x20) start++;
+  while (end > start && url.charCodeAt(end - 1) <= 0x20) end--;
+  while (end > start && url.charCodeAt(end - 1) === 0x2f) end--;
+  return url.slice(start, end);
+}
+
+const TRUST_ERROR_CODES: Record<AtumEscrowTrustErrorCode, true> = {
+  UNTRUSTED_ESCROW: true,
+  UNTRUSTED_PAY_TO: true,
+  UNTRUSTED_RESERVER: true,
+  UNTRUSTED_RELEASER: true,
+  UNTRUSTED_FULFILLMENT_PROXY: true,
+  UNTRUSTED_ASSET: true,
+  ASSETS_NOT_COMPARABLE: true,
+  MARKUP_EXCEEDED: true,
+  CHAIN_NOT_TRUSTED: true,
+  TRUST_SOURCE_UNAVAILABLE: true,
+  UNSUPPORTED_ESCROW_SCHEME: true,
+};
+
+/** The fields of a trust refusal read from another copy of {@link AtumEscrowTrustError}. */
+interface TrustRefusal {
+  code: AtumEscrowTrustErrorCode;
+  message: string;
+  field?: string;
+  expected?: string;
+  actual?: string;
+}
+
+/**
+ * Read a trust refusal raised by any copy of {@link AtumEscrowTrustError}, not only this one. Each
+ * published Atum package bundles its own copy of the class, so a resolver from another package
+ * throws an error `instanceof` does not recognise; the name and a known code identify it instead.
+ * A code without the name is not enough, since any error may carry a `code` property.
+ */
+export function readTrustRefusal(err: unknown): TrustRefusal | undefined {
+  // Reading a rejected value can run its getters or proxy traps. One that throws makes the refusal
+  // unreadable, which is reported like any other failure rather than escaping as its own error.
+  try {
+    if (!(err instanceof Error) || err.name !== 'AtumEscrowTrustError') return undefined;
+    const e = err as Error & Record<string, unknown>;
+    const code = e['code'];
+    if (typeof code !== 'string' || !Object.hasOwn(TRUST_ERROR_CODES, code)) return undefined;
+    const text = (key: string): string | undefined => {
+      const value = e[key];
+      return typeof value === 'string' ? value : undefined;
+    };
+    return {
+      code: code as AtumEscrowTrustErrorCode,
+      message: text('message') ?? `the trust source refused with ${code}`,
+      field: text('field'),
+      expected: text('expected'),
+      actual: text('actual'),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read a resolver's answer as trusted roles, or `undefined` when it is not well formed. A custom
+ * resolver's answer is typed but arrives unchecked, and a role the client compares on one chain is
+ * the same field it ignores on another, so a malformed role or token entry refuses the answer
+ * whole rather than in part. Token decimals are checked where the token is looked up.
+ */
+export function readTrustedRoles(value: unknown): TrustedRoles | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  // Each field is read once and the result is built from what was checked, so an answer whose
+  // properties are getters cannot pass the check and then return something else.
+  const escrowContract = v['escrowContract'];
+  const quoteSelector = v['quoteSelector'];
+  const fulfillmentVerifierAccount = v['fulfillmentVerifierAccount'];
+  const fulfillmentProxy = v['fulfillmentProxy'];
+  const svmMessageScheme = v['svmMessageScheme'];
+  if (
+    !nonEmptyString(escrowContract) ||
+    !nonEmptyString(quoteSelector) ||
+    !nonEmptyString(fulfillmentVerifierAccount) ||
+    !nonEmptyString(fulfillmentProxy)
+  ) {
+    return undefined;
+  }
+  // Absent and '' both mean the 32-byte hash; any other non-string is malformed, not absent.
+  if (svmMessageScheme !== undefined && typeof svmMessageScheme !== 'string') return undefined;
+  const tokens = readResolverTokens(v['tokens']);
+  if (!tokens) return undefined;
+  return {
+    escrowContract,
+    quoteSelector,
+    fulfillmentVerifierAccount,
+    fulfillmentProxy,
+    tokens,
+    ...(svmMessageScheme !== undefined ? { svmMessageScheme } : {}),
+  };
+}
+
+// Whitespace alone is as blank as '': no address or symbol is made of it.
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+/**
+ * A resolver's token list, copied entry by entry. Decimals are copied as read but not checked
+ * here: a token listed with decimals the cap arithmetic cannot use is refused where it is looked
+ * up, as `UNTRUSTED_ASSET` naming the asset the payment uses, which is the documented outcome for
+ * a custom resolver's unusable decimals.
+ */
+function readResolverTokens(value: unknown): TrustedToken[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const tokens: TrustedToken[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return undefined;
+    const t = entry as Record<string, unknown>;
+    const { symbol, address, decimals } = t;
+    if (!nonEmptyString(symbol) || !nonEmptyString(address)) return undefined;
+    tokens.push({ symbol, address, decimals: decimals as number });
+  }
+  return tokens;
+}
+
 function readRoles(body: unknown, network: string): TrustedRoles | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
   const b = body as Record<string, unknown>;
@@ -298,19 +464,45 @@ function readRoles(body: unknown, network: string): TrustedRoles | undefined {
     b['fulfillment_proxy'],
     account,
   ];
-  if (!fields.every((f): f is string => typeof f === 'string' && f !== '')) return undefined;
+  if (!fields.every(nonEmptyString)) return undefined;
   if (b['chain_id'] !== network) return undefined;
   // A chain with no allowlisted tokens answers without the field; that is an empty list, not a
   // malformed answer.
   const tokens = b['tokens'] === undefined ? [] : readTokens(b['tokens']);
   if (!tokens) return undefined;
+  // Only a Solana escrow has a message scheme; other chains ignore the member as before.
+  const svmMessageScheme = network.startsWith('solana:')
+    ? readEscrowScheme(b['escrows'], b['escrow_contract'] as string)
+    : undefined;
+  if (svmMessageScheme === null) return undefined;
   return {
     escrowContract: b['escrow_contract'] as string,
     quoteSelector: b['quote_selector'] as string,
     fulfillmentVerifierAccount: account as string,
     fulfillmentProxy: b['fulfillment_proxy'] as string,
     tokens,
+    ...(svmMessageScheme !== undefined ? { svmMessageScheme } : {}),
   };
+}
+
+/**
+ * The `svm_message` of the `escrows` entry for `escrow`, on a Solana chain. Undefined when the
+ * gateway predates `escrows` or lists no entry for it (the 32-byte hash). Null when any entry is
+ * malformed, matched or not, so a bad answer fails closed instead of reading as the hash.
+ */
+function readEscrowScheme(value: unknown, escrow: string): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return null;
+    const e = entry as Record<string, unknown>;
+    if (typeof e['escrow_contract'] !== 'string') return null;
+    if (e['svm_message'] !== undefined && typeof e['svm_message'] !== 'string') return null;
+  }
+  const match = (value as Array<Record<string, unknown>>).find(
+    (e) => e['escrow_contract'] === escrow,
+  );
+  return match?.['svm_message'] as string | undefined;
 }
 
 function readTokens(value: unknown): TrustedToken[] | undefined {
@@ -320,8 +512,7 @@ function readTokens(value: unknown): TrustedToken[] | undefined {
     if (typeof entry !== 'object' || entry === null) return undefined;
     const t = entry as Record<string, unknown>;
     const { symbol, address, decimals } = t;
-    if (typeof symbol !== 'string' || symbol === '') return undefined;
-    if (typeof address !== 'string' || address === '') return undefined;
+    if (!nonEmptyString(symbol) || !nonEmptyString(address)) return undefined;
     if (!isTokenDecimals(decimals)) return undefined;
     tokens.push({ symbol, address, decimals });
   }
