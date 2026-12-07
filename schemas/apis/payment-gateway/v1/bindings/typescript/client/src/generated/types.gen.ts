@@ -1680,16 +1680,19 @@ export type QuoteRequestResponse = {
      */
     quote_request_id: string;
     /**
-     * Collection-phase outcome of the create call:
+     * For a new batch, the collection-phase outcome of the create call:
      * - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
      * `ready` with an empty `quotes` array (a successful "no quotes available" result —
      * distinct from `expired`, which only applies to collected quotes that later lapse).
      * When the gateway can tell why no settler was asked, `error` says why.
      * - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
-     * The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+     *
+     * On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+     * GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+     * or `expired`. The status endpoint defines each value.
      *
      */
-    status: 'collecting' | 'ready';
+    status: 'collecting' | 'ready' | 'awarded' | 'expired';
     /**
      * Whether this response describes a batch that already existed, rather than one opened
      * by this request. `true` means the `request_id` had been used before and you are being
@@ -1704,8 +1707,7 @@ export type QuoteRequestResponse = {
      * Re-signing with fresh deadlines is equally fine and returns the same batch.
      *
      * The window is NOT extended either way: it belongs to the batch, and `quote_deadline`
-     * in this response is the batch's own. Read `status` to see whether collection is
-     * still running.
+     * in this response is the batch's own. `status` is the batch's state now.
      *
      * What you must not change under one `request_id` is the corridor's economics —
      * accounts, assets, or amounts — which are rejected with 409
@@ -1755,16 +1757,19 @@ export type QuoteRequestResponse = {
 };
 
 /**
- * Collection-phase outcome of the create call:
+ * For a new batch, the collection-phase outcome of the create call:
  * - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
  * `ready` with an empty `quotes` array (a successful "no quotes available" result —
  * distinct from `expired`, which only applies to collected quotes that later lapse).
  * When the gateway can tell why no settler was asked, `error` says why.
  * - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
- * The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+ *
+ * On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+ * GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+ * or `expired`. The status endpoint defines each value.
  *
  */
-export type status3 = 'collecting' | 'ready';
+export type status3 = 'collecting' | 'ready' | 'awarded' | 'expired';
 
 /**
  * Asynchronous (202) response to POST /v1/payments/quote-requests. Returns the batch handle
@@ -1778,12 +1783,13 @@ export type status3 = 'collecting' | 'ready';
 export type QuoteRequestAccepted = {
     quote_request_id: string;
     /**
-     * Always `collecting` — a constant on this response, not a report of the batch's state.
-     * On an idempotent replay the batch's window may already have closed; read
-     * GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+     * `collecting` for a new batch. On a replay (`idempotent_replay` `true`), the batch's
+     * state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+     * `collecting`, `ready`, `awarded` or `expired`, as the status endpoint defines them.
+     * This response carries no quotes; read them from the status endpoint.
      *
      */
-    status: 'collecting';
+    status: 'collecting' | 'ready' | 'awarded' | 'expired';
     /**
      * Whether this response describes a batch that already existed, rather than one opened
      * by this request. `true` means the `request_id` had been used before and you are being
@@ -1793,8 +1799,8 @@ export type QuoteRequestAccepted = {
      * The idempotency contract is the same as on the synchronous (200) response: a
      * re-submission may carry expired deadlines and is resolved onto the existing batch
      * rather than rejected, the collection window is the batch's own and is not extended,
-     * and differing economics are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH rather than
-     * collapsed onto the first batch.
+     * `status` is the batch's state now, and differing economics are rejected with 409
+     * IDEMPOTENCY_TERMS_MISMATCH rather than collapsed onto the first batch.
      *
      * Present on every response, `false` for a newly opened batch. A response without the
      * field is from a gateway predating it, not a newly opened batch.
@@ -1808,14 +1814,6 @@ export type QuoteRequestAccepted = {
     fulfillment_deadline?: string;
     quote_deadline?: string;
 };
-
-/**
- * Always `collecting` — a constant on this response, not a report of the batch's state.
- * On an idempotent replay the batch's window may already have closed; read
- * GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
- *
- */
-export type status4 = 'collecting';
 
 /**
  * Response to GET /v1/payments/quote-requests/{quoteRequestId}. The `status` enum describes
@@ -1901,24 +1899,6 @@ export type QuoteRequestStatusResponse = {
      */
     error?: PaymentFailure;
 };
-
-/**
- * Derived batch lifecycle, computed at read time (not a stored state machine). Disjoint
- * from the payment-status enum returned by the award and payment-status endpoints.
- * - `collecting` — collection window still open; `quotes` lists those collected so far
- * (a quote is awardable from arrival, by its own `award_deadline`; more may arrive until
- * `collection_close`).
- * - `ready` — collection complete; none awarded yet; either at least one quote is still
- * within its `award_deadline`, or no settler bid (empty `quotes` array — the successful
- * "no quotes available" result). When the gateway can tell why no settler was asked,
- * `error` says why.
- * - `awarded` — a quote produced a payment row; no further awards accepted (MVP).
- * - `expired` — collection closed, nothing awarded, and every collected quote is now past
- * its `award_deadline` ("quotes lapsed"). An empty batch is `ready`, not `expired` — the
- * two are deliberately distinct ("no quotes available" vs "quotes lapsed").
- *
- */
-export type status5 = 'collecting' | 'ready' | 'awarded' | 'expired';
 
 export type DeclineSummaryEntry = {
     reason: DeclineReason;
@@ -2639,13 +2619,16 @@ export type $OpenApiTs = {
             req: CreateQuoteRequestData;
             res: {
                 /**
-                 * Quote-request resolved synchronously. `status` is `ready` when quotes were collected,
-                 * or `collecting` when the sync wait cap fired before the quote deadline.
+                 * Quote-request resolved synchronously. For a new batch, `status` is `ready` when
+                 * collection completed, or `collecting` when the sync wait cap fired before the quote
+                 * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
                  *
                  */
                 200: QuoteRequestResponse;
                 /**
-                 * Quote-request accepted; collection continues asynchronously.
+                 * Quote-request accepted; collection continues asynchronously. On a replay
+                 * (`idempotent_replay` `true`), `status` is the batch's state now.
+                 *
                  */
                 202: QuoteRequestAccepted;
                 /**

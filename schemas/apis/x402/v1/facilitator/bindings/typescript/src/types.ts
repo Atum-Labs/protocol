@@ -104,24 +104,62 @@ export interface components {
             isValid: boolean;
             /** @description Depositor address recovered from the credential. */
             payer?: string;
-            /** @description Present when isValid is false. */
+            /** @description Present when isValid is false. A machine-readable reason, and an open set: a string rather than an enum, so a client should branch on the codes it knows and treat any other value as a refusal it cannot classify. Atum's facilitator draws it from three sources.
+             *
+             *     The x402 v2 specification's §9 codes, for a request the facilitator cannot read or route: invalid_payload, invalid_payment_requirements and invalid_x402_version (answered 400), and unsupported_scheme and invalid_network (answered 200, for a scheme or network the facilitator does not serve).
+             *
+             *     Atum codes: UNAUTHENTICATED (200), when the originator of the payment could not be authenticated.
+             *
+             *     Free prose from the atum-escrow scheme, naming the term of the payment at fault. §9 has no code for a mismatch on a single term. Branch on the codes; display the prose.
+             *
+             *     The no-verdict answers (500, 503) carry their reason in VerifyNoVerdictResponse, not here.
+             *
+             *     The x402 Go SDK (v2.24.0) spells two of these conditions differently from §9: it uses `unsupported_network` where §9 says `invalid_network`, and `invalid_version` where §9 says `invalid_x402_version`. Atum's facilitator emits the specification's codes deliberately, and a client reconciling against the SDK should not treat them as typos. Across both endpoints, the SDK exports no constant for invalid_payload, invalid_payment_requirements, unexpected_verify_error (the /verify 500 code) or unexpected_settle_error (a /settle code), so a client built on it supplies those strings itself.
+             *      */
             invalidReason?: string;
+            /** @description A human-readable description of invalidReason, for logs and operators. Its wording is not stable; branch on invalidReason, never on this.
+             *      */
+            invalidMessage?: string;
             /** @description Facilitator-specific members. See AtumExtension for the atum one. */
             extensions?: {
                 atum?: components["schemas"]["AtumExtension"];
             };
         };
+        /** @description A /verify answer that states no verdict, because the payment was never judged: a fault in the facilitator (500), or a check it depends on being unavailable (503). isValid is deliberately absent. Answering false would tell a merchant its payer's payment was refused when the facilitator could not decide.
+         *      */
+        VerifyNoVerdictResponse: {
+            /** @description unexpected_verify_error on a 500, AUTHORIZATION_UNAVAILABLE on a 503.
+             *      */
+            invalidReason: string;
+            /** @description A human-readable description, present on a 503. Its wording is not stable.
+             *      */
+            invalidMessage?: string;
+        };
         /** @description The synchronous settlement result — the standard x402 SettleResponse fields plus the Atum settlement receipt.
          *      */
         SettleResponse: {
             success: boolean;
-            /** @description Destination settlement transaction hash. */
+            /** @description Destination settlement transaction hash. Atum's facilitator leaves it empty whenever success is false, including on settlement_pending.
+             *      */
             transaction: string;
-            /** @description CAIP-2 destination chain id. */
+            /** @description CAIP-2 chain id. On success, the destination chain the settlement transaction is on. When success is false, the chain the payment was offered under; empty when the request could not be read, when the facilitator faulted, or when it does not serve the requested scheme or network.
+             *      */
             network: string;
             payer?: string;
-            /** @description Present when success is false. */
+            /** @description Present when success is false. A machine-readable reason, and an open set: a string rather than an enum, so a client should branch on the codes it knows and treat any other value as an outcome it cannot classify. Atum's facilitator draws it from three sources.
+             *
+             *     The x402 v2 specification's §9 codes: invalid_payload, invalid_payment_requirements and invalid_x402_version (answered 400); unsupported_scheme and invalid_network (200, for a scheme or network the facilitator does not serve); settlement_pending (200, not terminal: the payment may still settle); unexpected_settle_error (500, and on a 200 when a refusal named no reason). Atum's facilitator answers settlement_pending with an empty transaction, a departure from §9, which requires a non-empty one: do not reconcile a pending answer by transaction hash, and a client whose automatic pending retry waits for a hash does not retry. The answer names the payment in extensions.atum.paymentId, with a statusUrl to poll where one is configured; follow those for the outcome rather than asking the payer to pay again.
+             *
+             *     Atum codes: settlement_failed (200, terminal; a terminal settlement does not prove nothing moved, so reconcile against extensions.atum.paymentId before acting; the x402 Go SDK (v2.24.0) also exports this string, with a generic meaning), settlement_not_accepted (200, the network declined to take the payment up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200, refused before anything was committed; retry after a short wait), and other codes from Atum's error catalog relayed from the network's own refusal of the payment, such as UNAUTHENTICATED.
+             *
+             *     Free prose from the atum-escrow scheme, relayed from verification, naming the term of the payment at fault. Branch on the codes; display the prose.
+             *
+             *     The x402 Go SDK (v2.24.0) spells two §9 codes differently; see invalidReason on VerifyResponse.
+             *      */
             errorReason?: string;
+            /** @description A human-readable description of errorReason, for logs and operators. Its wording is not stable; branch on errorReason, never on this.
+             *      */
+            errorMessage?: string;
             /** @description Facilitator-specific members. See AtumExtension for the atum one. */
             extensions?: {
                 atum?: components["schemas"]["AtumExtension"];
@@ -146,13 +184,43 @@ export interface components {
         /**
          * @description What the merchant should do about the reason alongside it, drawn from the same closed set Atum's own error responses use. Without it a merchant reading `errorReason` or `invalidReason` has a label and no instruction.
          *
-         *     Present on every answer that is not a success, including the refusals that name no payment. Absent on a success: there is nothing to retry.
+         *     Optional: a facilitator serving this contract may omit it. Atum's facilitator includes it on the refusals that are answers about the payment: every /verify answer with isValid false (200 or 400), and every /settle answer at 200 with success false, except one whose errorReason is unsupported_scheme or invalid_network. Absent on a success, because there is nothing to retry. Absent from a 5xx, from a /settle 400, and from a /settle 200 for a scheme or network the facilitator does not serve.
+         *
+         *     Absent means the answer is not classified, which is not the same as safe to retry. Decide from the reason instead. Branch on the reason code rather than the HTTP status: the x402 Go SDK (v2.24.0), for one, raises the same error type for every non-200 /verify answer that carries an invalidReason, and does not expose the status.
          *
          *     A pattern-constrained string rather than an enum, so a client whose generated model closes the set does not reject the whole response on a value added later.
          *
          * @example NOT_RETRYABLE_FIX_REQUEST
          */
         RetryClassification: string;
+        /** @description The error shape Atum's other APIs use, which only /supported answers in. The /verify and /settle error answers keep the x402 response shapes instead, because x402 clients parse those routes as VerifyResponse and SettleResponse. Branch on `code`; `message` is curated and not stable.
+         *      */
+        ErrorResponse: {
+            /**
+             * @description Public, machine-readable error category in SCREAMING_SNAKE_CASE.
+             * @example INVALID_REQUEST
+             */
+            code: string;
+            /** @description Curated, human-readable message. Not request-specific. */
+            message: string;
+            /**
+             * Format: uri
+             * @description Link to the documentation page for this code.
+             */
+            docs_url?: string;
+            /** @description The service domain that raised the error. */
+            domain?: string;
+            /** @description Absent here, because a /supported refusal is never about a payment. */
+            payment_id?: string;
+            /** @description Correlation id to quote to support. */
+            request_id?: string;
+            /** @description Whether the caller may send this request_id again. True means no payment was created for it, so the id is still free to carry a corrected request. False means a payment exists for it. Absent means undetermined, which a caller should read as false.
+             *      */
+            request_id_reusable?: boolean;
+            /** @description What the caller should do next, from the same closed set Atum's error catalog uses. Absent means unclassified, which is not the same as safe to retry.
+             *      */
+            retry_classification?: string;
+        };
         SupportedResponse: {
             kinds: components["schemas"]["SupportedKind"][];
             /** @description Map of CAIP-2 chain id to the facilitator's settlement signer addresses. Empty for atum-escrow: the facilitator holds no settlement key, since settlement is executed permissionlessly by settlers.
@@ -331,7 +399,16 @@ export interface components {
             depositRequestHashVersions?: number[];
         };
     };
-    responses: never;
+    responses: {
+        /** @description Too many requests, answered by a rate-limiting edge in front of the facilitator before the request reaches it (Atum's deployment has one), so nothing was verified, settled or listed. The response may carry no body and no Retry-After; treat every 429 the same way, whatever its body. Back off before sending the request again.
+         *      */
+        EdgeRateLimited: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
@@ -352,13 +429,45 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Verification result. */
+            /** @description Verification result. A payment the facilitator read and will not vouch for is a successful answer of "no": isValid is false and invalidReason says why. That includes a scheme or network this facilitator does not serve.
+             *      */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["VerifyResponse"];
+                };
+            };
+            /** @description The request could not be read as an x402 facilitator request. Answered in the verdict shape, isValid false, so an x402 client raises its typed error rather than an unparsed one. invalidReason names the document at fault: invalid_payload, invalid_payment_requirements or invalid_x402_version. invalidMessage says what about it. Fix the request before sending it again.
+             *      */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyResponse"];
+                };
+            };
+            429: components["responses"]["EdgeRateLimited"];
+            /** @description A fault in the facilitator. No verdict was reached, so the body carries no isValid: invalidReason is unexpected_verify_error and nothing else. It says nothing about the payment. Retry later.
+             *      */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyNoVerdictResponse"];
+                };
+            };
+            /** @description An authorization check this facilitator depends on was unavailable, so the payment was not judged and the body carries no isValid. invalidReason is AUTHORIZATION_UNAVAILABLE, the same code /settle answers the same condition with, and invalidMessage describes it. Retry after a short wait.
+             *      */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyNoVerdictResponse"];
                 };
             };
         };
@@ -376,8 +485,30 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The synchronous settlement result. */
+            /** @description The synchronous settlement result. A payment that did not settle is answered here, success false, with errorReason saying why. That includes a refusal relayed from verification, a settlement still pending, and a scheme or network this facilitator does not serve.
+             *      */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResponse"];
+                };
+            };
+            /** @description The request could not be read as an x402 facilitator request, so it never became a payment. Answered in the settlement shape, because x402 clients parse this route as one: success is false, transaction and network are empty, errorReason is invalid_payload, invalid_payment_requirements or invalid_x402_version, and errorMessage says what about it. Fix the request before sending it again.
+             *      */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResponse"];
+                };
+            };
+            429: components["responses"]["EdgeRateLimited"];
+            /** @description A fault in the facilitator, answered in the settlement shape because x402 clients parse this route as one: success is false, errorReason is unexpected_settle_error, and transaction and network are empty. It is not a settlement outcome, and it says nothing about whether a payment was created. It names no payment, but on Atum's facilitator the payment the first attempt created can be found by the payload's paymentRequest.request_id, with the payment gateway's GET /v1/payments/resolve. A 404 there does not by itself show that no payment will be made. Confirm the first attempt's outcome before the payer is asked to pay again under a new idempotency key (the payment-identifier extension of the payment payload).
+             *      */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -412,6 +543,17 @@ export interface operations {
                     "application/json": components["schemas"]["SupportedResponse"];
                 };
             };
+            /** @description The query string cannot be decoded, or one of the filters above is malformed or given more than once. It is refused rather than ignored, because an ignored filter would list every kind and read as "every chain is served". Well-formed query keys that are not one of these filters are ignored. Answered in the error shape Atum's other APIs use, with code INVALID_REQUEST.
+             *      */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["EdgeRateLimited"];
         };
     };
 }

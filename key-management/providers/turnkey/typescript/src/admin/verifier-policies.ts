@@ -5,9 +5,12 @@
 //     `RefundWitness`, each sent as `PAYLOAD_ENCODING_EIP712` so the allow can bind the primary
 //     type, the escrow domain and the releaser. Tron's TIP-712 shares the EIP-712 wire format, so
 //     one condition shape covers both.
-//   - EVM accounts also sign veri-fill's `FulfillmentVerdict` and `DepositVerdict`, EIP-712 under
-//     the `Atum Verdict` domain, a name no witness or Permit2 shares so it cannot pass for either.
-//   - The Solana account signs a raw ed25519 digest (the release or refund hash) and nothing else.
+//   - EVM and Tron accounts also sign veri-fill's `FulfillmentVerdict` and `DepositVerdict`,
+//     EIP-712 or TIP-712 under the `Atum Verdict` domain, a name no witness or Permit2 shares so it
+//     cannot pass for either. Tron's domain chain id is the cluster's TIP-712 chain id.
+//   - The Solana account signs raw ed25519 payloads: the release or refund hash, and veri-fill's
+//     fulfillment verdict preimages, which begin with an `atum-verdict/fulfillment/1` line. The Go
+//     signer refuses the Solana deposit verdict preimage the spec defines.
 //   - Nothing on the sub-org signs a transaction. The verifier never broadcasts.
 //
 // What it does NOT bind:
@@ -17,8 +20,8 @@
 //     still sign a release for any deposit on an allowlisted escrow. The escrow's own checks and
 //     the on-chain deposit state are what bound those.
 //   - A verdict's payment, outcome and block are unbound: a stolen credential can sign a verdict
-//     for any payment on a listed EVM chain. Its consumers check the signer, so it claims no more
-//     than the raw key could, and nothing on chain trusts this domain.
+//     for any payment on a listed EVM or Tron chain. Its consumers check the signer, so it claims
+//     no more than the raw key could, and nothing on chain trusts this domain.
 //   - The Solana digest is opaque. The policy language exposes no payload field, so a stolen
 //     credential can sign any bytes with the Solana key, a serialized transaction message
 //     included. Keeping the key in Turnkey stops it being copied out; it does not bound signing.
@@ -44,7 +47,7 @@ export const VERIFIER_WITNESSES = ['ReleaseWitness', 'RefundWitness'] as const;
 export const VERDICT_DOMAIN_NAME = 'Atum Verdict';
 export const VERDICT_DOMAIN_VERSION = '1';
 
-/** The verdicts the verifier signs on EVM chains, one allow each. Tron verdicts are not typed data. */
+/** The verdicts the verifier signs as typed data on EVM and Tron chains, one allow each. */
 export const VERIFIER_VERDICTS = ['FulfillmentVerdict', 'DepositVerdict'] as const;
 
 export interface VerifierExtras {
@@ -166,7 +169,6 @@ export function buildVerifierPolicies(
       });
     }
 
-    if (chain.kind !== 'evm') continue;
     for (const primaryType of VERIFIER_VERDICTS) {
       policies.push({
         policyName: `allow${primaryType} (${chain.chainId})`,
@@ -184,9 +186,9 @@ export function buildVerifierPolicies(
     }
   }
 
-  // The Solana release and refund signatures are raw ed25519 over a 32-byte digest, which the
-  // backend always sends as HEXADECIMAL. The allow names the verifier's Solana account, so it
-  // cannot reach the EVM or Tron keys whatever Turnkey accepts for them.
+  // The Solana release and refund signatures are raw ed25519 over a 32-byte digest, and verdicts
+  // over their preimage, all sent as HEXADECIMAL. The allow names the verifier's Solana account,
+  // so it cannot reach the EVM or Tron keys whatever Turnkey accepts for them.
   const solanaChains = chains.filter((c) => c.kind === 'solana');
   if (solanaChains.length > 0) {
     const signers = [...new Set(solanaChains.flatMap((c) => solanaSigners(extras, c)))];
@@ -199,7 +201,7 @@ export function buildVerifierPolicies(
         `activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && ` +
         `wallet_account.address in [${signers.map((a) => `'${a}'`).join(', ')}]`,
       notes:
-        'Solana release and refund signatures (ed25519 over the escrow hash), from the verifier Solana account only.',
+        'Solana release and refund signatures (ed25519 over the escrow hash) and fulfillment verdict preimages, from the verifier Solana account only.',
     });
   }
 

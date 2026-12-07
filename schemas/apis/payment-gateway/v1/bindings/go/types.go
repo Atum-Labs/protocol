@@ -90,12 +90,17 @@ const (
 
 // Defines values for QuoteRequestAcceptedStatus.
 const (
+	QuoteRequestAcceptedStatusAwarded    QuoteRequestAcceptedStatus = "awarded"
 	QuoteRequestAcceptedStatusCollecting QuoteRequestAcceptedStatus = "collecting"
+	QuoteRequestAcceptedStatusExpired    QuoteRequestAcceptedStatus = "expired"
+	QuoteRequestAcceptedStatusReady      QuoteRequestAcceptedStatus = "ready"
 )
 
 // Defines values for QuoteRequestResponseStatus.
 const (
+	QuoteRequestResponseStatusAwarded    QuoteRequestResponseStatus = "awarded"
 	QuoteRequestResponseStatusCollecting QuoteRequestResponseStatus = "collecting"
+	QuoteRequestResponseStatusExpired    QuoteRequestResponseStatus = "expired"
 	QuoteRequestResponseStatusReady      QuoteRequestResponseStatus = "ready"
 )
 
@@ -1534,8 +1539,8 @@ type QuoteRequestAccepted struct {
 	// The idempotency contract is the same as on the synchronous (200) response: a
 	// re-submission may carry expired deadlines and is resolved onto the existing batch
 	// rather than rejected, the collection window is the batch's own and is not extended,
-	// and differing economics are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH rather than
-	// collapsed onto the first batch.
+	// `status` is the batch's state now, and differing economics are rejected with 409
+	// IDEMPOTENCY_TERMS_MISMATCH rather than collapsed onto the first batch.
 	//
 	// Present on every response, `false` for a newly opened batch. A response without the
 	// field is from a gateway predating it, not a newly opened batch.
@@ -1547,15 +1552,17 @@ type QuoteRequestAccepted struct {
 	// Source Represents a cryptocurrency or token in a specific wallet. This tells the system what asset you're sending/receiving and which wallet to use.
 	Source *OwnedAsset `json:"source,omitempty"`
 
-	// Status Always `collecting` — a constant on this response, not a report of the batch's state.
-	// On an idempotent replay the batch's window may already have closed; read
-	// GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+	// Status `collecting` for a new batch. On a replay (`idempotent_replay` `true`), the batch's
+	// state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+	// `collecting`, `ready`, `awarded` or `expired`, as the status endpoint defines them.
+	// This response carries no quotes; read them from the status endpoint.
 	Status QuoteRequestAcceptedStatus `json:"status"`
 }
 
-// QuoteRequestAcceptedStatus Always `collecting` — a constant on this response, not a report of the batch's state.
-// On an idempotent replay the batch's window may already have closed; read
-// GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+// QuoteRequestAcceptedStatus `collecting` for a new batch. On a replay (`idempotent_replay` `true`), the batch's
+// state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+// `collecting`, `ready`, `awarded` or `expired`, as the status endpoint defines them.
+// This response carries no quotes; read them from the status endpoint.
 type QuoteRequestAcceptedStatus string
 
 // QuoteRequestResponse Synchronous response to POST /v1/payments/quote-requests. The corridor fields are echoed
@@ -1597,8 +1604,7 @@ type QuoteRequestResponse struct {
 	// Re-signing with fresh deadlines is equally fine and returns the same batch.
 	//
 	// The window is NOT extended either way: it belongs to the batch, and `quote_deadline`
-	// in this response is the batch's own. Read `status` to see whether collection is
-	// still running.
+	// in this response is the batch's own. `status` is the batch's state now.
 	//
 	// What you must not change under one `request_id` is the corridor's economics —
 	// accounts, assets, or amounts — which are rejected with 409
@@ -1625,24 +1631,29 @@ type QuoteRequestResponse struct {
 	// Source Represents a cryptocurrency or token in a specific wallet. This tells the system what asset you're sending/receiving and which wallet to use.
 	Source *OwnedAsset `json:"source,omitempty"`
 
-	// Status Collection-phase outcome of the create call:
+	// Status For a new batch, the collection-phase outcome of the create call:
 	// - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
 	//   `ready` with an empty `quotes` array (a successful "no quotes available" result —
 	//   distinct from `expired`, which only applies to collected quotes that later lapse).
 	//   When the gateway can tell why no settler was asked, `error` says why.
 	// - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
-	// The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+	//
+	// On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+	// GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+	// or `expired`. The status endpoint defines each value.
 	Status QuoteRequestResponseStatus `json:"status"`
 }
 
-// QuoteRequestResponseStatus Collection-phase outcome of the create call:
+// QuoteRequestResponseStatus For a new batch, the collection-phase outcome of the create call:
 //   - `ready` — collection complete; `quotes` populated. If no settler bid, this is still
 //     `ready` with an empty `quotes` array (a successful "no quotes available" result —
 //     distinct from `expired`, which only applies to collected quotes that later lapse).
 //     When the gateway can tell why no settler was asked, `error` says why.
 //   - `collecting` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
 //
-// The `awarded` and `expired` lifecycle states are observed only via the status endpoint, not here.
+// On a replay (`idempotent_replay` `true`), the batch's state now, the same value
+// GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be `awarded`
+// or `expired`. The status endpoint defines each value.
 type QuoteRequestResponseStatus string
 
 // QuoteRequestStatusResponse Response to GET /v1/payments/quote-requests/{quoteRequestId}. The `status` enum describes
