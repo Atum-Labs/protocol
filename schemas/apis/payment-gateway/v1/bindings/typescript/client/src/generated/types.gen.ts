@@ -2415,7 +2415,9 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
-                 * Signature or sender authorization could not be verified
+                 * Signature or sender authorization could not be verified. `UNAUTHENTICATED` when the
+                 * request does not prove its originator.
+                 *
                  */
                 401: ErrorResponse;
                 /**

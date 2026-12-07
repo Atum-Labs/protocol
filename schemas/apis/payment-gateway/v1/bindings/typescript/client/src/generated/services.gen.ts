@@ -79,7 +79,9 @@ export class PaymentsService {
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request, including `auto_accept=true` without `max_source_amount`',
-                401: 'Signature or sender authorization could not be verified',
+                401: `Signature or sender authorization could not be verified. \`UNAUTHENTICATED\` when the
+request does not prove its originator.
+`,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.

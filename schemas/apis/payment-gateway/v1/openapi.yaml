@@ -149,7 +149,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
-          description: Signature or sender authorization could not be verified
+          description: |
+            Signature or sender authorization could not be verified. `UNAUTHENTICATED` when the
+            request does not prove its originator.
           content:
             application/json:
               schema:
