@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/crypto"
 )
@@ -165,6 +166,53 @@ func TestSignVP_CredentialProofOfTheOtherSuiteMustNameItsContext(t *testing.T) {
 				"verifiableCredential[0]: its Ed25519Signature2020 proof's @context must be a URL or a list of URLs")
 		})
 	}
+	// A partner context with "@propagate": false stops the credential's
+	// @context from reaching its proof, and json-gold and jsonld.js disagree
+	// on what that drops, so a presentation the TypeScript signer makes of
+	// this credential fails Go's holder signature check. The credential names
+	// the suite, so this guard passes it; the partner context is what's
+	// refused, by CheckCredentialContexts, before anything is verified.
+	t.Run("a partner context that sets @propagate is refused before the presentation is verified", func(t *testing.T) {
+		const partnerURL = "https://partner.example/credentials/v1"
+		raw, err := json.Marshal(map[string]any{
+			"@context":          []any{W3CVCV1ContextURL, partnerURL, secp256k1Recovery2020V2CtxURL},
+			"id":                "urn:uuid:00000000-0000-4000-8000-0000000000c2",
+			"type":              []any{"VerifiableCredential", "PartnerAttestationCredential"},
+			"issuer":            "did:web:issuer.example",
+			"issuanceDate":      "2026-04-01T00:00:00Z",
+			"credentialSubject": map[string]any{"id": solanaHolder, "riskScore": "low"},
+			"proof": map[string]any{
+				"type":               ProofTypeSecp256k1Recovery2020,
+				"created":            "2026-04-01T00:00:00Z",
+				"verificationMethod": "did:web:issuer.example#key-1",
+				"proofPurpose":       "assertionMethod",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		contexts := map[string]any{partnerURL: map[string]any{"@context": map[string]any{
+			"@propagate":                   false,
+			"pt":                           partnerURL + "#",
+			"PartnerAttestationCredential": "pt:PartnerAttestationCredential",
+			"riskScore":                    "pt:riskScore",
+		}}}
+		signed, err := SignVPEd25519WithCreatedString([]json.RawMessage{raw}, edPriv, SignVPEd25519Options{
+			Holder: solanaHolder, VerificationMethod: solanaHolder + "#blockchainAccountId",
+			Challenge: "nonce", Domain: "did:web:auth.example", ExtraEnvelopeContexts: contexts,
+		}, created)
+		if err != nil {
+			t.Fatalf("SignVPEd25519: %v", err)
+		}
+		_, err = VerifyVP(signed, VerifyVPOptions{
+			ExpectedChallenge: "nonce", ExpectedDomain: "did:web:auth.example", ExpectedHolder: solanaHolder,
+			Now: time.Date(2026, 4, 1, 0, 0, 30, 0, time.UTC), MaxProofAge: time.Hour, MaxFutureSkew: time.Hour,
+			ExtraCredentialContexts: contexts,
+		})
+		if !errors.Is(err, ErrCredentialContextRefused) || !strings.Contains(err.Error(), `"`+partnerURL+`" must not set @propagate`) {
+			t.Fatalf("VerifyVP = %v, want the partner context refused for setting @propagate", err)
+		}
+	})
 	t.Run("signs a proof of the presentation's own suite with or without a context, as before", func(t *testing.T) {
 		for _, err := range []error{
 			signEd(credentialProofsVC(t, solanaHolder, ProofTypeEd25519Signature2020, nil)),

@@ -392,9 +392,9 @@ The rules for a supplied context, the same on every call that takes one:
   or `@`, or defined with `"@prefix": true`), or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
   `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
   under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
-  itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So
-  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base` and
-  `@import` are refused.
+  itself only `@version`, `@protected`, `@language` and `@direction`. So
+  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base`,
+  `@import` and `@propagate` are refused.
 
 **Every member of a partner credential must be signed.** Canonicalization drops a member no
 context defines, a null, an empty list and an id or type that is not an absolute IRI, so no
