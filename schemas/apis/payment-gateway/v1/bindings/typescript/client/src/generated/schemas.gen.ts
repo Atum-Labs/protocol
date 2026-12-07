@@ -276,6 +276,9 @@ supplies the default fulfillment verifier for each chain.`,
                     example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
                 }
             }
+        },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
         }
     }
 } as const;
@@ -482,6 +485,9 @@ supplies the default fulfillment verifier for each chain.`,
                     example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
                 }
             }
+        },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
         }
     }
 } as const;
@@ -579,8 +585,7 @@ export const $SenderAuth = {
     properties: {
         verifiable_credential: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth',
-            deprecated: true,
-            description: 'DEPRECATED: inner-document credential carrier. Credentials MUST ride ONLY in the holder-signed PaymentRequestEnvelope (PRE); the inner PaymentRequest carries no credential and its Data Integrity signature EXCLUDES this field (stripped before canonicalization on both producer and verifier). Populated only for one back-compat rollout cycle, then removed.'
+            deprecated: true
         },
         message_scheme: {
             '$ref': '#/components/schemas/SenderAuthMessageScheme'
@@ -643,11 +648,10 @@ export const $VerifiableCredentialAuth = {
     type: 'object',
     description: `Optional identity verification using cryptographic credentials.
 
-DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-travels alongside a request rather than inside it. On POST /v1/payments/awards it is
-\`presentation\`. On other requests it binds to the request through its content hash
-(\`request_hash\` in the prepare response), and this contract does not describe that
-envelope yet. Treat this as a legacy carrier, and do not build a new integration on
+DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
+POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+the request's \`presentation\`, and on POST /v1/payments/awards the award's
+\`presentation\`. Treat this as a legacy carrier, and do not build a new integration on
 it.`,
     required: ['verifiable_credential', 'verification_method_id', 'signature'],
     properties: {
@@ -1914,6 +1918,9 @@ than quote_deadline.
         originator_auth: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth'
         },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
+        },
         quote_selector: {
             type: 'string',
             description: `The account that picks the settler at award: the award's \`sender_auth\` names it as
@@ -2821,4 +2828,162 @@ export const $ChainDefaultsByChain = {
             }
         }
     }
+} as const;
+
+export const $PaymentRequestEnvelope = {
+    type: 'object',
+    description: `Optional. The originator's credentials, presented with this request: a W3C Verifiable
+Presentation that holds one or more issuer-signed credentials and is signed by its
+\`holder\` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+The holder is the account that signed the request's own \`proof\`, which
+\`signDeclaration\` attaches: a presentation on an unsigned request, or on one another
+account signed, does not verify. \`proof.challenge\` binds it to this request and
+\`proof.domain\` to the environment.
+\`buildEnvelope\` from \`@atumlabs/payment-gateway-client/signing\` builds and signs it for
+a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
+
+Send it as it was signed: parsing it into typed fields and serializing it again can
+change the spelling of \`proof.created\` and break the signature.`,
+    required: ['@context', 'type', 'holder', 'verifiableCredential', 'proof'],
+    properties: {
+        version: {
+            type: 'string',
+            description: 'Version of the PaymentRequestEnvelope format, e.g. `1.0`.',
+            pattern: '^1\\.[0-9]+$',
+            example: '1.0'
+        },
+        '@context': {
+            type: 'array',
+            description: `JSON-LD context URLs: the W3C credentials context, the PaymentRequestEnvelope
+context and the context of the proof's suite
+(https://w3id.org/security/suites/secp256k1recovery-2020/v2 or
+https://w3id.org/security/suites/ed25519-2020/v1). \`buildEnvelope\` adds all three.`,
+            items: {
+                type: 'string'
+            },
+            example: ['https://www.w3.org/2018/credentials/v1', 'https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld', 'https://w3id.org/security/suites/secp256k1recovery-2020/v2']
+        },
+        type: {
+            type: 'array',
+            description: `Must contain \`VerifiablePresentation\` and \`PaymentRequestEnvelope\`. The second names
+the declaration the holder signed: a presentation without it does not verify.
+\`buildEnvelope\` adds both.`,
+            items: {
+                type: 'string'
+            },
+            example: ['VerifiablePresentation', 'PaymentRequestEnvelope']
+        },
+        holder: {
+            type: 'string',
+            description: `did:pkh of the account presenting the credentials and signing this presentation. It
+must be the account that signed the request's own \`proof\`.`,
+            pattern: '^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$',
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+        },
+        verifiableCredential: {
+            type: 'array',
+            description: 'The issuer-signed credentials, 1 to 16.',
+            minItems: 1,
+            maxItems: 16,
+            items: {
+                '$ref': '#/components/schemas/VerifiableCredential'
+            }
+        },
+        proof: {
+            '$ref': '#/components/schemas/VPDataIntegrityProof'
+        }
+    },
+    'x-go-type': 'json.RawMessage',
+    example: {
+        '@context': ['https://www.w3.org/2018/credentials/v1', 'https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld', 'https://w3id.org/security/suites/secp256k1recovery-2020/v2'],
+        type: ['VerifiablePresentation', 'PaymentRequestEnvelope'],
+        holder: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360',
+        verifiableCredential: [
+            {
+                '@context': ['https://www.w3.org/2018/credentials/v1'],
+                id: 'urn:uuid:3f1c2a9e-6b7d-4e21-9a8f-0c5d7e4b2a16',
+                type: ['VerifiableCredential'],
+                issuer: 'did:web:issuer.example.com',
+                issuanceDate: '2026-11-02T09:00:00Z',
+                expirationDate: '2027-11-02T09:00:00Z',
+                credentialSubject: {
+                    id: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+                },
+                proof: {
+                    type: 'Ed25519Signature2020',
+                    created: '2026-11-02T09:00:00Z',
+                    verificationMethod: 'did:web:issuer.example.com#key-1',
+                    proofPurpose: 'assertionMethod',
+                    proofValue: 'z3FXQjecWufY46yg5abdVZsXqLhxhueuSoZgNSARiKBk9czhSePTFehP8c3PGfb6a22gkfUKods5D2UAUL5n2Brbx'
+                }
+            }
+        ],
+        proof: {
+            type: 'EcdsaSecp256k1RecoverySignature2020',
+            created: '2026-12-03T10:15:30Z',
+            verificationMethod: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId',
+            proofPurpose: 'authentication',
+            challenge: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+            domain: 'did:web:atum.network',
+            jws: 'eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..W3uJ7h6Xc2tEw0n1pq8Fz5rK4bLs9mVd3yA0eHgT6iNoQ1aRkZc7xUjB2fMlSp4vY8wDnE5hCtGq0rI9uO6PbAE'
+        }
+    }
+} as const;
+
+export const $VPDataIntegrityProof = {
+    type: 'object',
+    description: `The holder's signature over the presentation, a W3C Data Integrity proof with
+\`challenge\` and \`domain\`. It carries exactly one of \`jws\` or \`proofValue\`, as its \`type\`
+requires; that pairing is checked where the request is checked rather than by this
+schema.`,
+    required: ['type', 'created', 'verificationMethod', 'proofPurpose', 'challenge', 'domain'],
+    properties: {
+        type: {
+            type: 'string',
+            description: `\`EcdsaSecp256k1RecoverySignature2020\` for a secp256k1 holder (EVM, Tron) or
+\`Ed25519Signature2020\` for an ed25519 holder (Solana, Stellar).`,
+            example: 'EcdsaSecp256k1RecoverySignature2020'
+        },
+        created: {
+            type: 'string',
+            format: 'date-time',
+            description: `When the holder signed, as an ISO 8601 date-time. It is part of the signed data:
+keep its spelling exactly as signed.`,
+            example: '2026-12-03T10:15:30Z'
+        },
+        verificationMethod: {
+            type: 'string',
+            description: "DID URL of the holder's signing key. It names the `holder`'s account.",
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId'
+        },
+        proofPurpose: {
+            type: 'string',
+            enum: ['authentication'],
+            description: 'Always `authentication`.'
+        },
+        challenge: {
+            type: 'string',
+            description: `The request's \`request_hash\`, the content hash of the request this presentation is
+sent with. \`computeRequestHash\` from \`@atumlabs/payment-gateway-client/signing\`
+derives it.`,
+            minLength: 1,
+            example: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
+        },
+        domain: {
+            type: 'string',
+            description: `Names the environment the presentation is for: \`did:web:atum.network\` on Mainnet,
+\`did:web:testnet.atum.network\` on Testnet.`,
+            minLength: 1,
+            example: 'did:web:atum.network'
+        },
+        jws: {
+            type: 'string',
+            description: 'Detached JWS signature in <base64url(header)>..<base64url(sig)> form, header {alg:ES256K-R, b64:false, crit:[b64]}. Used by the EcdsaSecp256k1RecoverySignature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.'
+        },
+        proofValue: {
+            type: 'string',
+            description: 'Multibase z-base58btc-encoded 64-byte signature. Used by the Ed25519Signature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.'
+        }
+    },
+    'x-go-type': 'json.RawMessage'
 } as const;

@@ -9,10 +9,10 @@ preimage as defined in `../openapi.yaml`, and one file of real signatures across
 | `deposit-verdict-preimage-vectors.json` | `DepositVerdict` | `atum-verdict/deposit/1` | source |
 | `verdict-signature-vectors.json` | both | see below | both |
 
-The preimage is what `tip191-secp256k1` (`tron:*`) and `ed25519-raw` (`solana:*`) sign. An
-`eip155:*` verdict is signed as EIP-712 typed data under `eip712-secp256k1`, so the eip155
-vectors in the two preimage files pin the framing, which renders identically on every chain, and
-are not a signing input.
+The preimage is what `ed25519-raw` (`solana:*`) signs. An `eip155:*` verdict is signed as
+EIP-712 typed data under `eip712-secp256k1` and a `tron:*` verdict as TIP-712 typed data under
+`tip712-secp256k1`, so the eip155 and tron vectors in the two preimage files pin the framing,
+which renders identically on every chain, and are not a signing input.
 
 They are kept apart so each kind's expectations move independently, and so neither file's tag
 can be mistaken for the other's. The tag is the first line of the preimage and is what stops a
@@ -52,14 +52,15 @@ public and must never sign anything else:
 | eip155 fulfillment, delivered | `eip712-secp256k1` | ethers `Wallet.signTypedData` |
 | eip155 fulfillment, not_delivered | `eip712-secp256k1` | ethers `Wallet.signTypedData` |
 | eip155 deposit, held | `eip712-secp256k1` | ethers `Wallet.signTypedData` |
-| tron fulfillment, delivered | `tip191-secp256k1` | TronWeb `Trx.signMessageV2` |
-| tron deposit, held | `tip191-secp256k1` | TronWeb `Trx.signMessageV2` |
+| tron fulfillment, delivered | `tip712-secp256k1` | TronWeb `Trx._signTypedData` |
+| tron deposit, held | `tip712-secp256k1` | TronWeb `Trx._signTypedData` |
 | solana fulfillment, delivered | `ed25519-raw` | `node:crypto` ed25519 |
 | solana deposit, held | `ed25519-raw` | `node:crypto` ed25519 |
 
-Each vector pins the verdict, `signingInputHex` (the EIP-712 digest, the TRON-prefixed keccak256
-of the preimage, or the preimage bytes for ed25519), the `signer` address and, for EIP-712, the
-`typedData` payload a typed-data signer receives. The file also pins the EIP-712 domain and both
+Each vector pins the verdict, `signingInputHex` (the EIP-712 or TIP-712 digest, or the preimage
+bytes for ed25519), the `signer` address and, for EIP-712 and TIP-712, the `typedData` payload a
+typed-data signer receives. TronWeb is given the base58 Tron addresses, while `typedData` spells
+them as the lowercase hex of their 20 account bytes and hashes to the same digest. The file also pins the EIP-712 domain and both
 type strings as the independent library encodes them. `generatedWith` records the exact tools
 and versions. The generator is not kept in this repository, for the same reason the preimage
 files have no regeneration target.

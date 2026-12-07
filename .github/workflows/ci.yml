@@ -104,6 +104,10 @@ jobs:
               # their coverage tests read, are oracles for Go tests and are not .go files.
               - 'schemas/declarations/SettlementResult/**'
               - 'schemas/declarations/BidDecline/**'
+              # The x402 validators embed each schema and their tests read testdata/, none of it a
+              # .go file. A schema edit that go-jsonschema renders as no type change (a const, a
+              # format) would otherwise merge green and first fail on main.
+              - 'schemas/apis/x402/v1/**'
               - 'schemas/apis/settler-gateway/v1/session-stream/settler.proto'
               - 'schemas/apis/decline/v1/catalog.json'
               # Go tests in error/v1/bindings/go read these directly (the README's guarantee

@@ -220,7 +220,7 @@ const (
 	// Verdict signature schemes, one per chain family. Shared by every attestation kind
 	// this service signs, because the scheme follows from the chain and not from the kind.
 	VerdictSignatureSchemeEip712Secp256k1 = gen.VerdictSignatureSchemeEip712Secp256k1
-	VerdictSignatureSchemeTip191Secp256k1 = gen.VerdictSignatureSchemeTip191Secp256k1
+	VerdictSignatureSchemeTip712Secp256k1 = gen.VerdictSignatureSchemeTip712Secp256k1
 	VerdictSignatureSchemeEd25519Raw      = gen.VerdictSignatureSchemeEd25519Raw
 
 	// SignatureValidityPath values: the branch of the verifying contract's rule (Permit2 or the

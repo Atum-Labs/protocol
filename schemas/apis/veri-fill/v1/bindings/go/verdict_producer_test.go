@@ -109,7 +109,7 @@ func TestVerdictSigningDigestVerifies(t *testing.T) {
 	}
 
 	crossed := *v
-	crossed.SignatureScheme = VerdictSignatureSchemeTip191Secp256k1
+	crossed.SignatureScheme = VerdictSignatureSchemeTip712Secp256k1
 	if _, err := VerdictSigningDigest(&crossed); err == nil {
 		t.Error("a scheme the chain does not admit produced a digest")
 	}
@@ -166,7 +166,7 @@ func TestVerdictFamilyEncodings(t *testing.T) {
 		Domain: "did:web:atum.network", PaymentId: "0x" + strings.Repeat("1", 64), ChainId: "tron:mainnet",
 		Outcome: FulfillmentVerdictOutcomeDelivered, BlockNumber: "7", BlockHash: "0x" + strings.Repeat("a", 64),
 		FinalityPolicy: "confirmations:19", TransactionHash: "0x" + strings.Repeat("b", 64),
-		Fulfiller: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7", SignatureScheme: VerdictSignatureSchemeTip191Secp256k1,
+		Fulfiller: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7", SignatureScheme: VerdictSignatureSchemeTip712Secp256k1,
 		Signature: strings.Repeat("ab", 65),
 	}
 	solana := FulfillmentVerdict{
@@ -320,7 +320,7 @@ func TestDepositVerdictSigningDigestVerifies(t *testing.T) {
 		t.Error("a fulfillment verdict signature verified as a deposit verdict")
 	}
 	crossed := *v
-	crossed.SignatureScheme = VerdictSignatureSchemeTip191Secp256k1
+	crossed.SignatureScheme = VerdictSignatureSchemeTip712Secp256k1
 	if _, err := DepositVerdictSigningDigest(&crossed); err == nil {
 		t.Error("a scheme the chain does not admit produced a digest")
 	}
@@ -373,7 +373,7 @@ func TestDepositVerdictFamilyEncodings(t *testing.T) {
 		Domain: "did:web:atum.network", PaymentId: "0x" + strings.Repeat("1", 64), ChainId: "tron:mainnet",
 		EscrowAddress: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Outcome: DepositVerdictOutcomeHeld,
 		BlockNumber: "7", BlockHash: "0x" + strings.Repeat("a", 64), FinalityPolicy: "confirmations:19",
-		TransactionHash: "0x" + strings.Repeat("b", 64), SignatureScheme: VerdictSignatureSchemeTip191Secp256k1,
+		TransactionHash: "0x" + strings.Repeat("b", 64), SignatureScheme: VerdictSignatureSchemeTip712Secp256k1,
 		Signature: strings.Repeat("ab", 65),
 	}
 	solana := DepositVerdict{

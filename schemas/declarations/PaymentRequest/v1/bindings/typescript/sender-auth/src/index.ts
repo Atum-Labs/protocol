@@ -51,6 +51,7 @@ export {
 export {
   firstAmbiguousMember,
   firstAmbiguousMemberIn,
+  foldMemberName,
   InvalidJsonError,
   MAX_JSON_DEPTH,
 } from './json-members.js';

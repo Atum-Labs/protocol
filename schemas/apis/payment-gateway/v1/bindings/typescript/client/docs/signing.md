@@ -251,10 +251,10 @@ const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowe
   signer: signerFromEthersWallet(wallet),
   // The challenge is the request's content hash, which the gateway recomputes.
   challenge: await computeRequestHash(request),
-  // The domain the gateway you are calling expects. It is compared exactly, so an envelope built
-  // for one environment is rejected by another, and it is NOT derived from the gateway URL —
-  // take it from that environment's configuration rather than assuming it.
-  domain: envelopeDomainForYourEnvironment,
+  // The environment you are calling: 'did:web:atum.network' on Mainnet,
+  // 'did:web:testnet.atum.network' on Testnet. It is compared exactly, so an envelope built for
+  // one environment does not verify in another, and it is NOT derived from the gateway URL.
+  domain: 'did:web:atum.network',
 });
 ```
 
@@ -315,6 +315,96 @@ Three things the verifier enforces, so they are not optional:
 
 Sign the inner document with the **same key**: the gateway asserts the document's signer is
 the envelope's holder, and rejects the pair otherwise.
+
+## Partner credentials
+
+A partner can issue a credential about your wallet, for example a card network attesting its
+risk score. That credential is signed under the partner's own JSON-LD context, which this
+library does not bundle and never fetches, so you pass the context document you hold.
+
+**Attach one** by adding the credential to `holderVCs` and its context to
+`extraCredentialContexts`:
+
+```ts
+const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+  holderVCs: [knownToAtumCredential, partnerCredential],
+  extraCredentialContexts: { 'https://partner.example/credentials/v1': partnerContext },
+  signer: signerFromEthersWallet(wallet),
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+});
+```
+
+Without the context, `buildEnvelope` fails with `unknown JSON-LD context`.
+
+**Check one you are given** with `verifyEnvelope`, then check each credential you rely on with
+`verifyVCProof`:
+
+```ts
+import {
+  didForAccount,
+  verifyEnvelope,
+  verifyVCProof,
+  type IssuerKeyResolver,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const contexts = { 'https://partner.example/credentials/v1': partnerContext };
+
+const { credentials } = await verifyEnvelope(envelope, {
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+  holder: didForAccount('eip155:1', payerAddress),
+  extraCredentialContexts: contexts,
+  maxProofAgeMs: 5 * 60 * 1000,
+});
+
+// The keys of the issuers you trust, from DID documents you fetched and cached or keys you pinned.
+const issuerKeys: IssuerKeyResolver = { resolve: async (issuerDID) => keysYouTrustFor(issuerDID) };
+await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
+  extraCredentialContexts: contexts,
+});
+```
+
+`verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope that `holder`'s key signed
+(secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), bound to `challenge` and `domain`, and every credential in it is about the
+holder and within its dates at `now` (default: the current time). A proof created after `now` is
+refused, and one older than `maxProofAgeMs` too when you set it. Because every credential must be
+about the holder, an envelope carrying a credential about another party, such as a
+`SenderComplianceCredential` the holder issued about a client it pays for, is refused. It does not check the
+credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
+key its issuer publishes. The proof must name a key under the issuer's own DID
+(`did:web:issuer.example#key-1` for `did:web:issuer.example`), and a credential issued by a
+`did:pkh` account is refused. When it refuses the proof or the issuer it throws a `VPVCProofError`
+whose `reason` says why, and another error when it cannot read the credential, for example under
+a context you did not supply. Whether you trust that issuer is yours to decide.
+
+The rules for a supplied context, the same on every call that takes one:
+
+- **Each URL is a plain `https://` URL** in printable ASCII, with no user part, fragment,
+  backslash or percent-encoded host, outside `schemas.atum.xyz` and `schemas.atum.network`, and
+  not a context this library already bundles. Each document is an object with an `@context`
+  member. Anything else is refused before anything is signed or checked.
+- **Each document only adds the partner's own terms.** Its `@context` is an object, a URL or a
+  list of them. A term maps to an IRI outside the W3C credentials, security and RDF namespaces
+  and outside `schemas.atum.xyz` and `schemas.atum.network`, written in full
+  (`"riskScore": "https://partner.example/vocab#riskScore"`) or as a compact IRI whose prefix is a
+  prefix term of the same context object (one mapped to an IRI ending in `:`, `/`, `?`, `#`, `[`, `]`
+  or `@`, or defined with `"@prefix": true`), or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
+  `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
+  under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
+  itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So
+  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base` and
+  `@import` are refused.
+
+**Every member of a partner credential must be signed.** Canonicalization drops a member no
+context defines, a null, an empty list and an id or type that is not an absolute IRI, so no
+signature covers it and anyone could change it. `verifyEnvelope` and `verifyVCProof` refuse a
+credential under a supplied context that has one, for example `"riskTier": "low"` when the
+partner's context defines only `riskScore`. `buildEnvelope` does not check this, so ask the partner
+to define every claim in its context before it issues credentials that carry it.
+
+The Go client has the same three calls: `EnvelopeOptions.ExtraCredentialContexts`,
+`VerifyEnvelope` and `VerifyVCProof`.
 
 ## Session tokens
 
