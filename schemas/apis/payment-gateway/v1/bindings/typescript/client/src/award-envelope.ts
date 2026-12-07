@@ -49,9 +49,13 @@ export interface AwardOriginator {
 
 /**
  * Inputs to {@link createAwardOriginator}: those of `buildEnvelope` but the challenge and
- * `created`, which are set per award.
+ * `created`, which are set per award, and `extraCredentialContexts`: an award presentation
+ * carries only credentials under contexts this package bundles.
  */
-export type AwardOriginatorOptions = Omit<BuildEnvelopeOptions, 'challenge' | 'created'>;
+export type AwardOriginatorOptions = Omit<
+  BuildEnvelopeOptions,
+  'challenge' | 'created' | 'extraCredentialContexts'
+>;
 
 const AWARD_REQUEST_ENVELOPE: EnvelopeDeclaration = {
   type: AWARD_REQUEST_ENVELOPE_TYPE,
@@ -61,7 +65,7 @@ const AWARD_REQUEST_ENVELOPE: EnvelopeDeclaration = {
 
 /**
  * The originator that signs an award's presentation: its credentials, its signer and the
- * environment's domain. Refused here: a missing input, a holder that does not match the envelope
+ * environment's domain. Refused here: a missing input, `extraCredentialContexts`, a holder that does not match the envelope
  * schema's `did:pkh` pattern, a signer whose key type the holder's chain does not use, and, with an
  * ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar `did:pkh` or
  * that names another chain or key than the holder's. Credentials the presentation cannot carry are
@@ -75,6 +79,12 @@ export function createAwardOriginator(options: AwardOriginatorOptions): AwardOri
         `createAwardOriginator: ${key} is not an input: awardQuote sets it for the award it signs`,
       );
     }
+  }
+  if ('extraCredentialContexts' in (options as object)) {
+    throw new Error(
+      'createAwardOriginator: extraCredentialContexts is not an input: an award presentation ' +
+        'carries only credentials under contexts this package bundles',
+    );
   }
   const ed25519 = assertHolderOptions('createAwardOriginator', options);
   const { holderVCs, signer, holder, verificationMethod, domain } = options;

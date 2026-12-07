@@ -845,6 +845,31 @@ func TestVerifyVP_RefusesVCWithoutIssuanceDate(t *testing.T) {
 	}
 }
 
+// TestVerifyVP_AcceptsAnIssuanceDateJustAfterTheZeroInstant: only the zero
+// instant itself stands for a missing issuanceDate, not a date half a second
+// or half a microsecond after it.
+func TestVerifyVP_AcceptsAnIssuanceDateJustAfterTheZeroInstant(t *testing.T) {
+	for _, value := range []string{"0001-01-01T00:00:00.5Z", "0001-01-01T00:00:00.0000005Z"} {
+		t.Run(value, func(t *testing.T) {
+			mutate := func(vc map[string]any) { vc["issuanceDate"] = value }
+			t.Run("secp256k1", func(t *testing.T) {
+				priv := newSecpKey(t)
+				holder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
+				if _, err := VerifyVP(signVPSecpForTest(t, priv, vpFixtureOptions{MutateVC: mutate}), happyOpts(holder)); err != nil {
+					t.Fatalf("VerifyVP: %v", err)
+				}
+			})
+			t.Run("ed25519", func(t *testing.T) {
+				pub, priv := newEdKey(t)
+				holder := "did:pkh:solana:devnet:" + base58.Encode(pub)
+				if _, err := VerifyVP(signVPEd25519ForTest(t, priv, pub, vpFixtureOptions{MutateVC: mutate}), happyOpts(holder)); err != nil {
+					t.Fatalf("VerifyVP: %v", err)
+				}
+			})
+		})
+	}
+}
+
 // TestVerifyVP_NullIssuanceDateOnSecondVC_Refused pins that the issuanceDate
 // check runs on every credential, not only the first: a valid default VC
 // followed by an unrelated VC whose issuanceDate is null is refused, and the

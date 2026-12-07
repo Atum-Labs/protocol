@@ -78,10 +78,15 @@ const { from, to, value, validAfter, validBefore, nonce } = typed.message;
 
 ## Validation rules
 
-`Validate` (Go) and `validateFulfillmentAuthorizationJSON` (TypeScript) apply the same rules and
-run the same conformance vectors. Both run `schema.json` first, then these rules. Both accept the
-declaration with or without the identity-proof members, and neither verifies the identity proof or
-the embedded quote's proof.
+`Validate` (Go) and `validateFulfillmentAuthorizationJSON` (TypeScript) apply the same rules, except
+the number check below, and run the same conformance vectors. Both run `schema.json` first, then
+these rules. Both accept the declaration with or without the identity-proof members, and neither
+verifies the identity proof or the embedded quote's proof.
+
+One check is Go's alone: `Validate` refuses a document holding a number written with more than 64
+characters, with an exponent beyond ±400, outside the range of a float64, or non-zero yet rounding
+to zero, anywhere in the document. The error wraps `schemaguard.ErrUnreadableNumber`. A document a
+settler serializes with `JSON.stringify` never carries such a number.
 
 Take the document's **bytes**, not a parsed object, wherever you have them. A document whose
 sibling members fold to one name is only a document while it is still text: `JSON.parse` has

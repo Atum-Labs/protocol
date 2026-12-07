@@ -11,7 +11,7 @@
 // into the signature rather than by a field a document can simply claim.
 
 import nacl from 'tweetnacl';
-import type { PaymentRequest } from './generated/types.gen';
+import type { PaymentRequest, PaymentRequestEnvelope } from './generated/types.gen';
 import { parseEd25519Did } from './ed25519-did';
 import { PAYMENT_REQUEST_ENVELOPE_CONTEXT } from './pre-context.generated';
 
@@ -93,32 +93,14 @@ export function ed25519SignerFromSecretKey(secretKey: Uint8Array): Ed25519Envelo
 }
 
 /**
- * A holder-signed PaymentRequestEnvelope.
+ * A holder-signed PaymentRequestEnvelope, the value a payment request carries as
+ * `presentation`.
  *
  * Typed rather than returned as `unknown`: a caller that has to cast cannot be told by the
- * compiler when a field it reads stops existing, and the fields below are the ones the gateway
+ * compiler when a field it reads stops existing, and the fields are the ones the gateway
  * checks — so getting them wrong is a rejected payment, not a type error at the call site.
  */
-export interface SignedPaymentRequestEnvelope {
-  '@context': string[];
-  type: string[];
-  holder: string;
-  verifiableCredential: unknown[];
-  proof: {
-    type: string;
-    created: string;
-    verificationMethod: string;
-    proofPurpose: string;
-    /** Binds the envelope to one request; the gateway recomputes it. */
-    challenge: string;
-    /** Binds the envelope to one environment. */
-    domain: string;
-    /** Present for secp256k1 proofs. */
-    jws?: string;
-    /** Present for ed25519 proofs. */
-    proofValue?: string;
-  };
-}
+export type SignedPaymentRequestEnvelope = PaymentRequestEnvelope;
 
 /** Inputs to {@link buildEnvelope}. Every field is required unless noted. */
 export interface BuildEnvelopeOptions {
@@ -144,14 +126,15 @@ export interface BuildEnvelopeOptions {
   verificationMethod: string;
 
   /**
-   * The cross-request replay binding: the payment's `request_hash`, which the gateway recomputes over the inner request. Use `computeRequestHash` to derive it.
+   * The cross-request replay binding: the request's `request_hash`, which the gateway recomputes
+   * over the payment or quote request. Use `computeRequestHash` to derive it.
    */
   challenge: string;
 
   /**
-   * The cross-environment replay binding: the network-wide, env-suffixed did:web identifier
-   * (e.g. `did:web:devnet.atum.network`). NOT service-bound — the envelope has several
-   * consumers.
+   * The cross-environment replay binding: `did:web:atum.network` on Mainnet,
+   * `did:web:testnet.atum.network` on Testnet. It names the network, not one service: the
+   * envelope has several consumers.
    */
   domain: string;
 
@@ -162,6 +145,23 @@ export interface BuildEnvelopeOptions {
    * reproducible.
    */
   created?: string;
+
+  /**
+   * The JSON-LD contexts of credentials in `holderVCs` that this library does not bundle, such as
+   * a partner's own credential: context URL → the parsed context document, e.g.
+   * `{ 'https://partner.example/credentials/v1': { '@context': { … } } }`. Optional; without
+   * it, a credential under such a context fails with an unknown JSON-LD context error.
+   *
+   * The signature covers only the terms a context defines, and `verifyEnvelope` and
+   * `verifyVCProof` refuse a credential with a member it does not cover. Each URL must be a plain `https://`
+   * URL (printable ASCII, no user part, fragment, backslash or percent-encoded host) outside
+   * `schemas.atum.xyz` and `schemas.atum.network`, and not a context this library already
+   * bundles; each document must be an object with an `@context` member that only adds the
+   * partner's own terms, none mapped into the W3C credentials, security or RDF namespaces or
+   * under Atum's hosts (see docs/signing.md, "Partner credentials"). Anything else is refused
+   * before signing.
+   */
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 /** Builds the did:pkh identifier for a wallet account on a CAIP-2 chain. */
@@ -189,6 +189,7 @@ export async function buildEnvelope(
   if (!options.challenge) {
     throw new Error('buildEnvelope: challenge is required (the request_hash replay binding)');
   }
+  vpSigning.checkCredentialContexts(options.extraCredentialContexts, 'buildEnvelope');
   return signHolderEnvelope(PAYMENT_REQUEST_ENVELOPE, options, ed25519);
 }
 
@@ -290,7 +291,16 @@ export async function signHolderEnvelope(
   options: BuildEnvelopeOptions,
   ed25519: boolean,
 ): Promise<SignedPaymentRequestEnvelope> {
-  const { holderVCs, signer, holder, verificationMethod, challenge, domain, created } = options;
+  const {
+    holderVCs,
+    signer,
+    holder,
+    verificationMethod,
+    challenge,
+    domain,
+    created,
+    extraCredentialContexts,
+  } = options;
   const sign = ed25519 ? vpSigning.signVPEd25519WithSigner : vpSigning.signVPWithSigner;
   return sign(holderVCs, signer, {
     holder,
@@ -306,6 +316,8 @@ export async function signHolderEnvelope(
     declarationType: declaration.type,
     envelopeContextUrl: declaration.contextUrl,
     extraEnvelopeContexts: {
+      // Cloned: the loader freezes what it is given, and these are the caller's objects.
+      ...(extraCredentialContexts && structuredClone(extraCredentialContexts)),
       // Cloned, not passed by reference. The generated context is module state shared by
       // every call, so handing the live object to the signer means anything that mutates it
       // — a caller, or a library reaching into it — changes what this package signs for the

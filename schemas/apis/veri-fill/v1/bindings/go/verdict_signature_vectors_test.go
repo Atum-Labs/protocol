@@ -100,7 +100,7 @@ func typedDataDigest(t *testing.T, td TypedData) []byte {
 			encoded = append(encoded, append(make([]byte, 32-len(raw)), raw...))
 			continue
 		}
-		word, _, err := encodeTypedValue(m)
+		word, _, err := encodeTypedValue(m, decodeEvmTypedAddress)
 		if err != nil {
 			t.Fatalf("message member %s: %v", m.name, err)
 		}
@@ -110,7 +110,8 @@ func typedDataDigest(t *testing.T, td TypedData) []byte {
 }
 
 // TestVerdictSignatureVectors checks the binding against signatures made by independent signers:
-// the signing input it derives, the typed data it hands a producer, and that it accepts each
+// the signing input it derives, the typed data it hands a producer on eip155 and tron (which
+// every such vector must carry), and that it accepts each
 // signature under the published signer and refuses it once a signed member changes.
 func TestVerdictSignatureVectors(t *testing.T) {
 	vectors := loadSignatureVectors(t)
@@ -149,7 +150,7 @@ func TestVerdictSignatureVectors(t *testing.T) {
 				if got := hex.EncodeToString(digest); got != c.SigningInputHex {
 					t.Errorf("signing input drifted\n got %s\nwant %s", got, c.SigningInputHex)
 				}
-				if v.SignatureScheme == VerdictSignatureSchemeEip712Secp256k1 {
+				if signsTypedData(v.SignatureScheme) {
 					td, err := VerdictTypedData(v)
 					if err != nil {
 						t.Fatalf("VerdictTypedData: %v", err)
@@ -182,7 +183,7 @@ func TestVerdictSignatureVectors(t *testing.T) {
 				if got := hex.EncodeToString(digest); got != c.SigningInputHex {
 					t.Errorf("signing input drifted\n got %s\nwant %s", got, c.SigningInputHex)
 				}
-				if v.SignatureScheme == VerdictSignatureSchemeEip712Secp256k1 {
+				if signsTypedData(v.SignatureScheme) {
 					td, err := DepositVerdictTypedData(v)
 					if err != nil {
 						t.Fatalf("DepositVerdictTypedData: %v", err)
@@ -247,7 +248,8 @@ func TestVerdictTypedDataRefusesAnAmbiguousSpelling(t *testing.T) {
 		"zero fulfiller spelled out":        func(v *FulfillmentVerdict) { v.Fulfiller = "0x" + strings.Repeat("0", 40) },
 		"uppercase block hash":              func(v *FulfillmentVerdict) { v.BlockHash = "0x" + strings.Repeat("A", 64) },
 		"leading zero block number":         func(v *FulfillmentVerdict) { v.BlockNumber = "0" + v.BlockNumber },
-		"non-eip155 chain":                  func(v *FulfillmentVerdict) { v.ChainId = "tron:mainnet" },
+		"solana chain":                      func(v *FulfillmentVerdict) { v.ChainId = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" },
+		"unknown tron cluster":              func(v *FulfillmentVerdict) { v.ChainId = "tron:nile" },
 		"hex chain reference":               func(v *FulfillmentVerdict) { v.ChainId = "eip155:0xa4b1" },
 	} {
 		t.Run(name, func(t *testing.T) {

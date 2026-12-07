@@ -1306,6 +1306,11 @@ key. See [docs/signing.md](docs/signing.md) for which signature to use when, wha
 and does not cover, and the two details a custodial signer must get right. An award signs the
 deposit and a reserve; see [docs/awarding.md](docs/awarding.md).
 
+An identity envelope can carry a partner's credential about the originator, under the partner's
+own JSON-LD context. `buildEnvelope` attaches it, and a party the envelope is presented to checks
+it with `verifyEnvelope` and `verifyVCProof`; see
+[Partner credentials](docs/signing.md#partner-credentials).
+
 ## What is in the package
 
 - `dist/` — compiled JavaScript and TypeScript declarations, ready to use
