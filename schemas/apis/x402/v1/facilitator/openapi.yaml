@@ -165,10 +165,10 @@ paths:
           required: false
           description: >-
             Filter by token. Accepts a symbol (case-insensitive), a CAIP-19 asset type, or a bare
-            token address, at most 200 bytes after percent-decoding. A bare address is compared
-            under the address rules of each kind's network, so the same address can match kinds on
-            several networks. Only kinds that publish a token list can match; a kind without one is
-            never kept.
+            token address. A value longer than 200 bytes after percent-decoding matches no kind. A
+            bare address is compared under the address rules of each kind's network, so the same
+            address can match kinds on several networks. Only kinds that publish a token list can
+            match; a kind without one is never kept.
           schema:
             type: string
         - name: limit
@@ -610,7 +610,7 @@ components:
               minItems: 1
               uniqueItems: true
               description: >-
-                The token addresses the facilitator accepts for settlement on this network,
+                The token addresses the facilitator accepts as a payment source on this network,
                 sorted by byte order. Each entry is a bare address in the form
                 PaymentRequirements.asset takes, so a client can copy it into asset unchanged; the
                 kind's network supplies the chain, so an entry is not a CAIP-19 asset type. When
