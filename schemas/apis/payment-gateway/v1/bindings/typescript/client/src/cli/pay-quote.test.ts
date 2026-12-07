@@ -402,10 +402,20 @@ describe('paying a quote at a terminal', () => {
       ['the 202 answer', () => ({ quote_request_id: 'qr_test' })],
     ] as const;
 
+    const paid = '0x' + '77'.repeat(32);
+    const awardedBatch = () => ({
+      quote_request_id: 'qr_test',
+      status: 'awarded' as const,
+      quotes: [],
+      payments: [{ quote_id: dear.quote_id, payment_id: paid }],
+    });
+
     it.each(answers)(
-      'an awarded batch points to quote-status, lists no quote and posts no award, %s',
+      'an awarded batch points to its payment, lists no quote and posts no award, %s',
       async (_case, answer) => {
-        await start();
+        await start({
+          'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({ body: awardedBatch() }),
+        });
         const body = await quoteRequest();
 
         const { run, events } = offer(body, [], {
@@ -416,9 +426,38 @@ describe('paying a quote at a terminal', () => {
 
         await expect(run).resolves.toBe(0);
         expect(written(events)).toBe(
-          'Quote request qr_test is already awarded. See it with:\n  quote-status qr_test',
+          `Quote request qr_test is already awarded, to payment ${paid}. See it with:\n` +
+            `  payment-status ${paid}`,
         );
         expect(asked(events)).toEqual([]);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      [
+        'the batch cannot be read',
+        () => ({ status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'try again' } }),
+        true,
+      ],
+      ['the batch names no payment', () => ({ body: { ...awardedBatch(), payments: [] } }), false],
+    ] as const)(
+      'an awarded batch points to quote-status when %s',
+      async (_case, reply, servesErrors) => {
+        await start({ 'GET /v1/payments/quote-requests/{quoteRequestId}': reply }, servesErrors);
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          quote_request_id: 'qr_test',
+          status: 'awarded',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          'Quote request qr_test is already awarded. See it with:\n  quote-status qr_test',
+        );
+        expect(gateway.received('GET', '/v1/payments/quote-requests/qr_test')).toHaveLength(1);
         expect(awards()).toHaveLength(0);
       },
     );

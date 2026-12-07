@@ -432,8 +432,18 @@ export async function offerQuotes(
   const quotes = 'quotes' in response ? response.quotes : undefined;
   // Only a re-sent request_id answers `awarded` or `expired`: the earlier batch's state now.
   if (response.status === 'awarded') {
-    terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
-    terminal.write(`  quote-status ${quoteRequestId}`);
+    const award = await params.client.quoteRequests
+      .getQuoteRequestStatus({ quoteRequestId })
+      .then(awardOf, () => undefined);
+    if (award) {
+      terminal.write(
+        `Quote request ${quoteRequestId} is already awarded, to payment ${award.paymentId}. See it with:`,
+      );
+      terminal.write(`  payment-status ${award.paymentId}`);
+    } else {
+      terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
+      terminal.write(`  quote-status ${quoteRequestId}`);
+    }
     return 0;
   }
   if (response.status === 'expired') {
