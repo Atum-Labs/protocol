@@ -125,7 +125,7 @@ function mergeFamily(family: string, members: readonly PolicyDefinition[]): Poli
 
 /**
  * Split a condition on `&&` at the top level: outside parentheses, brackets and single-quoted
- * strings. Throws on unbalanced input rather than merge a condition it misread.
+ * strings. Throws on unbalanced input or a top-level `||` rather than merge a condition it misread.
  */
 export function splitTopLevelAnd(condition: string): string[] {
   const parts: string[] = [];
@@ -143,6 +143,8 @@ export function splitTopLevelAnd(condition: string): string[] {
     else if (ch === ')' || ch === ']') {
       depth--;
       if (depth < 0) throw new Error(`Unbalanced condition: ${condition}`);
+    } else if (depth === 0 && condition.startsWith('||', i)) {
+      throw new Error(`Top-level || is not a list of && clauses: ${condition}`);
     } else if (depth === 0 && condition.startsWith('&&', i)) {
       parts.push(condition.slice(start, i).trim());
       start = i + 2;

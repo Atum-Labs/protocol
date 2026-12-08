@@ -61,6 +61,7 @@ export {
   buildAllowStellarRawPayloadPolicy,
   buildDenyApproveToNonAllowedSpenderEvm,
   buildDenyApproveToNonAllowedSpenderTron,
+  dedupePolicies,
   deletePolicy,
   derivePoliciesFromAllowlist,
   listPolicies,

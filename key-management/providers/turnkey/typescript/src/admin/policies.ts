@@ -655,6 +655,37 @@ export interface PolicyPlan {
   readonly peakCount: number;
 }
 
+/**
+ * Collapse same-name duplicates in an emitted set. They happen when a chain's gas or fee cap is set
+ * in both `allowlists` and `extras`, and when every chain emits the same `denyNoOpHash`. An exact
+ * duplicate keeps one copy and every name either copy supersedes. A same-name policy with other
+ * content is a config error, so it throws.
+ */
+export function dedupePolicies(policies: readonly PolicyDefinition[]): PolicyDefinition[] {
+  const byName = new Map<string, PolicyDefinition>();
+  for (const p of policies) {
+    const prev = byName.get(p.policyName);
+    if (!prev) {
+      byName.set(p.policyName, p);
+      continue;
+    }
+    if (
+      prev.effect !== p.effect ||
+      prev.condition !== p.condition ||
+      (prev.consensus ?? '') !== (p.consensus ?? '')
+    ) {
+      throw new Error(
+        `Config produces two different policies named "${p.policyName}". This usually means a ` +
+          `gas/fee cap is set in both "allowlists" and "extras" for the same chain, so keep it in ` +
+          `one place. Conflicting conditions:\n  A: ${prev.condition}\n  B: ${p.condition}`,
+      );
+    }
+    const supersedes = [...new Set([...(prev.supersedes ?? []), ...(p.supersedes ?? [])])];
+    if (supersedes.length > 0) byName.set(p.policyName, { ...prev, supersedes });
+  }
+  return [...byName.values()];
+}
+
 /** Turnkey refuses `create_policy` past this many per org: "Exceeded maximum number of policies: 100". */
 export const TURNKEY_MAX_POLICIES = 100;
 
@@ -678,6 +709,13 @@ export function planPolicyChanges(
   existing: readonly TurnkeyPolicySummary[],
   policies: readonly PolicyDefinition[],
 ): PolicyPlan {
+  const seen = new Set<string>();
+  for (const p of policies) {
+    if (seen.has(p.policyName)) {
+      throw new Error(`The emitted set names ${p.policyName} twice. Dedupe it before applying.`);
+    }
+    seen.add(p.policyName);
+  }
   const existingByName = new Map(existing.map((p) => [p.policyName, p]));
   const drifted: Array<{ name: string; diff: string }> = [];
   for (const p of policies) {

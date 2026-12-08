@@ -47,6 +47,7 @@ import { parse as parseYaml } from 'yaml';
 
 import {
   applyPolicies,
+  dedupePolicies,
   assertCowswapHookFencesPrunable,
   listPolicies,
   mergeEvmChainPolicies,
@@ -132,36 +133,6 @@ type Config = SettlerConfig | SenderConfig | VerifierConfig;
 
 function chainEntries(chains: Record<string, ChainCfg>): ChainEntry[] {
   return Object.entries(chains).map(([key, c]) => ({ key, kind: c.kind, chainId: c.chainId }));
-}
-
-/**
- * Collapse within-batch duplicates before handing the set to `applyPolicies`, which keys existing
- * policies by name but does NOT guard against the SAME name appearing twice in one input batch.
- * That happens on the settler path when a chain's gas/fee cap is set in BOTH `allowlists` and
- * `extras` (derivePoliciesFromAllowlist and buildExtrasPolicies emit the same policyName). Exact
- * duplicates (same effect+condition) collapse silently; a same-name/different-condition clash is a
- * config error, so we fail closed with a clear message rather than silently create two rules.
- */
-function dedupePolicies(policies: PolicyDefinition[]): PolicyDefinition[] {
-  const byName = new Map<string, PolicyDefinition>();
-  for (const p of policies) {
-    const prev = byName.get(p.policyName);
-    if (!prev) {
-      byName.set(p.policyName, p);
-      continue;
-    }
-    if (prev.effect !== p.effect || prev.condition !== p.condition || (prev.consensus ?? '') !== (p.consensus ?? '')) {
-      throw new Error(
-        `Config produces two different policies named "${p.policyName}". This usually means a ` +
-          `gas/fee cap is set in both "allowlists" and "extras" for the same chain — keep it in ` +
-          `one place. Conflicting conditions:\n  A: ${prev.condition}\n  B: ${p.condition}`,
-      );
-    }
-    // Identical duplicate: keep one, and every name either copy supersedes.
-    const supersedes = [...new Set([...(prev.supersedes ?? []), ...(p.supersedes ?? [])])];
-    if (supersedes.length > 0) byName.set(p.policyName, { ...prev, supersedes });
-  }
-  return [...byName.values()];
 }
 
 async function buildSettlerPolicies(

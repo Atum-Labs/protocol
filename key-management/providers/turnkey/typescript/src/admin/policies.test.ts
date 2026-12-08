@@ -4,6 +4,7 @@ import type { SigningPolicy } from '@atum-labs/km-core';
 
 import {
   applyPolicies,
+  dedupePolicies,
   derivePoliciesFromAllowlist,
   type PolicyDefinition,
   planPolicyChanges,
@@ -319,6 +320,25 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
     expect(res.replaced).toEqual([{ name: 'denyX', oldPolicyId: 'id-denyX', newPolicyId: 'new-denyX' }]);
   });
 
+  it.each([
+    ['changes', 'approvers.any(u, u.id == "1")'],
+    ['adds', undefined],
+  ])('%s a consensus in place by sending the new one', async (_label, liveConsensus) => {
+    const { calls, client } = fakeClient([summary('x', 'EFFECT_DENY', 'a == 1', liveConsensus)]);
+    const next = 'approvers.any(u, u.id == "2")';
+    await applyPolicies(
+      client,
+      [{ policyName: 'x', effect: 'EFFECT_DENY', condition: 'a == 1', consensus: next } as never],
+      { organizationId: 'org', update: true },
+    );
+    expect(calls).toEqual([
+      {
+        activityType: 'ACTIVITY_TYPE_UPDATE_POLICY_V2',
+        params: { policyId: 'id-x', policyName: 'x', policyEffect: 'EFFECT_DENY', policyCondition: 'a == 1', policyConsensus: next },
+      },
+    ]);
+  });
+
   // An interrupted temporary-copy replacement stops in one of three states. Each must recover
   // through apply alone, with some copy of the DENY live at every step.
   const emittedDenyX = [{ policyName: 'denyX', effect: 'EFFECT_DENY', condition: 'a == 2' } as never];
@@ -447,6 +467,25 @@ describe('applyPolicies turns a superseded policy into the merged one in place',
     expect(plan.converted.map((c) => c.from.policyId)).toHaveLength(1);
     const convertedId = plan.converted[0]!.from.policyId;
     expect(plan.stale.map((p) => p.policyId)).toEqual(live.map((p) => p.policyId).filter((id) => id !== convertedId));
+  });
+
+  it('lets only one emitted policy take over a live policy both supersede', () => {
+    const other = { ...(merged as object), policyName: 'n (evm)' } as never;
+    const plan = planPolicyChanges([summary('m (eip155:1)')] as never, [merged, other]);
+    expect(plan.converted.map((c) => [c.from.policyName, c.to])).toEqual([['m (eip155:1)', 'm (evm)']]);
+    expect(plan.peakCount).toBe(2);
+  });
+
+  it('does not take over a live policy whose consensus the merged policy would drop', () => {
+    const live = [{ ...summary('m (eip155:1)'), consensus: 'approvers.any(u, u.id == "1")' }];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted).toEqual([]);
+    expect(plan.stale.map((p) => p.policyName)).toEqual(['m (eip155:1)']);
+    expect(plan.peakCount).toBe(2);
+  });
+
+  it('refuses an emitted set that names a policy twice', () => {
+    expect(() => planPolicyChanges([], [merged, merged])).toThrow(/names m \(evm\) twice/);
   });
 
   it('refuses without --update, since it rewrites a live policy', async () => {
@@ -673,5 +712,23 @@ describe('policy count ceiling', () => {
     const { client, state } = countingClient(existing);
     await applyPolicies(client, emitted, { organizationId: 'org' });
     expect(state.max).toBe(TURNKEY_MAX_POLICIES);
+  });
+});
+
+describe('dedupePolicies', () => {
+  const deny = (supersedes?: string[]) =>
+    ({ policyName: 'denyNoOpHash', effect: 'EFFECT_DENY', condition: 'a == 1', ...(supersedes ? { supersedes } : {}) }) as PolicyDefinition;
+
+  it('keeps one copy of an exact duplicate and every name either copy supersedes', () => {
+    expect(dedupePolicies([deny(['x (eip155:1)']), deny(['x (eip155:2)']), deny(['x (eip155:1)'])])).toEqual([
+      deny(['x (eip155:1)', 'x (eip155:2)']),
+    ]);
+  });
+
+  it('refuses a same-name policy with another condition or consensus', () => {
+    expect(() => dedupePolicies([deny(), { ...deny(), condition: 'a == 2' }])).toThrow(/two different policies/);
+    expect(() => dedupePolicies([deny(), { ...deny(), consensus: 'approvers.any(u, u.id == "1")' }])).toThrow(
+      /two different policies/,
+    );
   });
 });

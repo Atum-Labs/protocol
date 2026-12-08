@@ -186,6 +186,18 @@ describe('mergeEvmChainPolicies', () => {
       ]),
     ).toThrow(/differ in effect or consensus/);
   });
+
+  it('refuses members that differ in consensus, and keeps a shared one', () => {
+    const member = (chain: number, consensus?: string): PolicyDefinition => ({
+      policyName: `maxGasLimit (eip155:${chain})`,
+      effect: 'EFFECT_DENY',
+      condition: `eth.tx.chain_id == ${chain}`,
+      ...(consensus ? { consensus } : {}),
+    });
+    const c = 'approvers.any(u, u.id == "1")';
+    expect(() => mergeEvmChainPolicies([member(1, c), member(2)])).toThrow(/differ in effect or consensus/);
+    expect(mergeEvmChainPolicies([member(1, c), member(2, c)])[0]!.consensus).toBe(c);
+  });
 });
 
 describe('splitTopLevelAnd', () => {
@@ -202,5 +214,7 @@ describe('splitTopLevelAnd', () => {
     expect(() => splitTopLevelAnd('(a && b')).toThrow(/Unbalanced/);
     expect(() => splitTopLevelAnd("a == 'x")).toThrow(/Unbalanced/);
     expect(() => splitTopLevelAnd('a && && b')).toThrow(/Empty clause/);
+    expect(() => splitTopLevelAnd('a && b || c')).toThrow(/Top-level \|\|/);
+    expect(() => splitTopLevelAnd(') && (')).toThrow(/Unbalanced/);
   });
 });
