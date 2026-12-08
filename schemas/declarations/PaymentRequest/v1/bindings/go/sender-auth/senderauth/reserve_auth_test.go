@@ -117,18 +117,24 @@ func TestReserveAuthVectorsCoverEveryFieldPerChain(t *testing.T) {
 	}
 	assert.Equal(t, ReserveReasonMessageMismatch, names["stellar-message-for-another-settler"])
 	assert.Equal(t, ReserveReasonSignerMismatch, names["stellar-signed-by-another-key"])
-	// The rows that hold the off-chain check to the escrow's strict ed25519 rule and its key and amount bounds.
+	// The rows that hold the off-chain check to the escrow's strict ed25519 rule, its key and amount bounds,
+	// and a C... reserver to a refusal of the signature that the verifier's own values come before.
 	for name, reason := range map[string]ReserveAuthReason{
-		"stellar-non-canonical-s":                       ReserveReasonSignerMismatch,
-		"stellar-small-order-reserver":                  ReserveReasonSignerMismatch,
-		"stellar-small-order-r":                         ReserveReasonSignerMismatch,
-		"stellar-reserver-contract-misconfigured":       ReserveReasonVerifierMisconfigured,
-		"stellar-source-amount-i128-max-verified":       ReserveReasonVerified,
-		"stellar-source-amount-over-i128-misconfigured": ReserveReasonVerifierMisconfigured,
-		"stellar-pubnet-verified":                       ReserveReasonVerified,
-		"stellar-reserver-lowercase-misconfigured":      ReserveReasonVerifierMisconfigured,
-		"stellar-settler-bad-checksum-misconfigured":    ReserveReasonVerifierMisconfigured,
-		"stellar-record-amount-leading-zero":            ReserveReasonSourceAmountMismatch,
+		"stellar-non-canonical-s":                        ReserveReasonSignerMismatch,
+		"stellar-small-order-reserver":                   ReserveReasonSignerMismatch,
+		"stellar-small-order-r":                          ReserveReasonSignerMismatch,
+		"stellar-reserver-contract-rejected":             ReserveReasonContractSignatureRejected,
+		"stellar-reserver-contract-message-mismatch":     ReserveReasonMessageMismatch,
+		"stellar-reserver-contract-prehash-mismatch":     ReserveReasonSourceAmountMismatch,
+		"stellar-reserver-contract-short-signature":      ReserveReasonContractSignatureRejected,
+		"stellar-reserver-contract-amount-misconfigured": ReserveReasonVerifierMisconfigured,
+		"stellar-reserver-zero-contract-misconfigured":   ReserveReasonVerifierMisconfigured,
+		"stellar-source-amount-i128-max-verified":        ReserveReasonVerified,
+		"stellar-source-amount-over-i128-misconfigured":  ReserveReasonVerifierMisconfigured,
+		"stellar-pubnet-verified":                        ReserveReasonVerified,
+		"stellar-reserver-lowercase-misconfigured":       ReserveReasonVerifierMisconfigured,
+		"stellar-settler-bad-checksum-misconfigured":     ReserveReasonVerifierMisconfigured,
+		"stellar-record-amount-leading-zero":             ReserveReasonSourceAmountMismatch,
 	} {
 		assert.Equal(t, reason, names[name], name)
 	}

@@ -45,10 +45,14 @@ func verifyStellarReserveAuth(auth ReserveAuth, expected ReserveAuthExpectations
 	if settler == stellar.NewContractAddress(domain.ContractID) {
 		return misconfigured("the expected settler cannot be the escrow itself")
 	}
-	// The escrow stores the reserver as a raw ed25519 key, so a contract can never sign a reserve.
 	reserver, err := stellar.PubkeyFromStrkey(expected.Reserver)
+	// A C... reserver is read here and refused as a contract's signature after the digest check.
+	reserverIsContract := false
 	if err != nil || reserver.IsZero() {
-		return misconfigured("the expected reserver is not a non-zero Stellar G... public key")
+		if !isStellarContract(expected.Reserver) {
+			return misconfigured("the expected reserver is not a non-zero Stellar G... public key")
+		}
+		reserverIsContract = true
 	}
 	if !positiveUintPattern.MatchString(expected.SourceAmount) {
 		return misconfigured("the expected sourceAmount is not a positive decimal integer string")
@@ -80,6 +84,9 @@ func verifyStellarReserveAuth(auth ReserveAuth, expected ReserveAuthExpectations
 	if !strings.EqualFold(auth.Message[2:], hex.EncodeToString(digest[:])) {
 		return reserveVerdict(PathNone, ReserveReasonMessageMismatch, "the message is not the digest of the expected reserve witness")
 	}
+	if reserverIsContract {
+		return reserveVerdict(PathContract, ReserveReasonContractSignatureRejected, "the reserver is a Stellar C... contract, and a Stellar reserve is signed by a G... key")
+	}
 	if !ed25519SigPattern.MatchString(auth.Signature) {
 		return reserveVerdict(PathEOA, ReserveReasonSignerMismatch, "the signature is not a 64-byte hex ed25519 signature")
 	}
@@ -88,6 +95,12 @@ func verifyStellarReserveAuth(auth ReserveAuth, expected ReserveAuthExpectations
 		return reserveVerdict(PathEOA, ReserveReasonSignerMismatch, "the ed25519 signature does not verify against the reserver")
 	}
 	return reserveVerdict(PathEOA, ReserveReasonVerified, "the signature verifies against the reserver")
+}
+
+// isStellarContract reports whether s is a C... strkey whose contract id is not zero.
+func isStellarContract(s string) bool {
+	address, err := stellar.ParseAddress(s)
+	return err == nil && address.Type == stellar.ContractAddress && address.Key != [32]byte{}
 }
 
 // matchStellarReservePrehash compares the reserve record with the expectations, or returns why it

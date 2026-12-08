@@ -38,6 +38,7 @@ import {
 } from '@atum-labs/solana-escrow-encoding';
 import {
   Address,
+  CONTRACT_ADDRESS,
   MAX_I128,
   Pubkey as StellarPubkey,
   computeReserveHash as computeStellarReserveHash,
@@ -199,7 +200,8 @@ export interface ReserveWitness {
  * Whether the escrow would accept `auth` as the expected reserver's signature over the expected
  * reserve witness, reading the chain through `checker` only when the reserver's key did not sign:
  *
- * 1. The expectations are read; one that can never make a valid reserve is `verifier_misconfigured`.
+ * 1. The expectations are read; one that can never make a valid reserve is `verifier_misconfigured`
+ *    (a Stellar `C...` reserver is the exception, below).
  * 2. message_prehash must be the reserve typed data for this escrow and chain, naming the expected
  *    depositId, quoteHash, settler and sourceAmount; the first member that differs is its own
  *    reason.
@@ -210,7 +212,8 @@ export interface ReserveWitness {
  *
  * On Solana and Stellar, steps 2 and 3 use the escrow's reserve record and reserve hash in place of
  * the typed data and its digest, and step 4 is an ed25519 check against the reserver's key, by the
- * escrow's own rule. Step 5 does not apply: the reserver is a key, so no chain is read.
+ * escrow's own rule. Step 5 does not apply, so no chain is read: on Stellar, a `C...` reserver is
+ * `contract_signature_rejected` after step 3.
  *
  * A read that fails is `signature_unverifiable`. Without a checker every read is unavailable. The
  * verdict is about the latest block and must never be cached. Mirrors the Go `VerifyReserveAuth`.
@@ -915,6 +918,13 @@ function verifyStellarReserveAuth(
       'the message is not the digest of the expected reserve witness',
     );
   }
+  if (w.reserverIsContract) {
+    return verdict(
+      'contract',
+      'contract_signature_rejected',
+      'the reserver is a Stellar C... contract, and a Stellar reserve is signed by a G... key',
+    );
+  }
   if (!ED25519_SIGNATURE.test(auth.signature)) {
     return verdict(
       'eoa',
@@ -938,17 +948,19 @@ export interface StellarReserveWitness {
   depositId: string;
   quoteHash: string;
   settler: Address;
-  /** The zero key when read for a reserve about to be signed. */
+  /** The zero key when read for a reserve about to be signed, or when the reserver is a contract. */
   reserver: StellarPubkey;
+  /** The expected reserver is a `C...` contract, which never signs a Stellar reserve. */
+  reserverIsContract: boolean;
   sourceAmount: bigint;
 }
 
 /**
  * Reads the Stellar expectations, or returns why they can never make a valid reserve. `forBuild`
- * reads a reserve about to be signed, as `readExpectations` does. The reserver must be a `G...` key:
- * the escrow stores the reserver as a raw ed25519 key, so a contract can never sign a reserve. A
- * zero-address settler is refused: no one holds a key or contract for that address, so a payout
- * there would be lost.
+ * reads a reserve about to be signed, as `readExpectations` does. A `C...` reserver is read, and
+ * `verifyStellarReserveAuth` refuses it as a contract's signature: a Stellar reserve is signed by a
+ * `G...` key. A zero-address settler is refused: no one holds a key or contract for that address,
+ * so a payout there would be lost.
  */
 export function readStellarReserveExpectations(
   expected: Omit<ReserveAuthExpectations, 'reserver'> & { reserver?: string },
@@ -985,12 +997,12 @@ export function readStellarReserveExpectations(
     );
   }
   let reserver = StellarPubkey.fromBytes(new Uint8Array(32));
+  let reserverIsContract = false;
   if (!forBuild) {
     const read = readStellarKey(expected.reserver);
-    if (read === undefined) {
-      return misconfigured('the expected reserver is not a non-zero Stellar G... public key');
-    }
-    reserver = read;
+    if (read !== undefined) reserver = read;
+    else if (isStellarContract(expected.reserver)) reserverIsContract = true;
+    else return misconfigured('the expected reserver is not a non-zero Stellar G... public key');
   }
   if (typeof expected.sourceAmount !== 'string' || !POSITIVE_UINT.test(expected.sourceAmount)) {
     return misconfigured(`${the} sourceAmount is not a positive decimal integer string`);
@@ -1004,6 +1016,7 @@ export function readStellarReserveExpectations(
       quoteHash: expected.quoteHash.toLowerCase(),
       settler,
       reserver,
+      reserverIsContract,
       sourceAmount,
     },
   };
@@ -1042,6 +1055,17 @@ function readStellarKey(value: unknown): StellarPubkey | undefined {
     return undefined;
   }
   return key.isZero() ? undefined : key;
+}
+
+/** Whether `value` is a `C...` strkey whose contract id is not zero. */
+function isStellarContract(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const address = Address.fromStrkey(value);
+    return address.type === CONTRACT_ADDRESS && !address.isZero();
+  } catch {
+    return false;
+  }
 }
 
 /**

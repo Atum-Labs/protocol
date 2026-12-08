@@ -4597,8 +4597,8 @@
     },
     {
       "calls": [],
-      "name": "stellar-reserver-contract-misconfigured",
-      "_comment": "The reserver's key bytes as a contract (C...): the escrow stores a raw ed25519 key, so a contract never signs a reserve.",
+      "name": "stellar-reserver-contract-rejected",
+      "_comment": "The reserver's key bytes spelled as a contract (C...): the signature verifies over those bytes, but a Stellar reserve is signed by a G... key.",
       "input": {
         "auth": {
           "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
@@ -4617,9 +4617,143 @@
       },
       "result": {
         "valid": false,
+        "path": "contract",
+        "reason": "contract_signature_rejected",
+        "detail": "the reserver is a Stellar C... contract, and a Stellar reserve is signed by a G... key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-contract-message-mismatch",
+      "_comment": "A contract (C...) reserver is refused only after the message is checked against the rebuilt digest.",
+      "input": {
+        "auth": {
+          "message": "0x7777777777777777777777777777777777777777777777777777777777777777",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "CB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGJXUH"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-contract-prehash-mismatch",
+      "_comment": "A contract (C...) reserver is refused only after the reserve record is checked.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"999999\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "CB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGJXUH"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "source_amount_mismatch",
+        "detail": "source_amount is not the expected sourceAmount"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-contract-short-signature",
+      "_comment": "A contract (C...) reserver is refused before the signature's length is checked.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x00"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "CB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGJXUH"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "contract",
+        "reason": "contract_signature_rejected",
+        "detail": "the reserver is a Stellar C... contract, and a Stellar reserve is signed by a G... key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-zero-contract-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4"
+        }
+      },
+      "result": {
+        "valid": false,
         "path": "none",
         "reason": "verifier_misconfigured",
         "detail": "the expected reserver is not a non-zero Stellar G... public key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-contract-amount-misconfigured",
+      "_comment": "A contract (C...) reserver with an amount above i128: the verifier's own values are read first.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "170141183460469231731687303715884105728",
+          "reserver": "CB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGJXUH"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected sourceAmount exceeds i128"
       }
     },
     {
