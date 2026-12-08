@@ -9,10 +9,11 @@ import "regexp"
 // A settler's declared decision not to bid on a request, sent as
 // BidDeclined.bid_decline_json on the settler session stream. The settler attests
 // it with a holder-signed BidDeclineEnvelope whose proof.challenge is this
-// object's content hash. Every field is a required string and an absent value is
-// the empty string, so the declared JSON and the protobuf scalars it accompanies
-// compare as plain strings. Consumers read every field they act on from this
-// object.
+// object's content hash. Every field except min_source_amount is a required string
+// and an absent value is the empty string, so the declared JSON and the protobuf
+// scalars it accompanies compare as plain strings. min_source_amount is optional
+// and omitted when the settler has no minimum to report. Consumers read every
+// field they act on from this object.
 type SchemaJson struct {
 	// JSON-LD context array. MUST include the BidDecline v1 context URL. The content
 	// hash replaces it with the canonical [BidDecline context,
@@ -26,6 +27,12 @@ type SchemaJson struct {
 
 	// The specific reason as free text, exactly as sent in the message scalar.
 	Message string `json:"message" yaml:"message" mapstructure:"message"`
+
+	// The lowest source amount, in the source asset's smallest unit as a decimal
+	// string, that the settler's escrow fee terms would accept. Optional and only
+	// meaningful with reason_code SOURCE_AMOUNT_BELOW_FEE_MINIMUM. Part of the
+	// content hash when present and adds nothing to it when absent.
+	MinSourceAmount *string `json:"min_source_amount,omitempty" yaml:"min_source_amount,omitempty" mapstructure:"min_source_amount,omitempty"`
 
 	// The payment_id the declined request carried, or the empty string when it
 	// carried a quote_request_id instead. Part of the content hash, so a signed
@@ -75,6 +82,11 @@ func (j *SchemaJson) UnmarshalJSON(value []byte) error {
 	}
 	if matched, _ := regexp.MatchString(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$`, string(plain.IssuedAt)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "IssuedAt", `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$`)
+	}
+	if plain.MinSourceAmount != nil {
+		if matched, _ := regexp.MatchString(`^[1-9][0-9]{0,77}$`, string(*plain.MinSourceAmount)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "MinSourceAmount", `^[1-9][0-9]{0,77}$`)
+		}
 	}
 	if matched, _ := regexp.MatchString(`^[A-Z][A-Z0-9_]*$`, string(plain.ReasonCode)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "ReasonCode", `^[A-Z][A-Z0-9_]*$`)

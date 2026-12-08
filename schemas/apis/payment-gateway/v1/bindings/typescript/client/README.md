@@ -468,7 +468,9 @@ them.
 Signing (`PRIVATE_KEY`, the prompt, or `--provider turnkey`), `--wait` and the exit codes are those
 of `send-payment`. Running the same award again resolves to the payment the first run made, and a
 quote request is awarded once. Awarding for another account, when the quote request names a
-different `quote_selector`, needs the SDK. See [docs/awarding.md](docs/awarding.md).
+different `quote_selector`, needs the SDK. `--credential <file> --envelope-domain <did>` adds your
+identity, a presentation of your credentials bound to the award. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Removing the command-line tools
 
@@ -830,7 +832,11 @@ The gateway returns a typed, public error body — `ErrorResponse`
 anything that is not a gateway error with that shape. `payment_id` is present only
 when the error is about a specific payment, so it is absent on the validation and
 authentication failures that happen before a payment exists. For transport-level
-detail (HTTP status, URL), the thrown value is still an `ApiError`.
+detail (HTTP status, URL), the thrown value is still an `ApiError`. When the body
+carries both, its `message` is the gateway's `code` and `message`, as in
+`QUOTE_NOT_FOUND: The quote request holds no quote with this quote_id.`, so a log
+line names the cause. Branch on `getErrorResponse(error).code`, not on the `message`
+text.
 
 Input validation happens before any request, so those failures are a plain `Error` carrying the
 message and no `ErrorResponse` — `getErrorResponse` returns `undefined` for them. Read
@@ -1303,6 +1309,11 @@ a custodial provider works without leaving its boundary; `signerFromEthersWallet
 key. See [docs/signing.md](docs/signing.md) for which signature to use when, what the proof does
 and does not cover, and the two details a custodial signer must get right. An award signs the
 deposit and a reserve; see [docs/awarding.md](docs/awarding.md).
+
+An identity envelope can carry a partner's credential about the originator, under the partner's
+own JSON-LD context. `buildEnvelope` attaches it, and a party the envelope is presented to checks
+it with `verifyEnvelope` and `verifyVCProof`; see
+[Partner credentials](docs/signing.md#partner-credentials).
 
 ## What is in the package
 

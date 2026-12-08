@@ -29,6 +29,10 @@ import type {
   SenderAuthMessageScheme,
 } from './generated/types.gen';
 import { readAwardInputs, sameAccount, signAward } from './award-quote';
+// Type only: the originator's signing code lives in the /signing entry with the JSON-LD stack.
+import type { AwardOriginator } from './award-envelope';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
+import { computeAwardHash } from '@atum-labs/award-hash';
 import { isApiError, isGatewayTimeoutError } from './errors';
 import type { ChainDefaults } from './chain-adapters';
 import { getChainAdapter } from './chain-adapters';
@@ -123,6 +127,12 @@ export type {
 
 // Re-export all auto-generated code except the client we're extending
 export * from './generated/types.gen';
+// The generator numbers inline enums and merges identical ones, so these two names left its
+// output when the create-response statuses widened. Kept so imports resolve.
+/** @deprecated Use `QuoteRequestAccepted['status']`: all four statuses, not only `'collecting'`. */
+export type status4 = import('./generated/types.gen').QuoteRequestAccepted['status'];
+/** @deprecated Use `QuoteRequestStatusResponse['status']`. */
+export type status5 = import('./generated/types.gen').QuoteRequestStatusResponse['status'];
 export { parseAssetIdentifier, assetChainId } from './asset-identifier';
 export type { ParsedAssetIdentifier } from './asset-identifier';
 export { capFromQuote } from './cap-from-quote';
@@ -144,7 +154,7 @@ export { getErrorResponse, isApiError, GatewayTimeoutError, isGatewayTimeoutErro
 // The signing functions live at the `/signing` subpath so the JSON-LD dependencies they pull in
 // (jsonld, rdf-canonize, canonicalize) are opt-in:
 //
-//   import { signDeclaration } from '@atum-labs/payment-gateway-client/signing';
+//   import { signDeclaration } from '@atumlabs/payment-gateway-client/signing';
 //
 // See docs/signing.md.
 export type {
@@ -482,7 +492,7 @@ function depositRequestHashVersionToSign(defaults: ChainDefaults): 1 | 2 {
   if (versions.includes(1)) return 1;
   throw new Error(
     `payment-gateway-client: the gateway accepts depositRequestHash versions ${JSON.stringify(defaults.depositRequestHashVersions)} ` +
-      'for this chain, none of which this build signs; upgrade @atum-labs/payment-gateway-client',
+      'for this chain, none of which this build signs; upgrade @atumlabs/payment-gateway-client',
   );
 }
 
@@ -1589,6 +1599,9 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * settlers you accept. When the quote request sets `maxSourceAmount`, no quote above it is
    * signed; open quote requests with one to bound what an award can charge.
    *
+   * With `originator`, the award also carries the originator's identity: a presentation of its
+   * credentials, signed once the deposit and the reserve are signed and bound to this award.
+   *
    * Reuse the same `requestId` to retry an award: the gateway answers with the original payment.
    * After the `award_deadline`, retry with the quote as `getQuoteRequestStatus` lists it: a quote
    * that carries `awarded_payment_id` skips the deadline check.
@@ -1624,6 +1637,17 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       ': it is the award idempotency key and ' +
         'seeds the deposit nonce; reuse it to retry the award',
     );
+    const { originator } = params;
+    if (
+      originator !== undefined &&
+      (typeof originator?.[SIGN_AWARD_PRESENTATION] !== 'function' ||
+        typeof originator?.check !== 'function')
+    ) {
+      throw new Error(
+        'payment-gateway-client: originator must be made with createAwardOriginator from the ' +
+          '/signing entry',
+      );
+    }
     const inputs = readAwardInputs({ ...params, now: (params.now ?? Date.now)() });
 
     const [chainDefaults, solanaIssuedAt, stellarIssuedAt, stellarDelegate] = await Promise.all([
@@ -1656,6 +1680,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
             recordReader: params.stellarDelegateRecordReader,
           })
         : undefined,
+      originator?.check(),
     ]);
     // As in preparePaymentRequest: a record the escrow would reject at `deposit` is refused before
     // the payer signs. A supplied epoch, or an epoch-only reader, reads no record to check.
@@ -1685,6 +1710,18 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       resolvedDelegateEpoch: stellarDelegate?.epoch,
       stellarDelegateSigner: stellarDelegate?.record?.delegateSigner,
     });
+    if (originator !== undefined) {
+      // Over the exact strings: normalizing one changes the hash.
+      const challenge = computeAwardHash(paymentId, params.quote.quote_id, inputs.settler);
+      const presentation = await originator[SIGN_AWARD_PRESENTATION](challenge);
+      if (presentation?.proof?.challenge !== challenge) {
+        throw new Error(
+          "payment-gateway-client: the originator's presentation is not bound to this award: " +
+            'its proof.challenge is not the award hash',
+        );
+      }
+      request.presentation = { ...presentation };
+    }
     const response = await this.quoteRequests.awardQuote({
       requestBody: request,
       wait: params.wait,
@@ -1714,6 +1751,12 @@ export interface AwardQuoteParams {
    * other than `source.account`; otherwise `depositorSigner` signs the reserve.
    */
   selectorSigner?: SenderSigner;
+  /**
+   * The originator's identity for this award, made with `createAwardOriginator` from the
+   * `/signing` entry. Once the deposit and the reserve are signed, it signs a presentation bound to
+   * this award, which the body carries as `presentation`. Omitted, the award carries none.
+   */
+  originator?: AwardOriginator;
   /** Hold the connection until the payment reaches a result, as `POST /v1/payments?wait=true`. */
   wait?: boolean;
   /** The source chain's defaults. Omit to fetch them from `/v1/defaults`. */
@@ -1760,6 +1803,9 @@ export interface AwardQuoteResult {
    */
   paymentId: string;
   response: PaymentResponse;
-  /** The award body sent. Re-send it unchanged to retry. */
+  /**
+   * The award body sent. Re-send it unchanged to retry. Its `presentation`, if any, ages like any
+   * proof, so a later retry calls `awardQuote` again, which signs a fresh one.
+   */
   request: AwardRequest;
 }

@@ -208,10 +208,18 @@ regexes = [
   '''A347WT7YBHsnBvy1g8ReHFBmfiLG3DKHr2mYRRmD4aEo''',
   '''4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU''',
   '''cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN''',
-  # Mainnet PYUSD and USDG Token-2022 mints, the real-mint fixtures in
-  # contracts/svm/source/tests/fixtures/real-mints/.
+  # Mainnet PYUSD, USDG, GBPA and OUSD Token-2022 mints and their permanent
+  # delegates, in the real-mint fixtures in contracts/svm/source/tests/fixtures/real-mints/
+  # and the escrow mint.rs unit tests.
   '''2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo''',
   '''2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH''',
+  '''DYoCmA91VE8REbWNw3kM736PN7vv97qc2jr5wmUbuNtZ''',
+  '''ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB''',
+  '''2apBGMsS6ti9RyF5TwQTDswXBWskiJP2LD4cUEDqYJjk''',
+  '''AkRcEoab3ECQ4GoDgVb9jE9wVMVeSksR3TwGCmdNEtB8''',
+  '''Aj2gxCSQ7A7eTnUL2VnyT3KQa79AcZi5x15rPRSnw6RA''',
+  # AUSD's permanent delegate, in the escrow mint.rs unit tests.
+  '''6HAFLav8Qn2QfeSRVPLwtmPKHMm8f93uWSQMp2n1MyoU''',
   # Solana transaction signatures share the 87-88 character base58 shape of a
   # secret key. The two quoted in the veri-fill conformance vectors, by value.
   '''5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW''',
@@ -223,6 +231,13 @@ regexes = [
   # so a regenerated fixture is re-checked here. The VC proof, then the VP proof.
   '''znnLQzB5s7GCD428Dv5CBEqoANhLBpjGBmZoksvmNv7VhNdXFUAUaeLtDXLjSAKCZpbmNHH8vwiHpTDZ35L7upPH''',
   '''z1ossd2MTRqYAaHpRe9LY6pcgGdXBTEZ1Wg9nLEkc1rG1AjvHbG74tdiKrymBKH4wvYymqYWLq6QNRFPufvRdaMQ''',
+  # The Solana originator presentation's ed25519 proofValue in
+  # schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json, signed with the test
+  # key seeded by keccak256("award-sdk solana depositor") in award-sdk-vectors.test.ts. Its 64 bytes
+  # are not a keypair: the last 32 are not the public key of the first 32. By value, as above. The
+  # current value, then the one an earlier version of the file carried.
+  '''z56vdd4ZhfoxJvsBWGxL5kwubBTv4fM3VKoKNAFM1avPQTY9hWdLXQ4sJHoreyKzLVrdB2dyHXiJvrDcwAKMEitPp''',
+  '''zpJffVUut2ZoYWTWf13jvusigvKArNDcQyx3rWNhxLWxKEsyMvKp9uMSZ9pTbYA67UsghY2xPdCnCK6PByjHeSVe''',
   # The six mainnet transactions committed as fixtures for the deployed-events value checks
   # (contracts/svm/bindings/typescript/escrow-encoding/testdata/), each its own transaction's signature.
   '''35tyoa5Q8CSDdyevFEwxA3zTEY2oyrdqkYuAoXWW3nyJ64oC9V9ohA9DjpAyaJo3213awVwgGDL6FyEcje4uFJgx''',

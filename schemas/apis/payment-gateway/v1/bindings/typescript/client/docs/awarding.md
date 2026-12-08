@@ -145,12 +145,68 @@ quote as `getQuoteRequestStatus` lists it: the awarded quote carries `awarded_pa
 `awardQuote` skips its deadline check.
 
 `paymentId` is the id the escrow gives the deposit this call signed. It equals
-`response.payment_id`, except on a retry whose first attempt signed a different deposit. On Solana a
-retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then answers with
-the first payment, and `response.payment_id` is the one to track.
+`response.payment_id`, except on a retry whose first attempt signed a different deposit. On Solana
+and Stellar a retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then
+answers with the first payment, and `response.payment_id` is the one to track.
 
 One quote request is awarded once. After a successful award, awarding another of its quotes is
 refused with `409 QUOTE_REQUEST_ALREADY_AWARDED`.
+
+### Presenting your identity
+
+An award can carry the originator's identity: a presentation of its issuer-signed credentials,
+signed by the holder it names, in the
+[AwardRequestEnvelope](https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json)
+form. `awardQuote` binds it to the award it signs: its `proof.challenge`
+is the award hash of `paymentId` (the deposit this call signed), the `quote_id` and the quote's
+`settler_address`, so it cannot be presented on another award. On a retry that signs a new deposit,
+it binds the new deposit's id, not the `response.payment_id` of the payment the gateway replays. Make the originator with `createAwardOriginator` from
+`/signing`, and pass it as `originator`:
+
+```typescript
+import {
+  createAwardOriginator,
+  didForAccount,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const originator = createAwardOriginator({
+  holderVCs: [knownToAtumCredential],
+  signer: signerFromEthersWallet(wallet),
+  holder: didForAccount('eip155:42161', wallet.address),
+  verificationMethod: verificationMethodForAccount('eip155:42161', wallet.address),
+  // The environment the gateway you call expects, compared exactly. Take it from that
+  // environment's configuration rather than deriving it from the gateway URL.
+  domain: envelopeDomainForYourEnvironment,
+});
+
+const { paymentId, response } = await client.awardQuote({
+  requestId: 'award-order-1234',
+  quoteRequestId: opened.quote_request_id,
+  quoteRequest,
+  quote: chosen,
+  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  originator,
+});
+```
+
+The holder can be the depositor or another account, such as a payment provider awarding for its
+customer; pass the holder's own credentials. The signer is the one
+`buildEnvelope` takes (see [The identity envelope](signing.md#the-identity-envelope)): a secp256k1
+signer for an EVM or Tron holder, an ed25519 signer such as
+`ed25519SignerFromSecretKey(keypair.secretKey)` for a Solana or Stellar holder.
+When you call it, `createAwardOriginator` refuses a missing input, a holder that does not match the
+envelope schema's `did:pkh` pattern, a signer whose key type the holder's chain does not use, and,
+with an ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar `did:pkh`
+or that names another chain or key than the holder's, or a credential that is not a JSON object,
+or more than 16. It also refuses `extraCredentialContexts`: an award presentation carries only
+credentials under contexts this package bundles. Before the deposit is signed, `awardQuote` also
+builds the presentation once without signing it, so credentials it cannot carry fail before
+anything is signed. Whether
+the signer holds the holder's key is checked only by the verifier. The presentation is signed
+last, with a fresh `proof.created`: to retry an award later, call `awardQuote` again rather than
+re-sending the old body.
 
 ## Awarding from the command line
 
@@ -197,6 +253,11 @@ It reads the depositor key as `send-payment` does: `PRIVATE_KEY`, a prompt, or
 `--provider turnkey`. One key signs both the deposit and the reserve, so the CLI awards only quote
 requests that name the depositor as `quote_selector`, which is what `request-quote` sends. To award
 for another account, use `awardQuote` with a `selectorSigner`.
+
+`--credential <file>` adds your identity: the file holds your credential, or an array of them, and
+`--envelope-domain` names the environment the presentation is for. The presentation is signed with
+`PRIVATE_KEY` as `source.account`, for an EVM, Tron or Solana source. With `--provider turnkey`, or
+for a Stellar source, award with `awardQuote` and `createAwardOriginator`.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see

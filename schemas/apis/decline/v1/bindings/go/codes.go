@@ -19,6 +19,7 @@ const (
 	ReasonQuoteWindowTooLong           ReasonCode = "QUOTE_WINDOW_TOO_LONG"
 	ReasonQuoteWindowTooShort          ReasonCode = "QUOTE_WINDOW_TOO_SHORT"
 	ReasonSettlerUnsupportedEscrow     ReasonCode = "SETTLER_UNSUPPORTED_ESCROW"
+	ReasonSourceAmountBelowFeeMinimum  ReasonCode = "SOURCE_AMOUNT_BELOW_FEE_MINIMUM"
 	ReasonUnspecified                  ReasonCode = "UNSPECIFIED"
 	ReasonUnsupportedDestinationAsset  ReasonCode = "UNSUPPORTED_DESTINATION_ASSET"
 	ReasonUntrustedVerifier            ReasonCode = "UNTRUSTED_VERIFIER"
@@ -44,6 +45,7 @@ var AllReasonCodes = []ReasonCode{
 	ReasonQuoteWindowTooLong,
 	ReasonQuoteWindowTooShort,
 	ReasonSettlerUnsupportedEscrow,
+	ReasonSourceAmountBelowFeeMinimum,
 	ReasonUnspecified,
 	ReasonUnsupportedDestinationAsset,
 	ReasonUntrustedVerifier,

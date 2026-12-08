@@ -507,11 +507,9 @@ func TestVerifyVP_PartnerCredentialWithSuppliedContext_PassesThrough(t *testing.
 	}
 }
 
-// A supplied context whose term stands for the Known-to-Atum type's IRI
-// makes that credential reserved: from an issuer outside the trust list it
-// is refused, and trusting that issuer too makes it verify with both
-// credentials checked.
-func TestVerifyVP_SuppliedContextAliasingReservedType_IsChecked(t *testing.T) {
+// A supplied context whose term stands for the Known-to-Atum type's IRI is
+// refused before anything is verified, even under trust of every issuer.
+func TestVerifyVP_SuppliedContextAliasingReservedType_IsRefused(t *testing.T) {
 	holderPriv := newSecpKey(t)
 	holderDID := holderDIDForKey(holderPriv)
 	issuerPriv := newSecpKey(t)
@@ -523,7 +521,66 @@ func TestVerifyVP_SuppliedContextAliasingReservedType_IsChecked(t *testing.T) {
 
 	opts := happyOpts(holderDID)
 	opts.ExtraCredentialContexts = contexts
-	assertCheckedNotPassedThrough(t, envelope, opts, reservedTrustedIssuer)
+	opts.IsIssuerTrusted = func(string) (bool, bool) { return true, true }
+	_, err := VerifyVP(envelope, opts)
+	if !errors.Is(err, ErrCredentialContextRefused) || !errors.Is(err, ErrMalformedProof) {
+		t.Fatalf("VerifyVP: want ErrCredentialContextRefused, got %v", err)
+	}
+}
+
+// An expired Known-to-Atum credential whose expirationDate is written as
+// "until", a term a supplied context maps to the W3C expiry: the context is
+// refused before anything is verified. The control: the credential as issued
+// is refused as expired.
+func TestVerifyVP_SuppliedContextRenamingAW3CTerm_IsRefused(t *testing.T) {
+	const untilContextURL = "https://partner.example/until/v1"
+	holderPriv := newSecpKey(t)
+	holderDID := holderDIDForKey(holderPriv)
+	issuerPriv := newSecpKey(t)
+
+	body := map[string]any{
+		"@context":          []any{w3cVCV1ContextURL, lddataintegrity.KnownToAtumV1ContextURL},
+		"id":                "urn:uuid:vc-expired-renamed",
+		"type":              []any{"VerifiableCredential", "KnownToAtumVerifiableCredential"},
+		"issuer":            reservedTrustedIssuer,
+		"issuanceDate":      "2026-01-01T00:00:00Z",
+		"expirationDate":    "2026-03-01T00:00:00Z",
+		"credentialSubject": map[string]any{"id": holderDID, "role": "settler"},
+	}
+	signed, err := SignVCProofSecp256k1WithCreatedString(body, issuerPriv, reservedTrustedIssuer+"#issuer-key-1", "assertionMethod", "2026-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed["@context"] = []any{w3cVCV1ContextURL, lddataintegrity.KnownToAtumV1ContextURL, untilContextURL}
+	signed["until"] = signed["expirationDate"]
+	delete(signed, "expirationDate")
+	renamed, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contexts := map[string]any{untilContextURL: map[string]any{"@context": map[string]any{
+		"until": map[string]any{
+			"@id":   "https://www.w3.org/2018/credentials#expirationDate",
+			"@type": "http://www.w3.org/2001/XMLSchema#dateTime",
+		},
+	}}}
+	resolver := &mockResolver{issuerDID: reservedTrustedIssuer, vmSet: issuerVMSet(t, issuerPriv, reservedTrustedIssuer)}
+
+	opts := strictReservedOpts(t, holderDID, resolver)
+	_, err = VerifyVP(signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{issued}, nil), opts)
+	if !errors.Is(err, ErrVPVCDateWindow) {
+		t.Fatalf("control: VerifyVP of the credential as issued: want ErrVPVCDateWindow, got %v", err)
+	}
+
+	opts.ExtraCredentialContexts = contexts
+	_, err = VerifyVP(signVPWithContextsForTest(t, holderPriv, holderDID, []json.RawMessage{renamed}, contexts), opts)
+	if !errors.Is(err, ErrCredentialContextRefused) {
+		t.Fatalf("VerifyVP of the renamed credential: want ErrCredentialContextRefused, got %v", err)
+	}
 }
 
 // A supplied context may add a vocabulary, never replace one of Atum's: a

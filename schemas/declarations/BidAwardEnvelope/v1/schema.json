@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.atum.network/declarations/BidAwardEnvelope/v1/schema.json",
   "title": "BidAwardEnvelope",
-  "description": "W3C VerifiablePresentation envelope carrying the Atum award authority's credential, signed over a BidAward and propagated alongside it (published as BidAwardEnvelope.presentation_json, then forwarded to the settler). Mirror of FulfillmentQuoteEnvelope / PaymentRequestEnvelope, with one key difference: the holder is NOT the signer of any inner document — it is the Atum award AUTHORITY (a did:pkh service identity authorized to select/award quotes), and the envelope is bound to a specific award via proof.challenge = award_hash(payment_id, quote_hash, settler_id) (not holder==inner-signer). The settler verifies the holder is a trusted awarder, the embedded quoteAwarder credential + its issuer, and the award_hash binding.",
+  "description": "W3C VerifiablePresentation envelope carrying the Atum award authority's credential, signed over a BidAward and propagated alongside it (published as BidAwardEnvelope.presentation_json, then forwarded to the settler). Mirror of FulfillmentQuoteEnvelope / PaymentRequestEnvelope, with one key difference: the holder is NOT the signer of any inner document — it is the Atum award AUTHORITY (a did:pkh service identity authorized to select/award quotes), and the envelope is bound to a specific award via proof.challenge = award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it (not holder==inner-signer). The settler verifies the holder is a trusted awarder, the embedded quoteAwarder credential + its issuer, and the award_hash binding.",
   "type": "object",
   "required": ["@context", "type", "holder", "verifiableCredential", "proof"],
   "properties": {
@@ -57,7 +57,7 @@
     },
     "proof": {
       "$ref": "#/$defs/VPDataIntegrityProof",
-      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id) — the content-addressed identifier binding this envelope to a specific award decision, recomputed by the settler; domain MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network`. Distinct challenge value-space (award_hash) + the BidAwardEnvelope declaration-type binding keep a captured envelope from being replayed as / against an FQE or PRE verifier."
+      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — the content-addressed identifier binding this envelope to a specific award decision, recomputed by the settler; domain MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network`. Distinct challenge value-space (award_hash) + the BidAwardEnvelope declaration-type binding keep a captured envelope from being replayed as / against an FQE or PRE verifier."
     }
   },
   "$defs": {
@@ -115,7 +115,7 @@
         },
         "challenge": {
           "type": "string",
-          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id) — the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
+          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
           "minLength": 1
         },
         "domain": {

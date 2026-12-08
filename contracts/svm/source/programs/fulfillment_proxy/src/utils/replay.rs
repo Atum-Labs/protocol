@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use crate::errors::ErrorCode;
 use anchor_lang::prelude::*;
 use replay::ReplayError;

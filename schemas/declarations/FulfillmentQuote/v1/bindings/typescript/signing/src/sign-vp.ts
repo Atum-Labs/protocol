@@ -52,6 +52,7 @@ import {
 } from "./canonicalize.js";
 import { hashQuote } from "./hash.js";
 import { createDetachedJws } from "./jws.js";
+import { assertCredentialProofsDefined } from "./sign-guards.js";
 import type {
   FulfillmentQuoteEnvelope,
   VerifiableCredential,
@@ -249,6 +250,7 @@ async function signVPWith(
   if (!options.domain) {
     throw new Error("SignVPOptions.domain is required");
   }
+  assertCredentialProofsDefined(verifiableCredentials, SECP256K1_RECOVERY_CONTEXT_URL);
 
   const proofOptions: VPProofOptions = {
     type: "EcdsaSecp256k1RecoverySignature2020",

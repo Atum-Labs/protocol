@@ -13,7 +13,17 @@
 // declared here in terms of this package's own generated types, and the upstream module is
 // loaded for its behaviour only.
 
-import type { PaymentRequest } from './generated/types.gen';
+import type {
+  CreateQuoteRequest,
+  PaymentRequest,
+  SubmitPaymentRequest,
+} from './generated/types.gen';
+import { parseEd25519Did } from './ed25519-did';
+import {
+  assertSignerFitsHolder,
+  isEd25519Signer,
+  type Ed25519EnvelopeSigner,
+} from './envelope-signing';
 
 // Loaded through require rather than a static import so no type edge to the upstream package
 // is created; see the note above. tsup bundles the call because @atum-labs/* is noExternal, so
@@ -23,11 +33,28 @@ import type { PaymentRequest } from './generated/types.gen';
    entry points fail the DTS build with TS6059. See the comment above. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ldSigning: any = require('@atum-labs/payment-request-ld-signing');
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const vpSigning: any = require('@atum-labs/ld-signing');
+
+// did:pkh:tron:<network>:<account>, with an optional fragment. The prefix is matched in any case,
+// as the verifiers match it; the account's spelling is checked by the signing library.
+const TRON_VERIFICATION_METHOD =
+  /^did:pkh:tron:([-_a-zA-Z0-9]{1,32}):[^:#]+(?:#[A-Za-z0-9._~-]*)?$/i;
 
 /** Options for {@link signDeclaration}. */
 export interface SignDeclarationOptions {
-  /** EVM chain id used in the verificationMethod DID. Defaults to 1. */
+  /** EVM chain id used in a secp256k1 signer's verificationMethod DID. Defaults to 1. */
   chainId?: number;
+  /**
+   * The signer's verification method, as `verificationMethodForAccount` returns it.
+   *
+   * Required with an ed25519 signer, for a Solana or Stellar account: its key cannot be recovered
+   * from its signature. With a secp256k1 signer it is for a Tron account,
+   * `did:pkh:tron:<network>:<T address>#blockchainAccountId`, which must be the signer's address
+   * in base58check; an EVM signer's comes from its address and `chainId`, so an EVM one is
+   * refused. Either way it must be on the request's source chain.
+   */
+  verificationMethod?: string;
   /**
    * Override for proof.created, as an ISO-8601 UTC string. Defaults to now.
    *
@@ -47,8 +74,11 @@ export interface DeclarationProof {
   proofValue?: string;
 }
 
-/** A PaymentRequest with its `@context` and `proof` attached. */
-export type SignedDeclaration = PaymentRequest & {
+/** A request body {@link signDeclaration} signs: a payment request or a quote request. */
+export type DeclarationRequest = PaymentRequest | SubmitPaymentRequest | CreateQuoteRequest;
+
+/** A request with its `@context` and `proof` attached. */
+export type SignedDeclaration<R extends DeclarationRequest = PaymentRequest> = R & {
   '@context': string[];
   proof: DeclarationProof;
 };
@@ -87,6 +117,17 @@ export interface VerifyDeclarationResult {
 // comparison, and it means the SDK fails closed even against an older bundled copy of the
 // library. Whichever runs first, the outcome is the same.
 function assertRecoveredMatchesClaim(recovered: string, did: string): void {
+  // A Tron DID names the recovered key's account in base58check, compared exactly.
+  if (/^did:pkh:tron:/i.test(did)) {
+    if (!vpSigning.matchesSecp256k1DID(recovered, did)) {
+      throw new Error(
+        `verifyDeclaration: the signature recovers ${recovered}, which is not the Tron account ` +
+          `${did.slice(did.lastIndexOf(':') + 1)} the document claims. The document has been ` +
+          'altered since it was signed.',
+      );
+    }
+    return;
+  }
   const claimed = did.slice(did.lastIndexOf(':') + 1).toLowerCase();
   if (!claimed || claimed !== recovered.toLowerCase()) {
     throw new Error(
@@ -133,7 +174,7 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
   ldSigning.signerFromEthersWallet;
 
 /**
- * Signs a PaymentRequest document, returning a copy with `@context` and `proof` attached.
+ * Signs a payment or quote request, returning a copy with `@context` and `proof` attached.
  *
  * The proof covers the URDNA2015-canonicalized document, so it is stable across key reordering
  * and whitespace. Signing artifacts and the deprecated credential carriers are excluded from
@@ -143,22 +184,92 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
  * not define, so a field this package's types do not model travels inside the signed document
  * without being covered by the proof. Making a new field tamper-evident means adding it to the
  * context, not just to the payload.
-
+ *
+ * A Solana or Stellar holder signs with an ed25519 signer (`ed25519SignerFromSecretKey`, or any
+ * `Ed25519EnvelopeSigner`) and passes `verificationMethod`; the same signer then signs the
+ * identity envelope, whose holder must be this document's signer.
+ *
+ * A Tron holder signs with its secp256k1 signer and passes its Tron `verificationMethod`
+ * (`verificationMethodForAccount('tron:<network>', tronAddress)`), so the proof names the Tron
+ * account the request pays from, as a session or an envelope for that account names it.
  */
-export async function signDeclaration(
-  request: PaymentRequest,
-  signer: DeclarationSigner,
+export async function signDeclaration<R extends DeclarationRequest>(
+  request: R,
+  signer: DeclarationSigner | Ed25519EnvelopeSigner,
   options: SignDeclarationOptions = {},
-): Promise<SignedDeclaration> {
-  return ldSigning.signPaymentRequestWithSigner(
-    request,
-    signer,
-    options,
-  ) as Promise<SignedDeclaration>;
+): Promise<SignedDeclaration<R>> {
+  const { verificationMethod, ...rest } = options;
+  if (isEd25519Signer(signer)) {
+    if (!verificationMethod) {
+      throw new Error(
+        'signDeclaration: an ed25519 signer needs verificationMethod, e.g. ' +
+          'verificationMethodForAccount(chainId, account)',
+      );
+    }
+    assertSignerFitsHolder('signDeclaration', true, verificationMethod.split('#')[0]);
+    const chain = parseEd25519Did(verificationMethod)?.chain;
+    if (chain === undefined) {
+      throw new Error(
+        'signDeclaration: an ed25519 verificationMethod is a Solana or Stellar did:pkh, as ' +
+          'verificationMethodForAccount returns it',
+      );
+    }
+    if (rest.chainId !== undefined) {
+      throw new Error(
+        'signDeclaration: chainId is for a secp256k1 signer; an ed25519 signer is named by ' +
+          'verificationMethod',
+      );
+    }
+    // The gateway reads the document's signer on the request's source chain, compared as the
+    // verifiers compare chains: case-insensitively.
+    const source = request.source?.asset_identifier?.split('/')[0];
+    if (source !== undefined && source.toLowerCase() !== chain.toLowerCase()) {
+      throw new Error(
+        `signDeclaration: verificationMethod names ${chain}, but the request's source chain is ` +
+          source,
+      );
+    }
+    return ldSigning.signPaymentRequestEd25519WithSigner(request, signer, {
+      verificationMethod,
+      created: rest.created,
+    }) as Promise<SignedDeclaration<R>>;
+  }
+  if (verificationMethod !== undefined) {
+    // A Tron account is the same key as an EVM address, so the signer cannot say which one it
+    // signs as: the caller names the Tron account. The signing library checks it is the signer's.
+    const tron = TRON_VERIFICATION_METHOD.exec(verificationMethod);
+    if (!tron) {
+      throw new Error(
+        "signDeclaration: a secp256k1 signer's verificationMethod names a Tron account, " +
+          'did:pkh:tron:<network>:<address>; an EVM one comes from its address and chainId',
+      );
+    }
+    if (rest.chainId !== undefined) {
+      throw new Error(
+        'signDeclaration: chainId names an EVM account; a Tron signer is named by ' +
+          'verificationMethod alone',
+      );
+    }
+    const chain = `tron:${tron[1]}`;
+    const source = request.source?.asset_identifier?.split('/')[0];
+    if (source !== undefined && source.toLowerCase() !== chain.toLowerCase()) {
+      throw new Error(
+        `signDeclaration: verificationMethod names ${chain}, but the request's source chain is ` +
+          source,
+      );
+    }
+    return ldSigning.signPaymentRequestWithSigner(request, signer, {
+      verificationMethod,
+      created: rest.created,
+    }) as Promise<SignedDeclaration<R>>;
+  }
+  return ldSigning.signPaymentRequestWithSigner(request, signer, rest) as Promise<
+    SignedDeclaration<R>
+  >;
 }
 
 /**
- * Verifies a signed PaymentRequest document and recovers its signer.
+ * Verifies a signed payment or quote request and recovers its signer.
  *
  * THROWS if the proof is missing, malformed, does not verify, or — for a recovery-based
  * suite — recovers a signer other than the one the document claims. Callers branch on the
@@ -168,7 +279,7 @@ export async function signDeclaration(
  * transfer, nor whether the originator's identity is established.
  */
 export async function verifyDeclaration(
-  signed: SignedDeclaration,
+  signed: SignedDeclaration<DeclarationRequest>,
 ): Promise<VerifyDeclarationResult> {
   const raw = (await ldSigning.verifyPaymentRequest(signed)) as {
     cryptosuite: string;
@@ -200,11 +311,11 @@ export async function verifyDeclaration(
 }
 
 /**
- * Computes the canonical content hash of a PaymentRequest.
+ * Computes the canonical content hash of a payment or quote request.
  *
  * This is the value an identity envelope binds as its `challenge`, so a caller assembling one
  * needs the same hash the gateway will recompute.
  */
-export async function computeRequestHash(request: PaymentRequest): Promise<string> {
+export async function computeRequestHash(request: DeclarationRequest): Promise<string> {
   return ldSigning.computeRequestHash(request) as Promise<string>;
 }

@@ -13,8 +13,24 @@
 //
 // NOTE: comments are NOT mirrored and are NOT covered by the guard.
 
-import { PaymentGatewayClient, createSenderSigner } from '@atumlabs/payment-gateway-client';
-import { verifyFulfillmentQuote } from '@atumlabs/payment-gateway-client/signing';
+import { Wallet } from 'ethers';
+import {
+  PaymentGatewayClient,
+  createSenderSigner,
+  type CreateQuoteRequest,
+  type Quote,
+} from '@atumlabs/payment-gateway-client';
+import {
+  createAwardOriginator,
+  didForAccount,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+  verifyFulfillmentQuote,
+} from '@atumlabs/payment-gateway-client/signing';
+
+declare const wallet: Wallet;
+declare const knownToAtumCredential: unknown;
+declare const envelopeDomainForYourEnvironment: string;
 
 // --- Awarding from the SDK -------------------------------------------------------
 export async function awardCheapestQuote() {
@@ -58,6 +74,32 @@ export async function awardCheapestQuote() {
     quoteRequest,
     quote: chosen,
     depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  });
+  console.log(paymentId, response.status);
+}
+
+// --- Presenting your identity ------------------------------------------------------
+export async function awardWithIdentity(
+  client: PaymentGatewayClient,
+  opened: { quote_request_id: string },
+  quoteRequest: CreateQuoteRequest,
+  chosen: Quote,
+) {
+  const originator = createAwardOriginator({
+    holderVCs: [knownToAtumCredential],
+    signer: signerFromEthersWallet(wallet),
+    holder: didForAccount('eip155:42161', wallet.address),
+    verificationMethod: verificationMethodForAccount('eip155:42161', wallet.address),
+    domain: envelopeDomainForYourEnvironment,
+  });
+
+  const { paymentId, response } = await client.awardQuote({
+    requestId: 'award-order-1234',
+    quoteRequestId: opened.quote_request_id,
+    quoteRequest,
+    quote: chosen,
+    depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+    originator,
   });
   console.log(paymentId, response.status);
 }

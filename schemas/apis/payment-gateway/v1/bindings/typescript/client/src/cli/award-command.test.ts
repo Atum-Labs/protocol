@@ -9,7 +9,17 @@ import { contractsProblem, runAwardQuote, SCRIPT_NEEDS_FROM } from './award-comm
 import { EXIT_ERROR, EXIT_PENDING } from './payment-outcome';
 import type { SelectorKey } from './quote-selector';
 import type { Terminal } from './terminal';
+import * as turnkeyEnv from './turnkey-env';
 import { scriptedChoose } from '../test-support/terminal';
+import { computeAwardHash } from '@atum-labs/award-hash';
+import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
+import { computePaymentId as computeTronPaymentId } from '@atum-labs/tvm-escrow-encoding';
+import { didForAccount } from '../signing';
+import {
+  credentialFor,
+  ENVELOPE_DOMAIN,
+  verifyAwardPresentation,
+} from '../test-support/credentials';
 
 const depositor = new ethers.Wallet(ethers.id('award-command test depositor'));
 const SOURCE_ASSET = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -103,6 +113,10 @@ function award(
     interactive?: boolean;
     answers?: string[];
     keys?: SelectorKey[];
+    provider?: string;
+    credential?: string;
+    credentialFile?: string;
+    envelopeDomain?: string;
   } = {},
 ) {
   return runAwardQuote({
@@ -110,7 +124,11 @@ function award(
     terminal: terminal(options.interactive ?? false, options.answers, options.keys),
     args,
     from: options.from,
-    readFile: () => options.file ?? '',
+    provider: options.provider,
+    credential: options.credential,
+    envelopeDomain: options.envelopeDomain,
+    readFile: (path) =>
+      path === options.credential ? (options.credentialFile ?? '') : (options.file ?? ''),
     writeOut: () => undefined,
     readPrivateKey: async () => {
       keysRead++;
@@ -156,6 +174,7 @@ describe('award-quote from a script', () => {
     expect(awards()).toHaveLength(1);
     expect(awards()[0].violation).toBeUndefined();
     expect(awards()[0].body.quote_id).toBe(cheap.quote_id);
+    expect(Object.keys(awards()[0].body)).not.toContain('presentation');
     expect(lines).toContain(
       `Chose quote ${cheap.quote_id}, the cheapest of 2 that can be awarded.`,
     );
@@ -336,6 +355,231 @@ describe('award-quote from a script', () => {
     expect(lines).toContain(
       `Retry this same award with: award-quote --from 'my quotes/it'\\''s.json' ${cheap.quote_id}`,
     );
+
+    lines = [];
+    await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: 'my id.json',
+      credentialFile: JSON.stringify(
+        credentialFor(didForAccount('eip155:42161', depositor.address)),
+      ),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+    expect(lines).toContain(
+      `Retry this same award with: award-quote --from ${FILE} ${cheap.quote_id} ` +
+        `--credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+    );
+  });
+});
+
+describe('award-quote --credential', () => {
+  const HOLDER = didForAccount('eip155:42161', depositor.address);
+  const CREDENTIAL = 'credential.json';
+
+  it("sends a presentation of the credential, signed by source.account's key and bound to the award", async () => {
+    await start();
+    const body = await quoteRequest();
+    const quote = await signedQuoteFor(body, { sourceAmount: '99000' });
+    listed = { quotes: [quote] };
+
+    const code = await award([quote.quote_id], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_PENDING);
+    const [sent] = gateway.received('POST', '/v1/payments/awards') as Array<{
+      body: {
+        presentation: unknown;
+        sender_auth: { signed_messages: { signature: string; message_prehash: string }[] };
+      };
+      violation?: string;
+    }>;
+    expect(sent.violation).toBeUndefined();
+    const deposit = sent.body.sender_auth.signed_messages[0];
+    const nonce = (JSON.parse(deposit.message_prehash) as { message: { nonce: string } }).message
+      .nonce;
+    const paymentId = computePaymentIdV2(depositor.address, deposit.signature, nonce);
+    await expect(
+      verifyAwardPresentation(sent.body.presentation, {
+        holder: HOLDER,
+        challenge: computeAwardHash(
+          paymentId,
+          quote.quote_id,
+          (quote.fulfillment_quote as { settler_address: string }).settler_address,
+        ),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it.each<
+    [string, { credential?: string; envelopeDomain?: string; credentialFile?: string }, string]
+  >([
+    [
+      '--credential without --envelope-domain',
+      { credential: CREDENTIAL },
+      '--credential needs --envelope-domain',
+    ],
+    [
+      '--envelope-domain without --credential',
+      { envelopeDomain: ENVELOPE_DOMAIN },
+      '--envelope-domain needs --credential',
+    ],
+    [
+      'a credential file that is not JSON',
+      { credential: CREDENTIAL, credentialFile: 'not json', envelopeDomain: ENVELOPE_DOMAIN },
+      `cannot read ${CREDENTIAL}`,
+    ],
+    [
+      'an empty credential array',
+      { credential: CREDENTIAL, credentialFile: '[]', envelopeDomain: ENVELOPE_DOMAIN },
+      `${CREDENTIAL} must hold a credential, or an array of them`,
+    ],
+  ])('refuses %s before anything is sent', async (_label, flags, message) => {
+    await start();
+    const body = await quoteRequest();
+    const preparing = gateway.requests.length;
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body), ...flags });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(message);
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(preparing);
+  });
+
+  it('a Tron source presents the credential as its own account', async () => {
+    const tronAccount = tronBase58(depositor.address);
+    const tronHolder = didForAccount('tron:shasta', tronAccount);
+    const tron = (hex: string) => tronBase58('0x' + hex.repeat(20));
+    await start({
+      'GET /v1/defaults': (req) => ({
+        body: {
+          chain_id: req.query.chain_id,
+          quote_selector: tron('33'),
+          escrow_contract: tron('11'),
+          fulfillment_proxy: tron('22'),
+          fulfillment_verifier: { account: tron('44'), endpoint: 'https://verifier.example' },
+        },
+      }),
+    });
+    const body = await client.prepareQuoteRequest({
+      depositor: tronAccount,
+      fulfillmentAmount: '98000',
+      sourceAsset: 'tron:shasta/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
+      destinationAccount: RECEIVER,
+      destinationAsset: DEST_ASSET,
+      maxSourceAmount: '100000',
+      requestId: 'award-command-tron',
+    });
+    const quote = await signedQuoteFor(body, { sourceAmount: '99000' });
+    listed = { quotes: [quote] };
+
+    const code = await award([quote.quote_id], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(tronHolder)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_PENDING);
+    const [sent] = gateway.received('POST', '/v1/payments/awards') as Array<{
+      body: {
+        presentation: unknown;
+        sender_auth: { signed_messages: { signature: string; message_prehash: string }[] };
+      };
+    }>;
+    const deposit = sent.body.sender_auth.signed_messages[0];
+    const nonce = (JSON.parse(deposit.message_prehash) as { message: { nonce: string } }).message
+      .nonce;
+    await expect(
+      verifyAwardPresentation(sent.body.presentation, {
+        holder: tronHolder,
+        challenge: computeAwardHash(
+          computeTronPaymentId(tronAccount, deposit.signature, nonce),
+          quote.quote_id,
+          (quote.fulfillment_quote as { settler_address: string }).settler_address,
+        ),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a Stellar source before a key is read', async () => {
+    await start();
+    const stellar = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
+    const body = {
+      ...(await quoteRequest()),
+      source: {
+        asset_identifier:
+          'stellar:testnet/sep41:CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+        account: stellar,
+      },
+      quote_selector: stellar,
+    } as CreateQuoteRequest;
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential is not available for a stellar source');
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('refuses a credential it cannot present before the award is signed or sent', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify({
+        ...credentialFor(HOLDER),
+        '@context': ['https://www.w3.org/2018/credentials/v1', 'https://issuer.example/kyc/v1'],
+      }),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain("the originator's credentials cannot be presented");
+    expect(lines.join('\n')).not.toContain('Retry this same award');
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('refuses --provider turnkey before the Turnkey config or a key is read', async () => {
+    const loadTurnkeyConfig = jest.spyOn(turnkeyEnv, 'loadTurnkeyConfigFromEnv');
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      provider: 'turnkey',
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential signs the presentation with PRIVATE_KEY');
+    expect(loadTurnkeyConfig).not.toHaveBeenCalled();
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+    loadTurnkeyConfig.mockRestore();
   });
 });
 
@@ -544,6 +788,251 @@ describe('award-quote at a terminal', () => {
       expect(awards()).toHaveLength(0);
     },
   );
+});
+
+describe('award-quote when no quote can be awarded', () => {
+  const corridorError = {
+    code: 'NO_SETTLER_FOR_CORRIDOR',
+    message:
+      'No settlement provider currently serves this source and destination pair. This request_id is spent, so a new attempt needs a new one, and it will not succeed until a provider covers the pair.',
+    domain: 'PAYMENT_GATEWAY',
+    docs_url: 'https://docs.atum.xyz/errors#no-settler-for-corridor',
+    retry_classification: 'NOT_RETRYABLE_FIX_REQUEST',
+    request_id_reusable: false,
+  };
+
+  it('says to open a new quote request when every quote is past its award_deadline', async () => {
+    await start();
+    const body = await quoteRequest();
+    const first = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const second = await signedQuoteFor(body, { sourceAmount: '99500', awardWithinSeconds: -1 });
+    listed = { quotes: [first, second] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    const said = lines.join('\n');
+    // The gateway still reads `ready`: the advice follows the quotes' own deadlines.
+    expect(said).toContain('no quote of qr_test can be awarded (status ready, 2 quotes)');
+    expect(said).toContain("the quote's award_deadline");
+    expect(said.endsWith('\nOpen a new quote request.')).toBe(true);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('gives no such advice while a quote is left out for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const live = await signedQuoteFor(body, { sourceAmount: '99000' });
+    // Its amount was changed after the settler signed, so quote_id is no longer its hash.
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = { quotes: [expired, forged] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      'no quote of qr_test can be awarded (status ready, 2 quotes)',
+    );
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it.each<[string, (body: CreateQuoteRequest) => Parameters<typeof award>]>([
+    ['by ids at a terminal', () => [['qr_test'], { interactive: true }]],
+    ['--from from a script', (body) => [[], { from: FILE, file: requestQuoteOutput(body) }]],
+  ])("shows the quote request's error when it holds no quotes, %s", async (_case, args) => {
+    await start({
+      'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({
+        body: { quote_request_id: 'qr_test', status: 'ready', quotes: [], error: corridorError },
+      }),
+    });
+    const body = await quoteRequest();
+
+    const code = await award(...args(body));
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      'no quote of qr_test can be awarded (status ready, 0 quotes): ' +
+        `NO_SETTLER_FOR_CORRIDOR. ${corridorError.message}`,
+    );
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it("shows the quote request's error when the quote it names is not there", async () => {
+    await start({
+      'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({
+        body: { quote_request_id: 'qr_test', status: 'ready', quotes: [], error: corridorError },
+      }),
+    });
+    const named = '0x' + 'cd'.repeat(32);
+
+    const code = await award(['qr_test', named], { interactive: true });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      `quote request qr_test holds no quote ${named} (status ready, 0 quotes): ` +
+        `NO_SETTLER_FOR_CORRIDOR. ${corridorError.message}`,
+    );
+  });
+
+  it('says to open a new quote request for a named quote past its award_deadline', async () => {
+    await start();
+    const body = await quoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    listed = { quotes: [expired] };
+
+    const code = await award([expired.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toMatch(
+      new RegExp(
+        `quote ${expired.quote_id} cannot be awarded: the quote's award_deadline \\S+ has passed\\. ` +
+          'Open a new quote request\\.$',
+        'm',
+      ),
+    );
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('gives no such advice for a named quote refused for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const live = await signedQuoteFor(body, { sourceAmount: '99000' });
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = { quotes: [forged] };
+
+    const code = await award([forged.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it('gives no such advice for the awarded quote past its award_deadline, refused for another reason', async () => {
+    await start();
+    const body = await quoteRequest();
+    const live = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const forged = {
+      ...live,
+      quote_id: '0x' + 'ab'.repeat(32),
+      fulfillment_quote: { ...live.fulfillment_quote, source_amount: '98500' },
+    };
+    listed = {
+      quotes: [forged],
+      payments: [{ quote_id: forged.quote_id, payment_id: '0xpayment' }],
+    };
+
+    const code = await award([forged.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('says to open a new quote request when every quote expires while the person picks', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = {
+      quotes: [await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: 1 })],
+    };
+    const person = terminal(true);
+    person.choose = async (selector) => selector.tick(Date.now() + 2_000);
+
+    const code = await runAwardQuote({
+      client,
+      terminal: person,
+      args: ['qr_test'],
+      writeOut: () => undefined,
+      readPrivateKey: async () => {
+        keysRead++;
+        return depositor.privateKey;
+      },
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.slice(-2)).toEqual([
+      'All quotes expired. Nothing signed.',
+      'Open a new quote request.',
+    ]);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+});
+
+describe('award-quote names the gateway under a 404', () => {
+  const notFound = (code: string, message: string) => () => ({
+    status: 404,
+    body: { code, message, request_id: 'req_test' },
+  });
+
+  it('when the gateway holds no such quote request', async () => {
+    await start(
+      {
+        'GET /v1/payments/quote-requests/{quoteRequestId}': notFound(
+          'NOT_FOUND',
+          'Quote-request not found, or not owned by the caller.',
+        ),
+      },
+      true,
+    );
+
+    const code = await award(['qr_test'], { interactive: true });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines).toEqual([
+      '\n❌ Error: NOT_FOUND: Quote-request not found, or not owned by the caller.',
+      `Gateway: ${gateway.url}`,
+    ]);
+  });
+
+  it('when the award answers 404', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': notFound(
+          'QUOTE_NOT_FOUND',
+          'The quote request holds no quote with this quote_id.',
+        ),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines).toContain(`Gateway: ${gateway.url}`);
+  });
+
+  it('not under a 409', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': () => ({
+          status: 409,
+          body: { code: 'QUOTE_REQUEST_ALREADY_AWARDED', message: 'Already awarded.' },
+        }),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.some((line) => line.startsWith('Gateway:'))).toBe(false);
+  });
 });
 
 describe('contractsProblem on Tron, where /v1/defaults lists base58', () => {

@@ -9,9 +9,23 @@ import nacl from 'tweetnacl';
 
 import { verifyReserveAuth } from '@atum-labs/payment-request-sender-auth';
 import type { ReserveAuthExpectations } from '@atum-labs/payment-request-sender-auth';
+import { computeAwardHash } from '@atum-labs/award-hash';
 import { PaymentGatewayClient, createSenderSigner } from './index';
 import type { AwardedQuote, CreateQuoteRequest, ReserveAuth, SenderSigner } from './index';
 import { signReserveAuth } from './reserve-auth';
+import {
+  createAwardOriginator,
+  didForAccount,
+  ed25519SignerFromSecretKey,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from './signing';
+import type { AwardOriginator } from './signing';
+import {
+  ENVELOPE_DOMAIN,
+  credentialFor,
+  verifyAwardPresentation,
+} from './test-support/credentials';
 import { startFakeGateway, type FakeGateway } from './test-support/fake-gateway';
 import { TEST_SETTLER, signedQuoteFor, tronBase58 } from './test-support/quotes';
 
@@ -141,7 +155,10 @@ const COMMENT =
   'Awards built by payment-gateway-client awardQuote, one per source chain family and reserve ' +
   "route: the quote request, the settler's signed quote, the award body, the payment id the SDK " +
   'derives, and the reserve witness a verifier expects. Each tampered entry is a reserve the SDK ' +
-  'builds for another settler or for one unit less, with the reason the verifier refuses it. Read ' +
+  'builds for another settler or for one unit less, with the reason the verifier refuses it. A ' +
+  "depositor-route award also carries the depositor's presentation as the originator; its " +
+  "proof.challenge is the award hash over paymentId, the quote_id and the quote's " +
+  'settler_address. Read ' +
   'by the sender-auth Go and TypeScript suites and the EVM escrow test. Regenerate: ' +
   'REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest ' +
   'src/award-sdk-vectors.test.ts';
@@ -195,6 +212,22 @@ async function buildVector(gateway: FakeGateway, chain: Chain, route: Route): Pr
           : walletOwner.privateKey,
   });
   const quoteRequestId = `qr_sdk_${name.replace(/-/g, '_')}`;
+  const solana = chain.namespace === 'solana';
+  const holder = didForAccount(chain.chainId, chain.depositor);
+  const originator: AwardOriginator | undefined =
+    route === 'depositor'
+      ? createAwardOriginator({
+          holderVCs: [credentialFor(holder, solana)],
+          signer: solana
+            ? ed25519SignerFromSecretKey(
+                nacl.sign.keyPair.fromSeed(Buffer.from(chain.depositorKey, 'hex')).secretKey,
+              )
+            : signerFromEthersWallet(new ethers.Wallet(chain.depositorKey)),
+          holder,
+          verificationMethod: verificationMethodForAccount(chain.chainId, chain.depositor),
+          domain: ENVELOPE_DOMAIN,
+        })
+      : undefined;
   const { request, paymentId } = await client.awardQuote({
     requestId: `award-sdk-${name}`,
     quoteRequestId,
@@ -204,9 +237,9 @@ async function buildVector(gateway: FakeGateway, chain: Chain, route: Route): Pr
     ...(route === 'depositor' ? {} : { selectorSigner: reserveSigner }),
     solanaRpcUrl: 'http://solana-rpc.test',
     solanaClockReader: async () => BigInt(NOW / 1000),
+    ...(originator !== undefined ? { originator } : {}),
   });
 
-  const solana = chain.namespace === 'solana';
   const svm = solana ? { svmSignatureClusterId: 'devnet', svmSignatureDomainVersion: 5 } : {};
   const fq = quote.fulfillment_quote as { settler_address: string; source_amount: string };
   const expected: ReserveAuthExpectations = {
@@ -219,6 +252,12 @@ async function buildVector(gateway: FakeGateway, chain: Chain, route: Route): Pr
     reserver,
     ...svm,
   };
+  if (originator !== undefined) {
+    await verifyAwardPresentation(request.presentation, {
+      holder,
+      challenge: computeAwardHash(paymentId, quote.quote_id, fq.settler_address),
+    });
+  }
   const checker = route === 'contract-selector' ? contractChecker(walletOwner.address) : undefined;
   const verdict = await verifyReserveAuth(request.reserve_auth!, expected, checker);
   if (verdict.reason !== 'verified') {
@@ -330,7 +369,7 @@ describe('award SDK vectors', () => {
     expect(committed).toEqual(built);
   });
 
-  it('rows cover each chain with both routes and an EVM contract reserver', () => {
+  it('rows cover each chain with both routes and an EVM contract reserver, and a presentation on the depositor route', () => {
     expect(built.vectors.map((v) => v.name)).toEqual([
       'eip155-depositor',
       'eip155-selector',
@@ -341,6 +380,7 @@ describe('award SDK vectors', () => {
       'solana-selector',
     ]);
     for (const v of built.vectors) {
+      expect(Object.keys(v.award as object).includes('presentation')).toBe(v.route === 'depositor');
       expect(v.tampered.map((t) => t.field)).toEqual(['settler', 'sourceAmount']);
       expect(v.tampered.map((t) => t.reason)).toEqual([
         'settler_mismatch',

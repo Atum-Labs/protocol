@@ -107,6 +107,11 @@ fund the deposit: its source token balance, or its Permit2 approval, is below th
 this payment needs. Fix the paying account, then submit with a new \`request_id\`;
 re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\` and
 \`idempotent_replay\` \`true\`.
+
+With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
+before making any deposit because it could no longer pay it out. Submit with a new
+\`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
+and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists and
 may still settle (with \`code\` \`SETTLEMENT_OUTCOME_UNKNOWN\`, settlement may already have
@@ -226,7 +231,15 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request parameters',
-                501: 'Endpoint not yet implemented'
+                413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the request body is over the size limit. Nothing was
+prepared.
+`,
+                500: `Internal server error. Nothing was prepared and there is nothing to sign.
+`,
+                501: 'Endpoint not yet implemented',
+                503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+delay.
+`
             }
         });
     }
@@ -328,7 +341,9 @@ export class QuoteRequestsService {
      *
      * The collection window belongs to the BATCH, not to the request. Asking again with a
      * later `quote_deadline` does not extend a window already open; `quote_deadline` in the
-     * response is the batch's own, and `status` says whether collection is still running.
+     * response is the batch's own. On a replay, `status` is the batch's state now, the same
+     * value GET /v1/payments/quote-requests/{quoteRequestId} returns: a batch asked for
+     * earlier may already be `ready`, `awarded` or `expired`.
      *
      * What must NOT differ is the corridor's economics — source account and asset,
      * destination accounts and assets, `fulfillment_amount`, and `max_source_amount`.
@@ -340,10 +355,13 @@ export class QuoteRequestsService {
      * @param data The data for the request.
      * @param data.requestBody
      * @param data.wait Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
-     * @returns QuoteRequestResponse Quote-request resolved synchronously. `status` is `ready` when quotes were collected,
-     * or `collecting` when the sync wait cap fired before the quote deadline.
+     * @returns QuoteRequestResponse Quote-request resolved synchronously. For a new batch, `status` is `ready` when
+     * collection completed, or `collecting` when the sync wait cap fired before the quote
+     * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
      *
-     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously.
+     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously. On a replay
+     * (`idempotent_replay` `true`), `status` is the batch's state now.
+     *
      * @throws ApiError
      */
     public createQuoteRequest(data: CreateQuoteRequestData): CancelablePromise<CreateQuoteRequestResponse> {
@@ -520,6 +538,11 @@ could not fund the deposit: its source token balance, or its Permit2 approval, i
 the chosen quote's \`source_amount\`. The quote request stays awarded, so fix the paying
 account, then open a new quote request; re-sending the same award answers \`200\` with
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+
+With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
+before making any deposit because it could no longer pay the chosen quote out. The quote
+request stays awarded, so open a new quote request; re-sending the same award answers
+\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists
 and may still settle, so read GET /v1/payments/{paymentId}/status before acting.

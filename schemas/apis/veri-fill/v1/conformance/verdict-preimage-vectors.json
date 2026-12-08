@@ -86,7 +86,7 @@
         "finality_policy": "confirmations:19",
         "transaction_hash": "0xcf5cea05000000000000000000000000000000000000000000000000000000ab",
         "fulfiller": "TLZVYZskxoJt4M4bYHPJm5hdM4ZAhcC25i",
-        "signature_scheme": "tip191-secp256k1",
+        "signature_scheme": "tip712-secp256k1",
         "signature": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd1c"
       },
       "byteLength": 460,
@@ -208,5 +208,5 @@
       "value": "0x742d35cc6634c0532925a3b844bc9e7595f0beb4\u0000"
     }
   ],
-  "_signatureNote": "Each accept vector carries a placeholder `signature` of the correct length for its `signature_scheme`, so the verdict object is complete against the component's required list. It is NOT a real signature and NOT an input to the preimage: `signature` and `signature_scheme` are the envelope. These vectors pin the preimage bytes only. The preimage is what tip191-secp256k1 and ed25519-raw sign. eip155 verdicts are signed as EIP-712 typed data instead, so the eip155 vectors here pin the framing, which renders identically on every chain, and are NOT a signing input. Real signatures, and the EIP-712 digests eip155 verdicts are signed over, are pinned by verdict-signature-vectors.json."
+  "_signatureNote": "Each accept vector carries a placeholder `signature` of the correct length for its `signature_scheme`, so the verdict object is complete against the component's required list. It is NOT a real signature and NOT an input to the preimage: `signature` and `signature_scheme` are the envelope. These vectors pin the preimage bytes only. The preimage is what ed25519-raw signs. eip155 and tron verdicts are signed as EIP-712 and TIP-712 typed data instead, so the eip155 and tron vectors here pin the framing, which renders identically on every chain, and are NOT a signing input. Real signatures, and the typed-data digests eip155 and tron verdicts are signed over, are pinned by verdict-signature-vectors.json."
 }

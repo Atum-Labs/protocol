@@ -24,4 +24,5 @@ test schemas/declarations/PaymentRequest/v1/bindings/go
 test schemas/declarations/PaymentRequest/v1/bindings/go/sender-auth
 test schemas/declarations/PaymentRequest/v1/bindings/go/signing
 test schemas/declarations/PaymentRequestEnvelope/v1/bindings/go
+test schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing
 test schemas/declarations/SettlementResult/v1/bindings/go/signing

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	fqe "github.com/atum-labs/protocol/schemas/declarations/FulfillmentQuoteEnvelope/v1/bindings/go/generated"
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 )
 
@@ -508,6 +509,48 @@ func TestConformance_VerifyPREDeclarationTypeRequired(t *testing.T) {
 	}
 	if !errors.Is(err, ErrVPDeclarationTypeMismatch) {
 		t.Fatalf("expected ErrVPDeclarationTypeMismatch, got %v", err)
+	}
+}
+
+// A type name the envelope's contexts do not define, appended after signing, is refused on
+// each cryptosuite, whether or not the verifier expects that name. The TypeScript verifier
+// runs the same cases.
+func TestConformance_VerifyPREWithUndefinedTypeAppended(t *testing.T) {
+	for _, tc := range []struct{ fixture, holder string }{
+		{"secp256k1-go-pre-vp.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+		{"ed25519-go-pre-vp.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+	} {
+		var parsed map[string]any
+		if err := json.Unmarshal(readFixture(t, tc.fixture), &parsed); err != nil {
+			t.Fatalf("parse %s: %v", tc.fixture, err)
+		}
+		signed, err := json.Marshal(parsed)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if _, err := VerifyVP(signed, vpHappyOptsPRE(t, tc.holder)); err != nil {
+			t.Fatalf("%s as signed: %v", tc.fixture, err)
+		}
+		for _, c := range []struct{ appended, expected string }{
+			{"FulfillmentQuoteEnvelope", "FulfillmentQuoteEnvelope"},
+			{"FulfillmentQuoteEnvelope", "PaymentRequestEnvelope"},
+			{"Unknown", "PaymentRequestEnvelope"},
+		} {
+			var doc map[string]any
+			if err := json.Unmarshal(signed, &doc); err != nil {
+				t.Fatalf("parse %s: %v", tc.fixture, err)
+			}
+			doc["type"] = append(doc["type"].([]any), c.appended)
+			relabeled, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			opts := vpHappyOptsPRE(t, tc.holder)
+			opts.ExpectedDeclarationType = c.expected
+			if _, err := VerifyVP(relabeled, opts); err == nil {
+				t.Fatalf("%s with %q appended, expecting %q: verified", tc.fixture, c.appended, c.expected)
+			}
+		}
 	}
 }
 
@@ -1150,11 +1193,10 @@ func TestConformance_VPSuppliedTypeAliasIsChecked(t *testing.T) {
 	}
 }
 
-// TestConformance_VPSuppliedContextAliasIsChecked: a partner context term
-// that stands for the reserved type's IRI makes the credential reserved:
-// with that context supplied it is refused on its unlisted issuer, and
-// trusting that issuer too makes it verify with both credentials checked.
-func TestConformance_VPSuppliedContextAliasIsChecked(t *testing.T) {
+// TestConformance_VPSuppliedContextAliasIsRefused: a partner context with a
+// term that stands for the reserved type's IRI is refused before anything is
+// verified.
+func TestConformance_VPSuppliedContextAliasIsRefused(t *testing.T) {
 	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
 	contexts := partnerContexts(t, "https://partner.example/membership/v1", "partner-membership-v1-context.jsonld")
 	for _, signer := range []string{"go", "ts"} {
@@ -1164,7 +1206,344 @@ func TestConformance_VPSuppliedContextAliasIsChecked(t *testing.T) {
 			opts := vpHappyOpts(t, holder)
 			opts.RequiredVCTypes = []string{"KnownToAtumVerifiableCredential"}
 			opts.ExtraCredentialContexts = contexts
-			assertCheckedNotPassedThrough(t, signed, opts, pinnedConformanceIssuer)
+			if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrCredentialContextRefused) {
+				t.Fatalf("VerifyVP(%s): want ErrCredentialContextRefused, got %v", file, err)
+			}
+		})
+	}
+}
+
+// The partner fixtures: a credential under a partner's own context, signed in
+// each language with that context supplied, alone and inside a
+// PaymentRequestEnvelope. The TS conformance suite asserts the same verdicts.
+const conformancePartnerContextURL = "https://partner.example/credentials/v1"
+
+var conformancePartnerSuites = []struct {
+	suite, sidecar, holder string
+}{
+	{"secp256k1", "vc-issuer-secp256k1.jwk.json", "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"},
+	{"ed25519", "vc-issuer-ed25519.jwk.json", "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"},
+}
+
+// TestConformance_PartnerVCProof: each language's partner credential verifies
+// in Go with the partner context and is refused without it, and its signature
+// covers riskScore, a term the partner context defines.
+func TestConformance_PartnerVCProof(t *testing.T) {
+	contexts := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, s := range conformancePartnerSuites {
+		for _, signer := range []string{"go", "ts"} {
+			file := s.suite + "-" + signer + "-vc-proof-partner.json"
+			t.Run(file, func(t *testing.T) {
+				raw := readFixture(t, file)
+				resolver := jwkSidecarResolver(t, s.sidecar)
+				opts := VerifyVCProofOptions{Context: testCtx(), ExtraCredentialContexts: contexts}
+				if err := VerifyVCProof(mustUnmarshalVC(t, raw), raw, resolver, opts); err != nil {
+					t.Fatalf("VerifyVCProof(%s) with the partner context: %v", file, err)
+				}
+				err := VerifyVCProof(mustUnmarshalVC(t, raw), raw, resolver, VerifyVCProofOptions{Context: testCtx()})
+				if err == nil || !strings.Contains(err.Error(), conformancePartnerContextURL) {
+					t.Fatalf("VerifyVCProof(%s) without the partner context = %v, want a refusal naming it", file, err)
+				}
+
+				var doc map[string]any
+				if err := json.Unmarshal(raw, &doc); err != nil {
+					t.Fatalf("unmarshal %s: %v", file, err)
+				}
+				if got := doc["credentialSubject"].(map[string]any)["riskScore"]; got != "low" {
+					t.Fatalf("%s carries riskScore %v, want low", file, got)
+				}
+				flipped := cloneJSONMap(t, doc)
+				flipped["credentialSubject"].(map[string]any)["riskScore"] = "high"
+				flippedRaw, err := json.Marshal(flipped)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				err = VerifyVCProof(mustUnmarshalVC(t, flippedRaw), flippedRaw, resolver, opts)
+				if !errors.Is(err, ErrVPVCSignatureInvalid) {
+					t.Errorf("VerifyVCProof with riskScore high = %v, want ErrVPVCSignatureInvalid", err)
+				}
+			})
+		}
+	}
+}
+
+// TestConformance_Ed25519PartnerFixturesAreByteIdentical: both languages sign
+// the ed25519 partner credential and the envelope carrying it to the same
+// bytes (RFC 8032).
+func TestConformance_Ed25519PartnerFixturesAreByteIdentical(t *testing.T) {
+	for _, s := range conformancePartnerSuites[1:] {
+		for _, kind := range []string{"vc-proof-partner", "pre-vp-partner"} {
+			goSigned := readFixture(t, s.suite+"-go-"+kind+".json")
+			tsSigned := readFixture(t, s.suite+"-ts-"+kind+".json")
+			if !bytes.Equal(goSigned, tsSigned) {
+				t.Errorf("%s %s fixtures byte-diverged:\n  go (first 200): %s\n  ts (first 200): %s",
+					s.suite, kind, prefix(goSigned, 200), prefix(tsSigned, 200))
+			}
+		}
+	}
+}
+
+// TestConformance_Ed25519ProofValueIsReadByItsExactName: a credential proof's
+// proofValue under another letter case is no proofValue; the TS suite asserts
+// the same.
+func TestConformance_Ed25519ProofValueIsReadByItsExactName(t *testing.T) {
+	contexts := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, signer := range []string{"go", "ts"} {
+		var vc map[string]any
+		if err := json.Unmarshal(readFixture(t, "ed25519-"+signer+"-vc-proof-partner.json"), &vc); err != nil {
+			t.Fatal(err)
+		}
+		proof := vc["proof"].(map[string]any)
+		proof["ProofValue"] = proof["proofValue"]
+		delete(proof, "proofValue")
+		raw, err := json.Marshal(vc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = VerifyVCProof(mustUnmarshalVC(t, raw), raw, jwkSidecarResolver(t, "vc-issuer-ed25519.jwk.json"),
+			VerifyVCProofOptions{Context: testCtx(), ExtraCredentialContexts: contexts})
+		if !errors.Is(err, ErrMissingSignatureMaterial) {
+			t.Errorf("%s: want ErrMissingSignatureMaterial, got %v", signer, err)
+		}
+	}
+}
+
+// TestConformance_PartnerPREVP: a PaymentRequestEnvelope carrying the pinned
+// credential and a partner credential about the holder verifies with every
+// credential checked, and only with the partner context; the partner
+// credential's own proof verifies too.
+func TestConformance_PartnerPREVP(t *testing.T) {
+	contexts := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, s := range conformancePartnerSuites {
+		for _, signer := range []string{"go", "ts"} {
+			file := s.suite + "-" + signer + "-pre-vp-partner.json"
+			t.Run(file, func(t *testing.T) {
+				signed := readFixture(t, file)
+				opts := vpHappyOptsPRE(t, s.holder)
+				opts.ExtraCredentialContexts = contexts
+				res, err := VerifyVP(signed, opts)
+				if err != nil {
+					t.Fatalf("VerifyVP(%s) with the partner context: %v", file, err)
+				}
+				if res.Holder != s.holder || len(res.AttestedClaims) != 2 || len(res.PassThroughClaims) != 0 {
+					t.Fatalf("VerifyVP(%s) = holder %s, %d attested, %d passed through; want %s, 2, 0",
+						file, res.Holder, len(res.AttestedClaims), len(res.PassThroughClaims), s.holder)
+				}
+				partner := res.AttestedClaims[1]
+				if !strings.Contains(string(partner), `"PartnerAttestationCredential"`) {
+					t.Fatalf("attested credential 1 is not the partner credential: %s", partner)
+				}
+				vcOpts := VerifyVCProofOptions{Context: testCtx(), ExtraCredentialContexts: contexts}
+				if err := VerifyVCProof(mustUnmarshalVC(t, partner), partner, jwkSidecarResolver(t, s.sidecar), vcOpts); err != nil {
+					t.Fatalf("VerifyVCProof(the partner credential in %s): %v", file, err)
+				}
+
+				// A partner credential declaring a required type has its proof checked under the
+				// same contexts.
+				checked := opts
+				checked.RequiredVCTypes = []string{"PartnerAttestationCredential"}
+				checked.VerifyVCProofs = jwkSidecarResolver(t, s.sidecar)
+				res, err = VerifyVP(signed, checked)
+				if err != nil {
+					t.Fatalf("VerifyVP(%s) with the partner context and proof checking: %v", file, err)
+				}
+				if len(res.AttestedClaims) != 1 || len(res.PassThroughClaims) != 1 {
+					t.Fatalf("VerifyVP(%s) with the partner type required = %d attested, %d passed through; want 1, 1",
+						file, len(res.AttestedClaims), len(res.PassThroughClaims))
+				}
+
+				// VerifyVP refuses what CheckCredentialContexts refuses.
+				httpURL := opts
+				httpURL.ExtraCredentialContexts = map[string]any{
+					"http://partner.example/credentials/v1": contexts[conformancePartnerContextURL],
+				}
+				if _, err := VerifyVP(signed, httpURL); !errors.Is(err, ErrCredentialContextRefused) {
+					t.Errorf("VerifyVP(%s) with an http:// context: want ErrCredentialContextRefused, got %v", file, err)
+				}
+
+				without := opts
+				without.ExtraCredentialContexts = nil
+				if _, err := VerifyVP(signed, without); err == nil {
+					t.Errorf("VerifyVP(%s) accepted the envelope without the partner context", file)
+				}
+				otherChallenge := opts
+				otherChallenge.ExpectedChallenge = "req-fixture-2"
+				if _, err := VerifyVP(signed, otherChallenge); err == nil {
+					t.Errorf("VerifyVP(%s) accepted the envelope for another challenge", file)
+				}
+			})
+		}
+	}
+}
+
+// TestConformance_CredentialContextDocumentRefusals: Go gives every row of the
+// committed table its verdict; the TS suite asserts the same table. Each
+// row's context is JSON text, the @context of a document supplied under a
+// partner URL.
+func TestConformance_CredentialContextDocumentRefusals(t *testing.T) {
+	var table struct {
+		Contexts []struct {
+			Name    string `json:"name"`
+			Context string `json:"context"`
+			Refused bool   `json:"refused"`
+		} `json:"contexts"`
+	}
+	if err := json.Unmarshal(readFixture(t, "credential-context-document-refusals.json"), &table); err != nil {
+		t.Fatalf("parse the refusal table: %v", err)
+	}
+	if len(table.Contexts) == 0 {
+		t.Fatal("the refusal table has no rows")
+	}
+	for _, row := range table.Contexts {
+		t.Run(row.Name, func(t *testing.T) {
+			var ctx any
+			if err := json.Unmarshal([]byte(row.Context), &ctx); err != nil {
+				t.Fatalf("parse the row's context: %v", err)
+			}
+			err := CheckCredentialContexts(map[string]any{conformancePartnerContextURL: map[string]any{"@context": ctx}})
+			if refused := err != nil; refused != row.Refused {
+				t.Fatalf("refused = %v, want %v (err: %v)", refused, row.Refused, err)
+			}
+			if err != nil && !errors.Is(err, ErrCredentialContextRefused) {
+				t.Fatalf("err = %v, want ErrCredentialContextRefused", err)
+			}
+		})
+	}
+}
+
+// TestConformance_CredentialContextRefusals: Go gives every row of the
+// committed table its verdict; the TS suite asserts the same table.
+func TestConformance_CredentialContextRefusals(t *testing.T) {
+	var table struct {
+		URLs []struct {
+			URL     string `json:"url"`
+			Refused bool   `json:"refused"`
+			Why     string `json:"why"`
+		} `json:"urls"`
+	}
+	if err := json.Unmarshal(readFixture(t, "credential-context-refusals.json"), &table); err != nil {
+		t.Fatalf("parse the refusal table: %v", err)
+	}
+	document := partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")[conformancePartnerContextURL]
+	for _, row := range table.URLs {
+		t.Run(row.URL, func(t *testing.T) {
+			err := CheckCredentialContexts(map[string]any{row.URL: document})
+			if row.Refused && !errors.Is(err, ErrCredentialContextRefused) {
+				t.Errorf("accepted, want refused (%s): %v", row.Why, err)
+			}
+			if !row.Refused && err != nil {
+				t.Errorf("refused, want accepted (%s): %v", row.Why, err)
+			}
+		})
+	}
+}
+
+// envelopeDecodeRow is one row of envelope-decode-refusals.json.
+type envelopeDecodeRow struct {
+	Name     string          `json:"name"`
+	At       string          `json:"at"`
+	Member   string          `json:"member"`
+	Value    json.RawMessage `json:"value"`
+	Absent   bool            `json:"absent"`
+	Rename   string          `json:"rename"`
+	Whole    json.RawMessage `json:"whole"`
+	Copies   int             `json:"copies"`
+	Refused  bool            `json:"refused"`
+	Accepted bool            `json:"accepted"`
+}
+
+// applyEnvelopeDecodeRow changes the parsed envelope as the row says; the TS
+// suite applies the same rules.
+func applyEnvelopeDecodeRow(t *testing.T, doc map[string]any, row envelopeDecodeRow) {
+	t.Helper()
+	decode := func(raw json.RawMessage) any {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatalf("row %q: %v", row.Name, err)
+		}
+		return v
+	}
+	vcs := doc["verifiableCredential"].([]any)
+	if row.Whole != nil {
+		vcs[1] = decode(row.Whole)
+		return
+	}
+	if row.Copies > 0 {
+		copies := make([]any, row.Copies)
+		for i := range copies {
+			copies[i] = vcs[1]
+		}
+		doc["verifiableCredential"] = copies
+		return
+	}
+	target := map[string]map[string]any{
+		"envelope":         doc,
+		"proof":            doc["proof"].(map[string]any),
+		"credential":       vcs[1].(map[string]any),
+		"first credential": vcs[0].(map[string]any),
+	}[row.At]
+	switch {
+	case row.Absent:
+		delete(target, row.Member)
+	case row.Rename != "":
+		value := target[row.Member]
+		if row.Value != nil {
+			value = decode(row.Value)
+		}
+		delete(target, row.Member)
+		target[row.Rename] = value
+	default:
+		target[row.Member] = decode(row.Value)
+	}
+}
+
+// TestConformance_EnvelopeDecodeRefusals: Go refuses while decoding exactly the
+// rows the committed table marks refused, a credential row's credential on its
+// own too, and accepts exactly the rows marked accepted; the TS suite asserts
+// the same table.
+func TestConformance_EnvelopeDecodeRefusals(t *testing.T) {
+	var table struct {
+		Rows []envelopeDecodeRow `json:"rows"`
+	}
+	if err := json.Unmarshal(readFixture(t, "envelope-decode-refusals.json"), &table); err != nil {
+		t.Fatalf("parse the table: %v", err)
+	}
+	if len(table.Rows) == 0 {
+		t.Fatal("the table has no rows")
+	}
+	base := readFixture(t, "secp256k1-ts-pre-vp-partner.json")
+	opts := vpHappyOptsPRE(t, conformancePartnerSuites[0].holder)
+	opts.ExtraCredentialContexts = partnerContexts(t, conformancePartnerContextURL, "partner-credentials-v1-context.jsonld")
+	for _, row := range table.Rows {
+		t.Run(row.Name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(base, &doc); err != nil {
+				t.Fatal(err)
+			}
+			applyEnvelopeDecodeRow(t, doc, row)
+			changed, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = VerifyVP(changed, opts)
+			refused := err != nil && strings.Contains(err.Error(), "failed to parse FulfillmentQuoteEnvelope")
+			if refused != row.Refused {
+				t.Errorf("refused while decoding = %v, want %v (err: %v)", refused, row.Refused, err)
+			}
+			if accepted := err == nil; accepted != row.Accepted {
+				t.Errorf("accepted = %v, want %v (err: %v)", accepted, row.Accepted, err)
+			}
+			if row.At != "credential" {
+				return
+			}
+			vc, err := json.Marshal(doc["verifiableCredential"].([]any)[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var typed fqe.VerifiableCredential
+			if alone := json.Unmarshal(vc, &typed) != nil; alone != row.Refused {
+				t.Errorf("credential on its own refused while decoding = %v, want %v", alone, row.Refused)
+			}
 		})
 	}
 }

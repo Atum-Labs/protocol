@@ -107,19 +107,28 @@ function resourceOf(context: SchemePaymentRequiredContext): string {
 }
 
 /**
- * One source chain the merchant accepts payment from.
+ * A token the payer may fund with on a source chain.
  *
  * @public
  */
-export interface AtumEscrowSource {
+export interface AtumEscrowSourceAsset {
   /** Source token contract the payer funds with, on this network. */
   asset: string;
-  /** Source-chain escrow contract; funds lock here, and it is the x402 `payTo` for this option. */
-  escrow: string;
   /** Ticker of the source token, compared with the destination's to establish they are the same money. */
   symbol: string;
   /** Decimals of the source token: the unit its atomic amounts are counted in. */
   decimals: number;
+}
+
+/**
+ * What every token on a source chain shares: they lock in the same escrow, under the same
+ * signature domain and depositRequestHash versions, all of which belong to the escrow contract.
+ *
+ * @public
+ */
+export interface AtumEscrowSourceEscrow {
+  /** Source-chain escrow contract; funds lock here, and it is the x402 `payTo` for this option. */
+  escrow: string;
   /**
    * Solana source only: cluster name for the V3 escrow signature domain. Lives on the
    * source (not the merchant top level) because it is a property of the source chain's
@@ -142,6 +151,26 @@ export interface AtumEscrowSource {
 }
 
 /**
+ * One source chain the merchant accepts payment from: its escrow, and either one token (`asset`,
+ * `symbol`, `decimals`) or a list of them (`assets`), never both. Each 402 offers exactly one token;
+ * a route on a source listing several names which with `extra.sourceAsset` (see
+ * {@link atumEscrowPrice}).
+ *
+ * @public
+ */
+export type AtumEscrowSource = AtumEscrowSourceEscrow &
+  (
+    | (AtumEscrowSourceAsset & { assets?: undefined })
+    | {
+        /** The tokens the payer may fund with on this network, each with its own decimals. */
+        assets: ReadonlyArray<AtumEscrowSourceAsset>;
+        asset?: undefined;
+        symbol?: undefined;
+        decimals?: undefined;
+      }
+  );
+
+/**
  * Corridor configuration for {@link AtumEscrowServerScheme}. The merchant's
  * receive-side and the corridor's contract/role addresses are supplied here
  * rather than derived from the route price.
@@ -160,9 +189,14 @@ export interface AtumEscrowServerConfig {
     symbol: string;
     decimals: number;
   };
-  /** Exact amount the merchant receives, in atomic units of the destination token. */
-  fulfillmentAmount: string;
-  /** Markup added over `fulfillmentAmount` to derive each source cap, in basis points (e.g. `300` = 3%). */
+  /**
+   * Default amount the merchant receives, in atomic units of the destination token: what
+   * {@link atumEscrowPrice} prices a route at when the route names no amount of its own. A route
+   * priced with its own amount receives that amount instead. Omit it to require every route to
+   * name its amount.
+   */
+  fulfillmentAmount?: string;
+  /** Markup added over the fulfillment to derive each source cap, in basis points (e.g. `300` = 3%). */
   markupBps: number;
   /** Destination-chain fulfillment proxy contract. */
   fulfillmentProxy: string;
@@ -213,15 +247,27 @@ const CHAIN_ADDRESS = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44}|[GC][A-Z2
 const STELLAR_MAX_FULFILLMENT_DEADLINE_SECS = 86_400;
 const CAIP2 = /^[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}$/;
 const AMOUNT = /^[0-9]+$/;
+/**
+ * A route's own amount: published verbatim as `extra.atum.fulfillmentAmount`, so canonical, and
+ * positive, so a mistyped price cannot make a route free.
+ */
+const ROUTE_AMOUNT = /^[1-9][0-9]*$/;
 const SYMBOL = z.string().min(1);
 const DECIMALS = z.number().int().min(0).max(MAX_TOKEN_DECIMALS);
+const SOURCE_ASSET = z.object({
+  asset: z.string().regex(CHAIN_ADDRESS),
+  symbol: SYMBOL,
+  decimals: DECIMALS,
+});
 
 /**
  * Runtime validation of the corridor config: a misconfigured merchant fails loudly
  * at construction rather than emitting a malformed 402. Config is operator input,
- * not a wire type, so it has no JSON Schema — Zod is the right tool here. Assigning
- * the parsed result to an {@link AtumEscrowServerConfig}-typed field also makes the
- * compiler check this schema against the interface, so the two cannot drift.
+ * not a wire type, so it has no JSON Schema — Zod is the right tool here. Parsing ends by writing
+ * every source in the list form, so the rest of the scheme reads one shape. The type checks below
+ * hold the schema to {@link AtumEscrowServerConfig} both ways: every value the interface's types
+ * admit is one the schema accepts and keeps, and the parsed output is itself a valid config. Value
+ * rules (patterns, ranges, the relationship checks) are runtime-only.
  */
 const ConfigSchema = z
   .object({
@@ -232,7 +278,7 @@ const ConfigSchema = z
       symbol: SYMBOL,
       decimals: DECIMALS,
     }),
-    fulfillmentAmount: z.string().regex(AMOUNT),
+    fulfillmentAmount: z.string().regex(AMOUNT).optional(),
     markupBps: z.number().int().min(0),
     fulfillmentProxy: z.string().regex(CHAIN_ADDRESS),
     reserver: z.string().regex(CHAIN_ADDRESS),
@@ -243,10 +289,12 @@ const ConfigSchema = z
     sources: z.record(
       z.string().regex(CAIP2),
       z.object({
-        asset: z.string().regex(CHAIN_ADDRESS),
+        // One token flat, or several in `assets`; which of the two is a relationship check below.
+        asset: z.string().regex(CHAIN_ADDRESS).optional(),
+        symbol: SYMBOL.optional(),
+        decimals: DECIMALS.optional(),
+        assets: z.array(SOURCE_ASSET).readonly().optional(),
         escrow: z.string().regex(CHAIN_ADDRESS),
-        symbol: SYMBOL,
-        decimals: DECIMALS,
         // Solana sources only: the escrow signature-domain (V3). Absent for EVM/Tron.
         svmSignatureClusterId: z.string().optional(),
         svmSignatureDomainVersion: z.number().int().min(1).max(255).optional(),
@@ -260,7 +308,7 @@ const ConfigSchema = z
           .optional(),
       }),
     ),
-    pegGroups: z.array(z.array(SYMBOL)).optional(),
+    pegGroups: z.array(z.array(SYMBOL).readonly()).readonly().optional(),
   })
   // Relationship checks the per-field shapes above cannot express — caught at construction
   // (boot) so a misconfigured merchant fails fast with an actionable error, instead of
@@ -275,6 +323,39 @@ const ConfigSchema = z
     // The fields are optional on the shape (EVM/Tron omit them), so this solana-only
     // requirement is a relationship check, not a per-field one.
     for (const [network, source] of Object.entries(c.sources)) {
+      const flat = [source.asset, source.symbol, source.decimals].filter((f) => f !== undefined);
+      if (source.assets !== undefined && flat.length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `source ${network} sets both asset and assets; list every token in assets`,
+          path: ['sources', network],
+        });
+      } else if (source.assets === undefined && flat.length < 3) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `source ${network} needs asset, symbol and decimals, or an assets list`,
+          path: ['sources', network],
+        });
+      } else if (source.assets !== undefined) {
+        if (source.assets.length === 0) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `source ${network} lists no assets`,
+            path: ['sources', network, 'assets'],
+          });
+        }
+        // A token listed twice would offer one money under two entries that could disagree on
+        // its symbol or decimals, and a route's selector could not say which it means.
+        source.assets.forEach((token, i) => {
+          if (source.assets!.slice(0, i).some((t) => caipEqual(network, t.asset, token.asset))) {
+            ctx.addIssue({
+              code: 'custom',
+              message: `source ${network} lists token ${token.asset} more than once`,
+              path: ['sources', network, 'assets', i],
+            });
+          }
+        });
+      }
       if (
         network.split(':')[0] === 'solana' &&
         (source.svmSignatureClusterId === undefined ||
@@ -301,15 +382,62 @@ const ConfigSchema = z
         });
       }
     }
-  });
+  })
+  .transform((c) => ({
+    ...c,
+    sources: Object.fromEntries(
+      Object.entries(c.sources).map(([network, { asset, symbol, decimals, assets, ...escrow }]) => [
+        network,
+        {
+          ...escrow,
+          // The relationship check above admits the flat form only with all three fields present.
+          assets: assets?.map((token) => ({ ...token })) ?? [
+            { asset: asset!, symbol: symbol!, decimals: decimals! },
+          ],
+        },
+      ]),
+    ),
+  }));
+
+type ParsedConfig = z.output<typeof ConfigSchema>;
+type ParsedSource = ParsedConfig['sources'][string];
+/**
+ * Fails to compile when the parsed config is not itself a valid {@link AtumEscrowServerConfig}:
+ * for instance a required field the interface declares, at any depth, that the schema does not
+ * produce.
+ */
+type OutputFitsInterface = ParsedConfig extends AtumEscrowServerConfig ? true : never;
+const outputFitsInterface: OutputFitsInterface = true;
+void outputFitsInterface;
+/**
+ * Fails to compile when a field both declare has an interface type the schema's input refuses.
+ * Structural, so it cannot see a field only the interface declares; the next check does that.
+ */
+type ConfigAcceptsInterface =
+  AtumEscrowServerConfig extends z.input<typeof ConfigSchema> ? true : never;
+const configAcceptsInterface: ConfigAcceptsInterface = true;
+void configAcceptsInterface;
+/**
+ * Fails to compile when the interface declares a top-level field the schema does not read, which
+ * parsing would strip. `now` is a function, not wire data, and is captured beside the schema.
+ */
+type FieldsTheSchemaDrops = Exclude<
+  keyof AtumEscrowServerConfig,
+  keyof z.input<typeof ConfigSchema> | 'now'
+>;
+const noFieldDropped: [FieldsTheSchemaDrops] extends [never] ? true : never = true;
+void noFieldDropped;
 
 /**
- * Why the server refused its config. `INVALID_CONFIG` is a malformed field (the message names its
- * path); `ASSETS_NOT_COMPARABLE` is a source token that is not the same money as the destination;
- * `CAP_BELOW_PRICE` is a source whose cap, rounded down to a whole atomic unit, is worth less than
- * the fulfillment, so every fill would lose money and no settler would take it; `PRICE_CONFLICT`
- * is a route price that does not restate the corridor's fulfillment; `SOURCE_NOT_CONFIGURED` is a
- * route on a network the config offers no source for.
+ * Why the server refused its config or a route. `INVALID_CONFIG` is a malformed config field (the
+ * message names its path), a malformed {@link atumEscrowPrice} option, or a requirement this scheme
+ * did not price; `ASSETS_NOT_COMPARABLE` is a source token that is not the same money as the
+ * destination; `CAP_BELOW_PRICE` is a source token whose cap, rounded down to a whole atomic unit,
+ * is worth less than the fulfillment (the configured default, or a route's own amount), so every
+ * fill would lose money and no settler would take it; `PRICE_CONFLICT`
+ * is a route price that is not an atomic amount of the destination token, or one that names no
+ * source token on a source offering several; `SOURCE_NOT_CONFIGURED` is a route on a network, or
+ * naming a source token, the config does not offer.
  *
  * @public
  */
@@ -321,19 +449,24 @@ export type AtumEscrowConfigErrorCode =
   | 'SOURCE_NOT_CONFIGURED';
 
 /**
- * Thrown by {@link AtumEscrowServerScheme} for a config that cannot serve payers.
- * `INVALID_CONFIG`, `ASSETS_NOT_COMPARABLE` and `CAP_BELOW_PRICE` are thrown at construction, so
- * the merchant fails at boot. `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED` are thrown when a route
- * is priced: x402 never prices a route at boot, so a route whose price does not restate the
- * corridor, or whose network has no configured source, fails on its first request (an HTTP adapter
- * answers it with an error status) while the rest of the server keeps serving.
+ * Thrown by {@link AtumEscrowServerScheme} and {@link atumEscrowPrice} for a config or route that
+ * cannot serve payers. `INVALID_CONFIG`, `ASSETS_NOT_COMPARABLE` and `CAP_BELOW_PRICE` are thrown at
+ * construction, so the merchant fails at boot, and `atumEscrowPrice` throws `INVALID_CONFIG` where
+ * the route table is built. `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED` are thrown when a route is
+ * priced, and so are `CAP_BELOW_PRICE` for a route's own amount and `INVALID_CONFIG` for a
+ * requirement this scheme did not price: x402 never prices a route at boot, so such a route fails
+ * on its first request (an HTTP adapter answers it with an error status) while the rest of the
+ * server keeps serving.
  *
  * @public
  */
 export class AtumEscrowConfigError extends Error {
   readonly code: AtumEscrowConfigErrorCode;
   /** The network at fault: the source for `ASSETS_NOT_COMPARABLE` and `CAP_BELOW_PRICE`, the
-   * priced network for `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED`. */
+   * priced network for `PRICE_CONFLICT` and `SOURCE_NOT_CONFIGURED`, the requirement's network for
+   * an `INVALID_CONFIG` from `enhancePaymentRequirements`, and the chain for one from
+   * {@link depositRequestHashVersionsFromDefaults}. Absent for a malformed config or
+   * {@link atumEscrowPrice} option. */
   readonly network?: string;
 
   constructor(init: { code: AtumEscrowConfigErrorCode; message: string; network?: string }) {
@@ -380,21 +513,81 @@ export function depositRequestHashVersionsFromDefaults(
 
 /**
  * The route price for a corridor: exactly what the merchant receives, as the destination token
- * and its atomic amount. A route priced with it cannot conflict with the scheme's config, because
- * it is derived from that config rather than restated beside it.
+ * and its atomic amount — the config's default `fulfillmentAmount`, or the route's own.
  *
  * @example
  * ```ts
- * const routes = { "GET /paid": { accepts: { scheme: "atum-escrow", network, payTo, price: atumEscrowPrice(config) } } };
+ * const routes = {
+ *   "GET /article": { accepts: { scheme: "atum-escrow", network, payTo, price: atumEscrowPrice(config) } },
+ *   "GET /report": { accepts: { scheme: "atum-escrow", network, payTo, price: atumEscrowPrice(config, { fulfillmentAmount: "25000000" }) } },
+ * };
  * ```
  *
+ * @param config - the scheme's config; only the destination token and the default amount are read
+ * @param options.fulfillmentAmount - this route's receive amount, in atomic units of the
+ *   destination token, in place of the config's default
+ * @param options.sourceAsset - the source token this route is paid in, when the route should
+ *   name it
+ * @throws {@link AtumEscrowConfigError} `INVALID_CONFIG` when neither the config nor the options
+ *   name an amount, or an option is malformed: so a route table built at boot fails there rather
+ *   than on the route's first request
  * @public
  */
-export function atumEscrowPrice(config: {
-  destination: { asset: string };
+export function atumEscrowPrice(
+  config: { destination: { asset: string }; fulfillmentAmount?: string },
+  options?: { fulfillmentAmount?: string; sourceAsset?: string },
+): AssetAmount {
+  const routeAmount: unknown = options?.fulfillmentAmount;
+  if (
+    routeAmount !== undefined &&
+    (typeof routeAmount !== 'string' || !ROUTE_AMOUNT.test(routeAmount))
+  ) {
+    throw new AtumEscrowConfigError({
+      code: 'INVALID_CONFIG',
+      message: `atum-escrow: fulfillmentAmount must be a positive integer in the destination token's atomic units, with no leading zeros; got ${describePrice(routeAmount)}`,
+    });
+  }
+  const sourceAsset: unknown = options?.sourceAsset;
+  if (sourceAsset !== undefined && (typeof sourceAsset !== 'string' || sourceAsset === '')) {
+    throw new AtumEscrowConfigError({
+      code: 'INVALID_CONFIG',
+      message: `atum-escrow: sourceAsset must name a source token; got ${describePrice(sourceAsset)}`,
+    });
+  }
+  const amount = options?.fulfillmentAmount ?? config.fulfillmentAmount;
+  if (amount === undefined) {
+    throw new AtumEscrowConfigError({
+      code: 'INVALID_CONFIG',
+      message:
+        'atum-escrow: the route names no fulfillmentAmount and the config has no default to price it at',
+    });
+  }
+  const price: AssetAmount = { asset: config.destination.asset, amount };
+  if (options?.sourceAsset !== undefined) price.extra = { sourceAsset: options.sourceAsset };
+  return price;
+}
+
+/**
+ * Where {@link AtumEscrowServerScheme.parsePrice} leaves the route's fulfillment and source token
+ * for {@link AtumEscrowServerScheme.enhancePaymentRequirements}. x402 hands the second hook only
+ * what it merged into the requirement's `extra`, and merges the route's own `extra` over it; a
+ * symbol key is one no route config can name, and one JSON never carries.
+ */
+const PRICED_FULFILLMENT = Symbol('atum-escrow priced fulfillment');
+
+/** What a route was priced at: the merchant's fulfillment, and the source token the payer funds. */
+interface PricedRoute {
   fulfillmentAmount: string;
-}): AssetAmount {
-  return { asset: config.destination.asset, amount: config.fulfillmentAmount };
+  sourceAsset: string;
+}
+
+function isPricedRoute(value: unknown): value is PricedRoute {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as PricedRoute).fulfillmentAmount === 'string' &&
+    typeof (value as PricedRoute).sourceAsset === 'string'
+  );
 }
 
 /**
@@ -413,22 +606,53 @@ function describePrice(price: unknown): string {
   }
 }
 
-/** The source cap for one source option, in that source token's atomic units. */
-function capFor(config: AtumEscrowServerConfig, source: AtumEscrowSource): bigint {
+/** The parts of the config the cap arithmetic reads. */
+type CapTerms = Pick<ParsedConfig, 'markupBps'> & {
+  destination: Pick<ParsedConfig['destination'], 'decimals' | 'symbol'>;
+};
+
+/** The source cap for a fulfillment paid in one source token, in that token's atomic units. */
+function capFor(config: CapTerms, fulfillmentAmount: string, token: AtumEscrowSourceAsset): bigint {
   return maxSourceAmount({
-    fulfillmentAmount: config.fulfillmentAmount,
+    fulfillmentAmount,
     markupBps: config.markupBps,
-    sourceDecimals: source.decimals,
+    sourceDecimals: token.decimals,
     destinationDecimals: config.destination.decimals,
   });
+}
+
+/**
+ * The cap for a fulfillment, refused when rounding it down to a whole source unit leaves it worth
+ * less than the fulfillment: with fewer source than destination decimals it can land below the
+ * price itself, and a cap no settler can fill fails every payment.
+ */
+function coveringCap(
+  config: CapTerms,
+  fulfillmentAmount: string,
+  token: AtumEscrowSourceAsset,
+  network: string,
+): bigint {
+  const cap = capFor(config, fulfillmentAmount, token);
+  const { destination } = config;
+  if (
+    cap * 10n ** BigInt(destination.decimals) <
+    BigInt(fulfillmentAmount) * 10n ** BigInt(token.decimals)
+  ) {
+    throw new AtumEscrowConfigError({
+      code: 'CAP_BELOW_PRICE',
+      network,
+      message: `atum-escrow: the cap for source ${network} rounds to ${cap} atomic units of ${token.symbol} (${token.asset}), worth less than the fulfillment of ${fulfillmentAmount} atomic units of ${destination.symbol}`,
+    });
+  }
+  return cap;
 }
 
 /**
  * The resource-server (merchant) side of the `atum-escrow` x402 scheme.
  *
  * Register one instance per corridor into an `x402ResourceServer`; it produces the
- * scheme-specific parts of the `402`: the source-side spend cap (the configured
- * receive amount plus a markup, in the source token's units), `payTo` pointing at
+ * scheme-specific parts of the `402`: the source-side spend cap (the route's receive
+ * amount plus a markup, in the selected source token's units), `payTo` pointing at
  * the source escrow, and the `extra.atum` block the client reads to build the
  * payment locally.
  *
@@ -466,7 +690,7 @@ function capFor(config: AtumEscrowServerConfig, source: AtumEscrowSource): bigin
 export class AtumEscrowServerScheme implements SchemeNetworkServer {
   readonly scheme = ATUM_ESCROW_SCHEME;
 
-  private readonly config: AtumEscrowServerConfig;
+  private readonly config: ParsedConfig;
   private readonly now: () => number;
 
   /**
@@ -475,7 +699,7 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
    * @throws {@link AtumEscrowConfigError} `INVALID_CONFIG` if the config is malformed (invalid
    *   address, non-positive deadline, missing token decimals, …), `ASSETS_NOT_COMPARABLE` if a
    *   source token is not the same money as the destination token, or `CAP_BELOW_PRICE` if a
-   *   source's cap would be worth less than the fulfillment
+   *   source token's cap would be worth less than the configured default `fulfillmentAmount`
    */
   constructor(config: AtumEscrowServerConfig) {
     const result = ConfigSchema.safeParse(config);
@@ -487,29 +711,23 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
     }
     const pegGroups = result.data.pegGroups ?? DEFAULT_PEG_GROUPS;
     const destination = result.data.destination;
-    for (const [network, source] of Object.entries(result.data.sources)) {
-      if (!comparable(source.symbol, destination.symbol, pegGroups)) {
-        throw new AtumEscrowConfigError({
-          code: 'ASSETS_NOT_COMPARABLE',
-          network,
-          message: `atum-escrow: source ${source.symbol} on ${network} is not the same money as destination ${destination.symbol} on ${destination.network}, so payers would refuse to price it`,
-        });
+    const sources = Object.entries(result.data.sources);
+    for (const [network, { assets }] of sources) {
+      for (const token of assets) {
+        if (!comparable(token.symbol, destination.symbol, pegGroups)) {
+          throw new AtumEscrowConfigError({
+            code: 'ASSETS_NOT_COMPARABLE',
+            network,
+            message: `atum-escrow: source ${token.symbol} (${token.asset}) on ${network} is not the same money as destination ${destination.symbol} on ${destination.network}, so payers would refuse to price it`,
+          });
+        }
       }
     }
-    // Rounding the cap down protects the payer, but with fewer source than destination decimals
-    // it can land below the price itself, and a cap no settler can fill fails every payment.
-    const fulfillment = BigInt(result.data.fulfillmentAmount);
-    for (const [network, source] of Object.entries(result.data.sources)) {
-      const cap = capFor(result.data, source);
-      if (
-        cap * 10n ** BigInt(destination.decimals) <
-        fulfillment * 10n ** BigInt(source.decimals)
-      ) {
-        throw new AtumEscrowConfigError({
-          code: 'CAP_BELOW_PRICE',
-          network,
-          message: `atum-escrow: the cap for source ${network} rounds to ${cap} atomic units of ${source.symbol}, worth less than the fulfillment of ${result.data.fulfillmentAmount} atomic units of ${destination.symbol}`,
-        });
+    // A default fulfillment is checked at boot; a route's own amount is checked when it is priced.
+    const fulfillmentAmount = result.data.fulfillmentAmount;
+    if (fulfillmentAmount !== undefined) {
+      for (const [network, { assets }] of sources) {
+        for (const token of assets) coveringCap(result.data, fulfillmentAmount, token, network);
       }
     }
     this.config = result.data;
@@ -519,70 +737,149 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
   }
 
   /** Resolve the configured source option for a network, or throw if none is offered. */
-  private sourceFor(network: string): AtumEscrowSource {
-    const source = this.config.sources[network];
-    if (!source) {
+  private sourceFor(network: string): {
+    source: ParsedSource;
+    tokens: readonly AtumEscrowSourceAsset[];
+  } {
+    // An own-key check: a plain object answers inherited names such as `constructor` too.
+    const source = Object.hasOwn(this.config.sources, network)
+      ? this.config.sources[network]
+      : undefined;
+    if (source === undefined) {
       throw new AtumEscrowConfigError({
         code: 'SOURCE_NOT_CONFIGURED',
         network,
         message: `atum-escrow: no source option configured for network ${network}`,
       });
     }
-    return source;
+    return { source, tokens: source.assets };
   }
 
   /**
-   * Convert the merchant's receive amount into the source-side spend cap.
+   * The source token a route is paid in: the one it names, or the only one its source offers. A
+   * source offering several is never defaulted, since the order of a config list would then
+   * decide what payers are charged in.
+   */
+  private tokenFor(
+    network: string,
+    tokens: readonly AtumEscrowSourceAsset[],
+    sourceAsset: string | undefined,
+  ): AtumEscrowSourceAsset {
+    if (sourceAsset !== undefined) {
+      const named = tokens.find((token) => caipEqual(network, token.asset, sourceAsset));
+      if (named === undefined) {
+        throw new AtumEscrowConfigError({
+          code: 'SOURCE_NOT_CONFIGURED',
+          network,
+          message: `atum-escrow: source token ${sourceAsset} is not configured for network ${network}`,
+        });
+      }
+      return named;
+    }
+    if (tokens.length === 1) return tokens[0]!;
+    throw new AtumEscrowConfigError({
+      code: 'PRICE_CONFLICT',
+      network,
+      message: `atum-escrow: the source for ${network} offers ${tokens.length} tokens (${tokens.map((t) => t.asset).join(', ')}); the route price must name one as extra.sourceAsset, as atumEscrowPrice(config, { sourceAsset }) does`,
+    });
+  }
+
+  /**
+   * Convert the route's receive amount into the source-side spend cap.
    *
    * @remarks
-   * For `atum-escrow` the authoritative receive amount is `config.fulfillmentAmount`, so the
-   * route `price` must restate it — {@link atumEscrowPrice} builds exactly that — and anything
-   * else is refused rather than silently overridden. A dollar price is refused too: converting
-   * it would assume the destination token's value.
+   * The route price is what the merchant receives: an atomic amount of the destination token,
+   * which {@link atumEscrowPrice} builds. A dollar price is refused: converting it would assume
+   * the destination token's value. So is a price in any other token, a non-canonical amount, and
+   * any field this scheme does not read, rather than silently ignoring it. The price may name the
+   * source token it is paid in as `extra.sourceAsset`.
    *
-   * The source cap is `fulfillmentAmount + markup`, converted from destination to source atomic
+   * The source cap is the fulfillment plus markup, converted from destination to source atomic
    * units and rounded down — the same arithmetic the payer's client bounds the cap with, so a
    * markup within the payer's allowance passes whenever the decimals declared here match the
    * ones the payer's trust source reports.
    *
-   * @param price - the route price; must equal {@link atumEscrowPrice} of this config
+   * @param price - the route price, as {@link atumEscrowPrice} builds it
    * @param network - the CAIP-2 source network the cap is quoted for
    * @returns the source asset and the atomic spend-cap amount
    * @throws {@link AtumEscrowConfigError} `SOURCE_NOT_CONFIGURED` if no source option is
-   *   configured for `network`, or `PRICE_CONFLICT` if `price` does not restate the corridor's
-   *   fulfillment
+   *   configured for `network` or the price names a source token it does not offer,
+   *   `PRICE_CONFLICT` if `price` is not an atomic amount of the destination token or names no
+   *   source token on a source offering several, or `CAP_BELOW_PRICE` if the rounded cap is worth
+   *   less than the route's fulfillment
    */
   async parsePrice(price: Price, network: Network): Promise<AssetAmount> {
-    const source = this.sourceFor(network);
-    if (!this.restatesFulfillment(price)) {
-      const { destination, fulfillmentAmount } = this.config;
+    const { tokens } = this.sourceFor(network);
+    const route = this.routePrice(price);
+    if (route === undefined) {
+      const { destination } = this.config;
       throw new AtumEscrowConfigError({
         code: 'PRICE_CONFLICT',
         network,
-        message: `atum-escrow: the route price for ${network} must be atumEscrowPrice(config), ${fulfillmentAmount} of ${destination.asset} on ${destination.network}; got ${describePrice(price)}`,
+        message: `atum-escrow: the route price for ${network} must be an atomic amount of ${destination.asset} on ${destination.network}, as atumEscrowPrice builds it; got ${describePrice(price)}`,
       });
     }
-    return {
-      asset: source.asset,
-      amount: capFor(this.config, source).toString(),
-    };
+    const token = this.tokenFor(network, tokens, route.sourceAsset);
+    const cap = coveringCap(this.config, route.fulfillmentAmount, token, network);
+    const parsed: AssetAmount = { asset: token.asset, amount: cap.toString() };
+    // Not enumerable, so the result compares and serializes as the bare asset and amount; x402
+    // reads `parsed.extra` by name and spreads it, which copies the symbol key inside.
+    Object.defineProperty(parsed, 'extra', {
+      value: {
+        [PRICED_FULFILLMENT]: {
+          fulfillmentAmount: route.fulfillmentAmount,
+          sourceAsset: token.asset,
+        } satisfies PricedRoute,
+      },
+      enumerable: false,
+    });
+    return parsed;
   }
 
   /**
-   * Whether a route price is exactly the corridor's fulfillment. Core reads only a price's
-   * `asset` and `amount`, so anything else on it — an `extra` included — would be dropped
-   * silently, and is refused instead.
+   * The fulfillment and source token a route price names, or `undefined` when it is not a price
+   * this scheme can honour. Core reads only a price's `asset` and `amount`, so any other field
+   * would be dropped silently, and is refused instead; the scheme itself reads `extra.sourceAsset`.
+   * The amount is published verbatim, so it must be canonical — except the configured default,
+   * which {@link atumEscrowPrice} restates exactly as the merchant wrote it.
    */
-  private restatesFulfillment(price: Price): boolean {
-    if (typeof price !== 'object' || price === null) return false;
+  private routePrice(
+    price: Price,
+  ): { fulfillmentAmount: string; sourceAsset?: string } | undefined {
+    if (typeof price !== 'object' || price === null) return undefined;
+    if (
+      !Object.keys(price).every((key) => key === 'asset' || key === 'amount' || key === 'extra')
+    ) {
+      return undefined;
+    }
     const { destination, fulfillmentAmount } = this.config;
-    return (
-      Object.keys(price).every((key) => key === 'asset' || key === 'amount' || key === 'extra') &&
-      price.extra === undefined &&
-      typeof price.asset === 'string' &&
-      caipEqual(destination.network, price.asset, destination.asset) &&
-      price.amount === fulfillmentAmount
-    );
+    if (
+      typeof price.asset !== 'string' ||
+      !caipEqual(destination.network, price.asset, destination.asset)
+    ) {
+      return undefined;
+    }
+    const amount: unknown = price.amount;
+    if (
+      typeof amount !== 'string' ||
+      !(ROUTE_AMOUNT.test(amount) || amount === fulfillmentAmount)
+    ) {
+      return undefined;
+    }
+    const extra: unknown = price.extra;
+    if (extra === undefined) return { fulfillmentAmount: amount };
+    if (typeof extra !== 'object' || extra === null) return undefined;
+    const keys = Object.keys(extra);
+    const sourceAsset: unknown = (extra as { sourceAsset?: unknown }).sourceAsset;
+    if (
+      keys.length !== 1 ||
+      keys[0] !== 'sourceAsset' ||
+      typeof sourceAsset !== 'string' ||
+      sourceAsset === ''
+    ) {
+      return undefined;
+    }
+    return { fulfillmentAmount: amount, sourceAsset };
   }
 
   /**
@@ -595,10 +892,10 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
    * @throws if no configured token matches, rather than guessing a unit
    */
   getAssetDecimals(asset: string, network: string): number {
-    const source = this.config.sources[network];
-    if (source !== undefined && caipEqual(network, source.asset, asset)) {
-      return source.decimals;
-    }
+    const token = Object.hasOwn(this.config.sources, network)
+      ? this.config.sources[network]?.assets.find((t) => caipEqual(network, t.asset, asset))
+      : undefined;
+    if (token !== undefined) return token.decimals;
     // Core asks only about a requirement this scheme priced, whose asset is always a configured
     // source; the destination is answered for callers that use this method directly.
     const destination = this.config.destination;
@@ -617,24 +914,62 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
    * lock in escrow, not with the merchant — and adds the corridor data the payer needs to
    * build and sign the payment locally, with no gateway round-trip.
    *
-   * Everything in the block is configuration, so it is built here, once per requirement, and a
-   * rebuild reproduces it exactly. The inbound `extra` is spread rather than replaced, so
-   * a route-level `extra` supplied by the merchant survives into the 402.
+   * The fulfillment is the one {@link AtumEscrowServerScheme.parsePrice} priced the route at, so
+   * the requirement must be built from that call as `x402ResourceServer` builds it; its `amount`
+   * must be that fulfillment's cap, so the published fulfillment and cap cannot disagree. Everything else
+   * in the block is configuration, so a rebuild of the same route reproduces it exactly. The
+   * inbound `extra` is spread rather than replaced, so a route-level `extra` supplied by the
+   * merchant survives into the 402.
    *
    * @param paymentRequirements - the base requirement to enhance
    * @returns the requirement with `payTo` set and `extra.atum` attached
    * @throws {@link AtumEscrowConfigError} `SOURCE_NOT_CONFIGURED` if no source option is
-   *   configured for the requirement's network
+   *   configured for the requirement's network, or `INVALID_CONFIG` if it was not priced by
+   *   this scheme's `parsePrice`, or its asset and amount are not that price's source token and cap
    */
   async enhancePaymentRequirements(
     paymentRequirements: PaymentRequirements,
   ): Promise<PaymentRequirements> {
-    const source = this.sourceFor(paymentRequirements.network);
+    const network = paymentRequirements.network;
+    const { source, tokens } = this.sourceFor(network);
     if (hasAtumResource(paymentRequirements)) {
       throw new AtumEscrowConfigError({
         code: 'INVALID_CONFIG',
-        network: paymentRequirements.network,
+        network,
         message: `atum-escrow: a route may not set extra.${ATUM_RESOURCE_EXTRA_KEY}; the scheme binds each 402 to the requested page`,
+      });
+    }
+
+    const { [PRICED_FULFILLMENT]: priced, ...routeExtra } = (paymentRequirements.extra ??
+      {}) as Record<string | symbol, unknown>;
+    // No default stands in for a missing price: with fewer source than destination decimals two
+    // fulfillments can share a cap, so the cap check below could not tell a substituted
+    // fulfillment from the route's own.
+    if (!isPricedRoute(priced)) {
+      throw new AtumEscrowConfigError({
+        code: 'INVALID_CONFIG',
+        network,
+        message: `atum-escrow: this ${network} requirement was not priced by this scheme's parsePrice, or its extra was copied without the price parsePrice attached; build requirements through x402ResourceServer, which carries it`,
+      });
+    }
+    const { fulfillmentAmount } = priced;
+    // The token is the one the route's price selected, not merely one the source lists: two
+    // listed tokens of equal decimals share a cap, so the cap check alone would let one stand in
+    // for the other.
+    const token = tokens.find((t) => caipEqual(network, t.asset, priced.sourceAsset));
+    if (token === undefined || !caipEqual(network, token.asset, paymentRequirements.asset)) {
+      throw new AtumEscrowConfigError({
+        code: 'INVALID_CONFIG',
+        network,
+        message: `atum-escrow: the requirement asks for ${paymentRequirements.asset} on ${network}, but its route was priced in ${priced.sourceAsset}`,
+      });
+    }
+    const cap = capFor(this.config, fulfillmentAmount, token).toString();
+    if (paymentRequirements.amount !== cap) {
+      throw new AtumEscrowConfigError({
+        code: 'INVALID_CONFIG',
+        network,
+        message: `atum-escrow: the requirement asks ${paymentRequirements.amount} of ${paymentRequirements.asset} on ${network}, but a fulfillment of ${fulfillmentAmount} is capped at ${cap} of ${token.asset}`,
       });
     }
 
@@ -644,7 +979,7 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
         asset: this.config.destination.asset,
         address: this.config.destination.address,
       },
-      fulfillmentAmount: this.config.fulfillmentAmount,
+      fulfillmentAmount,
       escrow: source.escrow,
       fulfillmentProxy: this.config.fulfillmentProxy,
       reserver: this.config.reserver,
@@ -682,7 +1017,7 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
     return {
       ...paymentRequirements,
       payTo: source.escrow,
-      extra: { ...paymentRequirements.extra, atum },
+      extra: { ...routeExtra, atum },
     };
   }
 

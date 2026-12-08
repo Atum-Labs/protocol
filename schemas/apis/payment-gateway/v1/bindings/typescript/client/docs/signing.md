@@ -43,7 +43,7 @@ For a local key, use ethers — a library built to hold keys:
 
 ```ts
 import { Wallet } from 'ethers';
-import { signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const signer = signerFromEthersWallet(new Wallet(process.env.PRIVATE_KEY!));
 ```
@@ -65,11 +65,11 @@ import {
   PaymentGatewayClient,
   signPaymentRequest,     // transfer authorization — lives at the package root
   createSenderSigner,
-} from '@atum-labs/payment-gateway-client';
+} from '@atumlabs/payment-gateway-client';
 import {
   signDeclaration,        // document proof — the signing surface is its own subpath
   signerFromEthersWallet,
-} from '@atum-labs/payment-gateway-client/signing';
+} from '@atumlabs/payment-gateway-client/signing';
 
 const wallet = new Wallet(process.env.PRIVATE_KEY!);
 
@@ -103,7 +103,7 @@ Bind the signed permit to the terms **you** agreed before the request leaves you
 to:
 
 ```ts
-import { verifyPaymentRequest } from '@atum-labs/payment-gateway-client/signing';
+import { verifyPaymentRequest } from '@atumlabs/payment-gateway-client/signing';
 
 // Sign locally, then bind the result to your own terms before submitting.
 const { recoveredAccount } = verifyPaymentRequest(signed, {
@@ -197,6 +197,43 @@ term means, and therefore what the signature covers.
 For development against a modified snapshot, an environment variable can override the embedded
 copies. It reads from local disk only, and the library reports it on first use when it is set.
 
+## Checking who settled a payment
+
+Once a quote is awarded, a payment's status, and a completed `POST /v1/payments` response, can
+carry `settler_identity`: the winning settler's DID, the Known to Atum roles the gateway vouches
+for, and the presentation the settler signed for that quote. `verifySettlerIdentity` checks the
+presentation yourself instead of taking the gateway's word for it: the holder's signature
+verifies, it is bound to the payment's `quote_id` and to the network's settler domain, and its
+holder is `settler_identity.did`. When the response also carries the awarded quote
+(`fulfillment_quote`), it checks that quote too: its signature verifies, `quote_id` is its hash,
+and its signer is the presentation's holder. `quoteChecked` says whether it did; without the
+quote, that the settler signed this quote is the gateway's statement.
+
+```ts
+import {
+  verifySettlerIdentity,
+  SETTLER_PRESENTATION_DOMAINS,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const status = await client.payments.getPaymentStatus({ paymentId });
+const settler = await verifySettlerIdentity(status, {
+  expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
+});
+if (settler.valid) {
+  // settler.did presented for this payment's quote; when settler.quoteChecked,
+  // it also signed that quote. Check the issuers and proofs of
+  // settler.knownToAtumCredentials and settler.otherCredentials yourself.
+}
+```
+
+It answers `valid: false` with a `reason` rather than throwing. A presentation with a member no
+context defines is not valid: canonicalization drops such a member, so the settler's signature
+would not cover it. The credentials it returns are therefore exactly what the settler signed. It
+does not decide whom to trust, and it does not verify the credentials' own proofs. The credentials' dates are checked as of when
+the settler signed the presentation, so a credential that expired after the quote still checks;
+pass `now` to require that it is valid now. A context is never fetched: pass the contexts of other
+credentials you expect as `extraCredentialContexts`.
+
 ## The identity envelope
 
 **Prerequisite: at least one issuer-signed credential about the originator.** The schema rejects
@@ -207,19 +244,66 @@ PaymentRequestEnvelope. It takes the same kind of signer as the other surfaces, 
 key works here too.
 
 ```ts
-import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { buildEnvelopeForAccount, computeRequestHash, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
   holderVCs: [knownToAtumCredential],
   signer: signerFromEthersWallet(wallet),
   // The challenge is the request's content hash, which the gateway recomputes.
   challenge: await computeRequestHash(request),
-  // The domain the gateway you are calling expects. It is compared exactly, so an envelope built
-  // for one environment is rejected by another, and it is NOT derived from the gateway URL —
-  // take it from that environment's configuration rather than assuming it.
-  domain: envelopeDomainForYourEnvironment,
+  // The environment you are calling: 'did:web:atum.network' on Mainnet,
+  // 'did:web:testnet.atum.network' on Testnet. It is compared exactly, so an envelope built for
+  // one environment does not verify in another, and it is NOT derived from the gateway URL.
+  domain: 'did:web:atum.network',
 });
 ```
+
+A holder whose key is ed25519, a Solana or Stellar account, signs with an ed25519 signer:
+`ed25519SignerFromSecretKey` for a local 64-byte secret key (a Solana `Keypair.secretKey`), or,
+for a key held elsewhere, any object with `keyType: 'ed25519'` and a `signMessage(bytes)` that
+returns the 64-byte signature over the bytes it is given.
+
+```ts
+import { buildEnvelopeForAccount, computeRequestHash, ed25519SignerFromSecretKey } from '@atumlabs/payment-gateway-client/signing';
+
+const envelope = await buildEnvelopeForAccount(
+  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+  keypair.publicKey.toBase58(),
+  {
+    holderVCs: [knownToAtumCredential],
+    signer: ed25519SignerFromSecretKey(keypair.secretKey),
+    challenge: await computeRequestHash(request),
+    domain: envelopeDomainForYourEnvironment,
+  },
+);
+```
+
+The gateway checks that the envelope's holder signed the request it carries, so the same ed25519
+signer signs the request too. `signDeclaration` takes it with the holder's `verificationMethod`,
+since an ed25519 key cannot be recovered from its signature:
+
+```ts
+import { signDeclaration, verificationMethodForAccount } from '@atumlabs/payment-gateway-client/signing';
+
+const signed = await signDeclaration(authorized, ed25519SignerFromSecretKey(keypair.secretKey), {
+  verificationMethod: verificationMethodForAccount(
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    keypair.publicKey.toBase58(),
+  ),
+});
+```
+
+These are refused before anything is signed:
+
+- a holder that does not match the envelope schema's `did:pkh` pattern, as `didForAccount` returns
+  it: `did:pkh` and the namespace in lower case, the account spelled as its chain spells it;
+- an ed25519 signer for an EVM or Tron holder, or a secp256k1 signer for a Solana or Stellar holder;
+- with an ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar
+  `did:pkh`, or one naming another chain or key than the holder's;
+- a credential that is not a JSON object, or more than 16 credentials, the most the envelope
+  schema allows.
+
+Whether the signer holds the holder's key is checked by the verifier, not here.
 
 Three things the verifier enforces, so they are not optional:
 
@@ -231,6 +315,96 @@ Three things the verifier enforces, so they are not optional:
 
 Sign the inner document with the **same key**: the gateway asserts the document's signer is
 the envelope's holder, and rejects the pair otherwise.
+
+## Partner credentials
+
+A partner can issue a credential about your wallet, for example a card network attesting its
+risk score. That credential is signed under the partner's own JSON-LD context, which this
+library does not bundle and never fetches, so you pass the context document you hold.
+
+**Attach one** by adding the credential to `holderVCs` and its context to
+`extraCredentialContexts`:
+
+```ts
+const envelope = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+  holderVCs: [knownToAtumCredential, partnerCredential],
+  extraCredentialContexts: { 'https://partner.example/credentials/v1': partnerContext },
+  signer: signerFromEthersWallet(wallet),
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+});
+```
+
+Without the context, `buildEnvelope` fails with `unknown JSON-LD context`.
+
+**Check one you are given** with `verifyEnvelope`, then check each credential you rely on with
+`verifyVCProof`:
+
+```ts
+import {
+  didForAccount,
+  verifyEnvelope,
+  verifyVCProof,
+  type IssuerKeyResolver,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const contexts = { 'https://partner.example/credentials/v1': partnerContext };
+
+const { credentials } = await verifyEnvelope(envelope, {
+  challenge: await computeRequestHash(request),
+  domain: envelopeDomainForYourEnvironment,
+  holder: didForAccount('eip155:1', payerAddress),
+  extraCredentialContexts: contexts,
+  maxProofAgeMs: 5 * 60 * 1000,
+});
+
+// The keys of the issuers you trust, from DID documents you fetched and cached or keys you pinned.
+const issuerKeys: IssuerKeyResolver = { resolve: async (issuerDID) => keysYouTrustFor(issuerDID) };
+await verifyVCProof(credentials[1] as Record<string, unknown>, issuerKeys, {
+  extraCredentialContexts: contexts,
+});
+```
+
+`verifyEnvelope` throws unless the envelope is a PaymentRequestEnvelope that `holder`'s key signed
+(secp256k1 for an EVM or Tron holder, ed25519 for a Solana or Stellar holder), bound to `challenge` and `domain`, and every credential in it is about the
+holder and within its dates at `now` (default: the current time). A proof created after `now` is
+refused, and one older than `maxProofAgeMs` too when you set it. Because every credential must be
+about the holder, an envelope carrying a credential about another party, such as a
+`SenderComplianceCredential` the holder issued about a client it pays for, is refused. It does not check the
+credentials' own signatures or who issued them: `verifyVCProof` checks a signature against the
+key its issuer publishes. The proof must name a key under the issuer's own DID
+(`did:web:issuer.example#key-1` for `did:web:issuer.example`), and a credential issued by a
+`did:pkh` account is refused. When it refuses the proof or the issuer it throws a `VPVCProofError`
+whose `reason` says why, and another error when it cannot read the credential, for example under
+a context you did not supply. Whether you trust that issuer is yours to decide.
+
+The rules for a supplied context, the same on every call that takes one:
+
+- **Each URL is a plain `https://` URL** in printable ASCII, with no user part, fragment,
+  backslash or percent-encoded host, outside `schemas.atum.xyz` and `schemas.atum.network`, and
+  not a context this library already bundles. Each document is an object with an `@context`
+  member. Anything else is refused before anything is signed or checked.
+- **Each document only adds the partner's own terms.** Its `@context` is an object, a URL or a
+  list of them. A term maps to an IRI outside the W3C credentials, security and RDF namespaces
+  and outside `schemas.atum.xyz` and `schemas.atum.network`, written in full
+  (`"riskScore": "https://partner.example/vocab#riskScore"`) or as a compact IRI whose prefix is a
+  prefix term of the same context object (one mapped to an IRI ending in `:`, `/`, `?`, `#`, `[`, `]`
+  or `@`, or defined with `"@prefix": true`), or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
+  `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
+  under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
+  itself only `@version`, `@protected`, `@language` and `@direction`. So
+  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base`,
+  `@import` and `@propagate` are refused.
+
+**Every member of a partner credential must be signed.** Canonicalization drops a member no
+context defines, a null, an empty list and an id or type that is not an absolute IRI, so no
+signature covers it and anyone could change it. `verifyEnvelope` and `verifyVCProof` refuse a
+credential under a supplied context that has one, for example `"riskTier": "low"` when the
+partner's context defines only `riskScore`. `buildEnvelope` does not check this, so ask the partner
+to define every claim in its context before it issues credentials that carry it.
+
+The Go client has the same three calls: `EnvelopeOptions.ExtraCredentialContexts`,
+`VerifyEnvelope` and `VerifyVCProof`.
 
 ## Session tokens
 
@@ -244,7 +418,7 @@ presentation of your credentials that answers it, and exchanges the presentation
 token:
 
 ```ts
-import { requestSessionToken, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { requestSessionToken, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const session = await requestSessionToken({
   authUrl: 'https://auth.production-testnet.atum.xyz',
@@ -256,8 +430,8 @@ const session = await requestSessionToken({
 ```
 
 - **The holder is the wallet your credentials are issued to.** Every credential must name the
-  same holder, and the signer must be that wallet, or the call throws before anything is signed.
-  Holders are EVM wallets (`did:pkh:eip155:<chain>:<address>`).
+  same holder, and the signer must be that wallet, or the call throws before anything is sent.
+  Holders are EVM, Tron or Solana accounts; see [Solana and Tron holders](#solana-and-tron-holders).
 - **There is no refresh.** Request a new token before `expiresAt`. Each call is a new session with
   a fresh nonce, so retrying is calling again; never resend a presentation.
 - **A refusal throws `SessionTokenError`**, carrying the HTTP `status`, the error `code` from the
@@ -270,8 +444,8 @@ For a client that runs longer than a token lives, `createSessionTokenSource` kee
 Pass it to the gateway client as `session`, and every request carries the session:
 
 ```ts
-import { PaymentGatewayClient } from '@atum-labs/payment-gateway-client';
-import { createSessionTokenSource, signerFromEthersWallet } from '@atum-labs/payment-gateway-client/signing';
+import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
+import { createSessionTokenSource, signerFromEthersWallet } from '@atumlabs/payment-gateway-client/signing';
 
 const session = createSessionTokenSource({
   authUrl: 'https://auth.production-testnet.atum.xyz',
@@ -311,3 +485,63 @@ always sends `Authorization: Bearer`, so the gateway serves every call as anonym
 exchanges the presentation itself. `createDPoPKey` and `createDPoPProof` are the binding on its
 own: pass the key to `requestSessionToken` as `dpop`, then send each request with
 `Authorization: DPoP <accessToken>` and a proof made for it.
+
+### Solana and Tron holders
+
+A session vouches for the requests its holder signs on the holder's own chain, so a wallet that
+pays from Tron or Solana holds a credential issued to that account and signs its session and its
+requests as that account. The signer is the one `signDeclaration` takes:
+
+| Holder | Signer |
+| --- | --- |
+| `did:pkh:eip155:<chain>:<0x address>` | a secp256k1 signer, such as `signerFromEthersWallet(wallet)` |
+| `did:pkh:tron:<network>:<T address>` | a secp256k1 signer whose `getAddress` returns the 0x address of the account's key. The SDK writes it in Tron's base58check and compares it with the account |
+| `did:pkh:solana:<network>:<base58 account>` | an ed25519 signer for that account, such as `ed25519SignerFromSecretKey(keypair.secretKey)` |
+
+```ts
+import {
+  createSessionTokenSource,
+  ed25519SignerFromSecretKey,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const session = createSessionTokenSource({
+  authUrl: 'https://auth.production-testnet.atum.xyz',
+  credentials: [solanaKnownToAtumCredential],
+  signer: ed25519SignerFromSecretKey(keypair.secretKey),
+});
+```
+
+Any other holder, a Stellar account included, is refused. So is a signer whose key type the
+holder's chain does not use, and a signer that is not the holder: a Tron account is compared with
+the signer's address exactly as base58check spells it, and an ed25519 signer, which need not expose
+its public key, is checked by verifying its signature under the holder's key as it signs. All of
+these throw before the presentation is sent.
+
+A Solana holder's presentation is signed under the ed25519 suite, while a Known to Atum credential
+carries a secp256k1 issuer proof. That proof names its suite's context in its own `@context`, as
+Atum's issuer writes it, which is what lets it travel in an ed25519 presentation. A credential that
+names the suite's context at its top level instead, with none on its proof, travels too: JSON-LD
+carries a credential's `@context` into its proof. A credential whose proof is of the other suite
+than the presentation, with that suite's context named neither on the proof nor on the credential,
+is refused before anything is signed, whatever the holder.
+
+The requests the session vouches for are signed by the same account. A Solana holder passes its
+`verificationMethod` to `signDeclaration`, as for [the identity envelope](#the-identity-envelope).
+A Tron holder signs with its secp256k1 signer and passes its Tron `verificationMethod`, so the proof
+names the Tron account the request pays from:
+
+```ts
+import {
+  signDeclaration,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const signed = await signDeclaration(request, signerFromEthersWallet(wallet), {
+  verificationMethod: verificationMethodForAccount('tron:<network>', tronAddress),
+});
+```
+
+The Tron `verificationMethod` must be on the request's source chain and must be the signer's own
+account, and `chainId` is refused beside it. `verifyDeclaration` reports the Tron DID, with the key's
+`0x` address as `address`.

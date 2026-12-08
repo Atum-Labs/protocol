@@ -52,7 +52,7 @@ ajv, bs58, tweetnacl, and zod)`,
         'DEFAULT_MAX_MARKUP_BPS',
         'DEFAULT_PEG_GROUPS',
       ],
-      // Every route must be priced with atumEscrowPrice and every boot failure is an
+      // Merchants price routes with atumEscrowPrice and every config failure is an
       // AtumEscrowConfigError, so a release that dropped either would break every merchant.
       './server': [
         'AtumEscrowServerScheme',

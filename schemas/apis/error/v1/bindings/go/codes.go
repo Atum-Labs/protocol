@@ -31,6 +31,7 @@ const (
 	CodeCredentialUntrusted                Code = "CREDENTIAL_UNTRUSTED"
 	CodeDepositInsufficientFunds           Code = "DEPOSIT_INSUFFICIENT_FUNDS"
 	CodeDepositMissingTokenApproval        Code = "DEPOSIT_MISSING_TOKEN_APPROVAL"
+	CodeDestinationLiquidityRefused        Code = "DESTINATION_LIQUIDITY_REFUSED"
 	CodeEventNotFound                      Code = "EVENT_NOT_FOUND"
 	CodeForbidden                          Code = "FORBIDDEN"
 	CodeFulfillmentDeadlineExpired         Code = "FULFILLMENT_DEADLINE_EXPIRED"

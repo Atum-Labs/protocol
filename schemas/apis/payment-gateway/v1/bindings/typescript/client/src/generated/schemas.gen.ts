@@ -276,6 +276,9 @@ supplies the default fulfillment verifier for each chain.`,
                     example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
                 }
             }
+        },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
         }
     }
 } as const;
@@ -482,6 +485,9 @@ supplies the default fulfillment verifier for each chain.`,
                     example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
                 }
             }
+        },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
         }
     }
 } as const;
@@ -579,8 +585,7 @@ export const $SenderAuth = {
     properties: {
         verifiable_credential: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth',
-            deprecated: true,
-            description: 'DEPRECATED: inner-document credential carrier. Credentials MUST ride ONLY in the holder-signed PaymentRequestEnvelope (PRE); the inner PaymentRequest carries no credential and its Data Integrity signature EXCLUDES this field (stripped before canonicalization on both producer and verifier). Populated only for one back-compat rollout cycle, then removed.'
+            deprecated: true
         },
         message_scheme: {
             '$ref': '#/components/schemas/SenderAuthMessageScheme'
@@ -643,10 +648,11 @@ export const $VerifiableCredentialAuth = {
     type: 'object',
     description: `Optional identity verification using cryptographic credentials.
 
-DEPRECATED. Credentials are moving to a holder-signed W3C VerifiablePresentation that
-travels alongside a request rather than inside it. That envelope is not part of this
-HTTP contract, so there is nothing here to move them to yet: treat this as a legacy
-carrier, and do not build a new integration on it.`,
+DEPRECATED. Credentials are moving to a holder-signed W3C Verifiable Presentation. On
+POST /v1/payments, /v1/payments/authorizations and /v1/payments/quote-requests it is
+the request's \`presentation\`, and on POST /v1/payments/awards the award's
+\`presentation\`. Treat this as a legacy carrier, and do not build a new integration on
+it.`,
     required: ['verifiable_credential', 'verification_method_id', 'signature'],
     properties: {
         verifiable_credential: {
@@ -1007,6 +1013,17 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
 `,
             'x-go-type': 'json.RawMessage'
         },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The winning settler, as it presented itself on its quote. Present when \`status\` is
+\`completed\` and the settler presented credentials the gateway verified; absent when it
+presented none. See \`SettlerIdentity\`.
+`
+        },
         error: {
             '$ref': '#/components/schemas/PaymentFailure'
         },
@@ -1127,6 +1144,17 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
 `,
             'x-go-type': 'json.RawMessage'
         },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The winning settler, as it presented itself on its quote. Present once a quote has been
+awarded and the settler presented credentials the gateway verified; absent when it
+presented none. See \`SettlerIdentity\`.
+`
+        },
         error: {
             '$ref': '#/components/schemas/PaymentFailure'
         },
@@ -1196,6 +1224,51 @@ As on the quote-request endpoints, the free-form decline detail is never relayed
     }
 } as const;
 
+export const $SettlerIdentity = {
+    type: 'object',
+    description: `Who settled the payment, as the winning settler presented itself on its quote.
+
+\`did\` is the holder whose signature over \`presentation\` the gateway verified when the
+quote arrived, and the account the gateway found had signed the quote. A caller holding
+the quote (\`fulfillment_quote\`, where the response carries it) can check that link
+itself. \`roles\` lists the Known to Atum roles the gateway vouches for: those of Known to
+Atum credentials whose signature it verified and whose issuer it trusts. It is absent
+when it vouches for none. \`presentation\` is the settler's signed presentation: its Known
+to Atum credential and any other credentials the settler chose to present. The gateway
+does not check those other credentials; verify them, and the presentation, yourself.
+`,
+    required: ['did', 'presentation'],
+    properties: {
+        did: {
+            type: 'string',
+            description: "The settler's DID, the presentation's verified holder.",
+            example: 'did:pkh:eip155:42161:0x742d35cc6634c0532925a3b8d8c5e48c4e6b4a72'
+        },
+        roles: {
+            type: 'array',
+            items: {
+                type: 'string'
+            },
+            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when it
+vouches for none.
+`
+        },
+        presentation: {
+            type: 'object',
+            description: `A W3C Verifiable Presentation of type \`FulfillmentQuoteEnvelope\`, as the settler signed
+it. Its \`proof.challenge\` is this payment's \`quote_id\`, and its \`proof.domain\` is the
+settler domain of the network: \`did:web:settler.atum.network\` on mainnet and
+\`did:web:settler.testnet.atum.network\` on testnet.
+
+Returned verbatim, except that JSON whitespace may be compacted and \`<\`, \`>\` and \`&\`
+escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+unaffected by either. Never re-serialized through a typed representation.
+`,
+            'x-go-type': 'json.RawMessage'
+        }
+    }
+} as const;
+
 export const $PaymentFailure = {
     type: 'object',
     description: `Why a payment failed, why its settler gave up, or why a quote request has no quotes. On a
@@ -1219,6 +1292,7 @@ rather than on \`message\`, which is written for a person and may be reworded.
 - \`SERVICE_BUSY\`: no capacity was available to start an auction
 - \`INSUFFICIENT_FUNDS\`: the paying account held too little of the source token to fund the deposit
 - \`MISSING_TOKEN_APPROVAL\`: the paying account had not approved Permit2 for enough of the source token
+- \`QUOTE_NOT_HONORED\`: the settler reported declining the payment before making any deposit
 - \`INTERNAL_ERROR\`: an unexpected error occurred
 
 On a payment, an auction that closes without a usable quote fails it here, under
@@ -1381,6 +1455,13 @@ How long to wait for settlement provider quotes. A settler that must source the
 payout first, such as through a swap, may need longer than the default and declines
 a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
 failed, reissue it with a larger value. See quote_deadline.
+
+The deadline is stamped when the request is prepared, and settlers get only what is
+left of the window when the request is submitted. That window still has to respect
+both of quote_deadline's bounds, so add only the time you expect to spend signing,
+and submit promptly. A request
+submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
+needs a fresh prepare and a new signature.
 `,
             default: 3,
             example: 3
@@ -1403,22 +1484,108 @@ value, for example 3600.
 
 export const $PreparePaymentResponse = {
     type: 'object',
-    description: `Complete unsigned PaymentRequest ready for signing.
-Contains all resolved technical details and typed data ready for signing.
+    description: `An unsigned PaymentRequest, its content hash, and the steps left to submit it.
+Preparing a request submits nothing and moves no funds.
 `,
-    required: ['payment_request'],
+    required: ['payment_request', 'request_hash', 'next_steps', 'submit_endpoint', 'funds_moved'],
     properties: {
         payment_request: {
             '$ref': '#/components/schemas/PaymentRequest',
-            description: `Complete PaymentRequest with signature field set to null.
-Client should fill in the signature field(s) in
-sender_auth.signed_messages, either by signing the message_hash
-field in signed_messages or by using typed data signing on the
-message_prehash field in signed messages, and then submit the full
-object to POST /v1/payments.
+            description: `The complete PaymentRequest, with every \`signature\` in
+\`sender_auth.signed_messages\` set to an empty string. The sender, \`source.account\`,
+signs each entry.
+
+The EIP-712 typed data in \`message_prehash\` is the transfer the signature
+authorizes, so check it against your own request and \`GET /v1/defaults\` for the
+source chain before signing. Then sign the typed data, or sign the 32-byte digest in
+\`message\` once you have checked that it is the EIP-712 hash of that typed data.
+
+An account that signs with its own key signs the digest without a message prefix,
+since a signature over it as a personal message is refused, and writes it as \`0x\` and
+65 bytes, \`r\`, \`s\` and \`v\` with \`v\` 27 or 28, or as \`0x\` and a 64-byte EIP-2098
+compact signature. A smart contract account that is already deployed on the source
+chain puts the signature its \`isValidSignature\` (ERC-1271) accepts for the digest. An
+account with an EIP-7702 delegation on the source chain has code there too, so it puts
+what its delegate's \`isValidSignature\` accepts for the digest. An account with no code
+there yet cannot sign this permit. Put each signature in its \`signature\`, then submit
+the request to \`submit_endpoint\`.
 `
+        },
+        request_hash: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]{64}$',
+            description: `The content hash of \`payment_request\`, as \`0x\` and 64 lowercase hex digits. It is
+the \`challenge\` that a holder-signed presentation (an identity envelope) sent with
+the request binds to, so a client that builds one does not have to canonicalize the
+request itself. Filling in the \`sender_auth\` signatures, adding the request's own
+\`proof\`, or attaching that presentation does not change it, so it is also the hash
+of the request you submit when you submit it as returned with only those added.
+Changing any of the payment's terms changes it, such as an amount, an account or the
+deadline, and so does writing a value in another form, for example a deadline at a
+different precision.
+`,
+            example: '0xbfbc93b3e51eb4ad108b8dff22b6fcd2bf066679dd9a3a6a22cab920f7a335d0'
+        },
+        next_steps: {
+            type: 'array',
+            description: `The steps left, in order. \`sign_sender_auth\`: the sender signs the entries of
+\`payment_request.sender_auth.signed_messages\`, as \`payment_request\` describes.
+\`submit\`: send the signed request to \`submit_endpoint\` before its \`quote_deadline\`
+(see \`quote_deadline_seconds\`). Steps may be added: a client that meets a step it
+does not know must not submit the request.
+`,
+            items: {
+                '$ref': '#/components/schemas/PrepareNextStep'
+            },
+            example: ['sign_sender_auth', 'submit']
+        },
+        submit_endpoint: {
+            '$ref': '#/components/schemas/PrepareSubmitEndpoint'
+        },
+        funds_moved: {
+            type: 'boolean',
+            description: `Always \`false\`: preparing a request moves no funds. Funds move only after the signed
+request is submitted.
+`,
+            example: false
         }
     }
+} as const;
+
+export const $PrepareNextStep = {
+    type: 'string',
+    description: `A step left to submit a prepared request. \`sign_sender_auth\`: the sender signs the
+entries of \`sender_auth.signed_messages\`. \`submit\`: send the signed request to the
+submit endpoint. More steps may be added; a client that meets a step it does not know
+must not submit the request.
+`,
+    enum: ['sign_sender_auth', 'submit'],
+    'x-enum-varnames': ['PrepareNextStepSignSenderAuth', 'PrepareNextStepSubmit']
+} as const;
+
+export const $PrepareSubmitEndpoint = {
+    type: 'object',
+    description: `Where to send a signed prepared request: the HTTP method, and the path to append to the
+base URL the prepare request was sent to.
+`,
+    required: ['method', 'path'],
+    properties: {
+        method: {
+            '$ref': '#/components/schemas/PrepareSubmitMethod'
+        },
+        path: {
+            type: 'string',
+            pattern: '^/v1/[a-z/-]+$',
+            example: '/v1/payments'
+        }
+    }
+} as const;
+
+export const $PrepareSubmitMethod = {
+    type: 'string',
+    description: 'The HTTP method to submit a signed prepared request with.',
+    enum: ['POST'],
+    'x-enum-varnames': ['PrepareSubmitMethodPost']
 } as const;
 
 export const $ResolvePaymentResponse = {
@@ -1751,6 +1918,9 @@ than quote_deadline.
         originator_auth: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth'
         },
+        presentation: {
+            '$ref': '#/components/schemas/PaymentRequestEnvelope'
+        },
         quote_selector: {
             type: 'string',
             description: `The account that picks the settler at award: the award's \`sender_auth\` names it as
@@ -1997,14 +2167,17 @@ just sent in the ways a retry is allowed to differ (the deadlines, and address c
         },
         status: {
             type: 'string',
-            enum: ['collecting', 'ready'],
-            description: `Collection-phase outcome of the create call:
+            enum: ['collecting', 'ready', 'awarded', 'expired'],
+            description: `For a new batch, the collection-phase outcome of the create call:
 - \`ready\` — collection complete; \`quotes\` populated. If no settler bid, this is still
   \`ready\` with an empty \`quotes\` array (a successful "no quotes available" result —
   distinct from \`expired\`, which only applies to collected quotes that later lapse).
   When the gateway can tell why no settler was asked, \`error\` says why.
 - \`collecting\` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
-The \`awarded\` and \`expired\` lifecycle states are observed only via the status endpoint, not here.
+
+On a replay (\`idempotent_replay\` \`true\`), the batch's state now, the same value
+GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be \`awarded\`
+or \`expired\`. The status endpoint defines each value.
 `,
             example: 'ready'
         },
@@ -2023,8 +2196,7 @@ resolved onto the batch that already exists rather than used to open one.
 Re-signing with fresh deadlines is equally fine and returns the same batch.
 
 The window is NOT extended either way: it belongs to the batch, and \`quote_deadline\`
-in this response is the batch's own. Read \`status\` to see whether collection is
-still running.
+in this response is the batch's own. \`status\` is the batch's state now.
 
 What you must not change under one \`request_id\` is the corridor's economics —
 accounts, assets, or amounts — which are rejected with 409
@@ -2122,10 +2294,11 @@ just sent in the ways a retry is allowed to differ (the deadlines, and address c
         },
         status: {
             type: 'string',
-            enum: ['collecting'],
-            description: `Always \`collecting\` — a constant on this response, not a report of the batch's state.
-On an idempotent replay the batch's window may already have closed; read
-GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+            enum: ['collecting', 'ready', 'awarded', 'expired'],
+            description: `\`collecting\` for a new batch. On a replay (\`idempotent_replay\` \`true\`), the batch's
+state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+\`collecting\`, \`ready\`, \`awarded\` or \`expired\`, as the status endpoint defines them.
+This response carries no quotes; read them from the status endpoint.
 `,
             example: 'collecting'
         },
@@ -2139,8 +2312,8 @@ out to settlement agents.
 The idempotency contract is the same as on the synchronous (200) response: a
 re-submission may carry expired deadlines and is resolved onto the existing batch
 rather than rejected, the collection window is the batch's own and is not extended,
-and differing economics are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH rather than
-collapsed onto the first batch.
+\`status\` is the batch's state now, and differing economics are rejected with 409
+IDEMPOTENCY_TERMS_MISMATCH rather than collapsed onto the first batch.
 
 Present on every response, \`false\` for a newly opened batch. A response without the
 field is from a gateway predating it, not a newly opened batch.
@@ -2318,6 +2491,18 @@ Optional, and a pattern-constrained string for the same reason \`DeclineReason\`
 published, so a reader never follows a link to the site root.
 `,
             example: 'https://docs.atum.xyz/decline-reasons#insufficient-liquidity'
+        },
+        min_source_amount: {
+            type: 'string',
+            pattern: '^[0-9]+$',
+            description: `Lowest minimum source amount reported by settlers that declined for this reason, in the
+source asset's smallest unit as a decimal string. Present only for
+SOURCE_AMOUNT_BELOW_FEE_MINIMUM when at least one of those settlers reported a minimum.
+Raise the payment amount, or max_source_amount when it caps the quote, until the quoted
+source amount is at least this amount. Settlers may still decline at that amount for
+other reasons.
+`,
+            example: '10001'
         }
     }
 } as const;
@@ -2391,6 +2576,24 @@ quote request's \`quote_selector\` as the \`reserver\`.
             description: `Required. The reserve message naming the chosen quote's settler, signed by the quote
 request's \`quote_selector\`.
 `
+        },
+        presentation: {
+            type: 'object',
+            description: `Optional. The originator's identity for this award: a W3C VerifiablePresentation
+holding the originator's own credentials, signed by the holder it names, in the
+AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
+\`proof.challenge\` binds it to this award: \`0x\` and the hex keccak256 of the UTF-8
+string \`atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>\`, where
+\`payment_id\` is the id of the deposit this request's \`sender_auth\` signs, as \`0x\` and
+64 lowercase hex digits, and \`quote_id\` (this body's) and \`settler_address\` (the
+quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+Stellar retry does, binds the new deposit's id, which differs from the \`payment_id\` of
+the payment it replays.
+\`proof.domain\` names the environment, e.g. \`did:web:devnet.atum.network\`. Send it as
+it was signed: parsing it into typed fields and serializing it again can change the
+spelling of \`proof.created\` and break the signature.
+`,
+            'x-go-type': 'json.RawMessage'
         },
         originator_auth: {
             '$ref': '#/components/schemas/VerifiableCredentialAuth'
@@ -2625,4 +2828,162 @@ export const $ChainDefaultsByChain = {
             }
         }
     }
+} as const;
+
+export const $PaymentRequestEnvelope = {
+    type: 'object',
+    description: `Optional. The originator's credentials, presented with this request: a W3C Verifiable
+Presentation that holds one or more issuer-signed credentials and is signed by its
+\`holder\` (https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/schema.json).
+The holder is the account that signed the request's own \`proof\`, which
+\`signDeclaration\` attaches: a presentation on an unsigned request, or on one another
+account signed, does not verify. \`proof.challenge\` binds it to this request and
+\`proof.domain\` to the environment.
+\`buildEnvelope\` from \`@atumlabs/payment-gateway-client/signing\` builds and signs it for
+a secp256k1 holder (EVM, Tron) or an ed25519 holder (Solana, Stellar).
+
+Send it as it was signed: parsing it into typed fields and serializing it again can
+change the spelling of \`proof.created\` and break the signature.`,
+    required: ['@context', 'type', 'holder', 'verifiableCredential', 'proof'],
+    properties: {
+        version: {
+            type: 'string',
+            description: 'Version of the PaymentRequestEnvelope format, e.g. `1.0`.',
+            pattern: '^1\\.[0-9]+$',
+            example: '1.0'
+        },
+        '@context': {
+            type: 'array',
+            description: `JSON-LD context URLs: the W3C credentials context, the PaymentRequestEnvelope
+context and the context of the proof's suite
+(https://w3id.org/security/suites/secp256k1recovery-2020/v2 or
+https://w3id.org/security/suites/ed25519-2020/v1). \`buildEnvelope\` adds all three.`,
+            items: {
+                type: 'string'
+            },
+            example: ['https://www.w3.org/2018/credentials/v1', 'https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld', 'https://w3id.org/security/suites/secp256k1recovery-2020/v2']
+        },
+        type: {
+            type: 'array',
+            description: `Must contain \`VerifiablePresentation\` and \`PaymentRequestEnvelope\`. The second names
+the declaration the holder signed: a presentation without it does not verify.
+\`buildEnvelope\` adds both.`,
+            items: {
+                type: 'string'
+            },
+            example: ['VerifiablePresentation', 'PaymentRequestEnvelope']
+        },
+        holder: {
+            type: 'string',
+            description: `did:pkh of the account presenting the credentials and signing this presentation. It
+must be the account that signed the request's own \`proof\`.`,
+            pattern: '^did:pkh:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$',
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+        },
+        verifiableCredential: {
+            type: 'array',
+            description: 'The issuer-signed credentials, 1 to 16.',
+            minItems: 1,
+            maxItems: 16,
+            items: {
+                '$ref': '#/components/schemas/VerifiableCredential'
+            }
+        },
+        proof: {
+            '$ref': '#/components/schemas/VPDataIntegrityProof'
+        }
+    },
+    'x-go-type': 'json.RawMessage',
+    example: {
+        '@context': ['https://www.w3.org/2018/credentials/v1', 'https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld', 'https://w3id.org/security/suites/secp256k1recovery-2020/v2'],
+        type: ['VerifiablePresentation', 'PaymentRequestEnvelope'],
+        holder: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360',
+        verifiableCredential: [
+            {
+                '@context': ['https://www.w3.org/2018/credentials/v1'],
+                id: 'urn:uuid:3f1c2a9e-6b7d-4e21-9a8f-0c5d7e4b2a16',
+                type: ['VerifiableCredential'],
+                issuer: 'did:web:issuer.example.com',
+                issuanceDate: '2026-11-02T09:00:00Z',
+                expirationDate: '2027-11-02T09:00:00Z',
+                credentialSubject: {
+                    id: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+                },
+                proof: {
+                    type: 'Ed25519Signature2020',
+                    created: '2026-11-02T09:00:00Z',
+                    verificationMethod: 'did:web:issuer.example.com#key-1',
+                    proofPurpose: 'assertionMethod',
+                    proofValue: 'z3FXQjecWufY46yg5abdVZsXqLhxhueuSoZgNSARiKBk9czhSePTFehP8c3PGfb6a22gkfUKods5D2UAUL5n2Brbx'
+                }
+            }
+        ],
+        proof: {
+            type: 'EcdsaSecp256k1RecoverySignature2020',
+            created: '2026-12-03T10:15:30Z',
+            verificationMethod: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId',
+            proofPurpose: 'authentication',
+            challenge: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+            domain: 'did:web:atum.network',
+            jws: 'eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..W3uJ7h6Xc2tEw0n1pq8Fz5rK4bLs9mVd3yA0eHgT6iNoQ1aRkZc7xUjB2fMlSp4vY8wDnE5hCtGq0rI9uO6PbAE'
+        }
+    }
+} as const;
+
+export const $VPDataIntegrityProof = {
+    type: 'object',
+    description: `The holder's signature over the presentation, a W3C Data Integrity proof with
+\`challenge\` and \`domain\`. It carries exactly one of \`jws\` or \`proofValue\`, as its \`type\`
+requires; that pairing is checked where the request is checked rather than by this
+schema.`,
+    required: ['type', 'created', 'verificationMethod', 'proofPurpose', 'challenge', 'domain'],
+    properties: {
+        type: {
+            type: 'string',
+            description: `\`EcdsaSecp256k1RecoverySignature2020\` for a secp256k1 holder (EVM, Tron) or
+\`Ed25519Signature2020\` for an ed25519 holder (Solana, Stellar).`,
+            example: 'EcdsaSecp256k1RecoverySignature2020'
+        },
+        created: {
+            type: 'string',
+            format: 'date-time',
+            description: `When the holder signed, as an ISO 8601 date-time. It is part of the signed data:
+keep its spelling exactly as signed.`,
+            example: '2026-12-03T10:15:30Z'
+        },
+        verificationMethod: {
+            type: 'string',
+            description: "DID URL of the holder's signing key. It names the `holder`'s account.",
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId'
+        },
+        proofPurpose: {
+            type: 'string',
+            enum: ['authentication'],
+            description: 'Always `authentication`.'
+        },
+        challenge: {
+            type: 'string',
+            description: `The request's \`request_hash\`, the content hash of the request this presentation is
+sent with. \`computeRequestHash\` from \`@atumlabs/payment-gateway-client/signing\`
+derives it.`,
+            minLength: 1,
+            example: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef'
+        },
+        domain: {
+            type: 'string',
+            description: `Names the environment the presentation is for: \`did:web:atum.network\` on Mainnet,
+\`did:web:testnet.atum.network\` on Testnet.`,
+            minLength: 1,
+            example: 'did:web:atum.network'
+        },
+        jws: {
+            type: 'string',
+            description: 'Detached JWS signature in <base64url(header)>..<base64url(sig)> form, header {alg:ES256K-R, b64:false, crit:[b64]}. Used by the EcdsaSecp256k1RecoverySignature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.'
+        },
+        proofValue: {
+            type: 'string',
+            description: 'Multibase z-base58btc-encoded 64-byte signature. Used by the Ed25519Signature2020 cryptosuite. Exactly one of jws / proofValue must be present, matching the cryptosuite.'
+        }
+    },
+    'x-go-type': 'json.RawMessage'
 } as const;

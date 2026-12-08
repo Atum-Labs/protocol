@@ -12,6 +12,7 @@ import { getChainAdapter } from '../chain-adapters';
 import type { ChainDefaults } from '../chain-adapters/types';
 import { EXIT_ERROR } from './payment-outcome';
 import {
+  OPEN_NEW_QUOTE_REQUEST,
   alreadyAwardedMessage,
   assertSelfSelected,
   awardableQuotes,
@@ -20,8 +21,10 @@ import {
   quoteHeader,
   type PayOptions,
 } from './pay-quote';
-import { awardOf, shortAccount } from './quote-table';
+import { awardDeadlineOf, awardOf, shortAccount } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
+import { gatewayLine } from './gateway-line';
+import { readCliIdentity } from './award-originator';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -39,6 +42,10 @@ export interface AwardCommandParams extends PayOptions {
   /** The file request-quote printed from a script, holding the body it sent. */
   from?: string;
   requestId?: string;
+  /** A file holding the originator's credential, or an array of them, to present on the award. */
+  credential?: string;
+  /** The environment the presentation is for, e.g. `did:web:devnet.atum.network`. */
+  envelopeDomain?: string;
   readFile?: (path: string) => string;
 }
 
@@ -178,14 +185,24 @@ export async function runAwardQuote(params: AwardCommandParams): Promise<number>
   try {
     return await awardQuoteFromArgs(params);
   } catch (error) {
-    printCliError(error, params.terminal);
+    printCliError(error, params.terminal, gatewayLine(params.client));
     return EXIT_ERROR;
   }
 }
 
 async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
-  const { client, terminal, args, from, readFile: _readFile, ...pay } = params;
+  const {
+    client,
+    terminal,
+    args,
+    from,
+    credential,
+    envelopeDomain,
+    readFile: _readFile,
+    ...pay
+  } = params;
   const now = params.now ?? Date.now;
+  const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
 
   let quoteRequestId: string;
   let quoteRequest: CreateQuoteRequest | undefined;
@@ -211,6 +228,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
   const batch = await client.quoteRequests.getQuoteRequestStatus({ quoteRequestId });
   const quotes = batch.quotes ?? [];
   const award = awardOf(batch);
+  const batchError = batch.error ? `: ${batch.error.code}. ${batch.error.message}` : '';
   // Re-awarding the awarded quote is a retry and replays; any other quote is refused.
   const wanted = quoteId ?? award?.quoteId;
   let quote = wanted
@@ -221,16 +239,22 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       award && !quoteId
         ? alreadyAwardedMessage(quoteRequestId, award)
         : `quote request ${quoteRequestId} holds no quote ${wanted} (status ${batch.status}, ` +
-            `${quotes.length} quotes). \`quote-status ${quoteRequestId}\` lists them.`,
+            `${quotes.length} quotes)` +
+            (batchError || `. \`quote-status ${quoteRequestId}\` lists them.`),
     );
   }
   if (quote && award && award.quoteId.toLowerCase() !== quote.quote_id.toLowerCase()) {
     throw new Error(alreadyAwardedMessage(quoteRequestId, award));
   }
-  const nothingToAward = () =>
-    new Error(
-      `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)`,
+  const nothingToAward = (leftOut: { quote: { quote_id: string }; reason: string }[] = []) => {
+    const expired = quotes.length > 0 && quotes.every((q) => awardDeadlineOf(q) <= now());
+    return new Error(
+      `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)` +
+        batchError +
+        leftOut.map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`).join('') +
+        (expired ? `\n${OPEN_NEW_QUOTE_REQUEST}` : ''),
     );
+  };
 
   if (quoteRequest === undefined) {
     // By ids, at a terminal: the body as the quotes carry it, checked against the gateway's
@@ -275,13 +299,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       quotes,
       now(),
     );
-    if (!awardable.length) {
-      const error = nothingToAward();
-      error.message += leftOut
-        .map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`)
-        .join('');
-      throw error;
-    }
+    if (!awardable.length) throw nothingToAward(leftOut);
     if (terminal.interactive) {
       for (const { quote: left, reason } of leftOut) {
         terminal.write(`Left out quote ${shortAccount(left.quote_id)}: ${reason}`);
@@ -290,7 +308,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       terminal.write('');
       const picked = await pickQuote(terminal, awardable, now, tokens);
       if (!picked.quote) {
-        if (!picked.expired) terminal.write('Nothing signed.');
+        terminal.write(picked.expired ? OPEN_NEW_QUOTE_REQUEST : 'Nothing signed.');
         return EXIT_ERROR;
       }
       quote = picked.quote;
@@ -308,6 +326,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
 
   const code = await payQuote({
     ...pay,
+    identity,
     client,
     terminal,
     quoteRequestId,
@@ -316,9 +335,12 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     tokens,
     confirm: terminal.interactive,
     retryCommand:
-      from !== undefined
+      (from !== undefined
         ? `award-quote --from ${shellArg(from)} ${quote.quote_id}`
-        : `award-quote ${quoteRequestId} ${quote.quote_id}`,
+        : `award-quote ${quoteRequestId} ${quote.quote_id}`) +
+      (credential !== undefined
+        ? ` --credential ${shellArg(credential)} --envelope-domain ${shellArg(envelopeDomain!)}`
+        : ''),
   });
   // Declining at the prompt did nothing, which is exit 1 for a command that pays.
   return code ?? EXIT_ERROR;

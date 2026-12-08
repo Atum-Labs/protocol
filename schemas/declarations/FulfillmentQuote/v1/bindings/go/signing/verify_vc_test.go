@@ -942,3 +942,151 @@ func TestVerifyVCProof_ProofPurposeMissing_Rejects(t *testing.T) {
 		t.Errorf("expected ErrVPVCUnsupportedProofType, got %v", err)
 	}
 }
+
+// TestVerifyVCProof_RefusesAtumNamespaceContext: a supplied context under
+// Atum's schemas host is refused as a malformed input before the issuer is
+// resolved.
+func TestVerifyVCProof_RefusesAtumNamespaceContext(t *testing.T) {
+	priv := newSecpKey(t)
+	issuerDID := "did:web:atumlabs.test"
+	vc, rawVC, _ := signedVCFixture(t, priv, issuerDID)
+	resolver := &mockResolver{issuerDID: issuerDID, forceErr: errors.New("resolver must not be called")}
+	err := VerifyVCProof(vc, rawVC, resolver, VerifyVCProofOptions{
+		Context: context.Background(),
+		ExtraCredentialContexts: map[string]any{
+			"https://schemas.atum.xyz/credentials/partner/v1": map[string]any{"@context": map[string]any{}},
+		},
+	})
+	if !errors.Is(err, ErrCredentialContextRefused) || !errors.Is(err, ErrMalformedQuote) {
+		t.Fatalf("VerifyVCProof = %v, want ErrCredentialContextRefused and ErrMalformedQuote", err)
+	}
+	if errors.Is(err, ErrVPVCIssuerUnresolvable) {
+		t.Fatalf("VerifyVCProof resolved the issuer before refusing the context: %v", err)
+	}
+}
+
+// TestVerifyVCProof_RefusesContextGivenAsURL: the context value must be the
+// parsed document, not its URL.
+func TestVerifyVCProof_RefusesContextGivenAsURL(t *testing.T) {
+	priv := newSecpKey(t)
+	issuerDID := "did:web:atumlabs.test"
+	vc, rawVC, _ := signedVCFixture(t, priv, issuerDID)
+	resolver := &mockResolver{issuerDID: issuerDID, vmSet: issuerVMSet(t, priv, issuerDID)}
+	err := VerifyVCProof(vc, rawVC, resolver, VerifyVCProofOptions{
+		Context:                 context.Background(),
+		ExtraCredentialContexts: map[string]any{"https://partner.example/credentials/v1": "https://partner.example/credentials/v1"},
+	})
+	if !errors.Is(err, ErrCredentialContextRefused) {
+		t.Fatalf("VerifyVCProof = %v, want ErrCredentialContextRefused", err)
+	}
+}
+
+// TestVerifyVCProof_UnusedPartnerContextChangesNothing: a valid partner
+// context the credential doesn't name leaves the verdict unchanged.
+func TestVerifyVCProof_UnusedPartnerContextChangesNothing(t *testing.T) {
+	priv := newSecpKey(t)
+	issuerDID := "did:web:atumlabs.test"
+	vc, rawVC, _ := signedVCFixture(t, priv, issuerDID)
+	resolver := &mockResolver{issuerDID: issuerDID, vmSet: issuerVMSet(t, priv, issuerDID)}
+	err := VerifyVCProof(vc, rawVC, resolver, VerifyVCProofOptions{
+		Context: context.Background(),
+		ExtraCredentialContexts: map[string]any{
+			"https://partner.example/credentials/v1": map[string]any{"@context": map[string]any{"pt": "https://partner.example/credentials/v1#"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("VerifyVCProof with an unused partner context: %v", err)
+	}
+}
+
+// TestSignVCProof_RefusesBundledContext: both VC signers refuse a supplied
+// context that would replace a bundled one.
+func TestSignVCProof_RefusesBundledContext(t *testing.T) {
+	body := map[string]any{"@context": []any{w3cVCV1ContextURL}, "type": []any{"VerifiableCredential"}}
+	opts := SignVCProofOptions{
+		VerificationMethod:      "did:web:atumlabs.test#key-1",
+		ProofPurpose:            "assertionMethod",
+		Created:                 "2026-01-01T00:00:00Z",
+		ExtraCredentialContexts: map[string]any{w3cVCV1ContextURL: map[string]any{"@context": map[string]any{}}},
+	}
+	if _, err := SignVCProofSecp256k1WithOptions(body, newSecpKey(t), opts); !errors.Is(err, ErrCredentialContextRefused) {
+		t.Errorf("SignVCProofSecp256k1WithOptions = %v, want ErrCredentialContextRefused", err)
+	}
+	if _, err := SignVCProofEd25519WithOptions(body, newEd25519Key(t), opts); !errors.Is(err, ErrCredentialContextRefused) {
+		t.Errorf("SignVCProofEd25519WithOptions = %v, want ErrCredentialContextRefused", err)
+	}
+}
+
+// TestSignVCProof_PartnerContextRoundTrip: a credential signed under a
+// partner context verifies with that context supplied, is refused without it,
+// and its signature covers the terms the context defines.
+func TestSignVCProof_PartnerContextRoundTrip(t *testing.T) {
+	const partnerURL = "https://partner.example/credentials/v1"
+	contexts := map[string]any{partnerURL: map[string]any{"@context": map[string]any{
+		"pt":                           partnerURL + "#",
+		"PartnerAttestationCredential": "pt:PartnerAttestationCredential",
+		"riskScore":                    "pt:riskScore",
+	}}}
+	const issuerDID = "did:web:atumlabs.test"
+	body := func() map[string]any {
+		return map[string]any{
+			"@context":     []any{w3cVCV1ContextURL, partnerURL},
+			"id":           "urn:uuid:vc-partner-round-trip",
+			"type":         []any{"VerifiableCredential", "PartnerAttestationCredential"},
+			"issuer":       issuerDID,
+			"issuanceDate": "2026-01-01T00:00:00Z",
+			"credentialSubject": map[string]any{
+				"id":        "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+				"riskScore": "low",
+			},
+		}
+	}
+	secp, ed, holderKey := newSecpKey(t), newEd25519Key(t), newSecpKey(t)
+	holderDID := holderDIDForKey(holderKey)
+	for _, c := range []struct {
+		name      string
+		vmSet     VerificationMethodSet
+		holderDID string
+		sign      func(SignVCProofOptions) (map[string]any, error)
+	}{
+		{"secp256k1", issuerVMSet(t, secp, issuerDID), "", func(o SignVCProofOptions) (map[string]any, error) {
+			o.VerificationMethod = issuerDID + "#issuer-key-1"
+			return SignVCProofSecp256k1WithOptions(body(), secp, o)
+		}},
+		{"ed25519", issuerVMSetEd25519(t, ed, issuerDID), "", func(o SignVCProofOptions) (map[string]any, error) {
+			o.VerificationMethod = issuerDID + "#issuer-key-ed25519-1"
+			return SignVCProofEd25519WithOptions(body(), ed, o)
+		}},
+		{"holder-issued", nil, holderDID, func(o SignVCProofOptions) (map[string]any, error) {
+			b := body()
+			b["issuer"] = holderDID
+			o.VerificationMethod = holderDID + "#blockchainAccountId"
+			return SignVCProofSecp256k1WithOptions(b, holderKey, o)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			signed, err := c.sign(SignVCProofOptions{ProofPurpose: "assertionMethod", Created: "2026-01-01T00:00:00Z", ExtraCredentialContexts: contexts})
+			if err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+			resolver := &mockResolver{issuerDID: issuerDID, vmSet: c.vmSet}
+			verify := func(doc map[string]any, contexts map[string]any) error {
+				raw, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatalf("marshal: %v", err)
+				}
+				return VerifyVCProof(mustUnmarshalVC(t, raw), raw, resolver, VerifyVCProofOptions{Context: context.Background(), HolderDID: c.holderDID, ExtraCredentialContexts: contexts})
+			}
+			if err := verify(signed, contexts); err != nil {
+				t.Fatalf("VerifyVCProof with the partner context: %v", err)
+			}
+			if err := verify(signed, nil); err == nil || !strings.Contains(err.Error(), partnerURL) {
+				t.Fatalf("VerifyVCProof without the partner context = %v, want a refusal naming it", err)
+			}
+			signed["credentialSubject"].(map[string]any)["riskScore"] = "high"
+			if err := verify(signed, contexts); !errors.Is(err, ErrVPVCSignatureInvalid) {
+				t.Fatalf("VerifyVCProof with riskScore high = %v, want ErrVPVCSignatureInvalid", err)
+			}
+		})
+	}
+}
