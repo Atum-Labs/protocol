@@ -88,21 +88,19 @@ pub fn strict_fulfill_v2<'a>(
     // CORE-2116: reject an empty quote hash so the zero-slot strict marker can't be consumed.
     require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
 
-    // A quote strictly fulfilled before the settler joined the marker's seeds left its marker at
-    // [strict_fulfilled, quote_hash]. Nothing creates an account there any more, so it is empty
-    // unless the quote was paid under the old build, which makes it a set marker. This settler's own
-    // marker is absent for such a quote even though it paid, so without this check it could pay the
-    // quote a second time with fresh timing. Prefunding the address does not matter: only a
-    // program-owned account has data.
-    // Both this marker and the one below are derived under the running program's id. A proxy
-    // deployed at a new address sees neither for a quote paid on another proxy, so this check
-    // closes the gap only for the same address. The same holds the other way: the old proxy never
-    // reads the markers this instruction sets. Keeping a payment on one proxy is the settler's job
-    // (CORE-4289).
-    require!(
-        ctx.accounts.legacy_strict_fulfillment.data_is_empty(),
-        ErrorCode::AlreadyFulfilled
-    );
+    // A prior deployment may have used either marker layout. Checking both read-only accounts
+    // before the transfer covers payments already made there. The predecessor does not read
+    // this program's marker, so retries and rollback must still preserve each payment's proxy.
+    let predecessor = ctx.accounts.protocol_config.predecessor_proxy;
+    for marker in [
+        &ctx.accounts.legacy_strict_fulfillment,
+        &ctx.accounts.predecessor_strict_fulfillment,
+    ] {
+        require!(
+            marker.owner != &predecessor || marker.data_is_empty(),
+            ErrorCode::AlreadyFulfilled
+        );
+    }
 
     // Idempotency per settler: one strict fulfillment per (quote_hash, settler).
     // The marker's seeds include the settler, so another account that strict-fulfills the same
@@ -236,9 +234,19 @@ pub struct StrictFulfillV2<'info> {
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
 
-    /// CHECK: The strict-fulfillment marker address from before the settler joined the seeds,
-    /// `[b"strict_fulfilled", quote_hash]`. Read-only and only its emptiness is checked; the seeds
-    /// constraint pins the address. Drop it in a later upgrade once no old marker matters.
-    #[account(seeds = [b"strict_fulfilled", quote_hash.as_ref()], bump)]
+    /// CHECK: Read-only quote-only marker, pinned by seeds under the configured predecessor.
+    #[account(
+        seeds = [b"strict_fulfilled", quote_hash.as_ref()],
+        bump,
+        seeds::program = protocol_config.predecessor_proxy.key()
+    )]
     pub legacy_strict_fulfillment: UncheckedAccount<'info>,
+
+    /// CHECK: Read-only quote-and-settler marker, pinned by seeds under the configured predecessor.
+    #[account(
+        seeds = [b"strict_fulfilled", quote_hash.as_ref(), settler.key().as_ref()],
+        bump,
+        seeds::program = protocol_config.predecessor_proxy.key()
+    )]
+    pub predecessor_strict_fulfillment: UncheckedAccount<'info>,
 }

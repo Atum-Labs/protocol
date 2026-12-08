@@ -11,6 +11,7 @@ import {
   fundPauser,
   generateFundedKeypair,
   provider,
+  TEST_PREDECESSOR_PROXY,
 } from "./helpers";
 
 describe("5. Fulfillment Proxy Protocol", () => {
@@ -28,7 +29,8 @@ describe("5. Fulfillment Proxy Protocol", () => {
         .initializeProtocol(
           provider.wallet.publicKey,
           pauserKeypair.publicKey,
-          0
+          0,
+          TEST_PREDECESSOR_PROXY
         )
         .accountsPartial({
           authority: randomSigner.publicKey,
@@ -48,6 +50,28 @@ describe("5. Fulfillment Proxy Protocol", () => {
     }
   });
 
+  it("rejects an unset or self-referential predecessor at initialization", async () => {
+    for (const predecessor of [SystemProgram.programId, program.programId]) {
+      let failure: any;
+      try {
+        await program.methods
+          .initializeProtocol(provider.wallet.publicKey, pauserKeypair.publicKey, 0, predecessor)
+          .accountsPartial({
+            authority: provider.wallet.publicKey,
+            protocolConfig,
+            program: program.programId,
+            programData,
+            systemProgram: SystemProgram.programId,
+          })
+          .rpc();
+      } catch (err: any) {
+        failure = err;
+      }
+      expect(failure?.error?.errorCode?.code).to.equal("InvalidPredecessorProxy");
+    }
+    expect(await provider.connection.getAccountInfo(protocolConfig)).to.be.null;
+  });
+
   it("5.2 Initialize ProtocolConfig by upgrade authority", async () => {
     await fundPauser(provider);
 
@@ -55,7 +79,8 @@ describe("5. Fulfillment Proxy Protocol", () => {
       .initializeProtocol(
         provider.wallet.publicKey, // default_admin
         pauserKeypair.publicKey, // pauser
-        0 // default_admin_delay_seconds
+        0, // default_admin_delay_seconds
+        TEST_PREDECESSOR_PROXY
       )
       .accountsPartial({
         authority: provider.wallet.publicKey,
@@ -73,6 +98,7 @@ describe("5. Fulfillment Proxy Protocol", () => {
     expect(config.pauser.toString()).to.equal(
       pauserKeypair.publicKey.toString()
     );
+    expect(config.predecessorProxy.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
     expect(config.paused).to.equal(false);
     expect(config.defaultAdminDelaySeconds).to.equal(0);
     expect(config.pendingDefaultAdmin).to.be.null;
@@ -85,7 +111,8 @@ describe("5. Fulfillment Proxy Protocol", () => {
         .initializeProtocol(
           provider.wallet.publicKey,
           pauserKeypair.publicKey,
-          0
+          0,
+          TEST_PREDECESSOR_PROXY
         )
         .accountsPartial({
           authority: provider.wallet.publicKey,

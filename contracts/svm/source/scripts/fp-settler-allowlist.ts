@@ -60,14 +60,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 
-// Mirrors ProtocolConfig::MAX_AUTHORIZED_SETTLERS and ::SIZE
-// (programs/fulfillment_proxy/src/state.rs:41 and :54) so the arithmetic stays comparable to the Rust
-// side line for line: 8 discriminator + 32 default_admin + 32 pauser + 1 paused
-// + 4 delay + 33 Option<Pubkey> + 9 Option<i64> + 1 enforce flag + 4 vec len + 32 per settler.
+// The predecessor that already had an allowlist can stay in service during cutover.
 const MAX_AUTHORIZED_SETTLERS = 16;
-const PROTOCOL_CONFIG_SIZE =
+const PREDECESSOR_CONFIG_SIZE =
   8 + 32 + 32 + 1 + 4 + 33 + 9 + 1 + 4 + 32 * MAX_AUTHORIZED_SETTLERS;
-const PRE_ALLOWLIST_PROTOCOL_CONFIG_SIZE = 119;
+const PROTOCOL_CONFIG_SIZE = PREDECESSOR_CONFIG_SIZE + 32;
+const PREDECESSOR_IDL_PATH = path.join(
+  REPO_ROOT, "../bindings/typescript/escrow-encoding/idl-history/v4/fulfillment_proxy.json"
+);
 
 const MUTATING_COMMANDS = [
   "add",
@@ -168,54 +168,26 @@ function parseArgs(): Args {
   return { command, rpcUrl, keypairPath, settler, send, allowEmptyAllowlist };
 }
 
-/**
- * Decide on the account's byte length before letting Anchor decode it.
- *
- * state.rs:6 records that this struct grew ~119 -> 636 bytes to hold the allowlist, with no realloc and no
- * migration instruction, so a config created by an older program physically cannot hold the
- * allowlist. A short account does not reliably fail the decode: a 119-byte ProtocolConfig has been
- * observed decoding against the 636-byte IDL as "enforcement off, 0 of 16 settlers" — which is
- * indistinguishable from a healthy dormant deployment, and would make this script report success
- * while the fields it printed were fabricated at the wrong offsets.
- */
+// A short config can decode as a fabricated empty allowlist. Match a known byte
+// layout before decoding, and require that layout again after a mutation.
 function assertAllowlistCapableLayout(
   account: AccountInfo<Buffer> | null,
   protocolConfig: PublicKey,
-  cluster: string
+  cluster: string,
+  expectedSize: number
 ): void {
   if (account === null) {
     throw new Error(
       `ProtocolConfig ${protocolConfig.toBase58()} does not exist on ${cluster}. The program is ` +
-        `deployed but never initialized — run initialize_protocol (scripts/deploy.ts) first.`
+        `deployed but never initialized. Run initialize_protocol (scripts/deploy.ts) first.`
     );
   }
-
-  const size = account.data.length;
-  if (size === PROTOCOL_CONFIG_SIZE) return;
-
-  if (size < PROTOCOL_CONFIG_SIZE) {
+  if (account.data.length !== expectedSize) {
     throw new Error(
-      `On-chain ProtocolConfig ${protocolConfig.toBase58()} on ${cluster} is ${size} bytes; this ` +
-        `build's ProtocolConfig is ${PROTOCOL_CONFIG_SIZE} bytes.\n` +
-        `  That is the pre-allowlist layout${
-          size === PRE_ALLOWLIST_PROTOCOL_CONFIG_SIZE
-            ? ""
-            : " (or another older one)"
-        }: the struct grew ~${PRE_ALLOWLIST_PROTOCOL_CONFIG_SIZE} -> ${PROTOCOL_CONFIG_SIZE} bytes ` +
-        `to hold enforce_settler_allowlist and the pre-sized authorized_settlers vec (state.rs:6).\n` +
-        `  There is intentionally NO realloc and NO migration instruction, so this account cannot ` +
-        `hold an allowlist and nothing in this script can fix that.\n` +
-        `  The settler allowlist can only be provisioned on a config created at the full size by a ` +
-        `fresh redeploy that re-runs initialize_protocol — see docs/operations/deployment.md.\n` +
-        `  Refusing to decode rather than reporting fabricated fields.`
+      `ProtocolConfig ${protocolConfig.toBase58()} on ${cluster} is ${account.data.length} bytes. ` +
+        `Expected the ${expectedSize}-byte layout for the selected IDL.`
     );
   }
-
-  throw new Error(
-    `On-chain ProtocolConfig ${protocolConfig.toBase58()} on ${cluster} is ${size} bytes, LARGER ` +
-      `than the ${PROTOCOL_CONFIG_SIZE} bytes this checkout expects. The deployed program is ahead ` +
-      `of this source tree. Refusing before reading fields at offsets that may have moved.`
-  );
 }
 
 // No `?? []` fallback: the byte-size gate has already established that this account was created by a
@@ -225,8 +197,7 @@ function assertAllowlistCapableLayout(
 function allowlistOf(state: any): PublicKey[] {
   if (!Array.isArray(state.authorizedSettlers)) {
     throw new Error(
-      "Decoded ProtocolConfig has no authorized_settlers array, despite being the expected " +
-        `${PROTOCOL_CONFIG_SIZE} bytes. The IDL in target/idl does not match the deployed program.`
+      "Decoded ProtocolConfig has no authorized_settlers array. The IDL does not match the deployed program."
     );
   }
   return state.authorizedSettlers as PublicKey[];
@@ -445,8 +416,6 @@ async function main(): Promise<void> {
     repoRoot: REPO_ROOT,
     programName: "fulfillment_proxy",
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const program = new Program(fpInfo.idl as any, provider);
   const protocolConfig = fpInfo.protocolConfig;
 
   console.log(`FulfillmentProxy: settler allowlist — ${command}`);
@@ -463,7 +432,14 @@ async function main(): Promise<void> {
   console.log();
 
   const account = await connection.getAccountInfo(protocolConfig, "finalized");
-  assertAllowlistCapableLayout(account, protocolConfig, fpInfo.cluster);
+  const previousLayout = account?.data.length === PREDECESSOR_CONFIG_SIZE;
+  const expectedSize = previousLayout ? PREDECESSOR_CONFIG_SIZE : PROTOCOL_CONFIG_SIZE;
+  assertAllowlistCapableLayout(account, protocolConfig, fpInfo.cluster, expectedSize);
+  const idl = previousLayout
+    ? { ...JSON.parse(fs.readFileSync(PREDECESSOR_IDL_PATH, "utf8")), address: fpInfo.programId.toBase58() }
+    : fpInfo.idl;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const program = new Program(idl as any, provider);
 
   const state = await fetchProtocolConfig(
     program,
@@ -536,7 +512,7 @@ async function main(): Promise<void> {
   // asks for a stricter view that lags by ~13 slots, so this verification could
   // report the OLD state and announce a failure for a transaction that landed.
   const after = await connection.getAccountInfo(protocolConfig, "confirmed");
-  assertAllowlistCapableLayout(after, protocolConfig, fpInfo.cluster);
+  assertAllowlistCapableLayout(after, protocolConfig, fpInfo.cluster, expectedSize);
   const newState = await fetchProtocolConfig(
     program,
     protocolConfig,

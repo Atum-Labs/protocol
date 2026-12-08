@@ -12,6 +12,7 @@
  * Environment Variables:
  * - ESCROW_ID: Escrow program id for the target cluster (REQUIRED, no default)
  * - FP_ID: FulfillmentProxy program id for the target cluster (REQUIRED, no default)
+ * - FP_PREDECESSOR_ID: Executable predecessor on that cluster (required for proxy initialization)
  * - ALLOW_RETIRED_PROGRAM_IDS: "true" to permit the v1/v3 ids, which are otherwise refused
  * - SOLANA_RPC_URL: RPC endpoint (required)
  * - DEPLOYER_KEYPAIR: Path to deployer keypair JSON file (optional, defaults to .anchor/deployer.json)
@@ -823,6 +824,19 @@ async function initializeFulfillmentProxyProtocol(
   config: DeploymentConfig
 ): Promise<void> {
   const protocolConfig = getProtocolConfigAddress(FULFILLMENT_PROXY_PROGRAM_ID);
+  const predecessorId = process.env.FP_PREDECESSOR_ID;
+  if (!predecessorId) {
+    throw new Error(
+      "Set FP_PREDECESSOR_ID to the previous FulfillmentProxy on this cluster."
+    );
+  }
+  const predecessor = new PublicKey(predecessorId);
+  const predecessorAccount = await connection.getAccountInfo(predecessor);
+  if (predecessor.equals(FULFILLMENT_PROXY_PROGRAM_ID) || !predecessorAccount?.executable) {
+    throw new Error(
+      "FP_PREDECESSOR_ID must name the executable proxy this deployment replaces."
+    );
+  }
 
   // Check if already initialized
   const existingConfig = await connection.getAccountInfo(protocolConfig);
@@ -849,7 +863,8 @@ async function initializeFulfillmentProxyProtocol(
     await verifyFulfillmentProxyRbacConfiguration(
       program,
       protocolConfig,
-      config
+      config,
+      predecessor
     );
     return;
   }
@@ -882,7 +897,8 @@ async function initializeFulfillmentProxyProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.pauser,
-      config.defaultAdminDelaySeconds
+      config.defaultAdminDelaySeconds,
+      predecessor
     )
     .accountsPartial({
       authority: config.deployer.publicKey,
@@ -898,7 +914,8 @@ async function initializeFulfillmentProxyProtocol(
   await verifyFulfillmentProxyRbacConfiguration(
     program,
     protocolConfig,
-    config
+    config,
+    predecessor
   );
 }
 
@@ -906,7 +923,8 @@ async function verifyFulfillmentProxyRbacConfiguration(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   program: Program<any>,
   protocolConfig: PublicKey,
-  config: DeploymentConfig
+  config: DeploymentConfig,
+  predecessor: PublicKey
 ): Promise<void> {
   console.log("  Verifying Fulfillment Proxy RBAC configuration...");
 
@@ -916,6 +934,12 @@ async function verifyFulfillmentProxyRbacConfiguration(
   );
 
   const errors: string[] = [];
+  if (!configAccount.predecessorProxy.equals(predecessor)) {
+    errors.push(
+      `Predecessor proxy mismatch: expected ${predecessor.toBase58()}, ` +
+        `got ${configAccount.predecessorProxy.toBase58()}`
+    );
+  }
 
   // Assert default admin
   if (!configAccount.defaultAdmin.equals(config.defaultAdmin)) {

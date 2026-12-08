@@ -2,7 +2,7 @@
 
 Token transfers with deadline enforcement and a per-quote marker.
 
-**Program ID:** `679cgQsBfvGLbeJutpRmJvEZtx5pWsXxwN6cGJggMjSx`
+**Program ID:** Use the proxy address for the target deployment. During the v2 cutover, the predecessor and successor run at separate addresses.
 
 ## Protocol Configuration
 
@@ -15,6 +15,7 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `default_admin`               | `Pubkey` | Admin role key       |
 | `pauser`                      | `Pubkey` | Pause authority      |
 | `default_admin_delay_seconds` | `u32`    | Admin transfer delay |
+| `predecessor_proxy` | `Pubkey` | Previous proxy on this cluster. Must be nonzero and different from the new proxy. Set once at initialization |
 
 | Account           | Type    | Mut | Description                                         |
 | ----------------- | ------- | --- | --------------------------------------------------- |
@@ -159,7 +160,8 @@ one: the argument bytes and the account list both differ.
 | `token_program`            | `Interface<Token>`        | SPL Token or Token-2022                         |
 | `associated_token_program` | `Program`                 | Associated Token program                        |
 | `system_program`           | `Program`                 | System program                                  |
-| `legacy_strict_fulfillment` | `UncheckedAccount`       | Read-only. The marker address from before the settler joined the seeds, `["strict_fulfilled", quote_hash]`; must be empty |
+| `legacy_strict_fulfillment` | `UncheckedAccount` | Read-only quote-only marker derived under `protocol_config.predecessor_proxy` |
+| `predecessor_strict_fulfillment` | `UncheckedAccount` | Read-only quote-and-settler marker derived under `protocol_config.predecessor_proxy` |
 
 ## Idempotency & Time Window
 
@@ -184,27 +186,20 @@ across a key rotation mid-settlement; that guard is gone on Solana. CORE-2515 re
 agreed with Gene, to move all three chains to per-settler markers, and its confirmation that
 Veri-Fill does not depend on global uniqueness is still open.
 
-### Quotes paid under the previous build
+### Quotes paid by the predecessor deployment
 
-Before this change the marker was seeded by `quote_hash` alone, and every quote paid since has a
-set marker at `["strict_fulfilled", quote_hash]`. The new build never reads or writes that address
-for its own marker, so without a check a settler that lost track of a payment made before the
-upgrade could re-plan it and pay it twice. `strict_fulfill_v2` therefore takes that
-address as a read-only account and refuses the quote with `AlreadyFulfilled` unless the account is
-empty. Nothing creates an account there any more, so it is empty for every new quote, and
-prefunding it does not change that: only a program-owned account has data. The legacy check can
-be dropped in a later upgrade. The old markers' rent (about 0.46 SOL on mainnet) stays locked, as
-the program has no instruction to close them.
+Deploy v2 at a fresh program address and initialize its config with the preceding proxy for the
+cluster. The upgrade authority sets that address once. Builders derive two read-only accounts under
+that predecessor program ID using `["strict_fulfilled", quote_hash]` and
+`["strict_fulfilled", quote_hash, settler]`. The program constrains both addresses to those seeds.
+A predecessor-owned marker with data in either layout makes v2 return `AlreadyFulfilled` before
+transferring any tokens. Empty accounts and system-owned accounts funded with lamports do not
+count as markers.
 
-This check covers the address the program runs at. Solana derives both marker addresses from the
-program id, so a proxy deployed at a new address sees empty markers for a quote paid on the old
-proxy and would accept it again. The same holds the other way: a quote paid through
-`strict_fulfill_v2` at the new address leaves its marker under the new program id, which the old
-proxy's `strict_fulfill` never reads, so the old proxy would accept it again too. This program does
-not close either gap. Closing the first would take a further read-only account derived under the old
-program's id, which this change does not add; the second cannot be closed from this program at all,
-because the old build is already deployed. Until then the settler must pin each payment to one proxy
-and keep its retries on it (CORE-4289).
+The predecessor still serves its assigned payments during the cutover. Its deployed instruction
+does not read the successor's marker, so assign each payment to exactly one proxy and preserve
+that assignment across retries and rollback (CORE-4289). Veri-Fill must recognize both deployments
+before v2 receives traffic (CORE-4290).
 
 ### No replay bucket
 
@@ -269,6 +264,7 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 | `6016` | `AuthorizedSettlerListFull` | The authorized settler list is full |
 | `6017` | `TimestampOverflow` | A timestamp calculation overflowed |
 | `6018` | `NonExactTransfer` | Recipient did not receive the exact fulfillment amount |
+| `6019` | `InvalidPredecessorProxy` | The predecessor proxy must be a different, nonzero program address |
 
 <!-- END GENERATED ERROR TABLE -->
 

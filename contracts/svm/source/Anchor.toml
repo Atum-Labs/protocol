@@ -61,8 +61,12 @@ filename = "tests/fixtures/real-mints/mainnet_pyusd.json"
 address = "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"
 filename = "tests/fixtures/real-mints/mainnet_usdg.json"
 
-# A strict-fulfillment marker as the previous build left it, at [strict_fulfilled, quote_hash] for the
-# quote hash 0xab x 32. The new build must refuse that quote (tests/06_fulfillment_proxy.ts, 6.5.14).
+# Suite 6's fixtures are owned by the predecessor, separate from the running
+# proxy: the quote-only layout (0xab x 32) and the settler layout (0xac x 32).
 [[test.validator.account]]
-address = "5znfkFDTvjmiDHYSCJix9EP6DabfvfkEukDRihWmCmKi"
+address = "EtAncFdhZDos4Hg29ZAqzSwqH8t1RskLxhiyyZvhvMkt"
 filename = "tests/fixtures/legacy-strict-marker.json"
+
+[[test.validator.account]]
+address = "8HvgQY4mnzVJS6suStNsnfCBaKtyQ8YS5WLTQeFkDNHA"
+filename = "tests/fixtures/predecessor-settler-strict-marker.json"

@@ -441,6 +441,10 @@ export type FulfillmentProxy = {
         {
           "name": "defaultAdminDelaySeconds",
           "type": "u32"
+        },
+        {
+          "name": "predecessorProxy",
+          "type": "pubkey"
         }
       ]
     },
@@ -928,10 +932,6 @@ export type FulfillmentProxy = {
         },
         {
           "name": "legacyStrictFulfillment",
-          "docs": [
-            "`[b\"strict_fulfilled\", quote_hash]`. Read-only and only its emptiness is checked; the seeds",
-            "constraint pins the address. Drop it in a later upgrade once no old marker matters."
-          ],
           "pda": {
             "seeds": [
               {
@@ -959,7 +959,53 @@ export type FulfillmentProxy = {
                 "kind": "arg",
                 "path": "quoteHash"
               }
-            ]
+            ],
+            "program": {
+              "kind": "account",
+              "path": "protocol_config.predecessor_proxy",
+              "account": "protocolConfig"
+            }
+          }
+        },
+        {
+          "name": "predecessorStrictFulfillment",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  114,
+                  105,
+                  99,
+                  116,
+                  95,
+                  102,
+                  117,
+                  108,
+                  102,
+                  105,
+                  108,
+                  108,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "quoteHash"
+              },
+              {
+                "kind": "account",
+                "path": "settler"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "protocol_config.predecessor_proxy",
+              "account": "protocolConfig"
+            }
           }
         }
       ],
@@ -1317,6 +1363,11 @@ export type FulfillmentProxy = {
       "code": 6018,
       "name": "nonExactTransfer",
       "msg": "Recipient did not receive the exact fulfillment amount"
+    },
+    {
+      "code": 6019,
+      "name": "invalidPredecessorProxy",
+      "msg": "The predecessor proxy must be a different, nonzero program address"
     }
   ],
   "types": [
@@ -1470,8 +1521,8 @@ export type FulfillmentProxy = {
         "resizes an existing one, so an in-place program upgrade would leave the old config too small to",
         "deserialize (breaking every instruction that loads it). There is intentionally NO `realloc` and NO",
         "migration instruction: v3 ships as a fresh redeploy that re-runs `initialize_protocol` on a fresh",
-        "PDA (created at the full 636-byte size). See `docs/operations/deployment.md` for the redeploy",
-        "and re-initialization sequence."
+        "PDA. The successor also stores its predecessor address, bringing the size to 668 bytes.",
+        "See `docs/operations/deployment.md` for the redeploy and re-initialization sequence."
       ],
       "type": {
         "kind": "struct",
@@ -1541,6 +1592,13 @@ export type FulfillmentProxy = {
             "type": {
               "vec": "pubkey"
             }
+          },
+          {
+            "name": "predecessorProxy",
+            "docs": [
+              "The preceding proxy deployment, set once by the upgrade authority at initialization."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -1629,8 +1687,8 @@ export type FulfillmentProxy = {
         "The quote hash is public before the destination fulfill, so a marker seeded by the quote",
         "hash alone could be set by any account to block the assigned settler; with the settler in the",
         "seeds, another account only marks its own slot. Never closed. Markers written before the",
-        "settler joined the seeds sit at [\"strict_fulfilled\", quote_hash]; `strict_fulfill_v2` refuses a quote",
-        "whose address there is not empty.",
+        "settler joined the seeds sit at [\"strict_fulfilled\", quote_hash]. `strict_fulfill_v2` checks",
+        "both layouts under the predecessor program ID.",
         "Seeds: [\"strict_fulfilled\", quote_hash, settler]"
       ],
       "type": {

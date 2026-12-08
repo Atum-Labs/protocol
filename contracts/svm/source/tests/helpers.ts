@@ -230,6 +230,8 @@ export async function ensureProtocolInitialized(
  * Idempotent - safe to call multiple times.
  * Uses provider wallet as default_admin and `pauserKeypair` as pauser.
  */
+export const TEST_PREDECESSOR_PROXY = new PublicKey("DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd");
+
 export async function ensureFulfillmentProxyInitialized(
   program: Program<FulfillmentProxy>,
   anchorProvider: anchor.AnchorProvider
@@ -255,7 +257,8 @@ export async function ensureFulfillmentProxyInitialized(
     .initializeProtocol(
       anchorProvider.wallet.publicKey, // default_admin
       pauserKeypair.publicKey, // pauser
-      0 // default_admin_delay_seconds
+      0, // default_admin_delay_seconds
+      TEST_PREDECESSOR_PROXY
     )
     .accountsPartial({
       authority: anchorProvider.wallet.publicKey,

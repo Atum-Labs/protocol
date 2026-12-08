@@ -33,6 +33,8 @@ import {
   MOCK_TRANSFER_HOOK_PROGRAM_ID,
   MINT_DECIMALS,
   REPLAY_HORIZON_SECS,
+  TEST_PREDECESSOR_PROXY,
+  topUp,
 } from "./helpers";
 import {
   createTransferInstruction,
@@ -69,10 +71,10 @@ describe("6. Fulfillment Proxy", () => {
       provider
     );
 
-    [settler, to] = await Promise.all([
-      generateFundedKeypair(),
-      generateFundedKeypair(),
-    ]);
+    // The validator fixture for the settler-scoped predecessor marker uses this signer.
+    settler = Keypair.fromSeed(Buffer.alloc(32, 0x52));
+    await topUp(settler);
+    to = await generateFundedKeypair();
 
     // Mint enough tokens for the full suite.
     const mintSetup = await setupMintAndFund(6, BigInt(50_000_000_000)); // 50,000 tokens
@@ -801,53 +803,35 @@ describe("6. Fulfillment Proxy", () => {
       expect(event.amount.toString()).to.equal(DEPOSIT_AMOUNT.toString());
     });
 
-    it("6.5.14. Should refuse a quote strict-fulfilled under the previous build (legacy marker)", async () => {
-      // The validator is started with an account at [strict_fulfilled, quote_hash] for the quote
-      // hash 0xab x 32, owned by this program and set, as the previous build left it (see
-      // Anchor.toml). This settler has no marker of its own for that quote, so only the legacy
-      // check stops it paying the quote a second time.
-      const legacyQuote = Buffer.alloc(32, 0xab);
-      const legacyMarker = PublicKey.findProgramAddressSync(
-        [Buffer.from("strict_fulfilled"), legacyQuote],
-        fulfillmentProgram.programId
-      )[0];
-      const fixture = await provider.connection.getAccountInfo(legacyMarker);
-      expect(fixture, "the legacy marker fixture is loaded").to.not.be.null;
-      expect(fixture!.owner.toBase58()).to.equal(
-        fulfillmentProgram.programId.toBase58()
-      );
+    for (const fixture of [
+      { name: "quote-only", quote: Buffer.alloc(32, 0xab), settlerScoped: false },
+      { name: "settler-scoped", quote: Buffer.alloc(32, 0xac), settlerScoped: true },
+    ]) {
+      it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker`, async () => {
+        const seeds = [Buffer.from("strict_fulfilled"), fixture.quote];
+        if (fixture.settlerScoped) seeds.push(settler.publicKey.toBuffer());
+        const [previousMarker] = PublicKey.findProgramAddressSync(seeds, TEST_PREDECESSOR_PROXY);
+        const previousAccount = await provider.connection.getAccountInfo(previousMarker);
+        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
+        const currentMarker = deriveStrictFulfillment(fixture.quote, settler.publicKey);
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        const fromBefore = await getAccount(provider.connection, settlerAta);
+        const toBefore = await getAccount(provider.connection, toAta);
 
-      const toBefore = await getAccount(provider.connection, toAta);
-      let failure: any;
-      try {
-        await runStrictFulfill({
-          paymentId: legacyQuote,
-          timingArgs: createStrictFulfillTimingArgs(),
-        });
-      } catch (err: any) {
-        failure = err;
-      }
-      expect(
-        failure,
-        "a quote paid under the old build is refused"
-      ).to.not.equal(undefined);
-      expect(failure.error.errorCode.code).to.equal("AlreadyFulfilled");
-
-      const toAfter = await getAccount(provider.connection, toAta);
-      expect(toAfter.amount.toString()).to.equal(toBefore.amount.toString());
-      expect(
-        await provider.connection.getAccountInfo(
-          deriveStrictFulfillment(legacyQuote, settler.publicKey)
-        ),
-        "the refused call left no marker"
-      ).to.be.null;
-
-      // Control: a quote with no legacy marker is still payable.
-      await runStrictFulfill({
-        paymentId: createPaymentId(),
-        timingArgs: createStrictFulfillTimingArgs(),
+        let failure: any;
+        try {
+          await runStrictFulfill({ paymentId: fixture.quote });
+        } catch (err: any) {
+          failure = err;
+        }
+        expect(failure?.error?.errorCode?.code).to.equal("AlreadyFulfilled");
+        const fromAfter = await getAccount(provider.connection, settlerAta);
+        const toAfter = await getAccount(provider.connection, toAta);
+        expect(fromAfter.amount).to.equal(fromBefore.amount);
+        expect(toAfter.amount).to.equal(toBefore.amount);
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
       });
-    });
+    }
 
     it("6.5.15. Should not let prefunding the legacy marker address block a quote", async () => {
       // Anyone can send lamports to any address. A prefunded legacy address is system owned with no
@@ -855,7 +839,7 @@ describe("6. Fulfillment Proxy", () => {
       const paymentId = createPaymentId();
       const legacyMarker = PublicKey.findProgramAddressSync(
         [Buffer.from("strict_fulfilled"), paymentId],
-        fulfillmentProgram.programId
+        TEST_PREDECESSOR_PROXY
       )[0];
       const prefund = new Transaction().add(
         SystemProgram.transfer({

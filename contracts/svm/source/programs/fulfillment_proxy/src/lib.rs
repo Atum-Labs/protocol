@@ -42,12 +42,14 @@ pub mod fulfillment_proxy {
         default_admin: Pubkey,
         pauser: Pubkey,
         default_admin_delay_seconds: u32,
+        predecessor_proxy: Pubkey,
     ) -> Result<()> {
         instructions::protocol::initialize_protocol(
             ctx,
             default_admin,
             pauser,
             default_admin_delay_seconds,
+            predecessor_proxy,
         )
     }
 

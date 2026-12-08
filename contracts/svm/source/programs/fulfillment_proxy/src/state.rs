@@ -8,8 +8,8 @@ use anchor_lang::prelude::*;
 /// resizes an existing one, so an in-place program upgrade would leave the old config too small to
 /// deserialize (breaking every instruction that loads it). There is intentionally NO `realloc` and NO
 /// migration instruction: v3 ships as a fresh redeploy that re-runs `initialize_protocol` on a fresh
-/// PDA (created at the full 636-byte size). See `docs/operations/deployment.md` for the redeploy
-/// and re-initialization sequence.
+/// PDA. The successor also stores its predecessor address, bringing the size to 668 bytes.
+/// See `docs/operations/deployment.md` for the redeploy and re-initialization sequence.
 #[account]
 pub struct ProtocolConfig {
     /// The default admin with full role management authority.
@@ -32,6 +32,8 @@ pub struct ProtocolConfig {
     /// MAX_AUTHORIZED_SETTLERS; the account is pre-sized for the maximum at init so no realloc is
     /// needed as entries are added/removed.
     pub authorized_settlers: Vec<Pubkey>,
+    /// The preceding proxy deployment, set once by the upgrade authority at initialization.
+    pub predecessor_proxy: Pubkey,
 }
 
 impl ProtocolConfig {
@@ -50,9 +52,10 @@ impl ProtocolConfig {
     // pending_default_admin_accept_after_ts: 1 + 8 = 9
     // enforce_settler_allowlist: 1
     // authorized_settlers: 4 (vec len prefix) + 32 * MAX_AUTHORIZED_SETTLERS
-    // Total: 119 + 1 + 4 + 32 * 16 = 636
+    // predecessor_proxy: 32
+    // Total: 636 + 32 = 668
     pub const SIZE: usize =
-        8 + 32 + 32 + 1 + 4 + 33 + 9 + 1 + 4 + 32 * Self::MAX_AUTHORIZED_SETTLERS;
+        8 + 32 + 32 + 1 + 4 + 33 + 9 + 1 + 4 + 32 * Self::MAX_AUTHORIZED_SETTLERS + 32;
 }
 
 /// One-time marker that a given settler has strictly fulfilled a given `quote_hash`. Seeded by the
@@ -60,8 +63,8 @@ impl ProtocolConfig {
 /// The quote hash is public before the destination fulfill, so a marker seeded by the quote
 /// hash alone could be set by any account to block the assigned settler; with the settler in the
 /// seeds, another account only marks its own slot. Never closed. Markers written before the
-/// settler joined the seeds sit at ["strict_fulfilled", quote_hash]; `strict_fulfill_v2` refuses a quote
-/// whose address there is not empty.
+/// settler joined the seeds sit at ["strict_fulfilled", quote_hash]. `strict_fulfill_v2` checks
+/// both layouts under the predecessor program ID.
 /// Seeds: ["strict_fulfilled", quote_hash, settler]
 #[account]
 pub struct StrictFulfillment {

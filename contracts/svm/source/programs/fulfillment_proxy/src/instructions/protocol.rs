@@ -49,10 +49,10 @@ pub fn initialize_protocol(
     default_admin: Pubkey,
     pauser: Pubkey,
     default_admin_delay_seconds: u32,
+    predecessor_proxy: Pubkey,
 ) -> Result<()> {
-    // Check if already initialized (non-default admin means already set up).
     let config = &ctx.accounts.protocol_config;
-    if config.default_admin != Pubkey::default() {
+    if config.predecessor_proxy != Pubkey::default() {
         return Err(ErrorCode::AlreadyInitialized.into());
     }
 
@@ -61,6 +61,11 @@ pub fn initialize_protocol(
         &ctx.accounts.program_data,
         ctx.accounts.authority.key(),
     )?;
+
+    require!(
+        predecessor_proxy != Pubkey::default() && predecessor_proxy != crate::ID,
+        ErrorCode::InvalidPredecessorProxy
+    );
 
     // Initialize config.
     let config = &mut ctx.accounts.protocol_config;
@@ -73,6 +78,7 @@ pub fn initialize_protocol(
     // CORE-2116: settler allowlist ships dormant + empty; the admin provisions + enables it later.
     config.enforce_settler_allowlist = false;
     config.authorized_settlers = Vec::new();
+    config.predecessor_proxy = predecessor_proxy;
 
     emit!(ProtocolInitialized {
         default_admin,
