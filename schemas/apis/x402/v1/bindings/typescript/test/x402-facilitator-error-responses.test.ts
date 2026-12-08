@@ -63,10 +63,14 @@ function desc(path: string): unknown {
  * URLs stay whole. Any condition word in the unit makes the claim conditional or
  * attributive, so it is allowed: "When it names no payment, ...", "It names no
  * payment unless ...", "An answer that names no payment ...". The claim is matched
- * without a subject, so any wording of the subject is caught.
+ * without a subject, so the subject's wording does not matter.
+ *
+ * This guards against the description being reworded back into a blanket claim
+ * in one of the listed phrasings; it is not a parser for every way English can
+ * say the same thing.
  */
 function blanketNoPaymentClaims(text: string): string[] {
-  const condition = /\b(?:when|if|unless|where|without)\b|\bthat names\b/i;
+  const condition = /\b(?:when|if|unless|where)\b|\bthat names\b/i;
   const claim = new RegExp(
     [
       String.raw`\bnames no payment\b`,
@@ -541,6 +545,8 @@ describe("x402-facilitator OpenAPI error responses", () => {
       { sentence: "It does not name any payment.", banned: true },
       { sentence: "A 500 carries no paymentId.", banned: true },
       { sentence: "No payment is named.", banned: true },
+      // "without" is an intensifier here, not a condition, so it must not excuse the claim.
+      { sentence: "It names no payment, without exception.", banned: true },
       { sentence: "When the fault came before any create, it names no payment.", banned: false },
       { sentence: "It names no payment unless the fault followed a create.", banned: false },
       {
@@ -559,6 +565,17 @@ describe("x402-facilitator OpenAPI error responses", () => {
       expect(
         blanketNoPaymentClaims("When it faults, it is not an outcome. It names no payment."),
       ).toEqual(["It names no payment"]);
+    });
+
+    // A condition in one clause must not excuse a blanket claim in another clause
+    // of the same sentence, so ; and : cut units as sentence ends do.
+    it.each([
+      { text: "When it faults, nothing settles; it names no payment.", unit: "it names no payment" },
+      { text: "When it faults, nothing settles: it names no payment.", unit: "it names no payment" },
+      { text: "It names no payment; this holds when it faults.", unit: "It names no payment" },
+      { text: "It names no payment: this holds when it faults.", unit: "It names no payment" },
+    ])("helper cuts a clause at ; and : for $text", ({ text, unit }) => {
+      expect(blanketNoPaymentClaims(text)).toEqual([unit]);
     });
 
     it("/settle 500 description contains no banned unit", () => {
