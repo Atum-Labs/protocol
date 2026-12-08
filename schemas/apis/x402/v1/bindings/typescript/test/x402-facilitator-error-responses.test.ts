@@ -353,10 +353,23 @@ describe("x402-facilitator OpenAPI error responses", () => {
           "GET /v1/payments/resolve",
           "paymentRequest.request_id",
           "does not by itself show that no payment will be made",
+          // A fault after the network created the payment can point the client at it;
+          // these phrases exist only in that paragraph of this description.
+          "the answer can name that payment in extensions.atum.paymentId",
+          "with a statusUrl to poll where one is configured, and no state",
+          "An answer that names no payment says nothing about whether one was created",
         ],
         // A class-level ban rather than one exact phrase, so a reworded promise that
         // re-presenting recovers the payment is still caught.
-        excludes: [/same idempotency key|re-present/i],
+        excludes: [
+          /same idempotency key|re-present/i,
+          // A 500 can name the payment, so a sentence whose subject is the answer
+          // itself ("It", "The answer", "This answer") and asserts it "names no
+          // payment" or "does not name a payment" is a false blanket claim. The
+          // sentence-start anchor leaves conditional and attributive forms allowed:
+          // "When it names no payment, ..." and "An answer that names no payment ...".
+          /(?:^|[.!?:;]\s+)(?:It|The answer|This answer)\s+(?:names no payment|does not name a payment)/m,
+        ],
       },
       {
         name: "/verify 200 invalidReason",
@@ -387,6 +400,13 @@ describe("x402-facilitator OpenAPI error responses", () => {
           "rather than asking the payer to pay again",
           "also exports this string",
           "a departure from §9, which requires a non-empty one",
+          // A refusal relayed after the payment was created can point at it; the
+          // pending paragraph's pointer above cannot satisfy these.
+          "the refusal can name that payment in extensions.atum.paymentId",
+          "reconcile against it before the payer is asked to pay again",
+          // Wherever an answer can name a payment, the description must also say what
+          // an answer naming none means; only this caveat sentence carries the phrase.
+          "A refusal that names no payment does not show that none was created",
         ],
         excludes: [/same idempotency key|re-present/i],
       },
