@@ -172,8 +172,8 @@ Behavior:
 - **Idempotent by policy name.** A policy whose name already exists with the *same* effect,
   condition, and consensus is skipped.
 - **Drift is loud.** If a policy of the same name exists with a *different* condition, the run
-  fails and prints the diff before anything changes. Re-run with `--update` to replace the
-  drifted policies through a temporary copy, so no policy is ever absent.
+  fails and prints the diff before anything changes. Re-run with `--update` to update the
+  drifted policies in place, so no policy is ever absent.
 - **Credentials.** Applies with the sub-org root key (`TURNKEY_SUBORG_ROOT_API_*`). To read different
   env var names, add `--api-public-key-env NAME --api-private-key-env NAME`.
 
@@ -196,14 +196,28 @@ Behavior:
   `allowedSpendersHex`;
 - optional recipient allowlists and gas/fee caps from the `extras` block (`buildExtrasPolicies`).
 
+Turnkey allows 100 policies per org, so the settler set merges these families into one policy each
+instead of one per EVM chain (`mergeEvmChainPolicies`): `allowSelfSendNonceBurn`, `maxNativeValue`,
+`maxGasLimit`, `maxFeePerGasWei`, `allowedErc20Recipients/transfer`,
+`allowedErc20Recipients/transferFrom`, `denyApproveToNonAllowedSpender` and
+`allowTransferWithAuthorizationTypedData`, each named `<family> (evm)`. Each chain keeps its own
+`chain_id` clause inside the merged condition, so one chain's tokens, spenders or caps never apply on
+another chain. `denyNoOpHash` names no chain and is emitted once. `allowedTo` stays per chain, so a
+condition that fails to evaluate refuses one chain, not all. A new EVM chain adds its `allowedTo`
+policy and clauses in the merged ones.
+
+The first apply after this change finds the per-chain copies live. Run it with `--update --prune`:
+`--update` turns one live copy of each family into the merged policy in place, and `--prune`
+deletes the other copies last, so the run needs no free slot.
+
 `allowedSelectorsByTo` (EVM and Tron) maps each `allowedTo` address to the 4-byte selectors it may be
 called with, or `'any'`. Without it an allowlisted token accepts every selector. Once a chain has the
 map, every `allowedTo` entry needs a key, and the chain may not also set `allowedSelectors` (that
 allow would admit its selectors on any address). Quote addresses and selectors: unquoted `0x` values
 are read as numbers and refused. A selector the settler signs that is missing from the map is a 403
 on that call, so dry-run first and run `turnkey:test-policies` after the apply. Adding or changing
-the map drifts `allowedTo (<chain>)`; `--update` replaces it through a temporary copy, so the chain
-always has an allow. apply-policies refuses a map that lets an address be called with an allowance
+the map drifts `allowedTo (<chain>)`; `--update` updates it in place, so the chain always has an
+allow. apply-policies refuses a map that lets an address be called with an allowance
 grant (approve, increaseAllowance, increaseApproval, approveAndCall, or `'any'`) unless that address
 is a token in the chain's `approveDeny` entry, since the grant could otherwise name any spender.
 
@@ -453,19 +467,21 @@ the old user, and its API key, before applying the new id. `--prune`
 refuses to delete a hook user's denies while `list_users` still lists that user, and refuses on any
 failed lookup, since that proves nothing.
 
-`--update` replaces a drifted policy, ALLOW or DENY, through a temporary copy named
-`<name> [replacing]`: it creates that copy, deletes the old one, creates the new one under the real
-name, then deletes the copy, so a copy of the policy is live at every step (Turnkey refuses two
-policies with one name). A missing DENY admits what it fenced, and a missing ALLOW refuses live
-signatures, which the settler treats as terminal. An interrupted run can leave the `[replacing]`
-copy. The next apply that goes through deletes it by itself, never while it is the only copy: it
-first makes sure the real copy is live (with `--update` if the old copy is still live and drifted).
-A live policy named `<emitted name> [replacing]` is treated as such a copy and deleted without
-`--prune`. Each replacement briefly holds one extra policy, and Turnkey refuses a create past 100
-policies per org ("Exceeded maximum number of policies: 100"). Stale policies are deleted last, so
-they count too. Apply works out the most policies live at once before writing and refuses a run
-that would pass 100, and the dry run prints that number beside the live count. Free slots with
-`turnkey:delete-policies` first. Never delete a `[replacing]` copy by hand, since it may be the
+`--update` rewrites a drifted policy, ALLOW or DENY, in place with one `UPDATE_POLICY_V2`
+activity, so it is never absent: a missing DENY admits what it fenced, and a missing ALLOW refuses
+live signatures, which the settler treats as terminal. An emitted policy whose name is not live and
+that `supersedes` a live policy of the same effect (a merged policy and its per-chain copies) takes
+that policy over in place too, under `--update`. An update cannot clear a consensus, so a policy
+whose consensus must go is replaced through a temporary copy named `<name> [replacing]` instead: it
+creates that copy, deletes the old one, creates the new one under the real name, then deletes the
+copy (Turnkey refuses two policies with one name). An interrupted run can leave the `[replacing]`
+copy. The next apply that goes through deletes it by itself once the real copy is live. A live
+policy named `<emitted name> [replacing]` is treated as such a copy and deleted without `--prune`.
+Turnkey refuses a create past 100 policies per org ("Exceeded maximum number of policies: 100").
+New policies and temporary copies count, in-place updates do not, and stale policies are deleted
+last, so they count too. Apply works out the most policies live at once before writing and refuses
+a run that would pass 100, and the dry run prints that number beside the live count. Free slots
+with `turnkey:delete-policies` first. Never delete a `[replacing]` copy by hand, since it may be the
 only live copy of that policy, and never run two applies against one sub-org at once.
 
 ### The sender set

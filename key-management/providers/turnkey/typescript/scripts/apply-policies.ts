@@ -12,7 +12,11 @@
  *
  * Idempotent by policy name with content-drift detection: a policy whose name exists with the
  * SAME effect+condition is skipped; a drifted one FAILS the run unless `--update` is passed, in
- * which case it is replaced through a temporary copy so it is never absent. Always dry-run first.
+ * which case it is updated in place so it is never absent. Always dry-run first.
+ *
+ * A settler set merges several per-EVM-chain families into one policy each (mergeEvmChainPolicies).
+ * On a sub-org that still holds the per-chain copies, `--update` turns one copy of each family into
+ * the merged policy in place and `--prune` deletes the rest, so the run needs no free slot.
  *
  * Reconciliation runs both ways. A live policy the emitted set no longer contains FAILS the run
  * unless `--prune` is passed. That matters because a policy set is only as tight as its widest
@@ -45,6 +49,7 @@ import {
   applyPolicies,
   assertCowswapHookFencesPrunable,
   listPolicies,
+  mergeEvmChainPolicies,
   planPolicyChanges,
   buildDenyApproveToNonAllowedSpenderEvm,
   buildDenyApproveToNonAllowedSpenderTron,
@@ -145,14 +150,16 @@ function dedupePolicies(policies: PolicyDefinition[]): PolicyDefinition[] {
       byName.set(p.policyName, p);
       continue;
     }
-    if (prev.effect !== p.effect || prev.condition !== p.condition) {
+    if (prev.effect !== p.effect || prev.condition !== p.condition || (prev.consensus ?? '') !== (p.consensus ?? '')) {
       throw new Error(
         `Config produces two different policies named "${p.policyName}". This usually means a ` +
           `gas/fee cap is set in both "allowlists" and "extras" for the same chain — keep it in ` +
           `one place. Conflicting conditions:\n  A: ${prev.condition}\n  B: ${p.condition}`,
       );
     }
-    // identical duplicate — drop
+    // Identical duplicate: keep one, and every name either copy supersedes.
+    const supersedes = [...new Set([...(prev.supersedes ?? []), ...(p.supersedes ?? [])])];
+    if (supersedes.length > 0) byName.set(p.policyName, { ...prev, supersedes });
   }
   return [...byName.values()];
 }
@@ -354,7 +361,10 @@ async function main() {
       console.log(`CoW Swap fenced user ${u.userName} (${u.userId}): exists, not root, name unique`);
     }
     console.log('No other non-root user in the sub-org.');
-    policies = dedupePolicies(await buildSettlerPolicies(cfg, evmSelfAddress, cowswapHook));
+    // One policy per merged family instead of one per EVM chain, to stay under Turnkey's limit.
+    policies = mergeEvmChainPolicies(
+      dedupePolicies(await buildSettlerPolicies(cfg, evmSelfAddress, cowswapHook)),
+    );
   }
 
   console.log(`\n=== ${cfg.type} policies to apply (${policies.length}) → sub-org ${subOrg} ===`);
@@ -370,7 +380,10 @@ async function main() {
     // one question a dry run most needs to answer before a destructive flag is used.
     if (client) {
       const live = await listPolicies(client, subOrg);
-      const { drifted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(live, policies);
+      const { drifted, converted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(
+        live,
+        policies,
+      );
       console.log(
         `\nLive policies: ${live.length}. Most live at once during this run: ${peakCount} of ` +
           `Turnkey's ${TURNKEY_MAX_POLICIES}.`,
@@ -409,6 +422,12 @@ async function main() {
         console.log(`\nWould need --update, ${drifted.length} live policy(ies) drifted:`);
         for (const d of drifted) console.log(`  - ${d.name}`);
       }
+      if (converted.length > 0) {
+        console.log(
+          `\nWould need --update, ${converted.length} live policy(ies) become a merged policy in place:`,
+        );
+        for (const c of converted) console.log(`  - ${c.from.policyName} → ${c.to}`);
+      }
       if (stale.length > 0) {
         // The real run checks this before pruning, so the preview does too: a refused prune
         // deletes nothing, and listing deletions would contradict it.
@@ -433,6 +452,7 @@ async function main() {
       }
       if (
         drifted.length === 0 &&
+        converted.length === 0 &&
         stale.length === 0 &&
         leftovers.length === 0 &&
         duplicateNames.length === 0
@@ -462,7 +482,17 @@ async function main() {
   }
   if (res.replaced.length) {
     console.log(`Replaced ${res.replaced.length} drifted:`);
-    for (const r of res.replaced) console.log(`  ${r.name}: ${r.oldPolicyId} → ${r.newPolicyId}`);
+    for (const r of res.replaced) {
+      console.log(
+        r.oldPolicyId === r.newPolicyId
+          ? `  ${r.name}: updated in place (${r.oldPolicyId})`
+          : `  ${r.name}: ${r.oldPolicyId} → ${r.newPolicyId}`,
+      );
+    }
+  }
+  if (res.converted.length) {
+    console.log(`Updated ${res.converted.length} in place into a merged policy:`);
+    for (const c of res.converted) console.log(`  ${c.from} → ${c.to} (${c.policyId})`);
   }
   if (res.clearedLeftovers.length) {
     console.log(`Deleted ${res.clearedLeftovers.length} temporary copy(ies) an interrupted replacement left:`);
