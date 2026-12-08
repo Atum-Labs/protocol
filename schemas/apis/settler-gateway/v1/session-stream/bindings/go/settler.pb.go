@@ -773,7 +773,7 @@ type SessionInit struct {
 	//	-1: Skip replay entirely (start fresh, receive only new events)
 	//	 0: Replay ALL events from the very beginning (sequence 1)
 	//	>0: Replay events starting from this sequence ID (inclusive)
-	//	<-1: Invalid (will be rejected by the gateway)
+	//	<-1: Invalid. The gateway treats it as -1; don't send it.
 	//
 	// Note: Agent-scoped sequences are 1-indexed. The first event an agent receives has sequence 1.
 	FromSequenceId int64 `protobuf:"varint,4,opt,name=from_sequence_id,json=fromSequenceId,proto3" json:"from_sequence_id,omitempty"`
@@ -1667,7 +1667,7 @@ type SignedMessage struct {
 	// Pre-image of message_hash, when message_hash is the hash of structured data.
 	// For EIP-712, this is the JSON-encoded TypedData (domain, primaryType, types,
 	// message). Optional but typically populated so the receiver can extract the
-	// witness fields (paymentId, settler, reserver/releaser, amounts, etc.)
+	// witness fields (depositId, quoteHash, settler, reserver/releaser, amounts, etc.)
 	// without needing to re-derive them from elsewhere.
 	MessagePrehash *string `protobuf:"bytes,3,opt,name=message_prehash,json=messagePrehash,proto3,oneof" json:"message_prehash,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -1739,8 +1739,8 @@ type BidAwarded struct {
 	// Contains the full bid award JSON schema as a raw json string (see schemas/declarations/BidAward/v1/schema.json)
 	Metadata string `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
 	// Reserve authorization. Apply it when you deposit - whether it rides inside the deposit call
-	// or is a separate instruction depends on the source chain's escrow. It always names the
-	// awarded settler as the reserver.
+	// or is a separate instruction depends on the source chain's escrow. It names the awarded
+	// settler, and is signed by the reserver the deposit authorization names.
 	ReserveMsg *SignedMessage `protobuf:"bytes,3,opt,name=reserve_msg,json=reserveMsg,proto3" json:"reserve_msg,omitempty"`
 	// Reserved for a pre-signed refund authorization; currently always empty. Request the refund
 	// authorization from the verification service once the fulfillment deadline has passed.
@@ -1759,7 +1759,8 @@ type BidAwarded struct {
 	// award_hash(payment_id, quote_hash, settler_id) from this + settler_id (below) +
 	// payment_id and asserts it equals presentation's proof.challenge — so it binds
 	// the identical value the gateway signed WITHOUT re-deriving quote_hash from the
-	// lossy re-marshaled metadata quote. Empty when no authority signature accompanies the award.
+	// lossy re-marshaled metadata quote. Set on every award, whether or not an authority
+	// signature accompanies it.
 	//
 	// WIRE CONTRACT: award_hash proves an authorized awarder
 	// signed THIS (payment_id, quote_hash, settler_id) tuple; it does NOT prove the
