@@ -79,7 +79,9 @@ export class PaymentsService {
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request, including `auto_accept=true` without `max_source_amount`',
-                401: 'Signature or sender authorization could not be verified',
+                401: `Signature or sender authorization could not be verified. \`UNAUTHENTICATED\` when the
+request does not prove its originator.
+`,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.
@@ -276,9 +278,11 @@ export class AuthorizationsService {
                 400: `The request was rejected before authorization was attempted, so no
 authorization outcome exists.
 `,
-                401: `The counterparty's proof was rejected (\`PROOF_INVALID\` or \`PROOF_STALE\`).
-This is an authorization outcome, so the body is an \`AuthorizationResult\`
-with \`status: error\`.
+                401: `Either shape, depending on what was refused. A request refused before
+authorization was attempted, because it does not prove its originator, returns
+\`ErrorResponse\` with \`code\` \`UNAUTHENTICATED\`, as on POST /v1/payments. A
+rejected counterparty proof (\`PROOF_INVALID\` or \`PROOF_STALE\`) is an
+authorization outcome, so it returns \`AuthorizationResult\` with \`status: error\`.
 `,
                 404: `Counterparty not found (no registration for the resolved DID). An
 authorization outcome, so the body is an \`AuthorizationResult\` with

@@ -2457,6 +2457,27 @@ export const ESCROW_ABI = [
   },
   {
     "type": "error",
+    "name": "QuoteHashAlreadyActive",
+    "inputs": [
+      {
+        "name": "reserver",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "quoteHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "activeDepositId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "QuoteHashCannotBeEmpty",
     "inputs": []
   },

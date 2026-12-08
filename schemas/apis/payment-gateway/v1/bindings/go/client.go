@@ -1012,13 +1012,11 @@ type AuthorizePaymentHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *AuthorizationResult
 	JSON400      *ErrorResponse
-	JSON401      *AuthorizationResult
+	JSON401      *AuthorizationErrorBody
 	JSON404      *AuthorizationResult
-	JSON500      *struct {
-		union json.RawMessage
-	}
-	JSON502 *AuthorizationResult
-	JSON504 *AuthorizationResult
+	JSON500      *AuthorizationErrorBody
+	JSON502      *AuthorizationResult
+	JSON504      *AuthorizationResult
 }
 
 // Status returns HTTPResponse.Status
@@ -1552,7 +1550,7 @@ func ParseAuthorizePaymentHTTPResponse(rsp *http.Response) (*AuthorizePaymentHTT
 		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest AuthorizationResult
+		var dest AuthorizationErrorBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -1566,9 +1564,7 @@ func ParseAuthorizePaymentHTTPResponse(rsp *http.Response) (*AuthorizePaymentHTT
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest struct {
-			union json.RawMessage
-		}
+		var dest AuthorizationErrorBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

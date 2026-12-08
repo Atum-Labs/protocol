@@ -28,7 +28,7 @@ import {
   createValidNonce,
   treasurerKeypair,
   ensureProtocolInitialized,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -155,14 +155,13 @@ describe("7. Edge Cases", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -228,14 +227,13 @@ describe("7. Edge Cases", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           new anchor.BN(0),
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -304,14 +302,13 @@ describe("7. Edge Cases", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -372,7 +369,7 @@ describe("7. Edge Cases", () => {
     // Try to release after refund
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -425,7 +422,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -434,7 +431,7 @@ describe("7. Edge Cases", () => {
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -456,7 +453,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -536,7 +533,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -546,7 +543,7 @@ describe("7. Edge Cases", () => {
 
     try {
       await escrowProgram.methods
-        .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit: wrongDeposit,
           protocolConfig,
@@ -577,7 +574,7 @@ describe("7. Edge Cases", () => {
 
     try {
       await escrowProgram.methods
-        .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -600,7 +597,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -609,7 +606,7 @@ describe("7. Edge Cases", () => {
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -633,7 +630,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -681,7 +678,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -690,7 +687,7 @@ describe("7. Edge Cases", () => {
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -712,7 +709,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -754,11 +751,11 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -778,7 +775,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -806,7 +803,7 @@ describe("7. Edge Cases", () => {
     try {
       const secondReleaseMessage = await createMessage("release", [
         depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(depositHash),
       ]);
       await escrowProgram.methods
         .release()
@@ -907,11 +904,11 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -939,7 +936,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -993,7 +990,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -1001,7 +998,7 @@ describe("7. Edge Cases", () => {
       reserveMessage
     );
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1022,7 +1019,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1106,7 +1103,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -1114,7 +1111,7 @@ describe("7. Edge Cases", () => {
       reserveMessage
     );
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1139,7 +1136,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1181,7 +1178,7 @@ describe("7. Edge Cases", () => {
     const message = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
 
@@ -1220,7 +1217,7 @@ describe("7. Edge Cases", () => {
 
     try {
       await escrowProgram.methods
-        .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -1242,11 +1239,11 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1284,7 +1281,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1406,7 +1403,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -1414,7 +1411,7 @@ describe("7. Edge Cases", () => {
       reserveMessage
     );
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1454,7 +1451,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1563,7 +1560,7 @@ describe("7. Edge Cases", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -1571,7 +1568,7 @@ describe("7. Edge Cases", () => {
       reserveMessage
     );
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -1611,7 +1608,7 @@ describe("7. Edge Cases", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
