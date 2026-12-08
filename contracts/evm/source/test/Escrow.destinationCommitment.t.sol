@@ -180,7 +180,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         bytes32 depositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
 
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         depositInput = IEscrow.DepositInput({
@@ -215,7 +215,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
 
     /// @dev Rebuilds what the contract stored, from the values the depositor committed to.
     /// destinationHash is derived here from the plaintext, independently of the contract.
-    function _expectedActiveDepositHash(bytes32 depositRequestHash, string memory destination)
+    function _expectedActiveDepositHash(bytes32 depositId, bytes32 depositRequestHash, string memory destination)
         private
         view
         returns (bytes32)
@@ -224,7 +224,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: depositRequestHash,
                     destinationHash: keccak256(bytes(destination)),
                     token: address(s_token),
@@ -245,7 +245,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
     {
         return IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: depositRequestHash,
             destinationHash: destinationHash,
             depositor: depositor,
@@ -265,7 +265,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
     {
         return IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: depositRequestHash,
             destinationHash: destinationHash,
             depositor: depositor,
@@ -323,7 +323,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         // full-width destination actually reached the stored commitment as its hash instead.
         assertEq(
             s_escrow.getDepositHash(depositId),
-            _expectedActiveDepositHash(REQUEST_HASH, maxLen),
+            _expectedActiveDepositHash(depositId, REQUEST_HASH, maxLen),
             "a 256-byte destination did not enter the stored commitment as keccak256(bytes(destination))"
         );
     }
@@ -386,7 +386,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
 
         assertEq(
             s_escrow.getDepositHash(depositId),
-            _expectedActiveDepositHash(REQUEST_HASH, DESTINATION),
+            _expectedActiveDepositHash(depositId, REQUEST_HASH, DESTINATION),
             "stored ActiveDeposit hash does not commit to depositRequestHash + destinationHash"
         );
     }
@@ -501,12 +501,16 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
     /// @dev The ActiveDeposit hash the contract will rebuild from a witness carrying these two
     /// commitments. Mirrors the reconstruction in _release/_refund, and is used only to predict
     /// the revert payload - never to verify a digest.
-    function _rebuiltHash(bytes32 depositRequestHash, bytes32 destinationHash) private view returns (bytes32) {
+    function _rebuiltHash(bytes32 depositId, bytes32 depositRequestHash, bytes32 destinationHash)
+        private
+        view
+        returns (bytes32)
+    {
         return keccak256(
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: depositRequestHash,
                     destinationHash: destinationHash,
                     token: address(s_token),
@@ -526,7 +530,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         bytes32 tamperedDestinationHash = keccak256(bytes(OTHER_DESTINATION));
         IEscrow.RefundWitness memory witness = _refundWitnessFor(depositId, REQUEST_HASH, tamperedDestinationHash);
 
-        _expectInvalidWitnessValues(depositId, _rebuiltHash(REQUEST_HASH, tamperedDestinationHash));
+        _expectInvalidWitnessValues(depositId, _rebuiltHash(depositId, REQUEST_HASH, tamperedDestinationHash));
         _refund(witness);
     }
 
@@ -537,7 +541,9 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         IEscrow.RefundWitness memory witness =
             _refundWitnessFor(depositId, tamperedRequestHash, keccak256(bytes(DESTINATION)));
 
-        _expectInvalidWitnessValues(depositId, _rebuiltHash(tamperedRequestHash, keccak256(bytes(DESTINATION))));
+        _expectInvalidWitnessValues(
+            depositId, _rebuiltHash(depositId, tamperedRequestHash, keccak256(bytes(DESTINATION)))
+        );
         _refund(witness);
     }
 
@@ -547,7 +553,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         bytes32 tamperedDestinationHash = keccak256(bytes(OTHER_DESTINATION));
         IEscrow.ReleaseWitness memory witness = _releaseWitnessFor(depositId, REQUEST_HASH, tamperedDestinationHash);
 
-        _expectInvalidWitnessValues(depositId, _rebuiltHash(REQUEST_HASH, tamperedDestinationHash));
+        _expectInvalidWitnessValues(depositId, _rebuiltHash(depositId, REQUEST_HASH, tamperedDestinationHash));
         _release(witness);
     }
 
@@ -558,7 +564,9 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
         IEscrow.ReleaseWitness memory witness =
             _releaseWitnessFor(depositId, tamperedRequestHash, keccak256(bytes(DESTINATION)));
 
-        _expectInvalidWitnessValues(depositId, _rebuiltHash(tamperedRequestHash, keccak256(bytes(DESTINATION))));
+        _expectInvalidWitnessValues(
+            depositId, _rebuiltHash(depositId, tamperedRequestHash, keccak256(bytes(DESTINATION)))
+        );
         _release(witness);
     }
 
@@ -587,7 +595,7 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
 
         bytes32 destinationHash = keccak256(bytes(DESTINATION));
         // destinationHash and depositRequestHash exchanged.
-        bytes32 swappedHash = _rebuiltHash(destinationHash, REQUEST_HASH);
+        bytes32 swappedHash = _rebuiltHash(depositId, destinationHash, REQUEST_HASH);
 
         assertTrue(
             swappedHash != s_escrow.getDepositHash(depositId),
@@ -639,12 +647,12 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
 
         assertEq(
             s_escrow.getDepositHash(depositIds[0]),
-            _expectedActiveDepositHash(REQUEST_HASH, DESTINATION),
+            _expectedActiveDepositHash(depositIds[0], REQUEST_HASH, DESTINATION),
             "the first batch deposit did not store its own destination commitment"
         );
         assertEq(
             s_escrow.getDepositHash(depositIds[1]),
-            _expectedActiveDepositHash(REQUEST_HASH, OTHER_DESTINATION),
+            _expectedActiveDepositHash(depositIds[1], REQUEST_HASH, OTHER_DESTINATION),
             "the second batch deposit did not store its own destination commitment"
         );
         assertTrue(
@@ -683,7 +691,9 @@ contract EscrowDestinationCommitmentTest is Test, TestHelpers {
             _refundInputFor(_refundWitnessFor(depositIds[0], REQUEST_HASH, keccak256(bytes(OTHER_DESTINATION))));
         refundInputs[1] = _refundInputFor(_refundWitnessFor(depositIds[1], REQUEST_HASH, keccak256(bytes(DESTINATION))));
 
-        _expectInvalidWitnessValues(depositIds[0], _rebuiltHash(REQUEST_HASH, keccak256(bytes(OTHER_DESTINATION))));
+        _expectInvalidWitnessValues(
+            depositIds[0], _rebuiltHash(depositIds[0], REQUEST_HASH, keccak256(bytes(OTHER_DESTINATION)))
+        );
         s_escrow.refundMany(refundInputs);
     }
 }
