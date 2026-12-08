@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1
+  with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap
+  against another token with `ASSETS_NOT_COMPARABLE`.
 - One `AtumEscrowServerScheme` serves routes at different prices. A route price is what you
   receive, as an atomic amount of the destination token: `atumEscrowPrice(config, {
   fulfillmentAmount: '25000000' })`, or `{ asset: <destination token>, amount }`. Each 402 carries

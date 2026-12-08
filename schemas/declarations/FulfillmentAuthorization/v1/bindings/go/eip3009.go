@@ -117,7 +117,7 @@ func parseEIP3009(authorization generated.SignedMessage, rawMembers map[string]j
 	// Contract signatures are real: every token in the EIP-3009 list verifies through
 	// SignatureChecker.isValidSignatureNow, which sends an EOA signer to ECRecover and a signer WITH
 	// CODE to its ERC-1271 isValidSignature — USDC's FiatTokenV2_2, PYUSD, USDT0's
-	// ArbitrumExtensionV2 and TetherTokenCeloExtension all do.
+	// ArbitrumExtensionV2, TetherTokenCeloExtension and USAT's TetherTokenOFTExtension and CeloOFTExtension all do.
 	var verifySignature func() error
 	switch {
 	case opts.chain != nil:
