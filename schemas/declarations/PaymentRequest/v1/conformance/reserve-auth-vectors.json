@@ -1,5 +1,5 @@
 {
-  "_comment": "Vectors for VerifyReserveAuth (Go) and verifyReserveAuth (TypeScript), asserted by both sender-auth suites with the same fake checker as depositor-signature-vectors.json (see its _comment for chain, offline and calls). Each vector is an input, {auth: the reserve_auth, expected: the verifier's expectations}, the result the function must return, and every checker call it must make, in order. evm-eoa-verified is the reserve signature in contracts/evm/conformance/direct-deposit-vectors.json, which contracts/evm/source/test/Escrow.directDepositVectors.t.sol runs through the real escrow; every other EVM and Tron signature is made by the same key (keccak256('reserver'), Foundry's makeAddrAndKey) or anvil development key 1 over typed data built with an independent EIP-712 encoder. The Solana reserve hash is the frozen V5 anchor that the Go and TypeScript encoders and the Rust program pin, rebuilt from its byte layout; its signatures are ed25519 over seeds 1..32 (the reserver) and 32 bytes of 2. The signature length bound is the depositor rule's; each suite builds its two length cases from depositor-signature-vectors.json's signatureMaxLength. Edit this file directly.",
+  "_comment": "Vectors for VerifyReserveAuth (Go) and verifyReserveAuth (TypeScript), asserted by both sender-auth suites with the same fake checker as depositor-signature-vectors.json (see its _comment for chain, offline and calls). Each vector is an input, {auth: the reserve_auth, expected: the verifier's expectations}, the result the function must return, and every checker call it must make, in order. evm-eoa-verified is the reserve signature in contracts/evm/conformance/direct-deposit-vectors.json, which contracts/evm/source/test/Escrow.directDepositVectors.t.sol runs through the real escrow; every other EVM and Tron signature is made by the same key (keccak256('reserver'), Foundry's makeAddrAndKey) or anvil development key 1 over typed data built with an independent EIP-712 encoder. The Solana reserve hash is the frozen V5 anchor that the Go and TypeScript encoders and the Rust program pin, rebuilt from its byte layout; its signatures are ed25519 over seeds 1..32 (the reserver) and 32 bytes of 2. The Stellar reserve digest is the reserve/base case of contracts/stellar/conformance/vectors.json, which the Rust, Go and TypeScript encoders pin, rebuilt from its byte layout; its signatures are made with the same two ed25519 seeds, and the strict-rule cases are built with independent RFC 8032 point arithmetic and checked to satisfy the plain point equation [S]B = R + [k]A that a verifier without the strict rules accepts. The signature length bound is the depositor rule's; each suite builds its two length cases from depositor-signature-vectors.json's signatureMaxLength. Edit this file directly.",
   "signers": {
     "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
     "other": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -2068,28 +2068,28 @@
     },
     {
       "calls": [],
-      "name": "network-stellar-unsupported",
+      "name": "network-stellar-unknown-unsupported",
       "input": {
         "auth": {
-          "message": "0x47b6ea7026b4260e0d7a8726550301579a4bb60262490acf32fa879dc8a683b7",
-          "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x7a69\",\"verifyingContract\":\"0x000000000000000000000000000000000000e5c0\"},\"message\":{\"depositId\":\"0xab346d06d4abffab74aa79d969ca268d9f19fdc3d621361434fa2516b2e703e8\",\"quoteHash\":\"0x27209346041ecfbf7addd364a9ead33f4284b7ff1d98f1c1ead20c09f96f0fe3\",\"settler\":\"0x0000000000000000000000000000000000005E77\",\"sourceAmount\":\"600000000000000000000\"}}",
-          "signature": "0x6af8efc4c1119b0c39284d27db966f52b7752cfa3193ace78740ccb952690e3650d8937b1985533d4baf711aa27e15914337cc8ac490371b65eccdb7dcc9c6cf1b"
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
         },
         "expected": {
-          "network": "stellar:pubnet",
-          "escrowContract": "0x000000000000000000000000000000000000e5c0",
-          "depositId": "0xab346d06d4abffab74aa79d969ca268d9f19fdc3d621361434fa2516b2e703e8",
-          "quoteHash": "0x27209346041ecfbf7addd364a9ead33f4284b7ff1d98f1c1ead20c09f96f0fe3",
-          "settler": "0x0000000000000000000000000000000000005e77",
-          "sourceAmount": "600000000000000000000",
-          "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb"
+          "network": "stellar:mars",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
         }
       },
       "result": {
         "valid": false,
         "path": "none",
         "reason": "unsupported_chain",
-        "detail": "the network is not an eip155, tron or solana chain"
+        "detail": "the Stellar network is not one the verifier knows"
       }
     },
     {
@@ -3647,6 +3647,1316 @@
         "path": "none",
         "reason": "unsupported_chain",
         "detail": "the network is not a known solana chain"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-verified",
+      "_comment": "The contract's reserve/base digest (contracts/stellar/conformance/vectors.json), signed by the reserver, with its reserve record.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": true,
+        "path": "eoa",
+        "reason": "verified",
+        "detail": "the signature verifies against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-contract-settler-verified",
+      "_comment": "A contract (C...) settler: the escrow pays any G or C address.",
+      "input": {
+        "auth": {
+          "message": "0x24c2588b32b206fa04158fe89300b56390bee79c12f56124534e76a74d49e909",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"CCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LSSM\",\"source_amount\":\"1000000\"}",
+          "signature": "0xcf3a17b009c9139b05f87d9d63f4114d530cf02314173666912e06245cd2e8e18022666a18261c7e6c0dca8363b06aefec61cb0846b7bcf34a6c81a2ccfd6100"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "CCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LSSM",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": true,
+        "path": "eoa",
+        "reason": "verified",
+        "detail": "the signature verifies against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-uppercase-hex-verified",
+      "input": {
+        "auth": {
+          "message": "0x827560933BCD171FC0AC5EB23D176B7FC5F0B2E5FBB7E84FD1D10ACB99FB146F",
+          "message_prehash": "{\"deposit_id\":\"0xD28667E7C40EFA69AB7BA45DB817A82044CB10840FE95A45425E7B99556F6A65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xFDC9CBEB76C80BD478EB49E1E5D331A61699338F9CB61D30A7FCBC201D3FA27F47DA3F8BA6792BA10BD690D409DC073564EB9F5BFC253F37E13736BBDB5B480A"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": true,
+        "path": "eoa",
+        "reason": "verified",
+        "detail": "the signature verifies against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-source-amount-i128-max-verified",
+      "input": {
+        "auth": {
+          "message": "0xa3b4a3860be38bbd55018e807b70f755034d79c4783d1ddf6371778c24713ddc",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"170141183460469231731687303715884105727\"}",
+          "signature": "0x13a7574f93a99e667a9002d8b2a01f43b3764a1842fedf8a0af05cea1b4e4686b3784ccff9a79feda521c66e5ef12fc03425f6e129a7604402b5a1680a67ae04"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "170141183460469231731687303715884105727",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": true,
+        "path": "eoa",
+        "reason": "verified",
+        "detail": "the signature verifies against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-pubnet-verified",
+      "_comment": "The same reserve on pubnet: the public network passphrase is the one the verifier knows.",
+      "input": {
+        "auth": {
+          "message": "0xdeaadc815436f6c44a3017756ca4f71aa1395ac6f9a43b12ff34026fe67d5109",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xe4a63b20fb7a9a5505184f89dc66494d376e24bbe0513c7205a2cb8d0c1e4b3a51fc29c64f596a093d044f74836286ce977c1728a88dd979cad9c89ccc1e6505"
+        },
+        "expected": {
+          "network": "stellar:pubnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": true,
+        "path": "eoa",
+        "reason": "verified",
+        "detail": "the signature verifies against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-depositId-tampered",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0x0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "deposit_id_mismatch",
+        "detail": "deposit_id is not the expected depositId"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-expected-depositId-differs",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0x0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "deposit_id_mismatch",
+        "detail": "deposit_id is not the expected depositId"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-quoteHash-tampered",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "quote_hash_mismatch",
+        "detail": "quote_hash is not the expected quoteHash"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-expected-quoteHash-differs",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "quote_hash_mismatch",
+        "detail": "quote_hash is not the expected quoteHash"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-settler-tampered",
+      "_comment": "The record names the settler's key bytes as a contract (C...) where the account (G...) was signed.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"CCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LSSM\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "settler_mismatch",
+        "detail": "settler is not the expected settler"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-expected-settler-differs",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCTKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNJVGU2TKNG7S",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "settler_mismatch",
+        "detail": "settler is not the expected settler"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-sourceAmount-tampered",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"999999\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "source_amount_mismatch",
+        "detail": "source_amount is not the expected sourceAmount"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-expected-sourceAmount-differs",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "999999",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "source_amount_mismatch",
+        "detail": "source_amount is not the expected sourceAmount"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-message-for-another-settler",
+      "_comment": "The record names the expected values, but the reserver signed the digest of another one.",
+      "input": {
+        "auth": {
+          "message": "0x738f892c740690e414f191c0aea57c4765386b043d7f3a5d8dd585e3d9bb927e",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x6f3d6de10b17b6e554dd101d0853d6f9be3e2ef65ff6fb4c5379f16a74d0326e410fc23393857ca7410b0e81a239fc11ad3964d3d9dd6d7234edc96f1d940b07"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-message-for-another-depositId",
+      "input": {
+        "auth": {
+          "message": "0x967b6b3298e368185a40beaffea935cdb3c3c6c193ddf1c1199ed817a1328405",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x2d2b75d42a51533603ce7abff62cc045213934cec7f75d3ee39642a5317b22e5c873dcf36a14ab0a88ae1300ff7036c80d6ab6e27adb8d43c54ebe87af78fa05"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-message-for-another-quoteHash",
+      "input": {
+        "auth": {
+          "message": "0x6c330b397cf0d26f587673e5374ca6fc925c32a258f59ec2670b83ab96a44697",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xee9bc5b3727688f20fadf1eeab4ef763190650c8e2e0c9a6feb1c9db871e9284809d054aa6bc307a2a2fb8b15eb87b1210beac992d768e00b2e813506ae5820c"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-message-for-another-sourceAmount",
+      "input": {
+        "auth": {
+          "message": "0x9cf016e41399411b99202c997e4db11cdabe0fc90cda2425f740f0a8930205d5",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x6080a7ffa840d25193dd1f12dc5036fa5ac424567ba5feae61c0a656e988cc7db0935c0ea37a1a8950bf08018ea06a3e8672f4f6837946f871f93f22e743d806"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-other-network",
+      "_comment": "Signed for testnet, checked with pubnet expectations: the network passphrase is in the digest.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:pubnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-other-escrow",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4CFV6",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "message_mismatch",
+        "detail": "the message is not the digest of the expected reserve witness"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-signed-by-another-key",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x5d9d2572a64145ea89438851434259fcf19248894eb19d472050e250a927f52a479e7b457a51a6196e0872804fd54e0694d21463657867084509f80e95b23304"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "eoa",
+        "reason": "signer_mismatch",
+        "detail": "the ed25519 signature does not verify against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-signature-not-64-bytes",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a00"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "eoa",
+        "reason": "signer_mismatch",
+        "detail": "the signature is not a 64-byte hex ed25519 signature"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-non-canonical-s",
+      "_comment": "The reserver's signature with S + L: the same point equation, but not canonical, so refused.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f34ae35e8c0dc3df9e1728877e8d5e64964eb9f5bfc253f37e13736bbdb5b481a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "eoa",
+        "reason": "signer_mismatch",
+        "detail": "the ed25519 signature does not verify against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-small-order-reserver",
+      "_comment": "The reserver is the identity point. Anyone can sign for it; the escrow refuses it.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x93c9449be4e3975f799a691f11d3bdab8ac6348ba2afbdfb9310fdb6b32ebdd76745230100000000000000000000000000000000000000000000000000000000"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHV4"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "eoa",
+        "reason": "signer_mismatch",
+        "detail": "the ed25519 signature does not verify against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-small-order-r",
+      "_comment": "The reserver's own key, with R the identity point: plain verification accepts it, the escrow does not.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0x0100000000000000000000000000000000000000000000000000000000000000bf00b7f586a36517c739622308da907d155bb26c5c8faffa62fd09be3b022504"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "eoa",
+        "reason": "signer_mismatch",
+        "detail": "the ed25519 signature does not verify against the reserver"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-no-record",
+      "_comment": "The settler builds the deposit from the record, so it is required.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is required on this chain"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-blank-record",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": " \n\t ",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is required on this chain"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-not-json",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is not a single valid JSON document"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-array",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "[]",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is not readable: the document is not an object"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-null",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "null",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is not readable: the document is not an object"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-extra-member",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\",\"recipient\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash carries a member the reserve record does not define"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-spelled-twice",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"depositId\":\"0x0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash spells one member two ways"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-too-long",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "message_prehash is longer than 4096 bytes"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-message-not-a-digest",
+      "input": {
+        "auth": {
+          "message": "0x1234",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "the message is not a 0x-prefixed 32-byte hex digest"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-signature-not-hex",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xzz"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "malformed",
+        "detail": "the signature is not 0x-prefixed hex"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-record-amount-number",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":1000000}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "source_amount_mismatch",
+        "detail": "source_amount is not the expected sourceAmount"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-contract-misconfigured",
+      "_comment": "The reserver's key bytes as a contract (C...): the escrow stores a raw ed25519 key, so a contract never signs a reserve.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "CB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGJXUH"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected reserver is not a non-zero Stellar G... public key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected reserver is not a non-zero Stellar G... public key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-missing-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": ""
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected reserver is not a non-zero Stellar G... public key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-escrow-not-contract-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "GDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMAOIF",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the Stellar escrow is not a contract (C...) address"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-escrow-missing-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the Stellar escrow contract was not supplied"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-settler-is-escrow-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected settler cannot be the escrow itself"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-settler-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected settler is the zero address"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-settler-not-strkey-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "0xa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected settler is not a Stellar G... or C... address"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-source-amount-over-i128-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "170141183460469231731687303715884105728",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected sourceAmount exceeds i128"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-quote-hash-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected quoteHash is not a non-zero 0x-prefixed 32-byte hex value"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-source-amount-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "0",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected sourceAmount is not a positive decimal integer string"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-source-amount-leading-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "01000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected sourceAmount is not a positive decimal integer string"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-source-amount-not-decimal-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "0xf4240",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected sourceAmount is not a positive decimal integer string"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-network-without-reference",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "unsupported_chain",
+        "detail": "the Stellar network is not one the verifier knows"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-deposit-id-zero-misconfigured",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected depositId is not a non-zero 0x-prefixed 32-byte hex value"
       }
     }
   ]

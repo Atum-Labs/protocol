@@ -9,6 +9,10 @@ import type { CheckerCall, FakeChain } from './test-helpers.js';
 
 // The shared vectors both languages assert. See the fixture's _comment for how they were made.
 const CONFORMANCE = resolve(__dirname, '../../../../conformance');
+const STELLAR_CONTRACT_VECTORS = resolve(
+  __dirname,
+  '../../../../../../../../contracts/stellar/conformance/vectors.json',
+);
 const DIRECT_DEPOSIT = resolve(
   __dirname,
   '../../../../../../../../contracts/evm/conformance/direct-deposit-vectors.json',
@@ -89,6 +93,31 @@ it('anchors the Solana vectors to the frozen V5 reserve hash', () => {
   expect(v.input.auth.message).toBe(
     '0xd9f194eb2cdbbb060453ee08633a736adbbdb5efd7bf680de0997b18b145daf4',
   );
+});
+
+// The Stellar vectors sign the contract's reserve/base case, which the Rust, Go and TS encoders pin.
+// Mirrors the Go TestReserveAuthStellarAnchorIsTheContractVector.
+it("anchors the Stellar vectors to the contract's reserve/base digest", () => {
+  const fixture = JSON.parse(readFileSync(STELLAR_CONTRACT_VECTORS, 'utf8')) as {
+    cases: {
+      name: string;
+      network: string;
+      contractId: string;
+      input: Record<string, string>;
+      digest: string;
+    }[];
+  };
+  const anchor = fixture.cases.find((c) => c.name === 'reserve/base')!;
+  const v = vectors.find((x) => x.name === 'stellar-verified')!;
+  expect(v.input.auth.message).toBe('0x' + anchor.digest);
+  expect(v.input.expected).toMatchObject({
+    network: `stellar:${anchor.network}`,
+    escrowContract: anchor.contractId,
+    depositId: '0x' + anchor.input['depositId'],
+    quoteHash: '0x' + anchor.input['quoteHash'],
+    settler: anchor.input['settler'],
+    sourceAmount: anchor.input['sourceAmount'],
+  });
 });
 
 // The two length cases the fixture leaves to the suites. Mirrors the Go

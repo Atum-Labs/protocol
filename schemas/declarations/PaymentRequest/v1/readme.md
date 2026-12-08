@@ -565,8 +565,15 @@ digest as `message` and the record `{deposit_id, quote_hash, settler, source_amo
 amount as a decimal string. The domain comes from the network (`stellar:testnet`, `stellar:pubnet`)
 and the escrow's `C...` contract id. The reserver is a raw ed25519 key, so the quote selector must be
 a `G...` account. The deposit id is the deposit digest the delegate signer signs, so the reserve can be
-signed before or after the deposit. `verifyReserveAuth` and `VerifyReserveAuth` do not read Stellar
-reserves yet.
+signed before or after the deposit.
+
+To verify a Stellar reserve, supply the network and the escrow's `C...` contract id as the escrow.
+`message` must be the reserve digest rebuilt from the expected values, and the signature must verify
+against the reserver's `G...` key as the escrow's strict check does: a canonical `S`, and neither the
+key nor the signature's `R` a point of small order. `message_prehash` is required: it is the record
+above, and each member must name the expected value. An expected reserver that is not a `G...` key,
+such as a `C...` contract, is `verifier_misconfigured`, because the escrow can only check a key's
+signature.
 
 On EVM and Tron, the checker is the one the depositor signature uses, and the results follow the same rules:
 `signature_unverifiable` is a failed read, not a refusal, and the verdict must not be cached.

@@ -24,10 +24,10 @@ import (
 // {depositId, quoteHash, settler, sourceAmount}, which names the quote's settler and amount. The
 // escrow checks the reserve signature on chain with OpenZeppelin's SignatureChecker: a reserver with
 // no code must have signed with its own key (65 bytes, low-s), and a reserver with code must answer
-// isValidSignature (ERC-1271), called from the escrow, with the magic value. On Solana the program
-// requires the reserver's ed25519 signature over its reserve hash, which binds the same four values.
-// VerifyReserveAuth is that check evaluated off chain, identical in Go and TypeScript. Mirrors
-// reserve-auth.ts.
+// isValidSignature (ERC-1271), called from the escrow, with the magic value. On Solana the program,
+// and on Stellar the escrow contract, requires the reserver's ed25519 signature over its reserve
+// hash, which binds the same four values. VerifyReserveAuth is that check evaluated off chain,
+// identical in Go and TypeScript. Mirrors reserve-auth.ts.
 //
 // The digest is rebuilt from the verifier's own expected values, never from message_prehash: the
 // prehash is only compared with them, member by member, so a refusal names the member that differs.
@@ -43,7 +43,8 @@ type ReserveAuth struct {
 	Message string `json:"message"`
 	// MessagePrehash is required; without it the result is malformed. On EVM and Tron it is the
 	// reserve witness as typed data JSON; on Solana it is the reserve record {deposit_hash,
-	// recipient, quote_hash, source_amount}.
+	// recipient, quote_hash, source_amount}, and on Stellar the reserve record {deposit_id,
+	// quote_hash, settler, source_amount}.
 	MessagePrehash string `json:"message_prehash,omitempty"`
 	// Signature is the 0x-hex signature, up to 65536 characters with the 0x.
 	Signature string `json:"signature"`
@@ -52,10 +53,12 @@ type ReserveAuth struct {
 // ReserveAuthExpectations is what the verifier knows the reserve must say. Every value comes from the
 // verifier's own records, never from the reserve_auth being checked.
 type ReserveAuthExpectations struct {
-	// Network is the CAIP-2 source chain: eip155:<id>, tron:<cluster> or solana:<cluster>.
+	// Network is the CAIP-2 source chain: eip155:<id>, tron:<cluster>, solana:<cluster> or
+	// stellar:<network>.
 	Network string `json:"network"`
 	// EscrowContract is the source chain's escrow: the EIP-712 verifying contract and the
-	// msg.sender of the isValidSignature call, or on Solana the escrow program id.
+	// msg.sender of the isValidSignature call, on Solana the escrow program id, and on Stellar the
+	// escrow's C... contract id.
 	EscrowContract string `json:"escrowContract"`
 	// DepositID is the payment's deposit id, 0x-hex 32 bytes.
 	DepositID string `json:"depositId"`
@@ -149,8 +152,11 @@ func VerifyReserveAuth(ctx context.Context, auth ReserveAuth, expected ReserveAu
 	if namespace == "solana" {
 		return verifySolanaReserveAuth(auth, expected)
 	}
+	if namespace == "stellar" {
+		return verifyStellarReserveAuth(auth, expected)
+	}
 	if namespace != "eip155" && namespace != "tron" {
-		return reserveVerdict(PathNone, ReserveReasonUnsupportedChain, "the network is not an eip155, tron or solana chain")
+		return reserveVerdict(PathNone, ReserveReasonUnsupportedChain, "the network is not an eip155, tron, solana or stellar chain")
 	}
 	w, reason, detail := readReserveExpectations(namespace, expected)
 	if reason != "" {
