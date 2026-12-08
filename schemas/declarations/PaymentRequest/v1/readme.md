@@ -573,7 +573,8 @@ against the reserver's `G...` key as the escrow's strict check does: a canonical
 key nor the signature's `R` a point of small order. `message_prehash` is required: it is the record
 above, and each member must name the expected value. An expected reserver that is not a `G...` key,
 such as a `C...` contract, is `verifier_misconfigured`, because the escrow can only check a key's
-signature.
+signature. So is a zero-address settler: no one holds a key or contract for that address, so a
+payout there would be lost.
 
 On EVM and Tron, the checker is the one the depositor signature uses, and the results follow the same rules:
 `signature_unverifiable` is a failed read, not a refusal, and the verdict must not be cached.

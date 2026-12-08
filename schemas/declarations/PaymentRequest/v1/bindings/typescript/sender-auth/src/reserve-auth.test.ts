@@ -95,9 +95,9 @@ it('anchors the Solana vectors to the frozen V5 reserve hash', () => {
   );
 });
 
-// The Stellar vectors sign the contract's reserve/base case, which the Rust, Go and TS encoders pin.
-// Mirrors the Go TestReserveAuthStellarAnchorIsTheContractVector.
-it("anchors the Stellar vectors to the contract's reserve/base digest", () => {
+// Each verified Stellar row signs one of the contract's reserve cases, which the Rust, Go and TS
+// encoders pin. Mirrors the Go TestReserveAuthStellarAnchorsAreTheContractVectors.
+describe("anchors the verified Stellar vectors to the contract's reserve cases", () => {
   const fixture = JSON.parse(readFileSync(STELLAR_CONTRACT_VECTORS, 'utf8')) as {
     cases: {
       name: string;
@@ -107,16 +107,43 @@ it("anchors the Stellar vectors to the contract's reserve/base digest", () => {
       digest: string;
     }[];
   };
-  const anchor = fixture.cases.find((c) => c.name === 'reserve/base')!;
+  const networks: Record<string, string> = { testnet: 'stellar:testnet', public: 'stellar:pubnet' };
+  it.each([
+    ['stellar-verified', 'reserve/base'],
+    ['stellar-contract-settler-verified', 'reserve/settler-is-contract'],
+    ['stellar-source-amount-i128-max-verified', 'reserve/max-source-amount-i128'],
+    ['stellar-pubnet-verified', 'reserve/change-network'],
+  ])('%s signs %s', (row, name) => {
+    const anchor = fixture.cases.find((c) => c.name === name)!;
+    const v = vectors.find((x) => x.name === row)!;
+    expect(anchor).toBeDefined();
+    expect(v).toBeDefined();
+    expect(networks[anchor.network]).toBeDefined();
+    expect(v.input.auth.message).toBe('0x' + anchor.digest);
+    expect(v.input.expected).toMatchObject({
+      network: networks[anchor.network],
+      escrowContract: anchor.contractId,
+      depositId: '0x' + anchor.input['depositId'],
+      quoteHash: '0x' + anchor.input['quoteHash'],
+      settler: anchor.input['settler'],
+      sourceAmount: anchor.input['sourceAmount'],
+    });
+  });
+});
+
+// A JS caller can pass a parsed record; only its JSON text is the record. Go's field is a string.
+it('refuses a Stellar message_prehash that is an object, not JSON text', async () => {
   const v = vectors.find((x) => x.name === 'stellar-verified')!;
-  expect(v.input.auth.message).toBe('0x' + anchor.digest);
-  expect(v.input.expected).toMatchObject({
-    network: `stellar:${anchor.network}`,
-    escrowContract: anchor.contractId,
-    depositId: '0x' + anchor.input['depositId'],
-    quoteHash: '0x' + anchor.input['quoteHash'],
-    settler: anchor.input['settler'],
-    sourceAmount: anchor.input['sourceAmount'],
+  const record = JSON.parse(v.input.auth.message_prehash as string) as unknown;
+  const got = await verifyReserveAuth(
+    { ...v.input.auth, message_prehash: record as string },
+    v.input.expected,
+  );
+  expect(got).toEqual({
+    valid: false,
+    path: 'none',
+    reason: 'malformed',
+    detail: 'message_prehash is not a string',
   });
 });
 

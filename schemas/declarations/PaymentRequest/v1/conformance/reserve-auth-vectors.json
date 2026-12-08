@@ -1,5 +1,5 @@
 {
-  "_comment": "Vectors for VerifyReserveAuth (Go) and verifyReserveAuth (TypeScript), asserted by both sender-auth suites with the same fake checker as depositor-signature-vectors.json (see its _comment for chain, offline and calls). Each vector is an input, {auth: the reserve_auth, expected: the verifier's expectations}, the result the function must return, and every checker call it must make, in order. evm-eoa-verified is the reserve signature in contracts/evm/conformance/direct-deposit-vectors.json, which contracts/evm/source/test/Escrow.directDepositVectors.t.sol runs through the real escrow; every other EVM and Tron signature is made by the same key (keccak256('reserver'), Foundry's makeAddrAndKey) or anvil development key 1 over typed data built with an independent EIP-712 encoder. The Solana reserve hash is the frozen V5 anchor that the Go and TypeScript encoders and the Rust program pin, rebuilt from its byte layout; its signatures are ed25519 over seeds 1..32 (the reserver) and 32 bytes of 2. The Stellar reserve digest is the reserve/base case of contracts/stellar/conformance/vectors.json, which the Rust, Go and TypeScript encoders pin, rebuilt from its byte layout; its signatures are made with the same two ed25519 seeds, and the strict-rule cases are built with independent RFC 8032 point arithmetic and checked to satisfy the plain point equation [S]B = R + [k]A that a verifier without the strict rules accepts. The signature length bound is the depositor rule's; each suite builds its two length cases from depositor-signature-vectors.json's signatureMaxLength. Edit this file directly.",
+  "_comment": "Vectors for VerifyReserveAuth (Go) and verifyReserveAuth (TypeScript), asserted by both sender-auth suites with the same fake checker as depositor-signature-vectors.json (see its _comment for chain, offline and calls). Each vector is an input, {auth: the reserve_auth, expected: the verifier's expectations}, the result the function must return, and every checker call it must make, in order. evm-eoa-verified is the reserve signature in contracts/evm/conformance/direct-deposit-vectors.json, which contracts/evm/source/test/Escrow.directDepositVectors.t.sol runs through the real escrow; every other EVM and Tron signature is made by the same key (keccak256('reserver'), Foundry's makeAddrAndKey) or anvil development key 1 over typed data built with an independent EIP-712 encoder. The Solana reserve hash is the frozen V5 anchor that the Go and TypeScript encoders and the Rust program pin, rebuilt from its byte layout; its signatures are ed25519 over seeds 1..32 (the reserver) and 32 bytes of 2. The verified Stellar reserve digests are the reserve cases of contracts/stellar/conformance/vectors.json (base, settler-is-contract, max-source-amount-i128, change-network), which the Rust, Go and TypeScript encoders pin, rebuilt from its byte layout; its signatures are made with the same two ed25519 seeds, and the strict-rule cases are built with independent RFC 8032 point arithmetic and checked to satisfy the plain point equation [S]B = R + [k]A that a verifier without the strict rules accepts. The signature length bound is the depositor rule's; each suite builds its two length cases from depositor-signature-vectors.json's signatureMaxLength. Edit this file directly.",
   "signers": {
     "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
     "other": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
@@ -4570,6 +4570,33 @@
     },
     {
       "calls": [],
+      "name": "stellar-record-amount-leading-zero",
+      "_comment": "The same amount with a leading zero: the record is compared as the exact decimal string, not as a number.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"01000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "source_amount_mismatch",
+        "detail": "source_amount is not the expected sourceAmount"
+      }
+    },
+    {
+      "calls": [],
       "name": "stellar-reserver-contract-misconfigured",
       "_comment": "The reserver's key bytes as a contract (C...): the escrow stores a raw ed25519 key, so a contract never signs a reserve.",
       "input": {
@@ -4638,6 +4665,33 @@
           "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
           "sourceAmount": "1000000",
           "reserver": ""
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected reserver is not a non-zero Stellar G... public key"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-reserver-lowercase-misconfigured",
+      "_comment": "The reserver's strkey in lowercase: strkeys are uppercase base32 only.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV",
+          "sourceAmount": "1000000",
+          "reserver": "gb43kvror7tfj6kapcyrf2fjrotzah4fhltjlpwx4drzcc5naslgitr6"
         }
       },
       "result": {
@@ -4766,6 +4820,33 @@
           "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
           "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
           "settler": "0xa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+          "sourceAmount": "1000000",
+          "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
+        }
+      },
+      "result": {
+        "valid": false,
+        "path": "none",
+        "reason": "verifier_misconfigured",
+        "detail": "the expected settler is not a Stellar G... or C... address"
+      }
+    },
+    {
+      "calls": [],
+      "name": "stellar-settler-bad-checksum-misconfigured",
+      "_comment": "The settler's strkey with its last character changed, so its checksum no longer matches.",
+      "input": {
+        "auth": {
+          "message": "0x827560933bcd171fc0ac5eb23d176b7fc5f0b2e5fbb7e84fd1d10acb99fb146f",
+          "message_prehash": "{\"deposit_id\":\"0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65\",\"quote_hash\":\"0x3333333333333333333333333333333333333333333333333333333333333333\",\"settler\":\"GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXV\",\"source_amount\":\"1000000\"}",
+          "signature": "0xfdc9cbeb76c80bd478eb49e1e5d331a61699338f9cb61d30a7fcbc201d3fa27f47da3f8ba6792ba10bd690d409dc073564eb9f5bfc253f37e13736bbdb5b480a"
+        },
+        "expected": {
+          "network": "stellar:testnet",
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "depositId": "0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a45425e7b99556f6a65",
+          "quoteHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "settler": "GCS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2LJNFUWS2KWXA",
           "sourceAmount": "1000000",
           "reserver": "GB43KVROR7TFJ6KAPCYRF2FJROTZAH4FHLTJLPWX4DRZCC5NASLGITR6"
         }

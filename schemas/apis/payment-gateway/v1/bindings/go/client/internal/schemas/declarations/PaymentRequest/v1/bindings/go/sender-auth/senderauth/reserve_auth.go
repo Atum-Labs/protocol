@@ -136,7 +136,7 @@ var reserveWitnessMembers = []struct {
 // signature over the expected reserve witness, reading the chain through checker only when the
 // reserver's key did not sign:
 //
-//  1. The expectations are read; one the escrow could never accept is verifier_misconfigured.
+//  1. The expectations are read; one that can never make a valid reserve is verifier_misconfigured.
 //  2. message_prehash must be the reserve typed data for this escrow and chain, naming the expected
 //     depositId, quoteHash, settler and sourceAmount; the first member that differs is its own
 //     reason.
@@ -144,6 +144,10 @@ var reserveWitnessMembers = []struct {
 //  4. The signature recovers, by OpenZeppelin's ECDSA rule, to the reserver: valid, no chain read.
 //  5. Otherwise the reserver's code is read. No code: signer_mismatch. Code: isValidSignature is
 //     called from the escrow; the magic value is valid, anything else contract_signature_rejected.
+//
+// On Solana and Stellar, steps 2 and 3 use the escrow's reserve record and reserve hash in place of
+// the typed data and its digest, and step 4 is an ed25519 check against the reserver's key, by the
+// escrow's own rule. Step 5 does not apply: the reserver is a key, so no chain is read.
 //
 // A read that fails is signature_unverifiable. A nil checker answers every read as unavailable. The
 // verdict is about the latest block and must never be cached. Mirrors the TS `verifyReserveAuth`.

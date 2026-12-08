@@ -35,7 +35,7 @@ export type ReserveMessage = Omit<ReserveAuth, 'signature'> & { message_prehash:
  * and `message_prehash` the reserve record `{deposit_id, quote_hash, settler, source_amount}`: the
  * hashes as 0x-prefixed hex, `settler` a `G...` or `C...` strkey and `source_amount` a decimal
  * string; the escrow's domain is its own contract id and the network's passphrase. Throws on
- * input the escrow could never accept.
+ * input that can never make a valid reserve.
  */
 export function buildReserveMessage(input: ReserveMessageInput): ReserveMessage {
   const namespace = typeof input.network === 'string' ? namespaceOf(input.network) : '';
