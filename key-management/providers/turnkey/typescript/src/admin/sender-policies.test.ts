@@ -781,6 +781,53 @@ describe('buildSenderPolicies originator-deposit block', () => {
     expect(depositAllow().condition).toContain("eth.tx.data[0..10] == '0xf0028919'");
   });
 
+  describe('refundUnreserved', () => {
+    const name = `allowRefundUnreservedFromEscrow (${MODERATO})`;
+    const refundAllow = () => named(build(block({ refundUnreserved: true })), name)[0]!;
+    const refundData = () =>
+      iface.encodeFunctionData('refundUnreserved', [
+        {
+          depositId: '0x' + '22'.repeat(32),
+          depositRequestHash: '0x' + '11'.repeat(32),
+          destinationHash: '0x' + '33'.repeat(32),
+          token: TOKEN_2,
+          amount: 5_000_000n,
+          reserver: RESERVER,
+          releaser: RELEASER,
+        },
+      ]);
+    const okRefund = (data: string, to = ESCROW_2.toLowerCase(), chainId = 42431) =>
+      evaluate(refundAllow().condition, { to, data, chainId });
+
+    it('uses the refundUnreserved selector of the compiled ABI', () => {
+      expect(iface.getFunction('refundUnreserved')!.selector).toBe('0x9c52c24f');
+      expect(refundAllow().condition).toContain("eth.tx.data[0..10] == '0x9c52c24f'");
+    });
+
+    it('is emitted only when set to true, and leaves the rest of the set unchanged', () => {
+      const without = build(block());
+      expect(build(block({ refundUnreserved: false }))).toEqual(without);
+      const withRefund = build(block({ refundUnreserved: true }));
+      expect(withRefund.filter((p) => !without.some((b) => b.policyName === p.policyName)).map((p) => p.policyName)).toEqual([name]);
+      expect(withRefund).toHaveLength(without.length + 1);
+      expect(refundAllow().effect).toBe('EFFECT_ALLOW');
+    });
+
+    it('signs a refund to a listed escrow on its chain', () => {
+      expect(okRefund(refundData())).toBe(true);
+    });
+
+    it('refuses a refund to another contract, another chain, or another escrow function', () => {
+      expect(okRefund(refundData(), ESCROW.toLowerCase())).toBe(false);
+      expect(okRefund(refundData(), ESCROW_2.toLowerCase(), 8453)).toBe(false);
+      expect(okRefund(dd())).toBe(false);
+    });
+
+    it('rejects a value that is not a boolean', () => {
+      expect(() => build(block({ refundUnreserved: 'yes' }))).toThrow(/must be true or false/);
+    });
+  });
+
   describe('approve', () => {
     it('allows approve(escrow, amount) on an allowlisted token at and below the cap', () => {
       for (const amount of [0n, 1n, 99_999_999n, 100_000_000n]) {

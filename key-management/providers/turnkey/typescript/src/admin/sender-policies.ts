@@ -11,7 +11,8 @@
 //   - The only transaction the EVM/Tron wallet signs is `approve(Permit2, ...)`; token movement
 //     goes through Permit2 under the signed authorization.
 //   - Optionally, per EVM chain (`originatorDeposit`), the wallet also signs `approve(escrow, amount)`
-//     and `escrow.directDeposit(input)` transactions for an originator-executed direct deposit.
+//     and `escrow.directDeposit(input)` transactions for an originator-executed direct deposit,
+//     and, when enabled, `escrow.refundUnreserved(input)` to take back one never reserved.
 //   - On Solana the sender signs raw ed25519 digests (the deposit's inner signature and an
 //     award's reserve) and broadcasts only the escrow delegate create/revoke transactions. The
 //     settler assembles and signs the deposit transaction.
@@ -63,6 +64,13 @@ const APPROVE_SELECTOR = '0x095ea7b3';
  * recomputes it from that file, so an ABI change fails there rather than denying every deposit.
  */
 const DIRECT_DEPOSIT_SELECTOR = '0xf0028919';
+
+/**
+ * Selector of `Escrow.refundUnreserved(RefundUnreservedInput)`, that is
+ * `refundUnreserved((bytes32,bytes32,bytes32,address,uint256,address,address))`. Read from the
+ * same compiled ABI and recomputed from it in sender-policies.test.ts.
+ */
+const REFUND_UNRESERVED_SELECTOR = '0x9c52c24f';
 
 /** The struct the sender signs. Anything else is a different authorization. */
 const PERMIT2_PRIMARY_TYPE = 'PermitWitnessTransferFrom';
@@ -265,9 +273,19 @@ export interface SenderExtras {
    * deposit amount (one number per chain, whatever the token's decimals). The directDeposit allow
    * also binds the token, `reservers`, `releasers` and `allowedDestinations` of the same chain, so
    * those must be set for it, as the Permit2 allow already requires.
+   *
+   * `refundUnreserved: true` also emits `allowRefundUnreservedFromEscrow (<chain>)`, so the wallet
+   * can take back a direct deposit that was never reserved. See `originatorDepositAllows`.
    */
   readonly originatorDeposit?: Readonly<
-    Record<string, { readonly escrows: readonly string[]; readonly maxAmount: string }>
+    Record<
+      string,
+      {
+        readonly escrows: readonly string[];
+        readonly maxAmount: string;
+        readonly refundUnreserved?: boolean;
+      }
+    >
   >;
   /** Permit2 address, if an EVM deployment ever diverges from the canonical CREATE2 one. */
   readonly permit2?: string;
@@ -843,6 +861,31 @@ function originatorDepositAllows(
   const list = (xs: readonly string[]): string => xs.map((x) => `'${x}'`).join(', ');
   const noPrefix = (xs: readonly string[]): string[] => xs.map((e) => e.replace(/^0x/, ''));
   const tokensNoPrefix = tokenList.replace(/'0x/g, "'");
+  if (entry.refundUnreserved !== undefined && typeof entry.refundUnreserved !== 'boolean') {
+    throw new Error(
+      `Sender extras: originatorDeposit.refundUnreserved on chain "${chain.key}" must be true or ` +
+        `false, got ${JSON.stringify(entry.refundUnreserved)}.`,
+    );
+  }
+  // refundUnreserved pays the deposit back to msg.sender, the depositor, and only while it is not
+  // reserved, so the escrow and the selector are all it needs. Binding the token or the roles would
+  // strand a deposit made before one of those lists changed.
+  const refund: PolicyDefinition[] = entry.refundUnreserved
+    ? [
+        {
+          policyName: `allowRefundUnreservedFromEscrow (${chain.chainId})`,
+          effect: 'EFFECT_ALLOW',
+          condition:
+            `${base} && ` +
+            `eth.tx.to in [${list(escrows)}] && ` +
+            `eth.tx.data[0..10] == '${REFUND_UNRESERVED_SELECTOR}'`,
+          notes:
+            'Allows escrow.refundUnreserved(input) on the listed escrows only, so the sender can ' +
+            'take back its own direct deposit that was never reserved. The escrow pays the ' +
+            'depositor only.',
+        },
+      ]
+    : [];
   return [
     {
       policyName: `allowApproveToEscrow (${chain.chainId})`,
@@ -883,6 +926,7 @@ function originatorDepositAllows(
           `releaser and one of ${tails.length} allowlisted destinations whose encoding ends at ` +
           `${end}. nonce, depositRequestHash and any bytes after the destination are not bound.`,
       })),
+    ...refund,
   ];
 }
 

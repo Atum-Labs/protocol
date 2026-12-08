@@ -514,6 +514,12 @@ only live copy of that policy, and never run two applies against one sub-org at 
   listed escrows are their own list, not a subset of `escrows`, because the escrow that supports
   `directDeposit` can be a different deployment from the Permit2 one; they never widen the Permit2
   `spender` list. Check each one's bytecode for the `directDeposit` selector before listing it.
+  With `refundUnreserved: true` on the chain's entry it also emits
+  `allowRefundUnreservedFromEscrow (<caip2>)`: `refundUnreserved` on a listed escrow, selector
+  `0x9c52c24f`, so the wallet can take back its own deposit that was never reserved. Only the
+  escrow and the selector are bound: the escrow pays the refund to the caller, the depositor, and
+  only for an unreserved deposit that caller made, and binding the token or roles would strand a
+  deposit made before those lists changed.
 
 Notes on this set:
 
