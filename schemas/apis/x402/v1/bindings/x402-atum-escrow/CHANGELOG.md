@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1
+  with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap
+  against another token with `ASSETS_NOT_COMPARABLE`.
 - One `AtumEscrowServerScheme` serves routes at different prices. A route price is what you
   receive, as an atomic amount of the destination token: `atumEscrowPrice(config, {
   fulfillmentAmount: '25000000' })`, or `{ asset: <destination token>, amount }`. Each 402 carries
@@ -34,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admits.
 
 ### Changed
+- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
+- The bundled Solana escrow encoding's v5 escrow IDL derives the deposit hash on-chain and takes the reserver and releaser as read-only deposit accounts. It adds `quote_lock`, `payer` and `system_program` to `reserve` (the lock is the PDA `["quote_lock", reserver, quote_hash]`) and the `QuoteHashAlreadyActive` error (6054). This package builds no escrow instructions, so its payments are unchanged.
 - The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - `fulfillmentAmount` in the server config is optional: it is the default `atumEscrowPrice(config)`
   restates. Without it, every route must name its own amount. TypeScript code that reads it from an

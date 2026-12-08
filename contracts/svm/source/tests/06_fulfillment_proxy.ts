@@ -809,7 +809,7 @@ describe("6. Fulfillment Proxy", () => {
     ]) {
       it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker`, async () => {
         const seeds = [Buffer.from("strict_fulfilled"), fixture.quote];
-        if (fixture.settlerScoped) seeds.push(settler.publicKey.toBuffer());
+        if (fixture.settlerScoped) seeds.push(Buffer.from(settler.publicKey.toBytes()));
         const [previousMarker] = PublicKey.findProgramAddressSync(seeds, TEST_PREDECESSOR_PROXY);
         const previousAccount = await provider.connection.getAccountInfo(previousMarker);
         expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
@@ -860,6 +860,38 @@ describe("6. Fulfillment Proxy", () => {
         timingArgs: createStrictFulfillTimingArgs(),
       });
     });
+
+    for (const fixture of [
+      {
+        name: "foreign-owned data",
+        byte: 0xad,
+        owner: SystemProgram.programId,
+        size: 9,
+      },
+      {
+        name: "empty predecessor account",
+        byte: 0xae,
+        owner: TEST_PREDECESSOR_PROXY,
+        size: 0,
+      },
+    ]) {
+      it(`6.5.15. Allows fulfillment with a legacy address containing ${fixture.name}`, async () => {
+        const paymentId = Buffer.alloc(32, fixture.byte);
+        const [marker] = PublicKey.findProgramAddressSync(
+          [Buffer.from("strict_fulfilled"), paymentId],
+          TEST_PREDECESSOR_PROXY
+        );
+        const account = await provider.connection.getAccountInfo(marker);
+        expect(account?.owner.equals(fixture.owner)).to.equal(true);
+        expect(account?.data.length).to.equal(fixture.size);
+        await runStrictFulfill({ paymentId });
+        expect(
+          await provider.connection.getAccountInfo(
+            deriveStrictFulfillment(paymentId, settler.publicKey)
+          )
+        ).not.to.be.null;
+      });
+    }
 
     it("6.5.16. Should refuse a call built for the removed strict_fulfill and move nothing", async () => {
       // A settler build that still sends the old instruction: the old 8-byte discriminator, the

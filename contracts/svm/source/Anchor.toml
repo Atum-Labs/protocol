@@ -78,3 +78,13 @@ filename = "tests/fixtures/legacy-strict-marker.json"
 [[test.validator.account]]
 address = "8HvgQY4mnzVJS6suStNsnfCBaKtyQ8YS5WLTQeFkDNHA"
 filename = "tests/fixtures/predecessor-settler-strict-marker.json"
+
+# Isolate the owner and initialized-data checks for predecessor markers.
+
+[[test.validator.account]]
+address = "5yDuAT9h24X5QWV6rubseS2mJF5GD6pVTdW8CR353SJW"
+filename = "tests/fixtures/foreign-owned-legacy-marker.json"
+
+[[test.validator.account]]
+address = "HmpuFaryc64p7tHPkngjMTMWNhwecYicTZ7Rs6BBkdAd"
+filename = "tests/fixtures/empty-predecessor-marker.json"

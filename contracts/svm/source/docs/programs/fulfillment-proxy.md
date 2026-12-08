@@ -193,13 +193,13 @@ cluster. The upgrade authority sets that address once. Builders derive two read-
 that predecessor program ID using `["strict_fulfilled", quote_hash]` and
 `["strict_fulfilled", quote_hash, settler]`. The program constrains both addresses to those seeds.
 A predecessor-owned marker with data in either layout makes v2 return `AlreadyFulfilled` before
-transferring any tokens. Empty accounts and system-owned accounts funded with lamports do not
-count as markers.
+transferring any tokens. Only predecessor-owned accounts with data count as markers.
 
 The predecessor still serves its assigned payments during the cutover. Its deployed instruction
 does not read the successor's marker, so assign each payment to exactly one proxy and preserve
 that assignment across retries and rollback (CORE-4289). Veri-Fill must recognize both deployments
-before v2 receives traffic (CORE-4290).
+before v2 receives traffic (CORE-4290). Keep the predecessor allowlist enforced and assign only
+new quotes to v2 after verifying the old signer roster. See [Before assigning v2 traffic](../../../deploy/README.md#before-assigning-v2-traffic).
 
 ### No replay bucket
 
@@ -227,7 +227,7 @@ decoders that read the event need no second layout.
 | 1    | Settler on the allowlist, when enforcement is on    | `UnauthorizedSettler`              |
 | 2    | `amount > 0`                                        | `AmountCannotBeZero`               |
 | 3    | `quote_hash != 0`                                   | `QuoteHashCannotBeEmpty`           |
-| 4    | The legacy marker account is empty                  | `AlreadyFulfilled`                 |
+| 4    | Neither predecessor marker is owned and initialized | `AlreadyFulfilled`                 |
 | 5    | This settler's marker is not set; set it            | `AlreadyFulfilled`                 |
 | 6    | `now <= deadline`                                   | `DeadlineExpired`                  |
 | 7    | `deadline >= issued_at`                             | `InconsistentTimestamps`           |
@@ -271,9 +271,8 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 ### One code, several conditions
 
 `AlreadyFulfilled` is raised two ways, and both mean the quote is paid by this settler or under the
-previous build: this settler's strict-fulfillment marker is set, or the legacy marker for the quote
-is set. Read this settler's marker account for the quote and the legacy marker account to tell
-them apart.
+predecessor: check the current settler-scoped marker and the two read-only markers under
+`predecessor_proxy`. Check the quote-only and settler-scoped predecessor addresses.
 
 `strict_fulfill_v2` has no replay bucket, so no nonce can raise it. `InvalidSlot` is declared and
 raised by nothing. Both stay declared, and `DuplicateTransaction` still maps onto `AlreadyFulfilled`

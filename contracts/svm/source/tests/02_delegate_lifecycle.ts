@@ -546,14 +546,13 @@ describe("2. Delegate Lifecycle", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           amount,
-          reserver,
-          releaser,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver,
+          releaser,
           escrowDelegate: delegate,
           authority: delegateAuthority.publicKey,
           replayBucket,
@@ -657,14 +656,13 @@ describe("2. Delegate Lifecycle", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           amount,
-          reserver,
-          releaser,
           nonce,
           issuedAt,
-          issuedAt.addn(60),
-          Array.from(depositHash)
+          issuedAt.addn(60)
         )
         .accountsPartial({
+          reserver,
+          releaser,
           escrowDelegate: delegate,
           authority: delegateAuthority.publicKey,
           replayBucket,

@@ -293,7 +293,7 @@ contract EscrowExactTransferTest is Test, TestHelpers {
     function _release(bytes32 depositId, address token, uint256 amount, uint256 feeAmount) private {
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: s_depositor,
@@ -380,7 +380,7 @@ contract EscrowExactTransferTest is Test, TestHelpers {
         depositId = keccak256(abi.encode(s_depositor, depositSignature, permit.nonce));
 
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, s_settler, sourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), s_settler, sourceAmount);
 
         input = IEscrow.DepositInput({
             permit: permit,

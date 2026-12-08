@@ -176,4 +176,8 @@ pub enum ErrorCode {
     /// issuer clears the delegate.
     #[msg("The mint's permanent delegate is not the pinned key")]
     PermanentDelegateChanged,
+
+    /// A deposit has already consumed this reserver and quote hash.
+    #[msg("A deposit already consumed this reserver and quote hash")]
+    QuoteHashAlreadyActive,
 }

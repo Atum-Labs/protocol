@@ -33,7 +33,7 @@ import {
   createValidNonce,
   createMessage,
   getOrCreateAssociatedTokenAccount,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -399,14 +399,13 @@ describe("11 Pause + RBAC", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -508,14 +507,13 @@ describe("11 Pause + RBAC", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -547,14 +545,14 @@ describe("11 Pause + RBAC", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519 = reserveSigIx(reserver, reserveMessage);
 
     try {
       await program.methods
-        .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -670,14 +668,13 @@ describe("11 Pause + RBAC", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -702,13 +699,13 @@ describe("11 Pause + RBAC", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519 = reserveSigIx(reserver, reserveMessage);
 
     await program.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -727,7 +724,7 @@ describe("11 Pause + RBAC", () => {
     // Try to release
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const releaseEd25519 = releaseSigIx(releaser, releaseMessage);
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -868,14 +865,13 @@ describe("11 Pause + RBAC", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,

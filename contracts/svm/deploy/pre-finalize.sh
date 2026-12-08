@@ -95,8 +95,20 @@ ESZ=$(python3 "$HERE/read-protocol-config.py" --program "$ESCROW" --url "$URL" -
 FSZ=$(python3 "$HERE/read-protocol-config.py" --program "$FPROXY" --url "$URL" --field size 2>/dev/null)
 [ "$ESZ" = 216 ] && gate ok "escrow protocol_config" "216 bytes, initialised" \
                  || gate no "escrow protocol_config" "got '${ESZ:-none}', expected 216"
-[ "$FSZ" = 636 ] && gate ok "proxy protocol_config" "636 bytes, v4 layout with the allowlist" \
-                 || gate no "proxy protocol_config" "got '${FSZ:-none}', expected 636"
+case "$FSZ" in
+  636) gate ok "proxy protocol_config" "636 bytes, v4 layout" ;;
+  668)
+    gate ok "proxy protocol_config" "668 bytes, v2 layout"
+    PREDECESSOR=$(python3 "$HERE/read-protocol-config.py" --program "$FPROXY" --url "$URL" --field predecessor_proxy)
+    if [ -n "${FP_PREDECESSOR_ID:-}" ] && [ "$PREDECESSOR" = "$FP_PREDECESSOR_ID" ] && [ "$PREDECESSOR" != "$FPROXY" ] &&
+       [ "$(python3 "$HERE/read-protocol-config.py" --program "$PREDECESSOR" --url "$URL" --field size)" = 636 ]; then
+      gate ok "proxy predecessor" "$PREDECESSOR — permanent after --final"
+    else
+      gate no "proxy predecessor" "set FP_PREDECESSOR_ID to the intended v4 proxy and verify it matches the initialized key"
+    fi
+    ;;
+  *) gate no "proxy protocol_config" "got '${FSZ:-none}', expected 636 (v4) or 668 (v2)" ;;
+esac
 
 # -------------------------------------------------------------- the hash anchors
 # The program id is inside every preimage, so the 13 anchors are only valid for THIS id.

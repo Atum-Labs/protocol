@@ -116,6 +116,27 @@
     "type": "error"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "reserver",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "quoteHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "activeDepositId",
+        "type": "bytes32"
+      }
+    ],
+    "name": "QuoteHashAlreadyActive",
+    "type": "error"
+  },
+  {
     "inputs": [],
     "name": "QuoteHashCannotBeEmpty",
     "type": "error"

@@ -133,8 +133,8 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         return _expectedHash(bytes32(0), address(0));
     }
 
-    function _expectedReservedHash() internal view returns (bytes32) {
-        return _expectedHash(DEFAULT_QUOTE_HASH, settler);
+    function _expectedReservedHash(bytes32 depositId) internal view returns (bytes32) {
+        return _expectedHash(_quoteHashFor(depositId), settler);
     }
 
     /// @dev A valid reserve input for a deposit `owner` made with `input`: the unreserved tuple
@@ -154,7 +154,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         returns (IEscrow.ReserveInput memory)
     {
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, sourceAmount);
         return IEscrow.ReserveInput({
             depositor: owner,
             token: input.token,
@@ -180,13 +180,15 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         IEscrow.ReserveInput memory reserveInput = _reserveInput(depositId, input);
 
         vm.expectEmit(true, true, true, true, address(s_escrow));
-        emit IEscrow.DepositReserved(depositId, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT, s_feeAmount);
+        emit IEscrow.DepositReserved(depositId, _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT, s_feeAmount);
 
         vm.prank(settler);
         s_escrow.reserve(reserveInput);
         vm.snapshotGasLastCall("reserve_success");
 
-        assertEq(s_escrow.getDepositHash(depositId), _expectedReservedHash(), "stored hash is the reserved tuple");
+        assertEq(
+            s_escrow.getDepositHash(depositId), _expectedReservedHash(depositId), "stored hash is the reserved tuple"
+        );
     }
 
     // A second reserve fails the tuple check: the stored hash is now the reserved one.
@@ -198,7 +200,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         bytes32 unreservedHash = _expectedUnreservedHash();
         vm.expectRevert(
             abi.encodeWithSelector(
-                IEscrow.InvalidWitnessValues.selector, depositId, _expectedReservedHash(), unreservedHash
+                IEscrow.InvalidWitnessValues.selector, depositId, _expectedReservedHash(depositId), unreservedHash
             )
         );
         s_escrow.reserve(reserveInput);
@@ -208,7 +210,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         (IEscrow.DirectDepositInput memory input, bytes32 depositId) = _unreservedDeposit();
         IEscrow.ReserveInput memory reserveInput = _reserveInput(depositId, input);
         IEscrow.ReserveWitness memory other =
-            _constructReserveWitness(keccak256("some other id"), DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(keccak256("some other id"), _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
         reserveInput.reserveSignature = _constructReserveSignature(s_escrow, other, reserverPrivateKey);
 
         vm.expectRevert(IEscrow.InvalidSignature.selector);
@@ -255,7 +257,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         uint256 ownerBefore = s_token.balanceOf(owner);
 
         vm.expectEmit(true, true, true, true, address(s_escrow));
-        emit IEscrow.DepositReserved(depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount, feeAmount);
+        emit IEscrow.DepositReserved(depositId, _quoteHashFor(depositId), settler, sourceAmount, feeAmount);
         s_escrow.reserve(reserveInput);
         vm.snapshotGasLastCall("reserve_partial_success");
 
@@ -263,7 +265,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         assertEq(s_token.balanceOf(address(s_escrow)), sourceAmount, "escrow keeps the charged amount");
         assertEq(
             s_escrow.getDepositHash(depositId),
-            _hashOf(DEFAULT_QUOTE_HASH, settler, sourceAmount, feeAmount),
+            _hashOf(_quoteHashFor(depositId), settler, sourceAmount, feeAmount),
             "stored tuple carries the charged amount and its fee"
         );
     }
@@ -278,9 +280,11 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         assertNotEq(changedFee, lockedFee, "control: the updated config must change the fee");
 
         vm.expectEmit(true, true, true, true, address(s_escrow));
-        emit IEscrow.DepositReserved(depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount, lockedFee);
+        emit IEscrow.DepositReserved(depositId, _quoteHashFor(depositId), settler, sourceAmount, lockedFee);
         s_escrow.reserve(_reserveInputFor(depositId, input, sourceAmount));
-        assertEq(s_escrow.getDepositHash(depositId), _hashOf(DEFAULT_QUOTE_HASH, settler, sourceAmount, lockedFee));
+        assertEq(
+            s_escrow.getDepositHash(depositId), _hashOf(_quoteHashFor(depositId), settler, sourceAmount, lockedFee)
+        );
         assertEq(s_token.balanceOf(address(s_escrow)), sourceAmount, "surplus returned using the all-in charge");
     }
 
@@ -306,8 +310,10 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         bytes32 secondId = s_escrow.directDeposit(second);
         s_escrow.reserve(_reserveInput(firstId, first));
         s_escrow.reserve(_reserveInput(secondId, second));
-        assertEq(s_escrow.getDepositHash(firstId), _hashOf(DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT, s_feeAmount));
-        assertEq(s_escrow.getDepositHash(secondId), _hashOf(DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT, newFee));
+        assertEq(
+            s_escrow.getDepositHash(firstId), _hashOf(_quoteHashFor(firstId), settler, DEPOSIT_AMOUNT, s_feeAmount)
+        );
+        assertEq(s_escrow.getDepositHash(secondId), _hashOf(_quoteHashFor(secondId), settler, DEPOSIT_AMOUNT, newFee));
     }
 
     function _assertSnapshot(bytes32 depositId, ITokenConfig.TokenConfig memory expected) internal view {
@@ -326,7 +332,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         s_escrow.clearTokenFeeConfig(s_token);
         _assertSnapshot(depositId, expected);
         s_escrow.reserve(_reserveInput(depositId, input));
-        assertEq(s_escrow.getDepositHash(depositId), _expectedReservedHash());
+        assertEq(s_escrow.getDepositHash(depositId), _expectedReservedHash(depositId));
         _assertSnapshotCleared(depositId);
     }
 
@@ -336,7 +342,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         s_escrow.allowToken(s_token, 18);
         s_escrow.setTokenFeeConfig(s_token, 50000, 0, 0);
         s_escrow.reserve(_reserveInput(id, input));
-        assertEq(s_escrow.getDepositHash(id), _expectedReservedHash());
+        assertEq(s_escrow.getDepositHash(id), _expectedReservedHash(id));
         _assertSnapshotCleared(id);
     }
 
@@ -345,7 +351,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         (IEscrow.DirectDepositInput memory input, bytes32 depositId) = _unreservedDeposit();
         s_escrow.setTokenFeeConfig(s_token, 1_000_000, 0, 0);
         s_escrow.reserve(_reserveInput(depositId, input));
-        assertEq(s_escrow.getDepositHash(depositId), _hashOf(DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT, 0));
+        assertEq(s_escrow.getDepositHash(depositId), _hashOf(_quoteHashFor(depositId), settler, DEPOSIT_AMOUNT, 0));
         _assertSnapshotCleared(depositId);
     }
 
@@ -476,7 +482,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         assertEq(bytes4(token.reentryResult()), IEscrow.InvalidWitnessValues.selector);
         assertTrue(token.snapshotCleared());
         uint256 lockedFee = s_escrow.determineFee(DEPOSIT_AMOUNT / 2, config);
-        assertEq(s_escrow.getDepositHash(id), _hashOf(DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT / 2, lockedFee));
+        assertEq(s_escrow.getDepositHash(id), _hashOf(_quoteHashFor(id), settler, DEPOSIT_AMOUNT / 2, lockedFee));
     }
 
     // CORE-3251: the `directDeposit` pull hands the token control inside `transferFrom`, after the
@@ -528,7 +534,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         s_escrow.directDeposit(input);
 
         assertTrue(token.pullReentrySucceeded());
-        assertEq(s_escrow.getDepositHash(id), _expectedReservedHash());
+        assertEq(s_escrow.getDepositHash(id), _expectedReservedHash(id));
         _assertSnapshotCleared(id);
         assertEq(token.balanceOf(address(s_escrow)), DEPOSIT_AMOUNT);
         assertEq(ownerBefore - token.balanceOf(owner), DEPOSIT_AMOUNT);
@@ -902,7 +908,10 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
 
         vm.expectRevert(
             abi.encodeWithSelector(
-                IEscrow.InvalidWitnessValues.selector, depositId, _expectedReservedHash(), _expectedUnreservedHash()
+                IEscrow.InvalidWitnessValues.selector,
+                depositId,
+                _expectedReservedHash(depositId),
+                _expectedUnreservedHash()
             )
         );
         vm.prank(owner);
@@ -990,7 +999,7 @@ contract EscrowDirectDepositTest is Test, TestHelpers {
         s_escrow.reserve(_reserveInputFor(depositId, input, sourceAmount));
 
         IEscrow.RefundWitness memory witness = _unreservedRefundWitness(depositId);
-        witness.quoteHash = DEFAULT_QUOTE_HASH;
+        witness.quoteHash = _quoteHashFor(depositId);
         witness.settler = settler;
         witness.amount = sourceAmount;
         witness.feeAmount = feeAmount;

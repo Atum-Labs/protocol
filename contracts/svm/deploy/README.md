@@ -268,7 +268,8 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 
 | Variable | What it is |
 |---|---|
-| `ESCROW_ID` · `FP_ID` | the two v4 program IDs — pubkeys of the Step 2c keypairs, deployed in Step 5 |
+| `ESCROW_ID` · `FP_ID` | program IDs for the Step 2c keypairs, deployed in Step 5 |
+| `FP_PREDECESSOR_ID` | existing v4 proxy on this cluster, required when deploying a v2 proxy. Escrow-only deployment does not use it |
 | `DEPLOYER_KEYPAIR` | what `atum-svm-import-deployer --write` produced (Step 2a) |
 | `ADMIN` | the deployer; all four roles point at it unless you split them |
 | `MINT` | the SPL mint to allowlist, from `config/tokens/*.yaml` under the `solana:<genesis-hash>` key for your cluster — see "Which mint" |
@@ -1306,12 +1307,19 @@ table that is silently wrong on every deposit. Run it only after the flip, i.e. 
 
 `--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
 deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
-signature it is **1373 bytes** without the table (141 over the 1232 limit) and **1192 bytes** with it
-(40 bytes of headroom). The settler is the only signer, so the two-signature row is a what-if. A
-deposit alone fits a legacy transaction. That is why the ALT is required rather than an optimisation.
+signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
+(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
+two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
+required rather than an optimisation.
+
+The table must also hold the reserver and releaser keys: `deposit` takes them as read-only accounts
+so the lookup table can compress them. Set `SOLANA_ALT_RESERVER` and `SOLANA_ALT_RELEASER` to their
+public keys when you create or extend the table (`--measure` uses placeholders). Each key left out of the
+table costs 31 bytes more.
 
 `staticAddresses()` tables the accounts that are identical on every deposit — the escrow's
-`protocol_config` PDA, the instructions sysvar, and the per-mint accounts — so each 32-byte key
+`protocol_config` PDA, the instructions sysvar, the reserver and releaser keys, and the per-mint accounts — so each 32-byte key
 becomes a 1-byte index and buys back the room the combined transaction needs. That is why it
 needs to know which mints you will transact.
 
@@ -1670,29 +1678,57 @@ size:
 | PDA | Expected size |
 |---|---|
 | escrow `protocol_config` | **216 B** |
-| fulfillment_proxy `protocol_config` | **636 B** |
+| fulfillment_proxy `protocol_config` | **636 B** for the v4 predecessor, **668 B** for the v2 successor |
 
 **Detect layout by byte length, never by assumption.** A mismatched Anchor IDL does not fail — it
 *fabricates* trailing fields from adjacent bytes, so a 119-byte account decoded with the v4 IDL reads
 as plausible-looking wrong state. The size is the load-bearing assertion:
 
 ```bash
-solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # must be 636
+solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # 636 for v4, 668 for v2
 ```
 
-**636** is the v4 proxy layout; the old V1 accounts are **119**. The escrow's own config is 216 B —
-don't confuse the two programs' sizes.
+**636** is the v4 proxy layout. **668** is the v2 proxy layout with its immutable predecessor key.
+The old V1 accounts are **119** and the escrow config is **216**.
 
 A one-liner that asserts rather than prints:
 
 ```bash
-for pair in "$ESCROW_ID:216" "$FP_ID:636"; do
+if [ -n "${FP_PREDECESSOR_ID:-}" ]; then proxy_size=668; else proxy_size=636; fi
+for pair in "$ESCROW_ID:216" "$FP_ID:$proxy_size"; do
   id=${pair%%:*}; want=${pair##*:}
   pda=$(solana find-program-derived-address "$id" string:protocol_config)
   got=$(solana account "$pda" --url "$SOLANA_RPC_URL" 2>/dev/null | awk '/Length:/{print $2}')
   [ "$got" = "$want" ] && echo "  ok   $id  $pda  $got B" \
                        || echo "  FAIL $id  $pda  got ${got:-nothing}, want $want B"
 done
+```
+
+### Before assigning v2 traffic
+
+Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
+cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
+must enforce its settler allowlist before v2 starts taking traffic because v2 honors
+the predecessor's quote-only marker.
+
+1. Reconcile the predecessor allowlist against every signer still responsible for old-proxy
+   payments. Enable enforcement, verify the known signers can still fulfill old assignments,
+   and record the finalized verification time.
+2. Verify that the successor's recorded predecessor matches the intended address and that
+   the predecessor has the approved roster. Use the read-only checks below. Supply one
+   `--settler` argument per approved old-proxy signer.
+3. Assign only newly issued quotes to v2 after that verification. Keep earlier quotes,
+   in-flight payments and retries on their assigned proxy. Verify that the settler and
+   Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
+4. Keep enforcement on while any payment can use v2. To roll back, stop new v2 assignments
+   and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
+   v2 assignment on the predecessor.
+
+```bash
+test "$(python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_ID" \
+  --url "$SOLANA_RPC_URL" --field predecessor_proxy)" = "$FP_PREDECESSOR_ID"
+python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_PREDECESSOR_ID" \
+  --url "$SOLANA_RPC_URL" --check-cutover --settler "$APPROVED_PREDECESSOR_SIGNER"
 ```
 
 ---

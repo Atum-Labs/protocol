@@ -85,6 +85,9 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
     /// @dev Hash validation ensures data integrity while reducing storage costs
     mapping(bytes32 depositId => bytes32 activeDepositHash) private s_activeDepositHashes;
 
+    /// @dev The deposit that permanently consumed each (reserver, quoteHash) key.
+    mapping(bytes32 quoteKey => bytes32 depositId) private s_consumedQuoteDeposits;
+
     /// @dev Per-owner unordered nonce bitmap for `directDeposit`, the shape of Permit2's
     /// `nonceBitmap`: word = nonce >> 8, bit = nonce & 0xff. A set bit is never cleared, so a direct
     /// deposit id can never be re-funded after release or refund (the active-hash check alone cannot
@@ -230,7 +233,12 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
     ///      naming it here would make the escrow decode it a second time.
     function reserve(ReserveInput calldata) external whenNotPaused {
         EscrowReserveLib.reserve(
-            s_activeDepositHashes, s_tokenConfigs, s_directDepositFeeConfigs, msg.data[4:], _domainSeparatorV4()
+            s_activeDepositHashes,
+            s_consumedQuoteDeposits,
+            s_tokenConfigs,
+            s_directDepositFeeConfigs,
+            msg.data[4:],
+            _domainSeparatorV4()
         );
     }
 
@@ -354,6 +362,16 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
                 releaser: depositInput.depositWitness.releaser,
                 settler: depositInput.reserveWitness.settler
             })
+        );
+
+        // Consume the quote key; `_requireReserveWitness` made quoteHash non-zero.
+        // After the store, so replaying a still-active deposit reports `DepositAlreadyExists`;
+        // replaying a settled one reports `QuoteHashAlreadyActive` naming its own id.
+        EscrowReserveLib.claimQuote(
+            s_consumedQuoteDeposits,
+            depositInput.depositWitness.reserver,
+            depositInput.reserveWitness.quoteHash,
+            depositId
         );
 
         // We verify the reserve signature before the deposit signature so that the external call to permit2 happens last
@@ -810,36 +828,8 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
         TokenConfig storage config = s_tokenConfigs[token];
         uint8 tokenDecimals = config.tokenDecimals;
 
-        // Validate fee percentage does not exceed 100%
-        // 100% = 100_000_000 in 6-decimal precision (100 * 10^6)
-        if (feePercentage > 100_000_000) {
-            revert FeePercentageExceedsMaximum(feePercentage);
-        }
-
-        // Validate fee bounds
-        if (minFee > 0 && maxFee > 0) {
-            require(minFee <= maxFee, MinFeeCannotBeGreaterThanMaxFee());
-        }
-        if (maxFee > 0 && feePercentage == 0) {
-            revert FeePercentageCannotBeZeroWhenMaxFeeIsSet();
-        }
-
-        // Validate that minFee is representable in the token's decimals
-        // This prevents silent rounding to zero for low-decimal tokens
-        if (minFee > 0) {
-            uint256 minFeeInTokenDecimals = (uint256(minFee) * (10 ** uint256(tokenDecimals))) / 1_000_000;
-            if (minFeeInTokenDecimals == 0) {
-                revert MinFeeNotRepresentable(minFee, tokenDecimals);
-            }
-        }
-
-        // Validate that maxFee is representable in the token's decimals
-        if (maxFee > 0) {
-            uint256 maxFeeInTokenDecimals = (uint256(maxFee) * (10 ** uint256(tokenDecimals))) / 1_000_000;
-            if (maxFeeInTokenDecimals == 0) {
-                revert MaxFeeNotRepresentable(maxFee, tokenDecimals);
-            }
-        }
+        // The bounds and the representability checks live in the reserve library (EIP-170)
+        EscrowReserveLib.validateFeeConfig(tokenDecimals, feePercentage, minFee, maxFee);
 
         // Update fee parameters (preserve decimals)
         config.feePercentage6Decimals = feePercentage;

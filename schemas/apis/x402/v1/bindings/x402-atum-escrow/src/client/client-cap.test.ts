@@ -237,6 +237,7 @@ describe('client cap defaults', () => {
         'USDT',
         'USDT0',
         'PYUSD',
+        'USAT',
         'pathUSD',
         'rUSD',
         'SBC',

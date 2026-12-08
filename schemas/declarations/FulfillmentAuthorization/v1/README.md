@@ -188,9 +188,9 @@ differently:
 
 | SignatureChecker | Order | Used by | Source read |
 | --- | --- | --- | --- |
-| Circle's | code first: no code means recover a key, code means ERC-1271 | USDC (`FiatTokenV2_2`) | `circlefin/stablecoin-evm` `contracts/util/SignatureChecker.sol` on `master` |
+| Circle's | code first: no code means recover a key, code means ERC-1271 | USDC (`FiatTokenV2_2`), USAT on Avalanche (`TetherTokenOFTExtension`) and Celo (`CeloOFTExtension`) | `circlefin/stablecoin-evm` `contracts/util/SignatureChecker.sol` on `master`; for USAT the verified source of each deployed implementation (Avalanche `0xd8479f87686ed263d00ca7505f86327dbed4171a`, Celo `0xdcc9e86b559d04dae816caba1e44481fe7903e59`, read 2026-12-04), `contracts/Tether/util/SignatureChecker.sol` |
 | OpenZeppelin 4.9's | key first: `tryRecover`, then ERC-1271 only if that fails | PYUSD's two listed deployments | `openzeppelin-contracts` `v4.9.0`; that PYUSD uses it is from review, not checked against the deployed bytecode |
-| not checked | — | USDT0 (`ArbitrumExtensionV2`), USDT Celo (`TetherTokenCeloExtension`) | — |
+| not checked | — | USDT0 (`ArbitrumExtensionV2`), USDT Celo (`TetherTokenCeloExtension`; USAT's `CeloOFTExtension` inherits it, but USDT Celo's own deployment was not read) | — |
 
 The proof follows the code-first order. For a delegated settler whose own key signed, a key-first
 token executes the authorization even if the delegate would refuse the signature, and the proof
@@ -259,7 +259,8 @@ does:
   signed (a Safe's own signature encoding, for instance), or reverts as the model says;
 - that a real token's deployed `SignatureChecker` agrees on the edges the model fixes: the ordering
   and the return-data rule above were read from the libraries' sources, not from each deployed
-  implementation, and USDT0 and USDT Celo were not read at all;
+  implementation, except USAT's two, read from their verified sources at the pinned implementation
+  addresses (both proxies can be upgraded past that read), and USDT0 and USDT Celo were not read at all;
 - that a chain reader implementation reports `HasCode` for an EIP-7702 delegation and sets
   `msg.sender` on the call as this interface requires.
 

@@ -28,6 +28,10 @@ Reserver -> reserve(recipient, quote_hash, source_amount)
 Releaser -> release() OR refund()
 ```
 
+`reserve()` permanently consumes `(reserver, quote_hash)` by creating a `quote_lock` PDA.
+A later reserve under the same key fails with `QuoteHashAlreadyActive`. Release and refund leave
+the marker in place.
+
 `release()` settles exactly `deposit.amount`: recipient and treasury are paid from the intended
 deposit amount, while any surplus tokens sitting in the escrow ATA are returned to the depositor, or
 to the treasury when the depositor's token account cannot take a plain credit.
