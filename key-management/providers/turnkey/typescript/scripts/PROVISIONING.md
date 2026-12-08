@@ -208,7 +208,11 @@ policy and clauses in the merged ones.
 
 The first apply after this change finds the per-chain copies live. Run it with `--update --prune`:
 `--update` turns one live copy of each family into the merged policy in place, and `--prune`
-deletes the other copies last, so the run needs no free slot.
+deletes the other copies right after, before any new policy is created. Other stale policies are
+still deleted last, so each new policy the run adds takes a slot while they are live. The dry run
+prints `Most live at once during this run`: record it for each sub-org before applying. Above 100
+the apply refuses before writing anything. Split it then: apply once without the new policies,
+which deletes the per-chain copies, then apply the full config.
 
 `allowedSelectorsByTo` (EVM and Tron) maps each `allowedTo` address to the 4-byte selectors it may be
 called with, or `'any'`. Without it an allowlisted token accepts every selector. Once a chain has the

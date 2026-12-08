@@ -706,6 +706,37 @@ describe('policy count ceiling', () => {
     expect(state.writes).toBe(TURNKEY_MAX_POLICIES);
   });
 
+  it('frees the slots of superseded copies before it creates, so a full org adds a policy', async () => {
+    const copy = (chain: number) => ({ ...(live(`m (eip155:${chain})`) as object), effect: 'EFFECT_DENY' }) as never;
+    const merged = {
+      policyName: 'm (evm)',
+      effect: 'EFFECT_DENY',
+      condition: 'a == 1',
+      supersedes: ['m (eip155:1)', 'm (eip155:2)'],
+    } as never;
+    const others = many(TURNKEY_MAX_POLICIES - 2, 'p');
+    const existing = [copy(1), copy(2), ...others.map((n) => live(n))];
+    const emitted = [emit('new'), ...others.map((n) => emit(n)), merged];
+    const plan = planPolicyChanges(existing, emitted);
+    expect(plan.superseded.map((p) => p.policyName)).toEqual(['m (eip155:2)']);
+    expect(plan.peakCount).toBe(TURNKEY_MAX_POLICIES);
+    const { client, state } = countingClient(existing);
+    const res = await applyPolicies(client, emitted, { organizationId: 'org', update: true, prune: true });
+    expect(state.max).toBe(TURNKEY_MAX_POLICIES);
+    expect(res.pruned).toEqual([{ name: 'm (eip155:2)', policyId: 'id-m (eip155:2)' }]);
+  });
+
+  it.each([
+    ['a live unchanged superseder', 'a == 1', ['m (eip155:2)'], 2],
+    ['a drifted superseder', 'a == 0', [], 3],
+  ])('frees early the copies of %s only', (_name, liveCondition, early, peak) => {
+    const merged = { policyName: 'm (evm)', effect: 'EFFECT_ALLOW', condition: 'a == 1', supersedes: ['m (eip155:2)'] } as never;
+    const existing = [live('m (evm)', liveCondition), live('m (eip155:2)')];
+    const plan = planPolicyChanges(existing, [merged, emit('new')]);
+    expect(plan.superseded.map((p) => p.policyName)).toEqual(early);
+    expect(plan.peakCount).toBe(peak);
+  });
+
   it('allows a run that peaks exactly at the limit', async () => {
     const existing = many(TURNKEY_MAX_POLICIES - 1, 'p').map((n) => live(n));
     const emitted = [...many(TURNKEY_MAX_POLICIES - 1, 'p').map((n) => emit(n)), emit('new')];

@@ -639,6 +639,12 @@ export interface PolicyPlan {
   /** Live policies absent from the emitted set. Needs `prune`. */
   readonly stale: readonly TurnkeyPolicySummary[];
   /**
+   * The stale policies a live emitted policy already covers: it `supersedes` them and is either
+   * converted or live and unchanged. Apply deletes them right after the conversions, before any
+   * create, so taking over per-chain copies frees their slots for new policies.
+   */
+  readonly superseded: readonly TurnkeyPolicySummary[];
+  /**
    * `<name> [replacing]` copies an interrupted replacement left, for an emitted policy `<name>`.
    * Not stale: apply deletes them itself once the real copy is live, with no flag needed.
    */
@@ -650,8 +656,8 @@ export interface PolicyPlan {
    */
   readonly duplicateNames: readonly string[];
   /** Most policies live at once while the apply runs: creates count, in-place updates do not, and
-   * a replacement through a temporary copy holds it beside the old one. Stale policies go last, so
-   * they never lower it. */
+   * a replacement through a temporary copy holds it beside the old one. Superseded policies go
+   * before any create, so they lower it. Other stale policies go last, so they never do. */
   readonly peakCount: number;
 }
 
@@ -753,17 +759,27 @@ export function planPolicyChanges(
       !replacementNames.has(p.policyName) &&
       !convertedIds.has(p.policyId),
   );
+  const driftedNames = new Set(drifted.map((d) => d.name));
+  const coveredNames = new Set(
+    policies
+      .filter((p) =>
+        existingByName.has(p.policyName)
+          ? !driftedNames.has(p.policyName)
+          : converted.some((c) => c.to === p.policyName),
+      )
+      .flatMap((p) => p.supersedes ?? []),
+  );
+  const superseded = stale.filter((p) => coveredNames.has(p.policyName));
   const copies = new Map<string, number>();
   for (const p of existing) copies.set(p.policyName, (copies.get(p.policyName) ?? 0) + 1);
   const duplicateNames = [...copies].filter(([, n]) => n > 1).map(([name]) => name);
-  // Walk the apply order: a new name adds one unless it takes over a live policy, an in-place
-  // update adds none, and a replacement first clears its own leftover, then briefly holds the
-  // temporary copy, and nets to zero.
-  const driftedNames = new Set(drifted.map((d) => d.name));
+  // Walk the apply order: conversions add none, superseded policies then go, a new name adds one,
+  // an in-place update adds none, and a replacement first clears its own leftover, then briefly
+  // holds the temporary copy, and nets to zero.
   const convertedNames = new Set(converted.map((c) => c.to));
   const leftoverNames = new Set(leftovers.map((p) => p.policyName));
-  let live = existing.length;
-  let peakCount = live;
+  let peakCount = existing.length;
+  let live = existing.length - superseded.length;
   for (const p of policies) {
     const prev = existingByName.get(p.policyName);
     if (!prev) {
@@ -773,7 +789,7 @@ export function planPolicyChanges(
       peakCount = Math.max(peakCount, live + 1);
     }
   }
-  return { drifted, converted, stale, leftovers, duplicateNames, peakCount };
+  return { drifted, converted, stale, superseded, leftovers, duplicateNames, peakCount };
 }
 
 export interface ApplyPoliciesOptions {
@@ -833,10 +849,8 @@ export async function applyPolicies(
   // emit, so they are decided BEFORE anything is written. Deciding them afterwards meant a run
   // that ends in an error had already created policies, and with `prune` had already deleted
   // live ones, leaving the sub-org changed in both directions with no result to report.
-  const { drifted, converted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(
-    existing,
-    policies,
-  );
+  const { drifted, converted, stale, superseded, leftovers, duplicateNames, peakCount } =
+    planPolicyChanges(existing, policies);
   // Live policies are keyed by name below, so with two copies of an emitted name only one is seen:
   // the other is neither drifted nor stale, and a DENY fix could silently not take effect.
   const emitted = new Set(policies.map((p) => p.policyName));
@@ -895,6 +909,18 @@ export async function applyPolicies(
     clearedLeftovers.push({ name: leftover.policyName, policyId: leftover.policyId });
     leftoverByName.delete(leftover.policyName);
   };
+  // Conversions first, then the copies they cover, so the slots those copies held are free before
+  // the first create.
+  for (const c of converted) {
+    const p = policies.find((q) => q.policyName === c.to)!;
+    await updatePolicyRaw(client, c.from.policyId, p);
+    convertedResult.push({ from: c.from.policyName, to: p.policyName, policyId: c.from.policyId });
+  }
+  const supersededIds = new Set(superseded.map((p) => p.policyId));
+  for (const p of superseded) {
+    await deletePolicy(client, p.policyId);
+    pruned.push({ name: p.policyName, policyId: p.policyId });
+  }
   for (const p of policies) {
     const prev = existingByName.get(p.policyName);
     if (prev) {
@@ -919,12 +945,7 @@ export async function applyPolicies(
       created.push(newId);
       continue;
     }
-    const from = convertedByName.get(p.policyName);
-    if (from) {
-      await updatePolicyRaw(client, from.policyId, p);
-      convertedResult.push({ from: from.policyName, to: p.policyName, policyId: from.policyId });
-      continue;
-    }
+    if (convertedByName.has(p.policyName)) continue;
     const id = await createPolicyRaw(client, p);
     created.push(id);
   }
@@ -934,6 +955,7 @@ export async function applyPolicies(
 
   // Deletions last, so the narrow replacements are already live before the broad allow goes.
   for (const p of stale) {
+    if (supersededIds.has(p.policyId)) continue;
     await deletePolicy(client, p.policyId);
     pruned.push({ name: p.policyName, policyId: p.policyId });
   }
