@@ -79,7 +79,9 @@ export class PaymentsService {
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request, including `auto_accept=true` without `max_source_amount`',
-                401: 'Signature or sender authorization could not be verified',
+                401: `Signature or sender authorization could not be verified. \`UNAUTHENTICATED\` when the
+request does not prove its originator.
+`,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.
@@ -276,9 +278,11 @@ export class AuthorizationsService {
                 400: `The request was rejected before authorization was attempted, so no
 authorization outcome exists.
 `,
-                401: `The counterparty's proof was rejected (\`PROOF_INVALID\` or \`PROOF_STALE\`).
-This is an authorization outcome, so the body is an \`AuthorizationResult\`
-with \`status: error\`.
+                401: `Either shape, depending on what was refused. A request refused before
+authorization was attempted, because it does not prove its originator, returns
+\`ErrorResponse\` with \`code\` \`UNAUTHENTICATED\`, as on POST /v1/payments. A
+rejected counterparty proof (\`PROOF_INVALID\` or \`PROOF_STALE\`) is an
+authorization outcome, so it returns \`AuthorizationResult\` with \`status: error\`.
 `,
                 404: `Counterparty not found (no registration for the resolved DID). An
 authorization outcome, so the body is an \`AuthorizationResult\` with
@@ -341,7 +345,9 @@ export class QuoteRequestsService {
      *
      * The collection window belongs to the BATCH, not to the request. Asking again with a
      * later `quote_deadline` does not extend a window already open; `quote_deadline` in the
-     * response is the batch's own, and `status` says whether collection is still running.
+     * response is the batch's own. On a replay, `status` is the batch's state now, the same
+     * value GET /v1/payments/quote-requests/{quoteRequestId} returns: a batch asked for
+     * earlier may already be `ready`, `awarded` or `expired`.
      *
      * What must NOT differ is the corridor's economics — source account and asset,
      * destination accounts and assets, `fulfillment_amount`, and `max_source_amount`.
@@ -353,10 +359,13 @@ export class QuoteRequestsService {
      * @param data The data for the request.
      * @param data.requestBody
      * @param data.wait Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
-     * @returns QuoteRequestResponse Quote-request resolved synchronously. `status` is `ready` when quotes were collected,
-     * or `collecting` when the sync wait cap fired before the quote deadline.
+     * @returns QuoteRequestResponse Quote-request resolved synchronously. For a new batch, `status` is `ready` when
+     * collection completed, or `collecting` when the sync wait cap fired before the quote
+     * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
      *
-     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously.
+     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously. On a replay
+     * (`idempotent_replay` `true`), `status` is the batch's state now.
+     *
      * @throws ApiError
      */
     public createQuoteRequest(data: CreateQuoteRequestData): CancelablePromise<CreateQuoteRequestResponse> {

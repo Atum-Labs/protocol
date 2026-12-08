@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admits.
 
 ### Changed
+- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
+- The bundled Solana escrow encoding's v5 escrow IDL derives the deposit hash on-chain and takes the reserver and releaser as read-only deposit accounts. It adds `quote_lock`, `payer` and `system_program` to `reserve` (the lock is the PDA `["quote_lock", reserver, quote_hash]`) and the `QuoteHashAlreadyActive` error (6054). This package builds no escrow instructions, so its payments are unchanged.
 - The bundled Solana escrow encoding's v5 escrow IDL gains the `expected_permanent_delegate` argument on `allow_mint`, the `pin_mint_permanent_delegate` instruction, the `MintPermanentDelegatePinned` event and the `PermanentDelegateChanged` error, which a v5 deposit gets when its mint's permanent delegate differs from the pinned one. Deposits that name a v4 escrow are unchanged.
 - `fulfillmentAmount` in the server config is optional: it is the default `atumEscrowPrice(config)`
   restates. Without it, every route must name its own amount. TypeScript code that reads it from an
@@ -89,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Known to Atum v2 credential context brings no behavior change for x402 integrations.
 - The bundled signing library can check a credential under a partner's JSON-LD context, and its presentation verifier refuses an invalid clock and reads a presentation as the Go verifier does. This package verifies no presentations or credentials, so its behavior is unchanged.
 - The bundled signing library signs ed25519 presentations through a signer and refuses an ed25519 secret key whose public half does not match its seed. This package signs no presentations, so its behavior is unchanged.
+- The workspace declarations package gains conformance vectors for the presentations and requests the payment gateway client signs for Tron and Solana holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - **A custom `TrustResolver`'s answer is checked before it is used, on every chain the payment
   touches.** An answer that is not a roles object (`undefined`, an array, …), a role that is
   missing, blank (whitespace included) or not a string, a `tokens` member that is not an array, a

@@ -204,7 +204,8 @@ contract('Escrow', () => {
 
     // Non-zero offchain quote hash attested by the reserver (must be non-empty; mirrors the
     // on-chain QuoteHashCannotBeEmpty guard). The reserver also binds the winning source amount.
-    const quoteHash = '0x1111111111111111111111111111111111111111111111111111111111111111';
+    // Unique per run: each (reserver, quoteHash) pair can be consumed once.
+    const quoteHash = ownerWeb.utils.ethersUtils.id(`tron-escrow-test-quote-${nonce}`);
     const reserveWitness = {
       depositId: expectedDepositId,
       quoteHash: quoteHash,

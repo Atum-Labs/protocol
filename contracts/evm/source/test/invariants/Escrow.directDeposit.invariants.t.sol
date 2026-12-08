@@ -130,7 +130,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
             _constructDepositSignature(permit, witness, s_permit2, address(s_escrow), ownerPrivateKey);
         bytes32 depositId = keccak256(abi.encode(owner, depositSignature, nonce));
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, amount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, amount);
         IEscrow.DepositInput memory input = IEscrow.DepositInput({
             permit: permit,
             depositor: owner,
@@ -153,7 +153,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         Active storage active = s_active[index];
         sourceAmount = bound(sourceAmount, MIN_AMOUNT, active.amount);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(active.depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount);
+            _constructReserveWitness(active.depositId, _quoteHashFor(active.depositId), settler, sourceAmount);
         s_escrow.reserve(
             IEscrow.ReserveInput({
                 depositor: owner,
@@ -178,7 +178,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         Active memory active = s_active[index];
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: active.depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(active.depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: owner,
@@ -210,7 +210,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         if (active.reserved) {
             IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
                 depositId: active.depositId,
-                quoteHash: DEFAULT_QUOTE_HASH,
+                quoteHash: _quoteHashFor(active.depositId),
                 depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                 destinationHash: DEFAULT_DESTINATION_HASH,
                 depositor: owner,

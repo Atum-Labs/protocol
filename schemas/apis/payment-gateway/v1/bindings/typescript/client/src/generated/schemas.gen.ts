@@ -74,6 +74,18 @@ indefinitely.
     }
 } as const;
 
+export const $AuthorizationErrorBody = {
+    description: 'The body of a `401` or `500` from POST /v1/payments/authorizations, in one of two shapes. An `ErrorResponse` when the request was refused, or failed, before authorization was attempted. An `AuthorizationResult` with `status: error` when it carries an authorization outcome. `code`, which only the first defines, tells them apart.',
+    oneOf: [
+        {
+            '$ref': '#/components/schemas/ErrorResponse'
+        },
+        {
+            '$ref': '#/components/schemas/AuthorizationResult'
+        }
+    ]
+} as const;
+
 export const $PaymentRequest = {
     description: 'Structured payment request with sender authorization and optional W3C Verifiable Credentials',
     type: 'object',
@@ -2167,14 +2179,17 @@ just sent in the ways a retry is allowed to differ (the deadlines, and address c
         },
         status: {
             type: 'string',
-            enum: ['collecting', 'ready'],
-            description: `Collection-phase outcome of the create call:
+            enum: ['collecting', 'ready', 'awarded', 'expired'],
+            description: `For a new batch, the collection-phase outcome of the create call:
 - \`ready\` — collection complete; \`quotes\` populated. If no settler bid, this is still
   \`ready\` with an empty \`quotes\` array (a successful "no quotes available" result —
   distinct from \`expired\`, which only applies to collected quotes that later lapse).
   When the gateway can tell why no settler was asked, \`error\` says why.
 - \`collecting\` — the sync wait cap fired before the quote deadline; poll the status endpoint for quotes.
-The \`awarded\` and \`expired\` lifecycle states are observed only via the status endpoint, not here.
+
+On a replay (\`idempotent_replay\` \`true\`), the batch's state now, the same value
+GET /v1/payments/quote-requests/{quoteRequestId} returns, so it can also be \`awarded\`
+or \`expired\`. The status endpoint defines each value.
 `,
             example: 'ready'
         },
@@ -2193,8 +2208,7 @@ resolved onto the batch that already exists rather than used to open one.
 Re-signing with fresh deadlines is equally fine and returns the same batch.
 
 The window is NOT extended either way: it belongs to the batch, and \`quote_deadline\`
-in this response is the batch's own. Read \`status\` to see whether collection is
-still running.
+in this response is the batch's own. \`status\` is the batch's state now.
 
 What you must not change under one \`request_id\` is the corridor's economics —
 accounts, assets, or amounts — which are rejected with 409
@@ -2292,10 +2306,11 @@ just sent in the ways a retry is allowed to differ (the deadlines, and address c
         },
         status: {
             type: 'string',
-            enum: ['collecting'],
-            description: `Always \`collecting\` — a constant on this response, not a report of the batch's state.
-On an idempotent replay the batch's window may already have closed; read
-GET /v1/payments/quote-requests/{quoteRequestId} for its actual state.
+            enum: ['collecting', 'ready', 'awarded', 'expired'],
+            description: `\`collecting\` for a new batch. On a replay (\`idempotent_replay\` \`true\`), the batch's
+state now, the same value GET /v1/payments/quote-requests/{quoteRequestId} returns:
+\`collecting\`, \`ready\`, \`awarded\` or \`expired\`, as the status endpoint defines them.
+This response carries no quotes; read them from the status endpoint.
 `,
             example: 'collecting'
         },
@@ -2309,8 +2324,8 @@ out to settlement agents.
 The idempotency contract is the same as on the synchronous (200) response: a
 re-submission may carry expired deadlines and is resolved onto the existing batch
 rather than rejected, the collection window is the batch's own and is not extended,
-and differing economics are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH rather than
-collapsed onto the first batch.
+\`status\` is the batch's state now, and differing economics are rejected with 409
+IDEMPOTENCY_TERMS_MISMATCH rather than collapsed onto the first batch.
 
 Present on every response, \`false\` for a newly opened batch. A response without the
 field is from a gateway predating it, not a newly opened batch.

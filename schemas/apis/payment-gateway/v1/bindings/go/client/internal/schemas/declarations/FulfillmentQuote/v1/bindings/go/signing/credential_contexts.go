@@ -26,8 +26,8 @@ var atumSchemasHosts = []string{"schemas.atum.xyz", "schemas.atum.network"}
 // ErrCredentialContextRefused.
 //
 // Each document must be an object with an @context member: an object, a URL or
-// a list of them. A context may set only @version, @protected, @propagate,
-// @language and @direction, and define terms. A term maps to an IRI outside the
+// a list of them. A context may set only @version, @protected, @language and
+// @direction, never @propagate, and define terms. A term maps to an IRI outside the
 // W3C credentials, security and RDF namespaces and outside Atum's schemas hosts,
 // written in full or as a compact IRI whose prefix is a prefix term of the same
 // context object (one mapped to an IRI ending in :, /, ?, #, [, ] or @, or
@@ -140,8 +140,11 @@ func contextValueProblem(ctx any) string {
 func contextObjectProblem(ctx map[string]any) string {
 	for _, key := range slices.Sorted(maps.Keys(ctx)) {
 		if strings.HasPrefix(key, "@") {
+			// @propagate is refused, whatever its value: a context that stops
+			// propagating changes which contexts a credential's subject and proof
+			// are read under, and json-gold and jsonld.js disagree on what it drops.
 			switch key {
-			case "@version", "@protected", "@propagate", "@language", "@direction":
+			case "@version", "@protected", "@language", "@direction":
 			default:
 				return fmt.Sprintf("must not set %s", key)
 			}

@@ -614,6 +614,39 @@ describe('buildEnvelope — ed25519 holder', () => {
     expect(verified.credentials).toHaveLength(2);
   });
 
+  // A partner context with "@propagate": false stops the credential's @context from reaching
+  // its proof, and jsonld.js and json-gold disagree on what that drops: this credential names
+  // the secp256k1 suite at its top level and its proof names none, so the presentation signed
+  // here would fail the Go verifier's holder signature check. The context is refused instead.
+  it('refuses a partner context that sets @propagate', async () => {
+    const partner = partnerCredential();
+    const { '@context': suite, ...proof } = partner.proof;
+    const holderVCs = [
+      solanaCredential(),
+      {
+        ...partner,
+        '@context': [...partner['@context'], suite],
+        credentialSubject: { ...partner.credentialSubject, id: solanaHolder },
+        proof,
+      },
+    ];
+    await expect(
+      buildEnvelope(solanaOptions({ holderVCs, extraCredentialContexts: partnerContexts() })),
+    ).resolves.toBeDefined();
+
+    const document = fixture('partner-credentials-v1-context.jsonld');
+    const contexts = {
+      [PARTNER_CONTEXT_URL]: { '@context': { ...document['@context'], '@propagate': false } },
+    };
+    await expect(
+      buildEnvelope(solanaOptions({ holderVCs, extraCredentialContexts: contexts })),
+    ).rejects.toThrow(
+      new Error(
+        `buildEnvelope: credential context refused: "${PARTNER_CONTEXT_URL}" must not set @propagate`,
+      ),
+    );
+  });
+
   it('ed25519SignerFromSecretKey keeps signing with the key it was given', async () => {
     const secret = Uint8Array.from(keyPair.secretKey);
     const fromCopy = ed25519SignerFromSecretKey(secret);
