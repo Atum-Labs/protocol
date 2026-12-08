@@ -15,13 +15,14 @@
  * SEMANTICS THAT DECIDE WHETHER A RUN IS AN OUTAGE:
  *   - The allowlist ships DORMANT (enforce_settler_allowlist = false), so a fresh redeploy behaves
  *     exactly like the prior program: strict_fulfill stays permissionless. Enforcement is a separate,
- *     deliberate flip, reversible at any time (`enforce-off` is the instant rollback).
+ *     deliberate flip. A v4 predecessor must remain restricted while v2 can serve payments.
  *   - Enforcement is evaluated ahead of every other strict_fulfill guard (the
  *     enforce_settler_allowlist check in strict_fulfill, instructions/fulfillment.rs). Turning it on
  *     while the allowlist is EMPTY — or holds the wrong keys — rejects EVERY strict_fulfill with
  *     UnauthorizedSettler. That is an outage, not a tightening. `enforce-on` therefore refuses an
  *     empty allowlist, and `remove` refuses to empty a live allowlist, unless
- *     --allow-empty-allowlist is passed.
+ *     --allow-empty-allowlist is passed. For a v4 predecessor, disabling enforcement or removing
+ *     the last settler also requires --confirm-v2-drained.
  *   - The allowlist is capped at MAX_AUTHORIZED_SETTLERS (16) and lives inline in ProtocolConfig.
  *
  * Dry by default: every mutating subcommand only builds and prints the instruction. --send broadcasts.
@@ -39,6 +40,7 @@
  *   --settler <pubkey>          Settler to add/remove.
  *   --send                      Broadcast. Without it nothing is sent.
  *   --allow-empty-allowlist     Override the outage guards described above. Read them first.
+ *   --confirm-v2-drained        Confirm v2 cannot receive traffic and all v2 assignments have drained.
  */
 
 import fs from "node:fs";
@@ -87,9 +89,9 @@ const USAGE = [
   "Usage:",
   "  fp-settler-allowlist.ts show [--rpc <url>]",
   "  fp-settler-allowlist.ts add    --keypair <admin.json> --settler <pubkey> [--send]",
-  "  fp-settler-allowlist.ts remove --keypair <admin.json> --settler <pubkey> [--send]",
+  "  fp-settler-allowlist.ts remove --keypair <admin.json> --settler <pubkey> [--send] [--confirm-v2-drained]",
   "  fp-settler-allowlist.ts enforce-on  --keypair <admin.json> [--send] [--allow-empty-allowlist]",
-  "  fp-settler-allowlist.ts enforce-off --keypair <admin.json> [--send]",
+  "  fp-settler-allowlist.ts enforce-off --keypair <admin.json> [--send] [--confirm-v2-drained]",
 ].join("\n");
 
 interface Args {
@@ -99,6 +101,7 @@ interface Args {
   settler: string;
   send: boolean;
   allowEmptyAllowlist: boolean;
+  confirmV2Drained: boolean;
 }
 
 function loadKeypair(filePath: string): Keypair {
@@ -132,6 +135,7 @@ function parseArgs(): Args {
   let settler = "";
   let send = false;
   let allowEmptyAllowlist = false;
+  let confirmV2Drained = false;
 
   // Unknown flags are rejected rather than ignored: the difference between a dry run and a live
   // enforcement flip is a single flag, so a typo must not be absorbed silently either way.
@@ -146,6 +150,8 @@ function parseArgs(): Args {
       send = true;
     } else if (args[i] === "--allow-empty-allowlist") {
       allowEmptyAllowlist = true;
+    } else if (args[i] === "--confirm-v2-drained") {
+      confirmV2Drained = true;
     } else {
       throw new Error(`Unrecognized argument "${args[i]}".\n${USAGE}`);
     }
@@ -170,7 +176,18 @@ function parseArgs(): Args {
     throw new Error(`--settler is not used by ${command}`);
   }
 
-  return { command, rpcUrl, keypairPath, settler, send, allowEmptyAllowlist };
+  if (confirmV2Drained && command !== "enforce-off" && command !== "remove") {
+    throw new Error(`--confirm-v2-drained is not used by ${command}`);
+  }
+  return {
+    command,
+    rpcUrl,
+    keypairPath,
+    settler,
+    send,
+    allowEmptyAllowlist,
+    confirmV2Drained,
+  };
 }
 
 /**
@@ -257,7 +274,7 @@ function printState(state: any, accountSize: number): void {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function printSemantics(state: any): void {
+function printSemantics(state: any, previousLayout: boolean): void {
   const allowlist = allowlistOf(state);
   console.log();
   if (!state.enforceSettlerAllowlist) {
@@ -278,7 +295,27 @@ function printSemantics(state: any): void {
         "listed above with UnauthorizedSettler."
     );
     console.log(
-      "  `enforce-off` is the instant rollback to permissionless strict_fulfill."
+      previousLayout
+        ? "  Keep the predecessor restricted until new v2 assignments are stopped and all v2 payments have drained."
+        : "  `enforce-off` makes the settler allowlist dormant again."
+    );
+  }
+}
+
+export function assertPredecessorMutationAllowed(
+  command: MutatingCommand,
+  previousLayout: boolean,
+  removingLastSettler: boolean,
+  confirmV2Drained: boolean
+): void {
+  if (
+    previousLayout &&
+    (command === "enforce-off" || removingLastSettler) &&
+    !confirmV2Drained
+  ) {
+    throw new Error(
+      "Refusing to unlock or empty a v4 predecessor allowlist. Stop new v2 assignments and " +
+        "drain all existing v2 payments on their assigned proxy before confirming with --confirm-v2-drained."
     );
   }
 }
@@ -294,7 +331,9 @@ function checkMutationPreconditions(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   state: any,
   settlerPubkey: PublicKey | null,
-  allowEmptyAllowlist: boolean
+  allowEmptyAllowlist: boolean,
+  previousLayout: boolean,
+  confirmV2Drained: boolean
 ): boolean {
   const allowlist = allowlistOf(state);
   const enforced: boolean = state.enforceSettlerAllowlist;
@@ -328,15 +367,19 @@ function checkMutationPreconditions(
     }
     // Emptying a live allowlist is the same outage as enforcing an empty one, reached from the other
     // direction, so it is gated by the same override.
+    assertPredecessorMutationAllowed(
+      command,
+      previousLayout,
+      allowlist.length === 1,
+      confirmV2Drained
+    );
     if (enforced && allowlist.length === 1 && !allowEmptyAllowlist) {
       throw new Error(
         `Refusing to remove the last settler while enforce_settler_allowlist is TRUE.\n` +
           `  ${target.toBase58()} is the only authorized settler, so removing it leaves an empty ` +
           `allowlist under live enforcement and EVERY strict_fulfill would then fail with ` +
           `UnauthorizedSettler. That is an outage.\n` +
-          `  Either run \`enforce-off\` first (instant rollback to permissionless strict_fulfill), ` +
-          `\`add\` the replacement settler first, or pass --allow-empty-allowlist if the outage is ` +
-          `the intent.`
+          `  Add the replacement settler first, or pass --allow-empty-allowlist for a deliberate freeze.`
       );
     }
     return true;
@@ -364,6 +407,12 @@ function checkMutationPreconditions(
     return true;
   }
 
+  assertPredecessorMutationAllowed(
+    command,
+    previousLayout,
+    false,
+    confirmV2Drained
+  );
   if (!enforced) {
     console.log(
       "  enforce_settler_allowlist is already false (dormant). Nothing to do."
@@ -396,8 +445,15 @@ function buildMethod(
 }
 
 async function main(): Promise<void> {
-  const { command, rpcUrl, keypairPath, settler, send, allowEmptyAllowlist } =
-    parseArgs();
+  const {
+    command,
+    rpcUrl,
+    keypairPath,
+    settler,
+    send,
+    allowEmptyAllowlist,
+    confirmV2Drained,
+  } = parseArgs();
   const settlerPubkey = settler ? new PublicKey(settler) : null;
   // Any 32 well-formed base58 bytes parse as a PublicKey, including ones that are
   // certainly mistakes. Allowlisting one of those fills the allowlist without
@@ -467,7 +523,7 @@ async function main(): Promise<void> {
   printState(state, account!.data.length);
 
   if (command === "show") {
-    printSemantics(state);
+    printSemantics(state, previousLayout);
     return;
   }
 
@@ -483,10 +539,17 @@ async function main(): Promise<void> {
       command,
       state,
       settlerPubkey,
-      allowEmptyAllowlist
+      allowEmptyAllowlist,
+      previousLayout,
+      confirmV2Drained
     )
   ) {
     return;
+  }
+  if (confirmV2Drained) {
+    console.log(
+      "  Operator confirmed v2 intake is disabled and prior v2 assignments have drained."
+    );
   }
   if (allowEmptyAllowlist) {
     console.log(
@@ -530,19 +593,26 @@ async function main(): Promise<void> {
   // asks for a stricter view that lags by ~13 slots, so this verification could
   // report the OLD state and announce a failure for a transaction that landed.
   const after = await connection.getAccountInfo(protocolConfig, "confirmed");
-  assertAllowlistCapableLayout(after, protocolConfig, fpInfo.cluster, expectedSize);
+  assertAllowlistCapableLayout(
+    after,
+    protocolConfig,
+    fpInfo.cluster,
+    expectedSize
+  );
   const newState = await fetchProtocolConfig(
     program,
     protocolConfig,
     fpInfo.label
   );
   printState(newState, after!.data.length);
-  printSemantics(newState);
+  printSemantics(newState, previousLayout);
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}

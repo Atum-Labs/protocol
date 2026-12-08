@@ -1581,10 +1581,9 @@ those would satisfy the emptiness check without authorising anything.
 > the script's `assertSafeOrdering` refuses that rather than warning about it — but do not rely on a
 > guard you could have avoided tripping.
 >
-> Note the flip side: dormant `strict_fulfill` is **permissionless**, so any funded caller can strict-fulfill
-> a quote. Since CORE-2515 the idempotency marker is seeded by the settler as well, so such a caller
-> only marks its own slot and cannot block the legitimate settler; it costs the caller its own funds.
-> The allowlist is no longer what protects the marker.
+> A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
+> overlap. Its roster members can write a marker shared by all v2 settlers, so each signer must use
+> the assigned proxy. See [Before assigning v2 traffic](#before-assigning-v2-traffic).
 
 *(Earlier revisions of this step said no allowlist tooling existed. True before `scripts/fp-settler-allowlist.ts` landed.)*
 
@@ -1722,7 +1721,9 @@ the predecessor's quote-only marker.
    Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
 4. Keep enforcement on while any payment can use v2. To roll back, stop new v2 assignments
    and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
-   v2 assignment on the predecessor.
+   v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has
+   drained before disabling predecessor enforcement or removing its last settler. Apply the same
+   rule to direct admin instructions. Recheck the approved roster after any change during overlap.
 
 ```bash
 test "$(python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_ID" \

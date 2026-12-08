@@ -172,9 +172,10 @@ reverts with `AlreadyFulfilled`. The marker is never closed.
 
 The marker is per settler on purpose. The `quote_hash` is public before the destination fulfill,
 so a marker seeded by `quote_hash` alone could be set first by any account, which would permanently
-block the assigned settler. With the settler in the seeds, another account only marks its own slot.
-The consequence is that a strict fulfillment is **not unique per quote**: two settlers that both
-fulfill the same quote each pay from their own funds, and the escrow still releases a deposit once.
+block the assigned settler. On v2 itself, another signer can only write its own slot. The
+predecessor's quote-only layout still permits a signer on its roster to write a marker shared by
+all v2 settlers. The rollout restricts that roster and keeps each signer on the assigned proxy.
+Strict fulfillment on v2 is **not unique per quote**: the escrow still releases a deposit once.
 Do not rely on the marker as global evidence that a quote was fulfilled; match the fulfillment
 event on the quote's terms. EVM and TVM still key their marker on `quote_hash` alone until their
 own change lands.

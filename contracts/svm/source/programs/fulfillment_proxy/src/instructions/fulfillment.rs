@@ -70,8 +70,8 @@ pub fn strict_fulfill_v2<'a>(
 ) -> Result<()> {
     // CORE-2116: settler-allowlist enforcement is toggled — dormant on a fresh redeploy
     // (permissionless, as before), enforced once the admin flips it on. When enforced, the signing
-    // settler must be on the allowlist. It is not what stops a stranger blocking a quote's marker:
-    // that is the per-settler marker seeds below (CORE-2515), which hold with the allowlist off.
+    // settler must be on this proxy's allowlist. Its own markers are settler-scoped. The
+    // predecessor's quote-only marker still depends on the predecessor's restricted writer roster.
     // Evaluated BEFORE the amount/quote_hash guards so an unauthorized caller uniformly reverts with
     // UnauthorizedSettler regardless of the other args — matching EVM/Tron, which run the SETTLER_ROLE
     // check first (the pause guard already runs ahead of this via the account constraint).
@@ -104,8 +104,8 @@ pub fn strict_fulfill_v2<'a>(
     }
 
     // Idempotency per settler: one strict fulfillment per (quote_hash, settler).
-    // The marker's seeds include the settler, so another account that strict-fulfills the same
-    // public quote_hash sets only its own marker and cannot block this settler.
+    // A different signer on this proxy can only write its own slot. The predecessor's quote-only
+    // marker above has no signer in its seeds, so the cutover keeps the predecessor restricted.
     require!(
         !ctx.accounts.strict_fulfillment.fulfilled,
         ErrorCode::AlreadyFulfilled
