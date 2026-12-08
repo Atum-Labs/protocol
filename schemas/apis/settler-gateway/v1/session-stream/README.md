@@ -354,7 +354,7 @@ of `message` and `error_json`.
 
 **Send veri-fill's verdict with a fulfillment.** On a FULFILLMENT `SUCCESS`, set
 `fulfillment_verdict_json` to the `verdict` veri-fill returned on `POST /v1/fulfillment` for the
-payment, sent verbatim. Leave it empty on every other report, and when veri-fill returned no
+payment, as a JSON object. Leave it empty on every other report, and when veri-fill returned no
 verdict. It sits outside the declaration, so the presentation does not cover it: the verdict carries
 veri-fill's own signature, and the gateway checks it against the payer's named verifier. A gateway
 that requires it for a chain does not complete the payment on a report without a valid verdict; the

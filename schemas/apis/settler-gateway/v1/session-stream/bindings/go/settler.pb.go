@@ -1983,7 +1983,7 @@ type SettlementResult struct {
 	// MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
 	SettlementResultJson string `protobuf:"bytes,10,opt,name=settlement_result_json,json=settlementResultJson,proto3" json:"settlement_result_json,omitempty"`
 	// FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
-	// payment (a veri-fill FulfillmentVerdict, JSON, sent verbatim). Empty on every other report and
+	// payment (the veri-fill FulfillmentVerdict object, as JSON). Empty on every other report and
 	// when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
 	// not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
 	// the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
