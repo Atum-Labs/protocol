@@ -199,6 +199,12 @@ program
       ['prepareOnly', ...BUILD_ONLY_OPTIONS, ...HIDDEN_BUILD_ONLY_OPTIONS].map(attributeNameOf),
     ),
   )
+  // Diagnostic only: it sets the X-Atum-Producer and X-Atum-Deposit-Request-Hash-V2 the submit
+  // carries, never how the payment is processed.
+  .option(
+    '--server-prepared [deposit-request-hash-v2]',
+    'With --submit: the file came from --server-prepare --prepare-only. Pass the deposit-request-hash-v2 that run printed, if it printed one, so the gateway can compare what it prepared with what it receives',
+  )
   .addHelpText(
     'after',
     `
@@ -303,6 +309,21 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             'apply. Drop them, or drop --submit to build a new payment.',
         );
       }
+      if (options.serverPrepared !== undefined && !options.submit) {
+        throw new Error(
+          '--server-prepared describes a request sent with --submit <file>. Drop it, or add ' +
+            '--submit with the file --server-prepare --prepare-only printed.',
+        );
+      }
+      if (
+        typeof options.serverPrepared === 'string' &&
+        !/^0x[0-9a-f]{64}$/.test(options.serverPrepared)
+      ) {
+        throw new Error(
+          '--server-prepared takes the deposit-request-hash-v2 --prepare-only printed, 0x and 64 ' +
+            `lowercase hex digits, got ${JSON.stringify(options.serverPrepared)}.`,
+        );
+      }
       if (!options.submit && supplied < corridor.length) {
         throw new Error(
           'send-payment needs five arguments (sender, amount, sourceAsset, receiver, ' +
@@ -337,6 +358,16 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         const submittedCode = await submitAndReport({
           client,
           paymentRequest: prepared,
+          // The gateway built it; the v2 is the header its prepare response carried.
+          ...(options.serverPrepared !== undefined
+            ? {
+                shadow: serverPreparedPaymentShadow(
+                  typeof options.serverPrepared === 'string'
+                    ? { depositRequestHashV2: options.serverPrepared }
+                    : {},
+                ),
+              }
+            : {}),
           requestId,
           autoAccept: options.autoAccept,
           wait: options.wait,
@@ -485,8 +516,14 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         console.error(
           `quote_deadline: ${paymentRequest.quote_deadline}  (the gateway refuses this document after that instant; pass --quote-deadline-seconds to widen it)`,
         );
+        // A request the gateway prepared is sent back as such, with the v2 its response carried.
+        const submitCommand = serverPrepared
+          ? `send-payment --submit <file> --server-prepared${
+              serverPrepared.depositRequestHashV2 ? ` ${serverPrepared.depositRequestHashV2}` : ''
+            }`
+          : 'send-payment --submit <file>';
         console.error(
-          'prepared: nothing was submitted and no payment exists. Send it with `send-payment --submit <file>`.',
+          `prepared: nothing was submitted and no payment exists. Send it with \`${submitCommand}\`.`,
         );
         // The file is the authorization, not a draft of one. Said at the moment it lands on disk,
         // because that is when it starts being something worth protecting.

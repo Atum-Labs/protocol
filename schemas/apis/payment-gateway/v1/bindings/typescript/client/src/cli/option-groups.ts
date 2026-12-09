@@ -47,6 +47,12 @@ export const SUBMIT_ONLY_OPTIONS = [
   '--wait-seconds',
 ] as const;
 
+/**
+ * Options that only describe a request sent with `--submit`, so they are refused when building one,
+ * where the request in hand already says how it was made.
+ */
+export const SUBMIT_FORM_OPTIONS = ['--server-prepared'] as const;
+
 /** Options that apply to sending a request, whichever form produced it. */
 export const SEND_OPTIONS = ['--gateway', ...SUBMIT_ONLY_OPTIONS] as const;
 

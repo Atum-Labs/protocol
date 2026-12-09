@@ -25,6 +25,7 @@ import {
   BUILD_ONLY_OPTIONS,
   HIDDEN_BUILD_ONLY_OPTIONS,
   SEND_OPTIONS,
+  SUBMIT_FORM_OPTIONS,
   SUBMIT_ONLY_OPTIONS,
   FORM_OPTIONS,
 } from './option-groups';
@@ -253,6 +254,7 @@ describe('send-payment option groups', () => {
     // silently accepted by --submit and ignored.
     const classified = new Set<string>([
       ...BUILD_ONLY_OPTIONS,
+      ...SUBMIT_FORM_OPTIONS,
       ...SEND_OPTIONS,
       ...FORM_OPTIONS,
       '--version',
@@ -267,15 +269,18 @@ describe('send-payment option groups', () => {
     // The other direction: a group naming an option that no longer exists would silently stop
     // protecting anything.
     const flags = new Set(await published());
-    const missing = [...BUILD_ONLY_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS].filter(
-      (flag) => !flags.has(flag),
-    );
+    const missing = [
+      ...BUILD_ONLY_OPTIONS,
+      ...SUBMIT_FORM_OPTIONS,
+      ...SEND_OPTIONS,
+      ...FORM_OPTIONS,
+    ].filter((flag) => !flags.has(flag));
 
     expect(missing).toEqual([]);
   });
 
   it('puts no option in two groups at once', () => {
-    const all = [...BUILD_ONLY_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS];
+    const all = [...BUILD_ONLY_OPTIONS, ...SUBMIT_FORM_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS];
 
     expect(all).toHaveLength(new Set(all).size);
   });
@@ -2056,5 +2061,74 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     const [submit] = gateway.received('POST', '/v1/payments');
     expect(submit!.headers['x-atum-producer']).toBe('prepare');
     expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
+
+  it('carries the prepare producer and v2 from --prepare-only to --submit --server-prepared', async () => {
+    const sent = '0x' + 'cd'.repeat(32);
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        body: freshPreparedResponse(Date.now()),
+        headers: { 'X-Atum-Deposit-Request-Hash-V2': sent },
+      }),
+    });
+    const prepared = await sendPayment(['--prepare-only']);
+    expect(prepared.stderr).toContain(`send-payment --submit <file> --server-prepared ${sent}`);
+    const file = join(SCRATCH, 'server-prepared.json');
+    writeFileSync(file, prepared.stdout);
+
+    const result = await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      sent,
+      '--gateway',
+      gateway.url,
+    ]);
+
+    expect(result.status).not.toBe(1);
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
+
+  it('sends the prepare producer alone with a bare --server-prepared', async () => {
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({ body: freshPreparedResponse(Date.now()) }),
+    });
+    const prepared = await sendPayment(['--prepare-only']);
+    expect(prepared.stderr).toContain('send-payment --submit <file> --server-prepared`');
+    const file = join(SCRATCH, 'server-prepared-no-v2.json');
+    writeFileSync(file, prepared.stdout);
+
+    await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      '--gateway',
+      gateway.url,
+    ]);
+
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBeUndefined();
+  });
+
+  it.each<[string, string[], string]>([
+    ['without --submit', ['--server-prepared'], 'describes a request sent with --submit'],
+    [
+      'with a value that is not a v2',
+      ['--submit', 'nonexistent.json', '--server-prepared', '0xABC'],
+      'takes the deposit-request-hash-v2',
+    ],
+  ])('refuses --server-prepared %s before reading a file or a key', async (_, flags, message) => {
+    await startPreparingGateway();
+    const args = flags.includes('--submit') ? flags : [...PAYMENT, ...flags];
+
+    const result = await run(binPath('send-payment'), [...args, '--gateway', gateway.url]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain('private key');
+    expect(gateway.requests).toHaveLength(0);
   });
 });
