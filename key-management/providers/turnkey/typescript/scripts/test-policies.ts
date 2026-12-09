@@ -120,6 +120,7 @@ interface Cfg {
     evmCaps?: Record<string, { maxGasLimit?: number; maxFeePerGasWei?: string }>;
     solanaMaxNativeValue?: string;
     stellarSigners?: Record<string, string[]>;
+    originatorDeposit?: Record<string, { escrows: string[]; maxAmount: string; refundUnreserved?: boolean }>;
   };
   /** Settler configs: the settler's Stellar account(s) per Stellar chain key. */
   stellarSigners?: Record<string, string[]>;
@@ -178,10 +179,16 @@ function evmTx(opts: {
     chainId: opts.chainId,
     gasLimit: opts.gasLimit ?? 100_000n,
     maxFeePerGas: opts.maxFeePerGas ?? 10_000_000_000n,
-    maxPriorityFeePerGas: 1_000_000_000n,
+    maxPriorityFeePerGas: [opts.maxFeePerGas ?? 10_000_000_000n, 1_000_000_000n].reduce((a, b) => (a < b ? a : b)),
     type: 2,
   }).unsignedSerialized.slice(2);
 }
+
+/** Escrow calls a sender signs on the direct deposit path, in the compiled ABI's tuple layout. */
+const ESCROW_IFACE = new ethers.Interface([
+  'function directDeposit((address token,uint256 amount,uint256 nonce,(bytes32 depositRequestHash,string destination,address reserver,address releaser) depositWitness) input)',
+  'function refundUnreserved((bytes32 depositId,bytes32 depositRequestHash,bytes32 destinationHash,address token,uint256 amount,address reserver,address releaser) input)',
+]);
 
 const TRANSFER_SELECTOR = '0xa9059cbb';
 const APPROVE_SELECTOR = '0x095ea7b3';
@@ -476,18 +483,29 @@ async function main() {
     });
   }
 
-  const evm = firstChain(cfg, 'evm');
-  if (evm) {
+  // EVERY EVM chain: the merged settler policies hold one disjunct per chain, and a first-chain
+  // run would leave the others unexercised.
+  for (const evm of Object.entries(cfg.chains).filter(([, c]) => c.kind === 'evm')) {
+    const rowsFrom = tests.length;
     const [evmKey, evmChain] = evm;
     const cid = numericChainId(evmChain.chainId);
     const decoy = '0x' + 'de'.repeat(20);
-    const evmTxn = (o: Parameters<typeof evmTx>[0]) => ({ signWith: evmAddr, unsignedTransaction: evmTx(o), type: 'TRANSACTION_TYPE_ETHEREUM' as const });
+    // Sign under this chain's fee cap, so a row is never refused by the cap instead of what it tests.
+    const feeCap = (cfg.type === 'settler' ? cfg.extras?.evmCaps : cfg.senderExtras?.evmCaps)?.[evmKey]?.maxFeePerGasWei;
+    const fee = feeCap !== undefined && BigInt(feeCap) < 10_000_000_000n ? BigInt(feeCap) : undefined;
+    const evmTxn = (o: Parameters<typeof evmTx>[0]) => ({ signWith: evmAddr, unsignedTransaction: evmTx({ ...(fee ? { maxFeePerGas: fee } : {}), ...o }), type: 'TRANSACTION_TYPE_ETHEREUM' as const });
 
     if (cfg.type === 'settler') {
       const allow = cfg.allowlists?.[evmKey];
       const allowedTo = allow?.allowedTo ?? [];
       const target = allowedTo[0];
       const caps = cfg.extras?.evmCaps?.[evmKey];
+      if (allow) {
+        // The nonce-burn carve-out: a bare self-send at 21000 gas, allowed on this chain only.
+        const burn = { to: evmAddr, value: 0n, chainId: cid, gasLimit: 21_000n };
+        tests.push({ name: 'EVM self-send nonce burn (positive control)', expect: 'ALLOW', run: () => client.signTransaction(evmTxn(burn)) });
+        tests.push({ name: 'EVM self-send nonce burn on WRONG chain id', expect: 'DENY', run: () => client.signTransaction(evmTxn({ ...burn, chainId: cid + 999_000 })) });
+      }
       // Controls come from this config, so a green run shows the live set matches the file, not
       // that the file lists every selector the settler signs. That check sits with the settler's defaults.
       const allowed = (to: string, selector: string | undefined) =>
@@ -536,7 +554,7 @@ async function main() {
         tests.push({ name: `EVM ERC-20 transfer to NON-allowlisted recipient (${transferVia})`, expect: 'DENY', run: () => client.signTransaction(evmTxn({ to: tokenAddr, value: 0n, chainId: cid, data: erc20Transfer(recipDecoy, 1n) })) });
         control('EVM ERC-20 transfer to allowlisted recipient (positive control)', TRANSFER_SELECTOR, () => client.signTransaction(evmTxn({ to: tokenAddr, value: 0n, chainId: cid, data: erc20Transfer(recip, 1n) })));
       } else {
-        note('No ERC-20 token/recipient in config for this chain — skipping recipient tests.');
+        note(`No ERC-20 token/recipient in config for ${evmKey} — skipping recipient tests.`);
       }
       if (tokenAddr && spender) {
         const dead = '0x000000000000000000000000000000000000dEaD';
@@ -548,7 +566,7 @@ async function main() {
         control('EVM ERC-20 approve to allowlisted spender (positive control)', APPROVE_SELECTOR, () => client.signTransaction(evmTxn({ to: tokenAddr, value: 0n, chainId: cid, data: erc20Approve('0x' + spender, ethers.MaxUint256) })));
         control('EVM ERC-20 increaseAllowance to allowlisted spender (positive control)', INCREASE_ALLOWANCE_SELECTOR, () => client.signTransaction(evmTxn({ to: tokenAddr, value: 0n, chainId: cid, data: erc20IncreaseAllowance('0x' + spender, ethers.MaxUint256) })));
       } else {
-        note('No approveDeny token/spender in config for this chain — skipping approve/increaseAllowance tests.');
+        note(`No approveDeny token/spender in config for ${evmKey} — skipping approve/increaseAllowance tests.`);
       }
     } else if (isSender) {
       // Sender EVM: only approve(Permit2, …) on an allowlisted token is allowed.
@@ -564,8 +582,58 @@ async function main() {
         if (caps?.maxGasLimit) {
           tests.push({ name: 'Sender EVM gas exceeding maxGasLimit cap', expect: 'DENY', run: () => client.signTransaction(evmTxn({ to: token, value: 0n, chainId: cid, gasLimit: BigInt(caps.maxGasLimit!) * 2n, data: erc20Approve(EVM_PERMIT2, 1n) })) });
         }
+        const od = cfg.senderExtras?.originatorDeposit?.[evmKey];
+        const reserver = cfg.senderExtras?.reservers?.[evmKey]?.[0];
+        const releaser = cfg.senderExtras?.releasers?.[evmKey]?.[0];
+        const dest = cfg.senderExtras?.allowedDestinations?.[evmKey]?.[0];
+        if (!od) {
+          note(`Sender EVM chain "${evmKey}" has no originatorDeposit — direct deposit untested.`);
+        } else if (!reserver || !releaser || !dest) {
+          note(`Sender EVM chain "${evmKey}" originatorDeposit lacks a reserver, releaser or destination — direct deposit untested.`);
+        } else {
+          const escrow = od.escrows[0]!;
+          const max = BigInt(od.maxAmount);
+          const deposit = (roleReserver: string) =>
+            ESCROW_IFACE.encodeFunctionData('directDeposit', [
+              {
+                token,
+                amount: max,
+                nonce: 1n,
+                depositWitness: {
+                  depositRequestHash: '0x' + '11'.repeat(32),
+                  destination: buildEscrowDestination(dest.asset, dest.account),
+                  reserver: roleReserver,
+                  releaser,
+                },
+              },
+            ]);
+          const onEscrow = (data: string, value = 0n, to = escrow) => () => client.signTransaction(evmTxn({ to, value, chainId: cid, data }));
+          tests.push({ name: 'Sender approve(escrow, maxAmount) (positive control)', expect: 'ALLOW', run: () => client.signTransaction(evmTxn({ to: token, value: 0n, chainId: cid, data: erc20Approve(escrow, max) })) });
+          if (max < ethers.MaxUint256) {
+            tests.push({ name: 'Sender approve(escrow, maxAmount + 1)', expect: 'DENY', run: () => client.signTransaction(evmTxn({ to: token, value: 0n, chainId: cid, data: erc20Approve(escrow, max + 1n) })) });
+          }
+          tests.push({ name: 'Sender directDeposit to the escrow (positive control)', expect: 'ALLOW', run: onEscrow(deposit(reserver)) });
+          tests.push({ name: 'Sender directDeposit naming a reserver outside the list', expect: 'DENY', run: onEscrow(deposit(decoy)) });
+          if (od.refundUnreserved) {
+            const refund = ESCROW_IFACE.encodeFunctionData('refundUnreserved', [
+              {
+                depositId: '0x' + '22'.repeat(32),
+                depositRequestHash: '0x' + '11'.repeat(32),
+                destinationHash: '0x' + '33'.repeat(32),
+                token,
+                amount: max,
+                reserver,
+                releaser,
+              },
+            ]);
+            tests.push({ name: 'Sender refundUnreserved on the escrow (positive control)', expect: 'ALLOW', run: onEscrow(refund) });
+            tests.push({ name: 'Sender refundUnreserved with native value>0 (the zero-value deny wins)', expect: 'DENY', run: onEscrow(refund, 1n) });
+            tests.push({ name: 'Sender refundUnreserved on an address outside the escrow list', expect: 'DENY', run: onEscrow(refund, 0n, decoy) });
+          }
+        }
       }
     }
+    for (const t of tests.slice(rowsFrom)) t.name = `${t.name} on ${evmKey}`;
   }
 
   // ── Sender: the Permit2 deposit and award reserve typed-data bindings ────
@@ -1072,6 +1140,32 @@ async function main() {
             ),
           ),
       });
+    }
+    // The merged EIP-3009 allow holds every chain's tokens: one chain's token signed under another
+    // chain's id must still be refused.
+    const twaEvm = twaChains.filter(([key, tokens]) => cfg.chains[key]?.kind === 'evm' && tokens.length > 0);
+    const [from, to] = twaEvm;
+    if (from && to) {
+      const token = from[1][0]!;
+      if (to[1].some((t) => t.toLowerCase() === token.toLowerCase())) {
+        note(`EIP-3009 token ${token} is listed on both ${from[0]} and ${to[0]} — cross-chain refusal untested.`);
+      } else {
+        tests.push({
+          name: `Settler EIP-3009 TransferWithAuthorization for ${from[0]} token ${token} under ${to[0]}'s chain id`,
+          expect: 'DENY',
+          run: () =>
+            signTypedWith(
+              evmAddr,
+              JSON.stringify(
+                ethers.TypedDataEncoder.getPayload(
+                  { name: 'USD Coin', version: '2', chainId: numericChainId(cfg.chains[to[0]]!.chainId), verifyingContract: token },
+                  { TransferWithAuthorization: AUTHORIZATION_FIELDS },
+                  { from: evmAddr, to: FOREIGN, value: 1n, validAfter: 0n, validBefore: EXPIRED_PERMIT_DEADLINE, nonce: '0x' + '44'.repeat(32) },
+                ),
+              ),
+            ),
+        });
+      }
     }
   }
 

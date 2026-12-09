@@ -761,8 +761,13 @@ describe('buildSenderPolicies originator-deposit block', () => {
     });
   });
 
-  it('leaves the zero-value deny and the gas and fee caps in force for both allows', () => {
-    const set = build(block());
+  it('leaves the zero-value deny and the gas and fee caps in force for every allow, the refund included', () => {
+    const set = build(block({ refundUnreserved: true }));
+    expect(named(set, `allowRefundUnreservedFromEscrow (${MODERATO})`)).toHaveLength(1);
+    // Bound to neither the target nor the calldata, so it denies a valued refund like any other call.
+    const zeroValue = named(set, `denyNonZeroValue (${MODERATO})`)[0]!.condition;
+    expect(zeroValue).toContain('eth.tx.value > 0');
+    expect(zeroValue).not.toMatch(/eth\.tx\.(to|data)/);
     for (const n of [
       `denyNonZeroValue (${MODERATO})`,
       `maxGasLimit (${MODERATO})`,
