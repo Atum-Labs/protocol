@@ -3,10 +3,11 @@
 // {depositId, quoteHash, settler, sourceAmount}, which names the quote's settler and amount. The
 // escrow checks the reserve signature on chain with OpenZeppelin's SignatureChecker: a reserver with
 // no code must have signed with its own key (65 bytes, low-s), and a reserver with code must answer
-// isValidSignature (ERC-1271), called from the escrow, with the magic value. On Solana the program
-// requires the reserver's ed25519 signature over its reserve hash, which binds the same four values.
-// `verifyReserveAuth` is that check evaluated off chain, identical in Go and TypeScript. Mirrors the
-// Go reserve_auth.go and reserve_auth_solana.go.
+// isValidSignature (ERC-1271), called from the escrow, with the magic value. On Solana the program,
+// and on Stellar the escrow contract, requires the reserver's ed25519 signature over its reserve
+// hash, which binds the same four values. `verifyReserveAuth` is that check evaluated off chain,
+// identical in Go and TypeScript. Mirrors the Go reserve_auth.go, reserve_auth_solana.go and
+// reserve_auth_stellar.go.
 //
 // The digest is rebuilt from the verifier's own expected values, never from message_prehash: the
 // prehash is only compared with them, member by member, so a refusal names the member that differs.
@@ -26,7 +27,7 @@ import {
   computeTvmReserveDigestWithQuoteSource,
 } from '@atum-labs/tvm-escrow-encoding';
 
-import { evmChainId, namespaceOf, tronNumericChainId } from './chain-id.js';
+import { evmChainId, namespaceOf, stellarNetworkString, tronNumericChainId } from './chain-id.js';
 import bs58 from 'bs58';
 import {
   computeReserveHashV3,
@@ -35,9 +36,18 @@ import {
   WitnessKind,
   type EscrowDomain,
 } from '@atum-labs/solana-escrow-encoding';
+import {
+  Address,
+  CONTRACT_ADDRESS,
+  MAX_I128,
+  Pubkey as StellarPubkey,
+  computeReserveHash as computeStellarReserveHash,
+  type EscrowDomain as StellarEscrowDomain,
+} from '@atum-labs/stellar-escrow-encoding';
 import { isJsonBlank } from './commitment-rules.js';
 import { recordSpelledTwice } from './commitment-permit.js';
-import { solanaEscrowDomain } from './commitment-solana.js';
+import { solanaEscrowDomain, verifyEd25519Strict } from './commitment-solana.js';
+import { stellarEscrowDomain } from './commitment-stellar.js';
 import { TronChainIdError } from './errors.js';
 import {
   isObject,
@@ -66,7 +76,8 @@ export interface ReserveAuth {
   /**
    * Required; without it the result is `malformed`. On EVM and Tron it is the reserve witness as
    * typed data JSON; on Solana it is the reserve record
-   * `{deposit_hash, recipient, quote_hash, source_amount}`.
+   * `{deposit_hash, recipient, quote_hash, source_amount}`, and on Stellar the reserve record
+   * `{deposit_id, quote_hash, settler, source_amount}`.
    */
   message_prehash?: string;
   /** The 0x-hex signature, up to 65536 characters with the 0x. */
@@ -78,11 +89,15 @@ export interface ReserveAuth {
  * never from the reserve_auth being checked. Field names match the Go `ReserveAuthExpectations`.
  */
 export interface ReserveAuthExpectations {
-  /** The CAIP-2 source chain: `eip155:<id>`, `tron:<cluster>` or `solana:<cluster>`. */
+  /**
+   * The CAIP-2 source chain: `eip155:<id>`, `tron:<cluster>`, `solana:<cluster>` or
+   * `stellar:<network>`.
+   */
   network: string;
   /**
    * The source chain's escrow: the EIP-712 verifying contract and the msg.sender of
-   * isValidSignature, or on Solana the escrow program id.
+   * isValidSignature, on Solana the escrow program id, and on Stellar the escrow's `C...` contract
+   * id.
    */
   escrowContract: string;
   /** The payment's deposit id, 0x-hex 32 bytes. */
@@ -185,7 +200,8 @@ export interface ReserveWitness {
  * Whether the escrow would accept `auth` as the expected reserver's signature over the expected
  * reserve witness, reading the chain through `checker` only when the reserver's key did not sign:
  *
- * 1. The expectations are read; one the escrow could never accept is `verifier_misconfigured`.
+ * 1. The expectations are read; one that can never make a valid reserve is `verifier_misconfigured`
+ *    (a Stellar `C...` reserver is the exception, below).
  * 2. message_prehash must be the reserve typed data for this escrow and chain, naming the expected
  *    depositId, quoteHash, settler and sourceAmount; the first member that differs is its own
  *    reason.
@@ -193,6 +209,11 @@ export interface ReserveWitness {
  * 4. The signature recovers, by OpenZeppelin's ECDSA rule, to the reserver: valid, no chain read.
  * 5. Otherwise the reserver's code is read. No code: `signer_mismatch`. Code: isValidSignature is
  *    called from the escrow; the magic value is valid, anything else `contract_signature_rejected`.
+ *
+ * On Solana and Stellar, steps 2 and 3 use the escrow's reserve record and reserve hash in place of
+ * the typed data and its digest, and step 4 is an ed25519 check against the reserver's key, by the
+ * escrow's own rule. Step 5 does not apply, so no chain is read: on Stellar, a `C...` reserver is
+ * `contract_signature_rejected` after step 3.
  *
  * A read that fails is `signature_unverifiable`. Without a checker every read is unavailable. The
  * verdict is about the latest block and must never be cached. Mirrors the Go `VerifyReserveAuth`.
@@ -204,11 +225,12 @@ export async function verifyReserveAuth(
 ): Promise<ReserveAuthResult> {
   const namespace = typeof expected.network === 'string' ? namespaceOf(expected.network) : '';
   if (namespace === 'solana') return verifySolanaReserveAuth(auth, expected);
+  if (namespace === 'stellar') return verifyStellarReserveAuth(auth, expected);
   if (namespace !== 'eip155' && namespace !== 'tron') {
     return verdict(
       'none',
       'unsupported_chain',
-      'the network is not an eip155, tron or solana chain',
+      'the network is not an eip155, tron, solana or stellar chain',
     );
   }
   const read = readExpectations(namespace, expected);
@@ -845,4 +867,263 @@ function matchSolanaReservePrehash(
 
 function hexBytes(hex: string): Uint8Array {
   return Uint8Array.from(Buffer.from(hex.slice(2), 'hex'));
+}
+
+// ─── Stellar ────────────────────────────────────────────────────────────────
+
+const STELLAR_RESERVE_MEMBERS = ['deposit_id', 'quote_hash', 'settler', 'source_amount'];
+
+/**
+ * `verifyReserveAuth` on Stellar: the reserve digest is rebuilt from the expectations with the
+ * escrow's domain, message must be it, and the reserver's ed25519 signature must verify over it the
+ * strict way, as the escrow's check does. The reserver is a raw key, so no chain is read. Mirrors the
+ * Go `verifyStellarReserveAuth`.
+ */
+function verifyStellarReserveAuth(
+  auth: ReserveAuth,
+  expected: ReserveAuthExpectations,
+): ReserveAuthResult {
+  const read = readStellarReserveExpectations(expected);
+  if ('detail' in read) return verdict('none', read.reason, read.detail);
+  const w = read.witness;
+
+  if (typeof auth.message !== 'string' || !DIGEST.test(auth.message)) {
+    return verdict('none', 'malformed', 'the message is not a 0x-prefixed 32-byte hex digest');
+  }
+  if (typeof auth.signature !== 'string' || !HEX_BYTES.test(auth.signature)) {
+    return verdict('none', 'malformed', 'the signature is not 0x-prefixed hex');
+  }
+  if (auth.signature.length > MAX_SIGNATURE_LENGTH) {
+    return verdict('none', 'malformed', 'the signature is longer than 65536 characters');
+  }
+  const prehashProblem = matchStellarReservePrehash(auth.message_prehash, w);
+  if (prehashProblem !== undefined) {
+    return verdict('none', prehashProblem.reason, prehashProblem.detail);
+  }
+
+  let digest: Uint8Array;
+  try {
+    digest = stellarReserveDigest(w);
+  } catch (e) {
+    return verdict(
+      'none',
+      'verifier_misconfigured',
+      `the reserve digest cannot be built: ${messageOf(e)}`,
+    );
+  }
+  if (auth.message.slice(2).toLowerCase() !== Buffer.from(digest).toString('hex')) {
+    return verdict(
+      'none',
+      'message_mismatch',
+      'the message is not the digest of the expected reserve witness',
+    );
+  }
+  if (w.reserverIsContract) {
+    return verdict(
+      'contract',
+      'contract_signature_rejected',
+      'the reserver is a Stellar C... contract, and a Stellar reserve is signed by a G... key',
+    );
+  }
+  if (!ED25519_SIGNATURE.test(auth.signature)) {
+    return verdict(
+      'eoa',
+      'signer_mismatch',
+      'the signature is not a 64-byte hex ed25519 signature',
+    );
+  }
+  if (!verifyEd25519Strict(w.reserver.toBytes(), digest, hexBytes(auth.signature))) {
+    return verdict(
+      'eoa',
+      'signer_mismatch',
+      'the ed25519 signature does not verify against the reserver',
+    );
+  }
+  return verdict('eoa', 'verified', 'the signature verifies against the reserver');
+}
+
+/** What a Stellar reserve binds, read from the expectations. */
+export interface StellarReserveWitness {
+  domain: StellarEscrowDomain;
+  depositId: string;
+  quoteHash: string;
+  settler: Address;
+  /** The zero key when read for a reserve about to be signed, or when the reserver is a contract. */
+  reserver: StellarPubkey;
+  /** The expected reserver is a `C...` contract, which never signs a Stellar reserve. */
+  reserverIsContract: boolean;
+  sourceAmount: bigint;
+}
+
+/**
+ * Reads the Stellar expectations, or returns why they can never make a valid reserve. `forBuild`
+ * reads a reserve about to be signed, as `readExpectations` does. A `C...` reserver is read, and
+ * `verifyStellarReserveAuth` refuses it as a contract's signature: a Stellar reserve is signed by a
+ * `G...` key. A zero-address settler is refused: no one holds a key or contract for that address,
+ * so a payout there would be lost.
+ */
+export function readStellarReserveExpectations(
+  expected: Omit<ReserveAuthExpectations, 'reserver'> & { reserver?: string },
+  forBuild = false,
+): { witness: StellarReserveWitness } | Problem {
+  try {
+    stellarNetworkString(expected.network);
+  } catch {
+    return {
+      reason: 'unsupported_chain',
+      detail: 'the Stellar network is not one the verifier knows',
+    };
+  }
+  const the = forBuild ? 'the' : 'the expected';
+  const misconfigured = (detail: string): Problem => ({ reason: 'verifier_misconfigured', detail });
+  const domain = stellarEscrowDomain(expected.network, expected.escrowContract);
+  if (typeof domain === 'string') return misconfigured(domain);
+  if (!isExpectedHash(expected.depositId)) {
+    return misconfigured(`${the} depositId is not a non-zero 0x-prefixed 32-byte hex value`);
+  }
+  if (!isExpectedHash(expected.quoteHash)) {
+    return misconfigured(`${the} quoteHash is not a non-zero 0x-prefixed 32-byte hex value`);
+  }
+  let settler: Address;
+  try {
+    settler = Address.fromStrkey(expected.settler);
+  } catch {
+    return misconfigured(`${the} settler is not a Stellar G... or C... address`);
+  }
+  if (settler.isZero()) return misconfigured(`${the} settler is the zero address`);
+  if (settler.equals(Address.contract(domain.contractId))) {
+    return misconfigured(
+      `${forBuild ? 'the Stellar' : 'the expected'} settler cannot be the escrow itself`,
+    );
+  }
+  let reserver = StellarPubkey.fromBytes(new Uint8Array(32));
+  let reserverIsContract = false;
+  if (!forBuild) {
+    const read = readStellarKey(expected.reserver);
+    if (read !== undefined) reserver = read;
+    else if (isStellarContract(expected.reserver)) reserverIsContract = true;
+    else return misconfigured('the expected reserver is not a non-zero Stellar G... public key');
+  }
+  if (typeof expected.sourceAmount !== 'string' || !POSITIVE_UINT.test(expected.sourceAmount)) {
+    return misconfigured(`${the} sourceAmount is not a positive decimal integer string`);
+  }
+  const sourceAmount = BigInt(expected.sourceAmount);
+  if (sourceAmount > MAX_I128) return misconfigured(`${the} sourceAmount exceeds i128`);
+  return {
+    witness: {
+      domain,
+      depositId: expected.depositId.toLowerCase(),
+      quoteHash: expected.quoteHash.toLowerCase(),
+      settler,
+      reserver,
+      reserverIsContract,
+      sourceAmount,
+    },
+  };
+}
+
+/** The reserve digest the Stellar escrow checks the reserver's ed25519 signature over. */
+export function stellarReserveDigest(w: StellarReserveWitness): Uint8Array {
+  return computeStellarReserveHash(
+    {
+      depositId: hexBytes(w.depositId),
+      quoteHash: hexBytes(w.quoteHash),
+      settler: w.settler,
+      sourceAmount: w.sourceAmount,
+    },
+    w.domain,
+  );
+}
+
+/** The reserve record the settler builds its Stellar deposit from. */
+export function stellarReserveRecord(w: StellarReserveWitness) {
+  return {
+    deposit_id: w.depositId,
+    quote_hash: w.quoteHash,
+    settler: w.settler.toString(),
+    source_amount: w.sourceAmount.toString(),
+  };
+}
+
+/** A `G...` strkey whose key is not the zero key, or undefined. */
+function readStellarKey(value: unknown): StellarPubkey | undefined {
+  if (typeof value !== 'string') return undefined;
+  let key: StellarPubkey;
+  try {
+    key = StellarPubkey.fromStrkey(value);
+  } catch {
+    return undefined;
+  }
+  return key.isZero() ? undefined : key;
+}
+
+/** Whether `value` is a `C...` strkey whose contract id is not zero. */
+function isStellarContract(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const address = Address.fromStrkey(value);
+    return address.type === CONTRACT_ADDRESS && !address.isZero();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Compares the reserve record with the expectations, or returns why it differs. The record is
+ * required: the settler builds the deposit from its quote_hash and source_amount.
+ */
+function matchStellarReservePrehash(
+  prehash: unknown,
+  w: StellarReserveWitness,
+): Problem | undefined {
+  if (
+    prehash === undefined ||
+    prehash === null ||
+    (typeof prehash === 'string' && isJsonBlank(prehash))
+  ) {
+    return { reason: 'malformed', detail: 'message_prehash is required on this chain' };
+  }
+  if (
+    typeof prehash === 'string' &&
+    (prehash.length > MAX_PREHASH_LENGTH ||
+      new TextEncoder().encode(prehash).length > MAX_PREHASH_LENGTH)
+  ) {
+    return { reason: 'malformed', detail: 'message_prehash is longer than 4096 bytes' };
+  }
+  const read = readPrehash(prehash);
+  if ('detail' in read) return { reason: 'malformed', detail: read.detail };
+  const root = read.root;
+  if (recordSpelledTwice(root)) {
+    return { reason: 'malformed', detail: 'message_prehash spells one member two ways' };
+  }
+  for (const name of Object.keys(root)) {
+    if (!STELLAR_RESERVE_MEMBERS.includes(name)) {
+      return {
+        reason: 'malformed',
+        detail: 'message_prehash carries a member the reserve record does not define',
+      };
+    }
+  }
+  const member = (name: string) => {
+    const v = Object.hasOwn(root, name) ? root[name] : undefined;
+    return typeof v === 'string' ? v : undefined;
+  };
+  const sameHash = (v: string | undefined, want: string) =>
+    v !== undefined && DIGEST.test(v) && v.toLowerCase() === want;
+  if (!sameHash(member('deposit_id'), w.depositId)) {
+    return { reason: 'deposit_id_mismatch', detail: 'deposit_id is not the expected depositId' };
+  }
+  if (!sameHash(member('quote_hash'), w.quoteHash)) {
+    return { reason: 'quote_hash_mismatch', detail: 'quote_hash is not the expected quoteHash' };
+  }
+  if (member('settler') !== w.settler.toString()) {
+    return { reason: 'settler_mismatch', detail: 'settler is not the expected settler' };
+  }
+  if (member('source_amount') !== w.sourceAmount.toString()) {
+    return {
+      reason: 'source_amount_mismatch',
+      detail: 'source_amount is not the expected sourceAmount',
+    };
+  }
+  return undefined;
 }

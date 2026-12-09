@@ -62,6 +62,11 @@ export type status = 'authorized' | 'declined' | 'error' | 'timeout';
 export type error_code = 'COUNTERPARTY_NOT_FOUND' | 'COUNTERPARTY_TIMEOUT' | 'WEBHOOK_ERROR' | 'WEBHOOK_CONNECTION_ERROR' | 'INTERNAL_ERROR' | 'GATEWAY_TIMEOUT' | 'PROOF_INVALID' | 'PROOF_STALE';
 
 /**
+ * The body of a `401` or `500` from POST /v1/payments/authorizations, in one of two shapes. An `ErrorResponse` when the request was refused, or failed, before authorization was attempted. An `AuthorizationResult` with `status: error` when it carries an authorization outcome. `code`, which only the first defines, tells them apart.
+ */
+export type AuthorizationErrorBody = ErrorResponse | AuthorizationResult;
+
+/**
  * Structured payment request with sender authorization and optional W3C Verifiable Credentials
  */
 export type PaymentRequest = {
@@ -2390,7 +2395,9 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
-                 * Signature or sender authorization could not be verified
+                 * Signature or sender authorization could not be verified. `UNAUTHENTICATED` when the
+                 * request does not prove its originator.
+                 *
                  */
                 401: ErrorResponse;
                 /**
@@ -2576,12 +2583,14 @@ export type $OpenApiTs = {
                  */
                 400: ErrorResponse;
                 /**
-                 * The counterparty's proof was rejected (`PROOF_INVALID` or `PROOF_STALE`).
-                 * This is an authorization outcome, so the body is an `AuthorizationResult`
-                 * with `status: error`.
+                 * Either shape, depending on what was refused. A request refused before
+                 * authorization was attempted, because it does not prove its originator, returns
+                 * `ErrorResponse` with `code` `UNAUTHENTICATED`, as on POST /v1/payments. A
+                 * rejected counterparty proof (`PROOF_INVALID` or `PROOF_STALE`) is an
+                 * authorization outcome, so it returns `AuthorizationResult` with `status: error`.
                  *
                  */
-                401: AuthorizationResult;
+                401: AuthorizationErrorBody;
                 /**
                  * Counterparty not found (no registration for the resolved DID). An
                  * authorization outcome, so the body is an `AuthorizationResult` with
@@ -2595,7 +2604,7 @@ export type $OpenApiTs = {
                  * authorization outcome returns `AuthorizationResult` with `status: error`.
                  *
                  */
-                500: ErrorResponse | AuthorizationResult;
+                500: AuthorizationErrorBody;
                 /**
                  * Counterparty webhook error (HTTP error or connection failure). An
                  * authorization outcome, so the body is an `AuthorizationResult` with

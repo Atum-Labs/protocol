@@ -29,7 +29,7 @@ import {
   ensureProtocolInitialized,
   getMintFeeConfigAddress,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
@@ -156,14 +156,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(message)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -193,7 +192,7 @@ describe("8. Replay Protection", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       message,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(message),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveEd25519Instruction = reserveSigIx(
@@ -202,7 +201,7 @@ describe("8. Replay Protection", () => {
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(message)), DEPOSIT_AMOUNT)
       .accountsPartial({
         protocolConfig,
         deposit,
@@ -214,7 +213,7 @@ describe("8. Replay Protection", () => {
     // Release the deposit to close the account
     const releaseMessage = await createMessage("release", [
       message,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(message),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -261,14 +260,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
-          nonce, // Same nonce as before
-          issuedAt, // Same issuedAt as before
-          deadline,
-          Array.from(message)
+          nonce,
+          issuedAt,
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -347,14 +345,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdA),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonceA,
         issuedAt,
-        deadline,
-        Array.from(messageA)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -411,14 +408,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdB),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonceB,
         issuedAt,
-        deadline,
-        Array.from(messageB)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -495,14 +491,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdA),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonceA,
         issuedAt,
-        deadline,
-        Array.from(messageA)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -553,14 +548,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentIdB),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonceB,
           issuedAt,
-          deadline,
-          Array.from(messageB)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -654,14 +648,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -740,14 +733,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -826,14 +818,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentId),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -918,14 +909,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAtPrevEpoch,
-        deadline,
-        Array.from(message)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -997,14 +987,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdA),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAtA,
-        deadlineA,
-        Array.from(messageA)
+        deadlineA
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1058,14 +1047,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdB),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAtB,
-        deadlineB,
-        Array.from(messageB)
+        deadlineB
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1133,14 +1121,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdPrev),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAtPrev,
-        deadlinePrev,
-        Array.from(msgPrev)
+        deadlinePrev
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1202,14 +1189,13 @@ describe("8. Replay Protection", () => {
           Array.from(paymentIdCurr),
           Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAtCurr,
-          deadlineCurr,
-          Array.from(msgCurr)
+          deadlineCurr
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           protocolConfig,
           mintFeeConfig,
           escrowDelegate: delegate,
@@ -1286,14 +1272,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(messageA)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1377,14 +1362,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentIdC),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(messageC)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegateC,
@@ -1451,14 +1435,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonceA,
         issuedAtA,
-        deadlineA,
-        Array.from(msgA)
+        deadlineA
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1483,7 +1466,7 @@ describe("8. Replay Protection", () => {
     const reserveMsgA = await createMessage("reserve", [
       recipientA.toBuffer(),
       msgA,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(msgA),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const reserveSigA = reserveSigIx(reserver, reserveMsgA);
@@ -1546,14 +1529,13 @@ describe("8. Replay Protection", () => {
         Array.from(paymentId),
         Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonceB,
         issuedAtB,
-        deadlineB,
-        Array.from(msgB)
+        deadlineB
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         protocolConfig,
         mintFeeConfig,
         escrowDelegate: delegate,
@@ -1603,7 +1585,7 @@ describe("8. Replay Protection", () => {
     // Attempt to replay reserve signature from A on deposit B
     try {
       await escrowProgram.methods
-        .reserve(recipientA, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipientA, Array.from(quoteHashFor(msgA)), DEPOSIT_AMOUNT)
         .accountsPartial({
           protocolConfig,
           deposit: depositB,

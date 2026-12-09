@@ -9,7 +9,7 @@ import {
   DELEGATE_CAPACITY,
   MAX_TRANSFER_SIZE,
   DEPOSIT_AMOUNT,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -219,14 +219,13 @@ describe("15 Real Token Compatibility", () => {
             Array.from(paymentId),
             Array.from(await destinationHash()),
             DEPOSIT_AMOUNT,
-            reserver.publicKey,
-            releaser.publicKey,
             nonce,
             issuedAt,
-            deadline,
-            Array.from(depositHash)
+            deadline
           )
           .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
             escrowDelegate: PublicKey.findProgramAddressSync(
               [
                 ESCROW_DELEGATE_SEED,
@@ -428,7 +427,7 @@ describe("15 Real Token Compatibility", () => {
           await escrowProgram.methods
             .reserve(
               recipient.publicKey,
-              Array.from(DEFAULT_QUOTE_HASH),
+              Array.from(quoteHashFor(depositHash)),
               RESERVED_AMOUNT
             )
             .accountsPartial({
@@ -442,7 +441,7 @@ describe("15 Real Token Compatibility", () => {
                 await createMessage("reserve", [
                   recipient.publicKey.toBuffer(),
                   depositHash,
-                  DEFAULT_QUOTE_HASH,
+                  quoteHashFor(depositHash),
                   RESERVED_AMOUNT.toBuffer("le", 8),
                 ])
               ),
@@ -490,7 +489,7 @@ describe("15 Real Token Compatibility", () => {
                 releaser,
                 await createMessage("release", [
                   depositHash,
-                  DEFAULT_QUOTE_HASH,
+                  quoteHashFor(depositHash),
                 ])
               ),
             ])
