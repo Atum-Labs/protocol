@@ -236,8 +236,9 @@ export interface components {
             scheme: string;
             /** @description CAIP-2 chain id. */
             network: string;
-            /** @description Per-kind detail; supported tokens for the network are listed here. */
+            /** @description Per-kind detail beyond scheme and network; the extension point for anything a kind adds. Absent when the facilitator publishes nothing for the kind. */
             extra?: {
+                /** @description The token addresses the facilitator accepts as a payment source on this network, sorted by byte order. Each entry is a bare address in the form PaymentRequirements.asset takes, so a client can copy it into asset unchanged; the kind's network supplies the chain, so an entry is not a CAIP-19 asset type. When tokens is absent, no list is published for the network; that does not mean no token is accepted. */
                 tokens?: string[];
             };
         };
@@ -523,7 +524,7 @@ export interface operations {
             query?: {
                 /** @description Filter to a single CAIP-2 chain. */
                 chain?: string;
-                /** @description Filter to a token by symbol or CAIP-19 asset id. */
+                /** @description Filter by token. Accepts a symbol (case-insensitive), a CAIP-19 asset type, or a bare token address. A value longer than 200 bytes after percent-decoding matches no kind. A bare address is compared under the address rules of each kind's network, so the same address can match kinds on several networks. Only kinds that publish a token list can match; a kind without one is never kept. */
                 token?: string;
                 limit?: number;
                 offset?: number;
