@@ -415,7 +415,7 @@ export async function stellarSetup() {
 // --- Having the gateway prepare a payment ------------------------------------------
 export async function serverPrepare() {
   const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
-  const { paymentRequest } = await client.preparePaymentOnServer({
+  const prepared = await client.preparePaymentOnServer({
     depositor,
     fulfillmentAmount: '100000',
     maxSourceAmount: '101000',
@@ -429,10 +429,10 @@ export async function serverPrepare() {
     privateKey: process.env.PRIVATE_KEY ?? '',
     pinnedAddress: depositor,
   });
-  const signed = await signPaymentRequest(paymentRequest, signer);
+  const signed = await signPaymentRequest(prepared.paymentRequest, signer);
   await client.payments.submitPayment({
     requestBody: signed,
-    ...submitPaymentShadow(serverPreparedPaymentShadow(signed)),
+    ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
   });
 }
 

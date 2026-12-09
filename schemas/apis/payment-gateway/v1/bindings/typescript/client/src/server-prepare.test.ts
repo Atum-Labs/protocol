@@ -360,7 +360,7 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
       const signed = await signPaymentRequest(prepared.paymentRequest, signer);
       await client.payments.submitPayment({
         requestBody: signed,
-        ...submitPaymentShadow(serverPreparedPaymentShadow(signed)),
+        ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
       });
 
       const [submit] = calls.filter((c) => c.method === 'POST' && c.url === '/v1/payments');
@@ -377,4 +377,53 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
       );
     },
   );
+
+  it("echoes the gateway's X-Atum-Deposit-Request-Hash-V2 rather than recomputing it", async () => {
+    const f = await fixtureCase('v2');
+    const sent = '0x' + 'cd'.repeat(32);
+    const { client, calls } = fixtureGateway('v2', {
+      prepareHeaders: { 'x-atum-deposit-request-hash-v2': sent },
+    });
+
+    const prepared = await client.preparePaymentOnServer(paramsOf(f));
+    await client.payments.submitPayment({
+      requestBody: prepared.paymentRequest,
+      ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
+    });
+
+    const [submit] = calls.filter((c) => c.method === 'POST' && c.url === '/v1/payments');
+    expect(submit!.headers).toEqual(
+      expect.objectContaining({
+        'X-Atum-Producer': 'prepare',
+        'X-Atum-Deposit-Request-Hash-V2': sent,
+      }),
+    );
+  });
+
+  it('sends the prepare producer alone when the gateway sent no v2 header', async () => {
+    const f = await fixtureCase('v2');
+    const { client, calls } = fixtureGateway('v2', { prepareHeaders: {} });
+
+    const prepared = await client.preparePaymentOnServer(paramsOf(f));
+    await client.payments.submitPayment({
+      requestBody: prepared.paymentRequest,
+      ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
+    });
+
+    const [submit] = calls.filter((c) => c.method === 'POST' && c.url === '/v1/payments');
+    expect(submit!.headers['X-Atum-Producer']).toBe('prepare');
+    // The generated service lists the header unset; the transport sends only defined values.
+    expect(submit!.headers['X-Atum-Deposit-Request-Hash-V2']).toBeUndefined();
+  });
+
+  it("leaves the client's own response interceptors as they were", async () => {
+    const f = await fixtureCase('v2');
+    const { client } = fixtureGateway('v2');
+    const { interceptors } = client.request.config;
+    const before = interceptors.response._fns;
+
+    await client.preparePaymentOnServer(paramsOf(f));
+
+    expect(interceptors.response._fns).toBe(before);
+  });
 });

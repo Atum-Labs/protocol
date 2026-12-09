@@ -26,8 +26,10 @@ import {
   listedDecimals,
   newGatewayRequestId,
   pinnedSourceDefaults,
+  responseHeader,
   unitsToDecimal,
   withHeader,
+  withResponseObserver,
   type ServerPreparePaymentParams,
 } from './server-prepare';
 // Aliased because the public `ChainDefaults` (from ./chain-adapters) shadows it: the generated
@@ -1140,7 +1142,12 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     // Sent as X-Request-ID, which the gateway logs the call under and echoes back, so a refusal
     // below can name the line to look for.
     const gatewayRequestId = newGatewayRequestId();
-    const prepare = new PaymentsService(withHeader(this.request, 'X-Request-ID', gatewayRequestId));
+    // The response header the submit's shadow echoes; the generated service returns the body only.
+    let depositRequestHashV2: string | undefined;
+    const observed = withResponseObserver(this.request, (r) => {
+      depositRequestHashV2 = responseHeader(r, 'X-Atum-Deposit-Request-Hash-V2');
+    });
+    const prepare = new PaymentsService(withHeader(observed, 'X-Request-ID', gatewayRequestId));
     const now = params.now ?? Date.now;
     const sentAt = new Date(now());
     const response = await prepare.preparePayment({
@@ -1160,7 +1167,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     const receivedAt = new Date(now());
 
     try {
-      return verifyPreparedPayment(response, {
+      const verified = verifyPreparedPayment(response, {
         ...params,
         maxSourceAmount,
         ...windows,
@@ -1169,6 +1176,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
         sentAt,
         receivedAt,
       });
+      return depositRequestHashV2 === undefined ? verified : { ...verified, depositRequestHashV2 };
     } catch (error) {
       if (error instanceof PreparedPaymentMismatchError) {
         error.identify(params.requestId, gatewayRequestId);

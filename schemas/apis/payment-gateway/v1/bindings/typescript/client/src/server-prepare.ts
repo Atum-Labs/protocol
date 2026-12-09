@@ -2,8 +2,10 @@
 // inputs and the conversion of amounts to the decimal strings POST /v1/payments/prepare takes.
 
 import { ethers } from 'ethers';
+import type { AxiosResponse } from 'axios';
 import type { ChainDefaults } from './chain-adapters';
 import type { BaseHttpRequest } from './generated/core/BaseHttpRequest';
+import { Interceptors, type OpenAPIConfig } from './generated/core/OpenAPI';
 import type { PreparedPaymentTerms } from './prepared-payment';
 import { parseAssetIdentifier } from './asset-identifier';
 import { sameAccount } from './award-quote';
@@ -109,6 +111,38 @@ export function withHeader(http: BaseHttpRequest, name: string, value: string): 
     request: (options) =>
       http.request({ ...options, headers: { ...options.headers, [name]: value } }),
   } as BaseHttpRequest;
+}
+
+/**
+ * A transport like `http` that also hands `onResponse` each response it receives, so a caller can
+ * read a header the generated services drop. It is a new instance of `http`'s class whose response
+ * interceptors are `http`'s followed by the observer; `http` and its interceptors are unchanged. A
+ * transport that does not run response interceptors never calls `onResponse`.
+ */
+export function withResponseObserver(
+  http: BaseHttpRequest,
+  onResponse: (response: AxiosResponse) => void,
+): BaseHttpRequest {
+  const response = new Interceptors<AxiosResponse>();
+  for (const fn of http.config.interceptors.response._fns) response.use(fn);
+  response.use((r) => {
+    onResponse(r);
+    return r;
+  });
+  const Transport = http.constructor as new (config: OpenAPIConfig) => BaseHttpRequest;
+  return new Transport({
+    ...http.config,
+    interceptors: { request: http.config.interceptors.request, response },
+  });
+}
+
+/** The string value of the response header `name`, in any letter case, or undefined. */
+export function responseHeader(response: AxiosResponse, name: string): string | undefined {
+  const wanted = name.toLowerCase();
+  for (const [key, value] of Object.entries(response.headers ?? {})) {
+    if (key.toLowerCase() === wanted && typeof value === 'string') return value;
+  }
+  return undefined;
 }
 
 /** A fresh id for one gateway call's `X-Request-ID`: 128 random bits as 32 hex digits. */

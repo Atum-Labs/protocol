@@ -415,20 +415,21 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
 
       const allowed: string[] = [...options.allowSettler, ...options.whitelistSettler];
       if (options.serverPrepare) serverPrepareStage = 'prepare';
-      const paymentRequest = options.serverPrepare
-        ? (
-            await client.preparePaymentOnServer({
-              depositor: sender,
-              fulfillmentAmount: amount,
-              maxSourceAmount: options.maxSourceAmount,
-              sourceAsset,
-              destinationAccount: receiver,
-              destinationAsset,
-              requestId: resolvedRequestId,
-              quoteDeadlineSeconds: options.quoteDeadlineSeconds,
-              fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
-            })
-          ).paymentRequest
+      const serverPrepared = options.serverPrepare
+        ? await client.preparePaymentOnServer({
+            depositor: sender,
+            fulfillmentAmount: amount,
+            maxSourceAmount: options.maxSourceAmount,
+            sourceAsset,
+            destinationAccount: receiver,
+            destinationAsset,
+            requestId: resolvedRequestId,
+            quoteDeadlineSeconds: options.quoteDeadlineSeconds,
+            fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
+          })
+        : undefined;
+      const paymentRequest = serverPrepared
+        ? serverPrepared.paymentRequest
         : await client.preparePaymentRequest({
             depositor: sender,
             fulfillmentAmount: amount,
@@ -508,7 +509,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         client,
         paymentRequest,
         // The gateway built it, whoever signs and sends it.
-        ...(options.serverPrepare ? { shadow: serverPreparedPaymentShadow(paymentRequest) } : {}),
+        ...(serverPrepared ? { shadow: serverPreparedPaymentShadow(serverPrepared) } : {}),
         requestId,
         autoAccept: options.autoAccept,
         wait: options.wait,

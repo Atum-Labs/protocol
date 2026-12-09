@@ -5,6 +5,7 @@ import { PaymentGatewayClient } from '../index';
 import { hashPermitWitnessTransferFrom } from '@atum-labs/evm-escrow-encoding';
 import type { ChainDefaults, PreparePaymentResponse } from '../index';
 import type { ApiRequestOptions } from '../generated/core/ApiRequestOptions';
+import type { AxiosResponse } from 'axios';
 import { BaseHttpRequest } from '../generated/core/BaseHttpRequest';
 import { CancelablePromise } from '../generated/core/CancelablePromise';
 import v1 from './server-prepare-v1.json';
@@ -116,16 +117,23 @@ export interface RecordedCall {
 /**
  * A client whose gateway serves a fixture: GET /v1/defaults from the captured bodies, each passed
  * through `defaults` first, and POST /v1/payments/prepare from `prepare`, by default the captured
- * response. POST /v1/payments accepts anything. Either may throw to fail its request. Every request is recorded in `calls`, in order.
+ * response, with `prepareHeaders`, by default the captured X-Atum-Deposit-Request-Hash-V2. Like
+ * the axios transport, prepare's response passes through the client's response interceptors.
+ * POST /v1/payments accepts anything. Either may throw to fail its request. Every request is
+ * recorded in `calls`, in order.
  */
 export function fixtureGateway(
   version: 'v1' | 'v2',
   {
     prepare = () => JSON.parse(FIXTURES[version].prepare.response_body),
     defaults = (body) => body,
+    prepareHeaders = {
+      'x-atum-deposit-request-hash-v2': FIXTURES[version].prepare.deposit_request_hash_v2_header,
+    },
   }: {
     prepare?: (body: unknown) => unknown;
     defaults?: (body: Record<string, unknown>, chainId: string) => unknown;
+    prepareHeaders?: Record<string, string>;
   } = {},
 ): { client: PaymentGatewayClient; calls: RecordedCall[] } {
   const captured = FIXTURES[version].defaults as Record<string, Record<string, unknown>>;
@@ -145,7 +153,18 @@ export function fixtureGateway(
           if (options.url === '/v1/defaults' && chainId !== undefined && chainId in captured) {
             resolve(defaults(structuredClone(captured[chainId]!), chainId) as T);
           } else if (options.url === '/v1/payments/prepare') {
-            resolve(prepare(options.body) as T);
+            const response = {
+              data: prepare(options.body),
+              status: 200,
+              statusText: 'OK',
+              headers: { ...prepareHeaders },
+              config: { headers: { ...(options.headers as Record<string, string> | undefined) } },
+            } as unknown as AxiosResponse;
+            const observed = this.config.interceptors.response._fns.reduce<Promise<AxiosResponse>>(
+              async (prior, fn) => fn(await prior),
+              Promise.resolve(response),
+            );
+            observed.then((r) => resolve(r.data as T), reject);
           } else if (options.method === 'POST' && options.url === '/v1/payments') {
             resolve({ payment_id: 'fixture-payment', status: 'pending' } as T);
           } else {

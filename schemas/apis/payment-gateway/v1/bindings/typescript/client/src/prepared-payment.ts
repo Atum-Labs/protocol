@@ -55,6 +55,12 @@ export interface VerifiedPreparedPayment {
   submitEndpoint: PreparePaymentResponse['submit_endpoint'];
   /** The depositRequestHash version the permit's witness commits to. */
   depositRequestHashVersion: 1 | 2;
+  /**
+   * The `X-Atum-Deposit-Request-Hash-V2` header the gateway sent with the prepared request, for
+   * `serverPreparedPaymentShadow`. Diagnostic only and not checked; absent when the gateway sent
+   * none or the transport does not run response interceptors.
+   */
+  depositRequestHashV2?: string;
 }
 
 /**

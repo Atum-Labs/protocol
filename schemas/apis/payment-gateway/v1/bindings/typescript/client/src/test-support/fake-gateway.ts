@@ -147,8 +147,12 @@ export interface RecordedRequest {
   violation?: string;
 }
 
-/** How the fake should answer one route. */
-export type Responder = (req: RecordedRequest) => { status?: number; body: unknown };
+/** How the fake should answer one route, with any response headers besides the content type. */
+export type Responder = (req: RecordedRequest) => {
+  status?: number;
+  body: unknown;
+  headers?: Record<string, string>;
+};
 
 export interface FakeGatewayOptions {
   /** Per-route overrides, keyed by `"<METHOD> <spec path>"`, e.g. `"POST /v1/payments"`. */
@@ -287,8 +291,11 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
         }
       }
 
-      const { status = 200, body } =
-        responders[`${match.route.method} ${match.route.path}`](recorded);
+      const {
+        status = 200,
+        body,
+        headers,
+      } = responders[`${match.route.method} ${match.route.path}`](recorded);
 
       // And on the way out, so a canned response cannot describe a gateway the contract forbids.
       // Answered rather than thrown: throwing here would leave the client waiting on a connection
@@ -309,7 +316,7 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
           });
         }
       }
-      send(res, status, body);
+      send(res, status, body, headers);
     });
   });
 
@@ -332,7 +339,12 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
   };
 }
 
-function send(res: import('http').ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' });
+function send(
+  res: import('http').ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
+  res.writeHead(status, { ...headers, 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
 }

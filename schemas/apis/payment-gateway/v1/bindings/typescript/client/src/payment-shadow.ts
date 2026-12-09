@@ -43,12 +43,21 @@ export function sdkPaymentShadow(paymentRequest: SubmitPaymentRequest): DepositR
 
 /**
  * The shadow of a payment request the gateway prepared (`POST /v1/payments/prepare`), as
- * `prepare`: the producer that built it, whoever signs and submits it.
+ * `prepare`: the producer that built it, whoever signs and submits it. It carries the
+ * `X-Atum-Deposit-Request-Hash-V2` the gateway sent with the prepared request, so the gateway
+ * compares its prepare output with what it receives, and only the producer when it sent none.
+ *
+ * @param prepared - what `preparePaymentOnServer` returned, or the header value kept from it.
  */
-export function serverPreparedPaymentShadow(
-  paymentRequest: SubmitPaymentRequest,
-): DepositRequestHashShadow {
-  return depositRequestHashShadowOf(JSON.stringify(paymentRequest), 'prepare');
+export function serverPreparedPaymentShadow(prepared: {
+  depositRequestHashV2?: string;
+}): DepositRequestHashShadow {
+  return {
+    producer: 'prepare',
+    ...(prepared.depositRequestHashV2 !== undefined && {
+      depositRequestHashV2: prepared.depositRequestHashV2,
+    }),
+  };
 }
 
 /**

@@ -2040,4 +2040,21 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
       expect.objectContaining({ request_id: 'sdk-fixture-server-prepare-v1' }),
     );
   });
+
+  it('submits with the X-Atum-Deposit-Request-Hash-V2 the gateway sent with the prepared request', async () => {
+    const sent = '0x' + 'cd'.repeat(32);
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        body: freshPreparedResponse(Date.now()),
+        headers: { 'X-Atum-Deposit-Request-Hash-V2': sent },
+      }),
+    });
+
+    const result = await sendPayment();
+
+    expect(result.status).not.toBe(1);
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
 });

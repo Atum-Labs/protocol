@@ -826,7 +826,7 @@ refused. Not every gateway prepares payments; one that does not answers `501`.
 
 ```typescript
 const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
-const { paymentRequest } = await client.preparePaymentOnServer({
+const prepared = await client.preparePaymentOnServer({
   depositor,
   fulfillmentAmount: '100000',
   maxSourceAmount: '101000',
@@ -840,12 +840,16 @@ const signer = createSenderSigner('eip155:42161', {
   privateKey: process.env.PRIVATE_KEY ?? '',
   pinnedAddress: depositor,
 });
-const signed = await signPaymentRequest(paymentRequest, signer);
+const signed = await signPaymentRequest(prepared.paymentRequest, signer);
 await client.payments.submitPayment({
   requestBody: signed,
-  ...submitPaymentShadow(serverPreparedPaymentShadow(signed)),
+  ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
 });
 ```
+
+`serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
+gateway returned with the prepared request, so the gateway can compare what it prepared with what
+it receives. These headers are diagnostic only.
 
 `send-payment --server-prepare` does the same from the command line.
 
