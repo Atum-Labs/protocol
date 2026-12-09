@@ -571,7 +571,7 @@ export interface SessionInit {
    *   -1: Skip replay entirely (start fresh, receive only new events)
    *    0: Replay ALL events from the very beginning (sequence 1)
    *   >0: Replay events starting from this sequence ID (inclusive)
-   *   <-1: Invalid (will be rejected by the gateway)
+   *   <-1: Invalid. The gateway treats it as -1; don't send it.
    *
    * Note: Agent-scoped sequences are 1-indexed. The first event an agent receives has sequence 1.
    */
@@ -802,7 +802,7 @@ export interface SignedMessage {
    * Pre-image of message_hash, when message_hash is the hash of structured data.
    * For EIP-712, this is the JSON-encoded TypedData (domain, primaryType, types,
    * message). Optional but typically populated so the receiver can extract the
-   * witness fields (paymentId, settler, reserver/releaser, amounts, etc.)
+   * witness fields (depositId, quoteHash, settler, reserver/releaser, amounts, etc.)
    * without needing to re-derive them from elsewhere.
    */
   messagePrehash?: string | undefined;
@@ -823,8 +823,8 @@ export interface BidAwarded {
   metadata: string;
   /**
    * Reserve authorization. Apply it when you deposit - whether it rides inside the deposit call
-   * or is a separate instruction depends on the source chain's escrow. It always names the
-   * awarded settler as the reserver.
+   * or is a separate instruction depends on the source chain's escrow. It names the awarded
+   * settler, and is signed by the reserver the deposit authorization names.
    */
   reserveMsg:
     | SignedMessage
@@ -853,7 +853,8 @@ export interface BidAwarded {
    * award_hash(payment_id, quote_hash, settler_id) from this + settler_id (below) +
    * payment_id and asserts it equals presentation's proof.challenge — so it binds
    * the identical value the gateway signed WITHOUT re-deriving quote_hash from the
-   * lossy re-marshaled metadata quote. Empty when no authority signature accompanies the award.
+   * lossy re-marshaled metadata quote. Set on every award, whether or not an authority
+   * signature accompanies it.
    *
    * WIRE CONTRACT: award_hash proves an authorized awarder
    * signed THIS (payment_id, quote_hash, settler_id) tuple; it does NOT prove the
