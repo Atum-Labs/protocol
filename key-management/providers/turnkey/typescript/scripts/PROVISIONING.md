@@ -214,6 +214,18 @@ prints `Most live at once during this run`: record it for each sub-org before ap
 the apply refuses before writing anything. Split it then: apply once without the new policies,
 which deletes the per-chain copies, then apply the full config.
 
+The change is one way. The apply-policies before it creates every per-chain copy before it deletes
+the merged policies, so going back peaks at the old set plus 9, over 100 for every current settler
+org, and it refuses before writing anything. Do not delete merged policies by hand to make room:
+their DENYs would be absent until the copies exist. Fix forward instead. A corrected merge updates
+in place under the same name, and a family taken out of the merge creates its per-chain copies
+while the merged policy is live and deletes it last.
+
+Each new EVM chain adds one policy (`allowedTo`), or two with CoW hook pairs, and one clause in each
+merged policy. The settler orgs sit at 32 to 37 policies, so condition length will likely bind
+before the count: `denyApproveToNonAllowedSpender (evm)` grows by about 400 characters per chain.
+Past Turnkey's limit, split a merged family into one policy per group of chains.
+
 `allowedSelectorsByTo` (EVM and Tron) maps each `allowedTo` address to the 4-byte selectors it may be
 called with, or `'any'`. Without it an allowlisted token accepts every selector. Once a chain has the
 map, every `allowedTo` entry needs a key, and the chain may not also set `allowedSelectors` (that
@@ -523,7 +535,10 @@ only live copy of that policy, and never run two applies against one sub-org at 
   `0x9c52c24f`, so the wallet can take back its own deposit that was never reserved. Only the
   escrow and the selector are bound: the escrow pays the refund to the caller, the depositor, and
   only for an unreserved deposit that caller made, and binding the token or roles would strand a
-  deposit made before those lists changed.
+  deposit made before those lists changed. The allow lists the same escrows, so keep an escrow in
+  `escrows`, and the chain's block in place, while it holds unreserved deposits from this wallet.
+  Otherwise the agent key loses its refund path, and only the root user or re-adding the escrow
+  gets it back.
 
 Notes on this set:
 

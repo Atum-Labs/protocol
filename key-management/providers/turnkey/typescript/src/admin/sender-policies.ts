@@ -275,7 +275,8 @@ export interface SenderExtras {
    * those must be set for it, as the Permit2 allow already requires.
    *
    * `refundUnreserved: true` also emits `allowRefundUnreservedFromEscrow (<chain>)`, so the wallet
-   * can take back a direct deposit that was never reserved. See `originatorDepositAllows`.
+   * can take back a direct deposit that was never reserved. See `originatorDepositAllows`. It lists
+   * the same escrows, so an escrow must stay listed while it holds unreserved deposits.
    */
   readonly originatorDeposit?: Readonly<
     Record<

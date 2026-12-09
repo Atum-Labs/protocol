@@ -156,6 +156,7 @@ senderExtras:
   #       - '0x2db35C05D04F8bB21C602735C4FA9eEc932c2536'
   #     maxAmount: '100000000' # 100 of a 6-decimal token; CHOOSE THIS, there is no default
   #     refundUnreserved: true # optional: lets the wallet take back a deposit that was never reserved
+  #     # Keep an escrow listed while it holds unreserved deposits: removing it removes the refund allow.
 
   # Optional gas/fee DoS caps.
   evmCaps:
