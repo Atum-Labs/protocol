@@ -203,7 +203,7 @@ program
   // carries, never how the payment is processed.
   .option(
     '--server-prepared [deposit-request-hash-v2]',
-    'With --submit: the file came from --server-prepare --prepare-only. Pass the deposit-request-hash-v2 that run printed, if it printed one, so the gateway can compare what it prepared with what it receives',
+    'With --submit: the file came from --server-prepare --prepare-only. Pass what that run printed after --server-prepared, the deposit-request-hash-v2 or none, so the gateway can compare what it prepared with what it receives. Without it, no compatibility headers are sent',
   )
   .addHelpText(
     'after',
@@ -317,11 +317,12 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       }
       if (
         typeof options.serverPrepared === 'string' &&
+        options.serverPrepared !== 'none' &&
         !/^0x[0-9a-f]{64}$/.test(options.serverPrepared)
       ) {
         throw new Error(
-          '--server-prepared takes the deposit-request-hash-v2 --prepare-only printed, 0x and 64 ' +
-            `lowercase hex digits, got ${JSON.stringify(options.serverPrepared)}.`,
+          '--server-prepared takes what --prepare-only printed: the deposit-request-hash-v2, 0x and ' +
+            `64 lowercase hex digits, or none. Got ${JSON.stringify(options.serverPrepared)}.`,
         );
       }
       if (!options.submit && supplied < corridor.length) {
@@ -358,13 +359,18 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         const submittedCode = await submitAndReport({
           client,
           paymentRequest: prepared,
-          // The gateway built it; the v2 is the header its prepare response carried.
+          // The gateway built it; the v2 is the header its prepare response carried, `none` when
+          // it carried none. A bare flag does not say which, so it sends no shadow: the producer
+          // alone would report a refusal, and the SDK's own would name the wrong producer.
           ...(options.serverPrepared !== undefined
             ? {
                 shadow: serverPreparedPaymentShadow(
-                  typeof options.serverPrepared === 'string'
-                    ? { depositRequestHashV2: options.serverPrepared }
-                    : { depositRequestHashV2: null },
+                  options.serverPrepared === true
+                    ? {}
+                    : {
+                        depositRequestHashV2:
+                          options.serverPrepared === 'none' ? null : options.serverPrepared,
+                      },
                 ),
               }
             : {}),
@@ -517,9 +523,10 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           `quote_deadline: ${paymentRequest.quote_deadline}  (the gateway refuses this document after that instant; pass --quote-deadline-seconds to widen it)`,
         );
         // A request the gateway prepared is sent back as such, with the v2 its response carried.
+        const v2 = serverPrepared?.depositRequestHashV2;
         const submitCommand = serverPrepared
           ? `send-payment --submit <file> --server-prepared${
-              serverPrepared.depositRequestHashV2 ? ` ${serverPrepared.depositRequestHashV2}` : ''
+              v2 === undefined ? '' : ` ${v2 ?? 'none'}`
             }`
           : 'send-payment --submit <file>';
         console.error(

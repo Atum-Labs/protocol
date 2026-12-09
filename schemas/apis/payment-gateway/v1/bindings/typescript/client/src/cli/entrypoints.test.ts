@@ -2091,13 +2091,33 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
   });
 
-  it('sends the prepare producer alone with a bare --server-prepared', async () => {
+  it('says --server-prepared none for a response without the v2, which sends the producer alone', async () => {
     await startPreparingGateway({
       'POST /v1/payments/prepare': () => ({ body: freshPreparedResponse(Date.now()) }),
     });
     const prepared = await sendPayment(['--prepare-only']);
-    expect(prepared.stderr).toContain('send-payment --submit <file> --server-prepared`');
+    expect(prepared.stderr).toContain('send-payment --submit <file> --server-prepared none`');
     const file = join(SCRATCH, 'server-prepared-no-v2.json');
+    writeFileSync(file, prepared.stdout);
+
+    await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      'none',
+      '--gateway',
+      gateway.url,
+    ]);
+
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBeUndefined();
+  });
+
+  it('sends no shadow with a bare --server-prepared, which cannot tell a missing value from none', async () => {
+    await startPreparingGateway();
+    const prepared = await sendPayment(['--prepare-only']);
+    const file = join(SCRATCH, 'server-prepared-bare.json');
     writeFileSync(file, prepared.stdout);
 
     await run(binPath('send-payment'), [
@@ -2109,7 +2129,7 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     ]);
 
     const [submit] = gateway.received('POST', '/v1/payments');
-    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-producer']).toBeUndefined();
     expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBeUndefined();
   });
 
@@ -2118,7 +2138,7 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     [
       'with a value that is not a v2',
       ['--submit', 'nonexistent.json', '--server-prepared', '0xABC'],
-      'takes the deposit-request-hash-v2',
+      'takes what --prepare-only printed',
     ],
   ])('refuses --server-prepared %s before reading a file or a key', async (_, flags, message) => {
     await startPreparingGateway();
