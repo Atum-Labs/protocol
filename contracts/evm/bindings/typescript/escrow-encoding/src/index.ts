@@ -51,8 +51,12 @@ export {
   hashPermitWitnessTransferFrom,
   MAX_DESTINATION_BYTES,
   PERMIT2_CONTRACT_ADDRESS,
+  permitTypedDataForSigning,
 } from './deposit-encoder';
-export type { PermitWitnessTransferFromWithDestinationParams } from './deposit-encoder';
+export type {
+  PermitTypedDataForSigning,
+  PermitWitnessTransferFromWithDestinationParams,
+} from './deposit-encoder';
 
 // Direct deposit path: directDeposit and reserve calldata, the funding batch, the deposit
 // id, the active-deposit hashes of both states, and the DepositReserved overlay

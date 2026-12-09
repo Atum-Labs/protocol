@@ -15,6 +15,20 @@ import { $PreparePaymentRequest } from './generated/schemas.gen';
 import { type RequestTimeouts } from './request-timeout';
 import { timeoutHttpRequest, withRequestTimeout } from './timeout-http-request';
 import { ShadowingPaymentsService } from './payment-shadow';
+import { PaymentsService } from './generated/services.gen';
+import {
+  PreparedPaymentMismatchError,
+  verifyPreparedPayment,
+  type VerifiedPreparedPayment,
+} from './prepared-payment';
+import {
+  assertServerPreparable,
+  listedDecimals,
+  newGatewayRequestId,
+  unitsToDecimal,
+  withHeader,
+  type ServerPreparePaymentParams,
+} from './server-prepare';
 // Aliased because the public `ChainDefaults` (from ./chain-adapters) shadows it: the generated
 // type is the snake_case wire shape, the public one the flat camelCase shape callers pass in.
 import type {
@@ -50,7 +64,11 @@ import {
   assertStellarDelegateUsable,
   resolveStellarDelegate,
 } from './chain-adapters/stellar-delegate';
-import { resolveMaxSourceAmount } from './max-source-amount';
+import {
+  describeValue,
+  isCanonicalPositiveInteger,
+  resolveMaxSourceAmount,
+} from './max-source-amount';
 import {
   assertDirectDepositFulfillmentAmount,
   assertDirectDepositHashVersion,
@@ -138,6 +156,7 @@ export type { ParsedAssetIdentifier } from './asset-identifier';
 export { capFromQuote } from './cap-from-quote';
 export {
   sdkPaymentShadow,
+  serverPreparedPaymentShadow,
   submitPaymentShadow,
   type DepositRequestHashShadow,
 } from './payment-shadow';
@@ -147,6 +166,12 @@ export { InvalidAccountError, type Reason as InvalidAccountReason } from '@atum-
 export * from './generated/services.gen';
 export * from './generated/schemas.gen';
 export { ApiError } from './generated/core/ApiError';
+export {
+  PreparedPaymentMismatchError,
+  type PreparedPaymentTerms,
+  type VerifiedPreparedPayment,
+} from './prepared-payment';
+export type { ServerPreparePaymentParams } from './server-prepare';
 // Typed accessors for the public gateway error. `ErrorResponse` itself is
 // re-exported above via ./generated/types.gen.
 export { getErrorResponse, isApiError, GatewayTimeoutError, isGatewayTimeoutError } from './errors';
@@ -1067,6 +1092,94 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
           }
         : {}),
     };
+  }
+
+  /**
+   * Asks the gateway to prepare an EVM Permit2 payment (`POST /v1/payments/prepare`) and checks
+   * the prepared request before anything signs it. See {@link verifyPreparedPayment}.
+   */
+  async preparePaymentOnServer(
+    params: ServerPreparePaymentParams,
+  ): Promise<VerifiedPreparedPayment> {
+    // Every input is checked before the first request.
+    const windows = resolveDeadlineWindows(params, DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS);
+    assertServerPreparable(params.sourceAsset, windows);
+    assertRequestId(
+      params.requestId,
+      ' -- it is the idempotency key, and the permit nonce is derived from it',
+    );
+    assertPayableAccount(params.destinationAsset, params.destinationAccount);
+    const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'required', {
+      sourceAsset: params.sourceAsset,
+      destinationAsset: params.destinationAsset,
+    });
+    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
+      throw new Error(
+        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
+          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
+      );
+    }
+    const sourceChainId = assetChainId(params.sourceAsset);
+    const destinationChainId = assetChainId(params.destinationAsset);
+
+    const [sourceDecimals, destinationDecimals] = await Promise.all([
+      this.readTokenDecimals(params.sourceAsset),
+      this.readTokenDecimals(params.destinationAsset),
+    ]);
+    // Read last before prepare, so a rotation has the least time to land between the two.
+    const [sourceDefaults, destinationDefaults] = await Promise.all([
+      this.fetchChainDefaults(sourceChainId),
+      this.fetchChainDefaults(destinationChainId),
+    ]);
+
+    // Sent as X-Request-ID, which the gateway logs the call under and echoes back, so a refusal
+    // below can name the line to look for.
+    const gatewayRequestId = newGatewayRequestId();
+    const prepare = new PaymentsService(withHeader(this.request, 'X-Request-ID', gatewayRequestId));
+    const now = params.now ?? Date.now;
+    const sentAt = new Date(now());
+    const response = await prepare.preparePayment({
+      requestBody: {
+        request_id: params.requestId,
+        source_asset: params.sourceAsset,
+        source_account: params.depositor,
+        destination_asset: params.destinationAsset,
+        destination_account: params.destinationAccount,
+        max_source_amount: unitsToDecimal(maxSourceAmount, sourceDecimals),
+        fulfillment_amount: unitsToDecimal(params.fulfillmentAmount, destinationDecimals),
+        // Always both, so the gateway never applies a default of its own the check cannot see.
+        quote_deadline_seconds: windows.quoteDeadlineSeconds,
+        fulfillment_deadline_seconds: windows.fulfillmentDeadlineSeconds,
+      },
+    });
+    const receivedAt = new Date(now());
+
+    try {
+      return verifyPreparedPayment(response, {
+        ...params,
+        maxSourceAmount,
+        ...windows,
+        sourceDefaults,
+        destinationDefaults,
+        sentAt,
+        receivedAt,
+      });
+    } catch (error) {
+      if (error instanceof PreparedPaymentMismatchError) {
+        error.identify(params.requestId, gatewayRequestId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The decimals `GET /v1/defaults` lists for the asset's token. A gateway or network error
+   * propagates as it is; a token the gateway does not list is refused.
+   */
+  async readTokenDecimals(assetIdentifier: string): Promise<number> {
+    const chainId = assetChainId(assetIdentifier);
+    const response = await this.chainDefaults.getDefaults({ chainId });
+    return listedDecimals(singleChainOf(response, chainId), assetIdentifier);
   }
 
   /**

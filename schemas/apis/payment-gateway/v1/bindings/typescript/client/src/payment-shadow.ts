@@ -42,6 +42,16 @@ export function sdkPaymentShadow(paymentRequest: SubmitPaymentRequest): DepositR
 }
 
 /**
+ * The shadow of a payment request the gateway prepared (`POST /v1/payments/prepare`), as
+ * `prepare`: the producer that built it, whoever signs and submits it.
+ */
+export function serverPreparedPaymentShadow(
+  paymentRequest: SubmitPaymentRequest,
+): DepositRequestHashShadow {
+  return depositRequestHashShadowOf(JSON.stringify(paymentRequest), 'prepare');
+}
+
+/**
  * The `payments` service of a `PaymentGatewayClient`. `submitPayment` adds this SDK's shadow
  * ({@link sdkPaymentShadow}) to a call that names no `xAtumProducer`, so every payment the SDK
  * submits carries both headers. A call that names one, such as an x402 facilitator or MPP server

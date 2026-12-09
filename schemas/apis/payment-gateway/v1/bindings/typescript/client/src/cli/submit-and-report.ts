@@ -19,6 +19,7 @@ import type {
   SubmitPaymentData,
 } from '../generated';
 import { waitForStatus, hasReached, DEFAULT_WAIT_SECONDS } from '../payment-tracking';
+import { submitPaymentShadow, type DepositRequestHashShadow } from '../payment-shadow';
 import { describePaymentOutcome, type PaymentOutcomeInput } from './payment-outcome';
 
 /**
@@ -44,6 +45,12 @@ export interface SubmitAndReportParams extends Omit<ReportPaymentParams, 'client
   paymentRequest: PaymentRequest;
   /** Ask the gateway to award the first valid quote at or under max_source_amount; not signed. */
   autoAccept?: boolean;
+  /**
+   * The depositRequestHash shadow to send with the submit, such as
+   * `serverPreparedPaymentShadow` for a request the gateway prepared. Absent, the client sends its
+   * own (`sdk-ts`).
+   */
+  shadow?: DepositRequestHashShadow;
 }
 
 export interface ReportPaymentParams {
@@ -81,8 +88,12 @@ export interface ReportPaymentParams {
  * @returns the process exit code — see the `EXIT_*` constants in `payment-outcome`
  */
 export async function submitAndReport(params: SubmitAndReportParams): Promise<number> {
-  const { client, paymentRequest, autoAccept, ...report } = params;
-  const response = await client.payments.submitPayment({ requestBody: paymentRequest, autoAccept });
+  const { client, paymentRequest, autoAccept, shadow, ...report } = params;
+  const response = await client.payments.submitPayment({
+    requestBody: paymentRequest,
+    autoAccept,
+    ...submitPaymentShadow(shadow),
+  });
   return reportPayment({ ...report, client, response });
 }
 

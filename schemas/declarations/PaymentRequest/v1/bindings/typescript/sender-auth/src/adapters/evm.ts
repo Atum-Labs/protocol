@@ -3,6 +3,7 @@ import {
   createPermitWitnessTransferFromPrehashWithDestination,
   hashPermitWitnessTransferFrom,
   PERMIT2_CONTRACT_ADDRESS,
+  permitTypedDataForSigning,
 } from '@atum-labs/evm-escrow-encoding';
 
 import type {
@@ -92,18 +93,21 @@ export const evmAdapter: ChainAdapter = {
     if (!signedMessage.message_prehash) {
       throw new Error('EVM adapter sign(): signed_messages[i].message_prehash is required');
     }
-    const prehash = JSON.parse(signedMessage.message_prehash);
+    // In the form ethers signs: a gateway (Go) writes an EIP712Domain entry and empty domain members.
+    const { domain, types, message } = permitTypedDataForSigning(
+      JSON.parse(signedMessage.message_prehash),
+    );
     // Verifiers rebuild the permit from the prehash while `message` carries the digest, so a
     // producer supplying two different permits would have us sign one and advertise the other.
     // Both fields are caller-controlled, so require them to agree before signing.
-    const prehashDigest = hashPermitWitnessTransferFrom(prehash);
+    const prehashDigest = hashPermitWitnessTransferFrom({ domain, types, message });
     if (prehashDigest.toLowerCase() !== signedMessage.message.toLowerCase()) {
       throw new Error(
         `EVM adapter sign(): message_prehash implies digest ${prehashDigest} but message is ${signedMessage.message}`,
       );
     }
     const wallet = new Wallet(privateKey);
-    return wallet.signTypedData(prehash.domain, prehash.types, prehash.message);
+    return wallet.signTypedData(domain, types, message);
   },
 
   recoverSigner(signed: SignedMessageInput, source: SourceRef): string {

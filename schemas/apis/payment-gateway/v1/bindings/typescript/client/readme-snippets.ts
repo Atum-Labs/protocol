@@ -34,6 +34,9 @@ import {
   encodeDirectDepositCalldata,
   deriveDirectDeposit,
   createStellarDelegate,
+  submitPaymentShadow,
+  serverPreparedPaymentShadow,
+  PreparedPaymentMismatchError,
   type DirectDepositPaymentRequest,
   type TronWebLike,
   type ConfirmationOptions,
@@ -408,3 +411,30 @@ export async function stellarSetup() {
   });
   return epoch;
 }
+
+// --- Having the gateway prepare a payment ------------------------------------------
+export async function serverPrepare() {
+  const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
+  const { paymentRequest } = await client.preparePaymentOnServer({
+    depositor,
+    fulfillmentAmount: '100000',
+    maxSourceAmount: '101000',
+    sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+    destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+    requestId: 'order-1234',
+  });
+  const signer = createSenderSigner('eip155:42161', {
+    provider: 'raw',
+    privateKey: process.env.PRIVATE_KEY ?? '',
+    pinnedAddress: depositor,
+  });
+  const signed = await signPaymentRequest(paymentRequest, signer);
+  await client.payments.submitPayment({
+    requestBody: signed,
+    ...submitPaymentShadow(serverPreparedPaymentShadow(signed)),
+  });
+}
+
+// Not in the README's code, which only names it: the error a caller catches.
+void PreparedPaymentMismatchError;

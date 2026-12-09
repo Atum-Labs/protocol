@@ -13,6 +13,7 @@ import {
 } from '@atum-labs/turnkey-signer';
 import type { TurnkeyClient, Logger, Meter } from '@atum-labs/turnkey-signer';
 import { TypedDataEncoder } from 'ethers';
+import { permitTypedDataForSigning } from '@atum-labs/evm-escrow-encoding';
 // The signer's own typed-data triple, not ethers' — this function exists to feed
 // `signer.signTypedData`, so it should name the types that call actually accepts.
 // (ethers' domain is the wider of the two, so it still accepts what we hand it.)
@@ -231,14 +232,20 @@ function parsePrehash(
   }
   // We sign the prehash but `message` is what downstream verifiers read, and both are caller
   // supplied, so require them to agree. Go-built prehashes carry an explicit EIP712Domain entry
-  // that ethers derives itself and rejects as unused, so drop it before hashing.
-  const { EIP712Domain: _derived, ...structTypes } = parsed.types as Record<string, unknown>;
+  // that ethers derives itself and rejects as unused, and write unset domain members as empty
+  // strings that go-ethereum leaves out of the hash; permitTypedDataForSigning turns them into the
+  // form ethers hashes and signs.
+  const signable = permitTypedDataForSigning({
+    domain: parsed.domain,
+    types: parsed.types,
+    message: parsed.message,
+  });
   // The three casts below are the one boundary where runtime-validated shapes become the
   // signer's static types. isObject has proven each is a non-array object; nothing beyond
   // that is knowable from caller-supplied JSON, and ethers validates the rest itself.
-  const domain = parsed.domain as TypedDataDomain;
-  const types = structTypes as TypedDataTypes;
-  const message = parsed.message as Record<string, unknown>;
+  const domain = signable.domain as TypedDataDomain;
+  const types = signable.types as TypedDataTypes;
+  const message = signable.message;
   const prehashDigest = TypedDataEncoder.hash(domain, types, message);
   if (prehashDigest.toLowerCase() !== advertisedDigest.toLowerCase()) {
     throw new Error(

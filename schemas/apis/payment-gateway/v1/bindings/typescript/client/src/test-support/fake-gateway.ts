@@ -124,6 +124,12 @@ export const ROUTES: Route[] = [
     requestSchema: 'AwardRequest',
     responseSchema: 'PaymentResponse',
   },
+  {
+    method: 'POST',
+    path: '/v1/payments/prepare',
+    requestSchema: 'PreparePaymentRequest',
+    responseSchema: 'PreparePaymentResponse',
+  },
 ];
 
 /** What the fake saw, for a test to assert on — including what it refused and why. */
@@ -132,6 +138,8 @@ export interface RecordedRequest {
   /** Path with the query string stripped. */
   path: string;
   query: Record<string, string>;
+  /** Request headers, names lowercased. */
+  headers: Record<string, string>;
   body?: unknown;
   /** The matched route's spec path template, or undefined for an unrouted request. */
   route?: string;
@@ -192,6 +200,11 @@ function defaultResponders(): Record<string, Responder> {
     'POST /v1/payments/awards': () => ({
       body: { payment_id: '0xpayment', status: 'pending', idempotent_replay: false },
     }),
+    // What every gateway but one answers today.
+    'POST /v1/payments/prepare': () => ({
+      status: 501,
+      body: { code: 'NOT_IMPLEMENTED', message: 'payment preparation is not available' },
+    }),
   };
 }
 
@@ -230,6 +243,12 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
         method: req.method ?? 'GET',
         path: url.pathname,
         query: Object.fromEntries(url.searchParams),
+        headers: Object.fromEntries(
+          Object.entries(req.headers).map(([name, value]) => [
+            name,
+            Array.isArray(value) ? value.join(', ') : String(value),
+          ]),
+        ),
       };
       requests.push(recorded);
 
@@ -275,11 +294,15 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
       // Answered rather than thrown: throwing here would leave the client waiting on a connection
       // that never completes, which surfaces as a test timeout instead of a readable failure.
       if (!options.allowInvalidResponses) {
-        const validate = contractValidator(match.route.responseSchema);
+        // An error is answered in the contract's error shape, not the operation's.
+        const validate = contractValidator(
+          status >= 400 ? 'ErrorResponse' : match.route.responseSchema,
+        );
         if (!validate(body)) {
           recorded.violation =
             `response for ${match.route.method} ${match.route.path} does not satisfy ` +
-            `${match.route.responseSchema}: ${describeViolations(validate)}`;
+            `${status >= 400 ? 'ErrorResponse' : match.route.responseSchema}: ` +
+            describeViolations(validate);
           return send(res, 500, {
             code: 'FAKE_GATEWAY_INVALID_RESPONSE',
             message: `fake-gateway refused to serve an off-contract response — ${recorded.violation}`,

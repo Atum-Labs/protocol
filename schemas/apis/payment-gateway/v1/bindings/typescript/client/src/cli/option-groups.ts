@@ -30,6 +30,7 @@ export const BUILD_ONLY_OPTIONS = [
   '--stellar-rpc-url',
   '--stellar-delegate-epoch',
   '--delegate-signer',
+  '--server-prepare',
 ] as const;
 
 /** Old spellings, accepted but left out of the help, refused with --submit like what they alias. */
