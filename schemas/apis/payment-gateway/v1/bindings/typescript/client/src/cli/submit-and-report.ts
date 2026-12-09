@@ -48,9 +48,9 @@ export interface SubmitAndReportParams extends Omit<ReportPaymentParams, 'client
   /**
    * The depositRequestHash shadow to send with the submit, such as
    * `serverPreparedPaymentShadow` for a request the gateway prepared. Absent, the client sends its
-   * own (`sdk-ts`).
+   * own (`sdk-ts`); `null` sends neither header.
    */
-  shadow?: DepositRequestHashShadow;
+  shadow?: DepositRequestHashShadow | null;
 }
 
 export interface ReportPaymentParams {

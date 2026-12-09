@@ -972,7 +972,7 @@ export interface PreparedDirectDeposit {
 export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   /**
    * The payments calls. `submitPayment` also sends this SDK's `X-Atum-Producer` and
-   * `X-Atum-Deposit-Request-Hash-V2` unless the call names an `xAtumProducer`; they are used for
+   * `X-Atum-Deposit-Request-Hash-V2` unless the call sets the `xAtumProducer` key; they are used for
    * compatibility diagnostics only and never change how the payment is processed.
    */
   declare readonly payments: ShadowingPaymentsService;
@@ -1143,9 +1143,10 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     // below can name the line to look for.
     const gatewayRequestId = newGatewayRequestId();
     // The response header the submit's shadow echoes; the generated service returns the body only.
-    let depositRequestHashV2: string | undefined;
+    // Undefined until the response is seen, then the header or null.
+    let depositRequestHashV2: string | null | undefined;
     const observed = withResponseObserver(this.request, (r) => {
-      depositRequestHashV2 = responseHeader(r, 'X-Atum-Deposit-Request-Hash-V2');
+      depositRequestHashV2 = responseHeader(r, 'X-Atum-Deposit-Request-Hash-V2') ?? null;
     });
     const prepare = new PaymentsService(withHeader(observed, 'X-Request-ID', gatewayRequestId));
     const now = params.now ?? Date.now;

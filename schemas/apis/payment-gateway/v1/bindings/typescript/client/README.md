@@ -850,7 +850,8 @@ await client.payments.submitPayment({
 
 `serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
 gateway returned with the prepared request, so the gateway can compare what it prepared with what
-it receives. These headers are diagnostic only.
+it receives. On a transport that does not run response interceptors the response is not seen, and it
+sends neither header. These headers are diagnostic only.
 
 `send-payment --server-prepare` does the same from the command line.
 

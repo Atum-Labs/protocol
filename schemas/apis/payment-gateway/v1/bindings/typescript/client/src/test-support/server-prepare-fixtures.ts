@@ -118,7 +118,8 @@ export interface RecordedCall {
  * A client whose gateway serves a fixture: GET /v1/defaults from the captured bodies, each passed
  * through `defaults` first, and POST /v1/payments/prepare from `prepare`, by default the captured
  * response, with `prepareHeaders`, by default the captured X-Atum-Deposit-Request-Hash-V2. Like
- * the axios transport, prepare's response passes through the client's response interceptors.
+ * the axios transport, prepare's response passes through the client's response interceptors,
+ * unless `interceptors` is false, as for a transport that does not run them.
  * POST /v1/payments accepts anything. Either may throw to fail its request. Every request is
  * recorded in `calls`, in order.
  */
@@ -130,10 +131,12 @@ export function fixtureGateway(
     prepareHeaders = {
       'x-atum-deposit-request-hash-v2': FIXTURES[version].prepare.deposit_request_hash_v2_header,
     },
+    interceptors = true,
   }: {
     prepare?: (body: unknown) => unknown;
     defaults?: (body: Record<string, unknown>, chainId: string) => unknown;
     prepareHeaders?: Record<string, string>;
+    interceptors?: boolean;
   } = {},
 ): { client: PaymentGatewayClient; calls: RecordedCall[] } {
   const captured = FIXTURES[version].defaults as Record<string, Record<string, unknown>>;
@@ -160,7 +163,8 @@ export function fixtureGateway(
               headers: { ...prepareHeaders },
               config: { headers: { ...(options.headers as Record<string, string> | undefined) } },
             } as unknown as AxiosResponse;
-            const observed = this.config.interceptors.response._fns.reduce<Promise<AxiosResponse>>(
+            const fns = interceptors ? this.config.interceptors.response._fns : [];
+            const observed = fns.reduce<Promise<AxiosResponse>>(
               async (prior, fn) => fn(await prior),
               Promise.resolve(response),
             );

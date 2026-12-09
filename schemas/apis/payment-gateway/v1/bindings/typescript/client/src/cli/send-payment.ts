@@ -364,7 +364,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 shadow: serverPreparedPaymentShadow(
                   typeof options.serverPrepared === 'string'
                     ? { depositRequestHashV2: options.serverPrepared }
-                    : {},
+                    : { depositRequestHashV2: null },
                 ),
               }
             : {}),

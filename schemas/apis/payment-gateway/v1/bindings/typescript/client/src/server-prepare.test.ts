@@ -410,9 +410,27 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
       ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
     });
 
+    expect(prepared.depositRequestHashV2).toBeNull();
     const [submit] = calls.filter((c) => c.method === 'POST' && c.url === '/v1/payments');
     expect(submit!.headers['X-Atum-Producer']).toBe('prepare');
     // The generated service lists the header unset; the transport sends only defined values.
+    expect(submit!.headers['X-Atum-Deposit-Request-Hash-V2']).toBeUndefined();
+  });
+
+  it('sends no shadow when the transport never showed it the prepare response', async () => {
+    const f = await fixtureCase('v2');
+    const { client, calls } = fixtureGateway('v2', { interceptors: false });
+
+    const prepared = await client.preparePaymentOnServer(paramsOf(f));
+    await client.payments.submitPayment({
+      requestBody: prepared.paymentRequest,
+      ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
+    });
+
+    expect(prepared).not.toHaveProperty('depositRequestHashV2');
+    const [submit] = calls.filter((c) => c.method === 'POST' && c.url === '/v1/payments');
+    // Neither `prepare` without a v2, which reads as a refusal, nor the SDK's own `sdk-ts`.
+    expect(submit!.headers['X-Atum-Producer']).toBeUndefined();
     expect(submit!.headers['X-Atum-Deposit-Request-Hash-V2']).toBeUndefined();
   });
 

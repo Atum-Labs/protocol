@@ -57,10 +57,11 @@ export interface VerifiedPreparedPayment {
   depositRequestHashVersion: 1 | 2;
   /**
    * The `X-Atum-Deposit-Request-Hash-V2` header the gateway sent with the prepared request, for
-   * `serverPreparedPaymentShadow`. Diagnostic only and not checked; absent when the gateway sent
-   * none or the transport does not run response interceptors.
+   * `serverPreparedPaymentShadow`. Diagnostic only and not checked. `null` when the response came
+   * without it; absent when the response was not seen, on a transport that does not run response
+   * interceptors.
    */
-  depositRequestHashV2?: string;
+  depositRequestHashV2?: string | null;
 }
 
 /**
