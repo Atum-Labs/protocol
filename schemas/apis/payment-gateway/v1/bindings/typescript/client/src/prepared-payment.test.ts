@@ -187,19 +187,41 @@ describe('verifyPreparedPayment', () => {
   describe('version', () => {
     const [major, minor] = PAYMENT_REQUEST_VERSION.split('.').map(Number) as [number, number];
 
-    // The version is in the depositRequestHash v2 preimage, so these use the v1 fixture, whose
-    // deposit commits only to the request id.
-    it("accepts this build's version and a lower minor", async () => {
-      const f = await fixtureCase('v1');
-      for (const version of [PAYMENT_REQUEST_VERSION, `${major}.${minor - 1}`]) {
-        const response = structuredClone(f.response);
-        response.payment_request.version = version;
-        expect(() => verifyPreparedPayment(response, expectationsOf(f))).not.toThrow();
-      }
+    // Neither depositRequestHash version hashes `version`, so either fixture's deposit still
+    // commits to the request with it changed.
+    it.each(['v1', 'v2'] as const)(
+      "accepts this build's version, a lower minor and a higher one on the %s fixture",
+      async (fixture) => {
+        const f = await fixtureCase(fixture);
+        for (const version of [
+          PAYMENT_REQUEST_VERSION,
+          `${major}.${minor - 1}`,
+          `${major}.${minor + 1}`,
+        ]) {
+          const response = structuredClone(f.response);
+          response.payment_request.version = version;
+          expect(() => verifyPreparedPayment(response, expectationsOf(f))).not.toThrow();
+        }
+      },
+    );
+
+    it('names the upgrade when a higher minor carries a member this build does not know', async () => {
+      const f = await fixtureCase('v2');
+
+      const refusal = refusalOf(f, (r) => {
+        r.payment_request.version = `${major}.${minor + 1}`;
+        r.payment_request.surcharge = {};
+      });
+
+      expect(refusal).toEqual(
+        expect.objectContaining({
+          field: 'payment_request',
+          message: expect.stringContaining('upgrade @atumlabs/payment-gateway-client'),
+        }),
+      );
     });
 
     it.each([
-      [`a higher minor`, `${major}.${minor + 1}`],
       ['another major', `${major + 1}.0`],
       ['no minor', `${major}`],
     ])('refuses %s', async (_, version) => {

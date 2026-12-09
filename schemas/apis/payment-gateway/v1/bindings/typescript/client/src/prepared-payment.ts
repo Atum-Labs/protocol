@@ -96,8 +96,8 @@ export class PreparedPaymentMismatchError extends Error {
 }
 
 /** Refuses unless `actual` is `expected`. */
-function requireEqual(field: string, expected: string, actual: string): void {
-  if (actual !== expected) throw new PreparedPaymentMismatchError(field, expected, actual);
+function requireEqual(field: string, expected: string, actual: string, detail?: string): void {
+  if (actual !== expected) throw new PreparedPaymentMismatchError(field, expected, actual, detail);
 }
 
 /** The steps a prepared request needs, in order: sign it, then submit it. */
@@ -180,10 +180,10 @@ const MEMBERS = {
 };
 
 /** Refuses unless `value` is an object with exactly `members`. */
-function requireMembers(field: string, members: string[], value: unknown): void {
+function requireMembers(field: string, members: string[], value: unknown, detail?: string): void {
   const actual = isObject(value) ? Object.keys(value).sort() : [];
   const expected = [...members].sort();
-  requireEqual(field, expected.join(','), actual.join(','));
+  requireEqual(field, expected.join(','), actual.join(','), detail);
 }
 
 /**
@@ -192,18 +192,26 @@ function requireMembers(field: string, members: string[], value: unknown): void 
  * than signed and submitted.
  */
 function checkMembers(request: Record<string, unknown>): void {
-  requireMembers('payment_request', MEMBERS.request, request);
-  requireMembers('payment_request.source', MEMBERS.asset, request.source);
+  // A request on a newer minor than this build can carry members this build does not know.
+  const minor = /^\d+\.(\d+)$/.exec(String(request?.version))?.[1];
+  const detail =
+    minor !== undefined && Number(minor) > Number(PAYMENT_REQUEST_VERSION.split('.')[1])
+      ? `the request is version ${String(request?.version)}, newer than this build's ` +
+        `${PAYMENT_REQUEST_VERSION}: upgrade @atumlabs/payment-gateway-client`
+      : undefined;
+  requireMembers('payment_request', MEMBERS.request, request, detail);
+  requireMembers('payment_request.source', MEMBERS.asset, request.source, detail);
   const destination = Array.isArray(request.destination) ? request.destination : [];
   destination.forEach((entry, i) =>
-    requireMembers(`payment_request.destination[${i}]`, MEMBERS.asset, entry),
+    requireMembers(`payment_request.destination[${i}]`, MEMBERS.asset, entry, detail),
   );
   requireMembers(
     'payment_request.fulfillment_verifier',
     MEMBERS.verifier,
     request.fulfillment_verifier,
+    detail,
   );
-  requireMembers('payment_request.sender_auth', MEMBERS.senderAuth, request.sender_auth);
+  requireMembers('payment_request.sender_auth', MEMBERS.senderAuth, request.sender_auth, detail);
   const senderAuth = request.sender_auth as { signed_messages?: unknown };
   const messages = Array.isArray(senderAuth.signed_messages) ? senderAuth.signed_messages : [];
   messages.forEach((entry, i) =>
@@ -211,25 +219,22 @@ function checkMembers(request: Record<string, unknown>): void {
       `payment_request.sender_auth.signed_messages[${i}]`,
       MEMBERS.signedMessage,
       entry,
+      detail,
     ),
   );
 }
 
 /**
- * The request's version is this build's major with a minor no higher than this build's. A gateway
- * pinned to an older minor builds an older version, which this build still reads; a higher minor
- * may carry a member this build does not know.
+ * The request's version is this build's major, at any minor. A minor adds members, and a member
+ * this build does not know is refused by {@link checkMembers}, which runs first; neither
+ * depositRequestHash version hashes `version`. So a gateway on a higher minor that emits nothing
+ * new still prepares requests this build signs.
  */
 function checkVersion(version: unknown): void {
-  const [major, minor] = PAYMENT_REQUEST_VERSION.split('.');
+  const [major] = PAYMENT_REQUEST_VERSION.split('.');
   const match = typeof version === 'string' ? /^(\d+)\.(\d+)$/.exec(version) : null;
-  if (!match || match[1] !== major || Number(match[2]) > Number(minor)) {
-    throw new PreparedPaymentMismatchError(
-      'version',
-      `${major}.0 to ${PAYMENT_REQUEST_VERSION}`,
-      String(version),
-      'upgrade @atumlabs/payment-gateway-client if the gateway is newer',
-    );
+  if (!match || match[1] !== major) {
+    throw new PreparedPaymentMismatchError('version', `${major}.x`, String(version));
   }
 }
 
