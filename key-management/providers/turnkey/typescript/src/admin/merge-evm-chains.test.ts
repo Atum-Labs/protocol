@@ -147,10 +147,24 @@ describe('mergeEvmChainPolicies', () => {
     });
   });
 
-  it('keeps a guard ahead of the calldata slice it protects', async () => {
-    const after = mergeEvmChainPolicies(await settlerLikeSet());
-    const transfer = byName(after, 'allowedErc20Recipients/transfer (evm)').condition;
-    expect(transfer.indexOf("eth.tx.function_signature == '0xa9059cbb'")).toBeLessThan(transfer.indexOf('eth.tx.data[34..74]'));
+  it.each([
+    ['slices', 'eth.tx.data[34..74]', 'eth.tx.data[34..80]'],
+    ['fields', 'eth.tx.gas > 1', 'eth.tx.value > 1'],
+  ])('refuses members that differ in %s, which would error the merged policy on every chain', (_k, a, b) => {
+    expect(() =>
+      mergeEvmChainPolicies([
+        { policyName: 'maxGasLimit (eip155:1)', effect: 'EFFECT_DENY', condition: `eth.tx.chain_id == 1 && ${a}` },
+        { policyName: 'maxGasLimit (eip155:2)', effect: 'EFFECT_DENY', condition: `eth.tx.chain_id == 2 && ${b}` },
+      ]),
+    ).toThrow(/differ in calldata slices or fields/);
+  });
+
+  it('refuses a member whose chain_id clause names another chain than its name', () => {
+    expect(() =>
+      mergeEvmChainPolicies([
+        { policyName: 'maxGasLimit (eip155:1)', effect: 'EFFECT_DENY', condition: 'eth.tx.chain_id == 10' },
+      ]),
+    ).toThrow(/names 10, not the chain in its name/);
   });
 
   it('takes the place of the first member, so the order of the set is stable', async () => {
@@ -176,6 +190,10 @@ describe('mergeEvmChainPolicies', () => {
         { policyName: 'maxGasLimit (eip155:1)', effect: 'EFFECT_DENY', condition: 'a == 1 && eth.tx.gas > 1' },
       ]),
     ).toThrow(/exactly one top-level chain_id clause/);
+  });
+
+  it('keeps a double-quoted && inside its clause', () => {
+    expect(splitTopLevelAnd('a == "x && y" && b')).toEqual(['a == "x && y"', 'b']);
   });
 
   it('refuses members that differ in effect', () => {
@@ -216,5 +234,6 @@ describe('splitTopLevelAnd', () => {
     expect(() => splitTopLevelAnd('a && && b')).toThrow(/Empty clause/);
     expect(() => splitTopLevelAnd('a && b || c')).toThrow(/Top-level \|\|/);
     expect(() => splitTopLevelAnd(') && (')).toThrow(/Unbalanced/);
+    expect(() => splitTopLevelAnd('a == "x')).toThrow(/Unbalanced/);
   });
 });

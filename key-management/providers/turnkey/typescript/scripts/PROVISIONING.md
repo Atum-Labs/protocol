@@ -179,7 +179,7 @@ Behavior:
 
 ### What each type emits
 
-**settler** (`buildSettlerPolicies` in `apply-policies.ts`) assembles:
+**settler** (`buildSettlerPolicies` in `settler-policy-set.ts`) assembles:
 
 - the raw-payload set (`buildSettlerRawPayloadPolicies`, see "Settler raw-payload rules" below):
   `allowSettlerIdentityTypedData`, per EVM chain `allowTransferWithAuthorizationTypedData` from

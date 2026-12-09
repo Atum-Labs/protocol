@@ -35,9 +35,13 @@ export function mergedEvmPolicyName(family: string): string {
  * so an apply can turn one live copy into it in place instead of needing a free slot.
  *
  * Each member's condition is split into its top-level `&&` clauses. The clauses every member
- * starts with are kept once, in front. The rest of each member stays in its own order, so a guard
- * that precedes a calldata slice still precedes it. Members whose remainder differs only by chain
- * share one disjunct with the chain clause ORed.
+ * starts with are kept once, in front. Members whose remainder differs only by chain share one
+ * disjunct with the chain clause ORed.
+ *
+ * Turnkey does not short-circuit `&&` or `||`, and a calldata slice out of range errors the whole
+ * condition. So the merged policy matches the per-chain set only because every member slices the
+ * same extents and reads the same fields: no request errors on one chain's disjunct and not on
+ * another's. The merge refuses a family whose members differ there.
  */
 export function mergeEvmChainPolicies(policies: readonly PolicyDefinition[]): PolicyDefinition[] {
   const families = new Set<string>(MERGED_EVM_FAMILIES);
@@ -69,6 +73,12 @@ function mergeFamily(family: string, members: readonly PolicyDefinition[]): Poli
     if (p.effect !== first.effect || (p.consensus ?? '') !== (first.consensus ?? '')) {
       throw new Error(`${family}: per-chain policies differ in effect or consensus, so they cannot merge.`);
     }
+    if (evaluationShape(p.condition) !== evaluationShape(first.condition)) {
+      throw new Error(
+        `${family}: per-chain policies differ in calldata slices or fields, so one chain's short ` +
+          `calldata would error the merged policy on every chain.`,
+      );
+    }
   }
   const split = members.map((p) => ({ name: p.policyName, clauses: splitTopLevelAnd(p.condition) }));
 
@@ -94,6 +104,10 @@ function mergeFamily(family: string, members: readonly PolicyDefinition[]): Poli
       );
     }
     const [, field, chainId] = CHAIN_CLAUSE.exec(rest[chainAt]!)!;
+    const named = CHAIN_SCOPED_NAME.exec(s.name)![2]!;
+    if (named !== `eip155:${chainId}`) {
+      throw new Error(`${s.name}: its chain_id clause names ${chainId}, not the chain in its name.`);
+    }
     const shape = [...rest.slice(0, chainAt), `${field} == ?`, ...rest.slice(chainAt + 1)];
     const key = JSON.stringify(shape);
     const d = disjuncts.get(key);
@@ -123,22 +137,31 @@ function mergeFamily(family: string, members: readonly PolicyDefinition[]): Poli
   };
 }
 
+const SLICE = /eth\.tx\.data\[\d+\.\.\d+\]/g;
+const FIELD = /\b(?:eth|tron|activity)\.[a-z_0-9.]+/g;
+
+/** The calldata slices and fields a condition reads, which decide the requests it errors on. */
+function evaluationShape(condition: string): string {
+  const unique = (re: RegExp) => [...new Set(condition.match(re) ?? [])].sort().join(',');
+  return `${unique(SLICE)}|${unique(FIELD)}`;
+}
+
 /**
- * Split a condition on `&&` at the top level: outside parentheses, brackets and single-quoted
- * strings. Throws on unbalanced input or a top-level `||` rather than merge a condition it misread.
+ * Split a condition on `&&` at the top level: outside parentheses, brackets and quoted strings.
+ * Throws on unbalanced input or a top-level `||` rather than merge a condition it misread.
  */
 export function splitTopLevelAnd(condition: string): string[] {
   const parts: string[] = [];
   let depth = 0;
-  let inString = false;
+  let quote: string | undefined;
   let start = 0;
   for (let i = 0; i < condition.length; i++) {
     const ch = condition[i];
-    if (inString) {
-      if (ch === "'") inString = false;
+    if (quote) {
+      if (ch === quote) quote = undefined;
       continue;
     }
-    if (ch === "'") inString = true;
+    if (ch === "'" || ch === '"') quote = ch;
     else if (ch === '(' || ch === '[') depth++;
     else if (ch === ')' || ch === ']') {
       depth--;
@@ -151,7 +174,7 @@ export function splitTopLevelAnd(condition: string): string[] {
       i++;
     }
   }
-  if (depth !== 0 || inString) throw new Error(`Unbalanced condition: ${condition}`);
+  if (depth !== 0 || quote) throw new Error(`Unbalanced condition: ${condition}`);
   parts.push(condition.slice(start).trim());
   if (parts.some((p) => p === '')) throw new Error(`Empty clause in condition: ${condition}`);
   return parts;
