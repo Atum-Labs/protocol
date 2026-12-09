@@ -604,6 +604,22 @@ describe('verifyPreparedPayment', () => {
     expect(refusalOf(f, mutate)).toEqual(mismatch(field));
   });
 
+  it('refuses a request the strict reader refuses, even where a v1 match would pass', async () => {
+    // The defaults list only v1, so a reader that fell back to v1 on a strict refusal would accept it.
+    const f = await fixtureCase('v1');
+
+    const refusal = refusalOf(f, (r) => {
+      r.payment_request.max_source_amount = Number(r.payment_request.max_source_amount);
+    });
+
+    expect(refusal).toEqual(
+      expect.objectContaining({
+        field: 'sender_auth',
+        message: expect.stringContaining('request_malformed'),
+      }),
+    );
+  });
+
   it('refuses a commitment check that returns anything but verified', async () => {
     const f = await fixtureCase('v2');
     const spy = jest
