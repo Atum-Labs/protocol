@@ -311,6 +311,20 @@
       "content_hash": "0x1632ad6ed198c279261aceb82c6746a890b7127ca12e4ec14b3503e957a62d25"
     },
     {
+      "name": "reason-PAYER_NOT_SERVED",
+      "declaration": {
+        "@context": [
+          "https://schemas.atum.network/declarations/BidDecline/v1/context.jsonld"
+        ],
+        "issued_at": "2026-10-13T12:00:00.000Z",
+        "message": "declined: PAYER_NOT_SERVED",
+        "payment_id": "0x1234abcd5678ef901234abcd5678ef901234abcd5678ef901234abcd5678ef90",
+        "quote_request_id": "",
+        "reason_code": "PAYER_NOT_SERVED"
+      },
+      "content_hash": "0x32885a425cf211575b25352912b9fb37d68f7b9d6444380f3285c36d1bba4393"
+    },
+    {
       "name": "reason-SOURCE_AMOUNT_BELOW_FEE_MINIMUM-with-min_source_amount",
       "declaration": {
         "@context": [

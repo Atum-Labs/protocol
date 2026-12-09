@@ -515,6 +515,12 @@ enum DeclineReason {
   // amount, or max_source_amount when it caps the quote.
   DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23;
 
+  // The settler bids only for a fixed set of payers, and the request's payer (its source account
+  // on its source chain) is not one of them. The same request gets the same answer from this
+  // settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+  // projection tells the payer to contact support.
+  DECLINE_REASON_PAYER_NOT_SERVED = 24;
+
   reserved 6, 16;
   reserved "DECLINE_REASON_NOT_CONFIGURED", "DECLINE_REASON_UNSUPPORTED_ESCROW";
 }

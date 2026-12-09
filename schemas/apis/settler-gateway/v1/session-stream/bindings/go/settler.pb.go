@@ -300,6 +300,11 @@ const (
 	// lowest source amount the settler's fee terms would accept. The requester raises the payment
 	// amount, or max_source_amount when it caps the quote.
 	DeclineReason_DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM DeclineReason = 23
+	// The settler bids only for a fixed set of payers, and the request's payer (its source account
+	// on its source chain) is not one of them. The same request gets the same answer from this
+	// settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+	// projection tells the payer to contact support.
+	DeclineReason_DECLINE_REASON_PAYER_NOT_SERVED DeclineReason = 24
 )
 
 // Enum value maps for DeclineReason.
@@ -327,6 +332,7 @@ var (
 		21: "DECLINE_REASON_ASSET_PAUSED",
 		22: "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED",
 		23: "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+		24: "DECLINE_REASON_PAYER_NOT_SERVED",
 	}
 	DeclineReason_value = map[string]int32{
 		"DECLINE_REASON_UNSPECIFIED":                     0,
@@ -351,6 +357,7 @@ var (
 		"DECLINE_REASON_ASSET_PAUSED":                    21,
 		"DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED":  22,
 		"DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM": 23,
+		"DECLINE_REASON_PAYER_NOT_SERVED":                24,
 	}
 )
 
@@ -2435,7 +2442,7 @@ const file_settler_proto_rawDesc = "" +
 	"\x1fSETTLEMENT_STEP_OUTCOME_SUCCESS\x10\x01\x12!\n" +
 	"\x1dSETTLEMENT_STEP_OUTCOME_ERROR\x10\x02\x12)\n" +
 	"%SETTLEMENT_STEP_OUTCOME_INDETERMINATE\x10\x03\x12&\n" +
-	"\"SETTLEMENT_STEP_OUTCOME_FINALIZING\x10\x04*\xd8\a\n" +
+	"\"SETTLEMENT_STEP_OUTCOME_FINALIZING\x10\x04*\xfd\a\n" +
 	"\rDeclineReason\x12\x1e\n" +
 	"\x1aDECLINE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!DECLINE_REASON_DEADLINE_TOO_SHORT\x10\x01\x12(\n" +
@@ -2459,7 +2466,8 @@ const file_settler_proto_rawDesc = "" +
 	"%DECLINE_REASON_QUOTE_WINDOW_TOO_SHORT\x10\x14\x12\x1f\n" +
 	"\x1bDECLINE_REASON_ASSET_PAUSED\x10\x15\x121\n" +
 	"-DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED\x10\x16\x122\n" +
-	".DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM\x10\x17\"\x04\b\x06\x10\x06\"\x04\b\x10\x10\x10*\x1dDECLINE_REASON_NOT_CONFIGURED*!DECLINE_REASON_UNSUPPORTED_ESCROW2o\n" +
+	".DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM\x10\x17\x12#\n" +
+	"\x1fDECLINE_REASON_PAYER_NOT_SERVED\x10\x18\"\x04\b\x06\x10\x06\"\x04\b\x10\x10\x10*\x1dDECLINE_REASON_NOT_CONFIGURED*!DECLINE_REASON_UNSUPPORTED_ESCROW2o\n" +
 	"\x15SettlerGatewayService\x12V\n" +
 	"\rSessionStream\x12\x1f.atum.settler.v1.SessionRequest\x1a .atum.settler.v1.SessionResponse(\x010\x01BdZbgithub.com/atum-labs/protocol/schemas/apis/settler-gateway/v1/session-stream/bindings/go;settlerv1b\x06proto3"
 

@@ -109,3 +109,16 @@ test('newer reasons project to their own codes and retry advice', () => {
     }
   }
 });
+
+test('PAYER_NOT_SERVED projects to its own code, never to contact support', () => {
+  // A settler serving a fixed set of payers declines every other payer by design. Under
+  // HOOK_DECLINED the payer was told to contact support; the message names no one.
+  const pub = reasonFor('PAYER_NOT_SERVED');
+  assert.strictEqual(pub.code, 'PAYER_NOT_SERVED');
+  assert.strictEqual(pub.retry_classification, 'NOT_RETRYABLE_FIX_REQUEST');
+  assert.ok(pub.docs_url.endsWith('#payer-not-served'), `docs_url ${pub.docs_url} does not end in #payer-not-served`);
+  assert.ok(pub.message.includes('fixed set of payers'), `message does not say why: ${pub.message}`);
+  const hook = reasonFor('HOOK_DECLINED');
+  assert.notStrictEqual(pub.code, hook.code);
+  assert.notStrictEqual(pub.retry_classification, hook.retry_classification);
+});
