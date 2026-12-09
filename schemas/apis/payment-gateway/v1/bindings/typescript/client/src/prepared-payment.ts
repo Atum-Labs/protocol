@@ -44,10 +44,13 @@ export interface PreparedPaymentExpectations extends PreparedPaymentTerms {
   receivedAt: Date;
 }
 
-/** A prepared request that passed {@link verifyPreparedPayment}, ready to sign. */
+/**
+ * A prepared request that passed {@link verifyPreparedPayment}, ready to sign. It omits the
+ * response's `request_hash`, which is not checked against the request: derive an identity
+ * envelope's challenge with `computeRequestHash` from `@atum-labs/payment-gateway-client/signing`.
+ */
 export interface VerifiedPreparedPayment {
   paymentRequest: PaymentRequest;
-  requestHash: string;
   nextSteps: PrepareNextStep[];
   submitEndpoint: PreparePaymentResponse['submit_endpoint'];
   /** The depositRequestHash version the permit's witness commits to. */
@@ -517,7 +520,6 @@ export function verifyPreparedPayment(
   }
   return {
     paymentRequest: response.payment_request,
-    requestHash: response.request_hash,
     nextSteps: response.next_steps,
     submitEndpoint: response.submit_endpoint,
     depositRequestHashVersion: version,

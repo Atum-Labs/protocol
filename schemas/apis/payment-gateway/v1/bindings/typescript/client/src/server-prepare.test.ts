@@ -110,7 +110,8 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
       const prepared = await client.preparePaymentOnServer(paramsOf(f));
 
       expect(prepared.paymentRequest).toEqual(f.response.payment_request);
-      expect(prepared.requestHash).toBe(f.response.request_hash);
+      // @ts-expect-error request_hash is not checked against the request, so it is not returned
+      expect(prepared.requestHash).toBeUndefined();
       expect(prepared.depositRequestHashVersion).toBe(version === 'v2' ? 2 : 1);
       const prepare = calls.filter((c) => c.url === '/v1/payments/prepare');
       expect(prepare.map((c) => c.body)).toEqual([
