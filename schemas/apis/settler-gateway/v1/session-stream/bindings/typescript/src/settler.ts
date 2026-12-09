@@ -962,6 +962,8 @@ export interface SettlementResult {
    * when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
    * not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
    * the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+   * At most 8 KiB of UTF-8: a gateway treats a larger verdict as missing. The object is
+   * FulfillmentVerdict in schemas/apis/veri-fill/v1/openapi.yaml.
    */
   fulfillmentVerdictJson: string;
 }
