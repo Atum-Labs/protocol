@@ -821,6 +821,11 @@ and exact amounts, the corridor addresses, the Permit2 (token, cap, spender, res
 the nonce derived from the request id and depositor), the deadlines, and the deposit commitment. A request that
 differs throws `PreparedPaymentMismatchError` naming the field, and nothing is signed.
 
+The quote deadline is checked against this machine's clock: it must fall within the auction window
+of when the call was sent and answered, give or take 2 minutes. On a machine whose clock is off by
+more than that, every prepared request is refused at `quote_deadline`; set the clock right, or pass
+a trusted clock as `now`. `send-payment --server-prepare` uses the system clock.
+
 Amounts are in the token's smallest units, as everywhere else; they are sent as whole tokens with
 the decimals the gateway lists for the token (`readTokenDecimals`), and a token it lists none for is
 refused. Not every gateway prepares payments; one that does not answers `501`.
