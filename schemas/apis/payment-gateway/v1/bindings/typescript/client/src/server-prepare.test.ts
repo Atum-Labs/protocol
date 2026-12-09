@@ -228,6 +228,64 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
     ]);
   });
 
+  describe('resolvedDefaults', () => {
+    const otherAddress = '0x' + '5'.repeat(40);
+
+    it('checks the prepared corridor against a pinned source, not what the gateway publishes', async () => {
+      const f = await fixtureCase('v1');
+      const { client } = fixtureGateway('v1');
+
+      await expect(
+        client.preparePaymentOnServer({
+          ...paramsOf(f),
+          resolvedDefaults: { source: { ...f.sourceDefaults, escrowContract: otherAddress } },
+        }),
+      ).rejects.toThrow(expect.objectContaining({ field: 'escrow_contract_address' }));
+    });
+
+    it("checks the prepared fulfillment proxy against a pinned destination's", async () => {
+      const f = await fixtureCase('v1');
+      const { client } = fixtureGateway('v1');
+
+      await expect(
+        client.preparePaymentOnServer({
+          ...paramsOf(f),
+          resolvedDefaults: { destination: { fulfillmentProxy: otherAddress } },
+        }),
+      ).rejects.toThrow(expect.objectContaining({ field: 'fulfillment_proxy' }));
+    });
+
+    it('reads the depositRequestHash versions from the gateway when the pinned source has none', async () => {
+      const f = await fixtureCase('v2');
+      const { client } = fixtureGateway('v2');
+      const pinned = {
+        ...f.sourceDefaults,
+        depositRequestHashVersion: undefined,
+        depositRequestHashVersions: undefined,
+      };
+
+      const prepared = await client.preparePaymentOnServer({
+        ...paramsOf(f),
+        resolvedDefaults: { source: pinned },
+      });
+
+      expect(prepared.depositRequestHashVersion).toBe(2);
+    });
+
+    it('reads neither corridor from the gateway when both sides are pinned with versions', async () => {
+      const f = await fixtureCase('v2');
+      const { client } = fixtureGateway('v2');
+      const fetchChainDefaults = jest.spyOn(client, 'fetchChainDefaults');
+
+      await client.preparePaymentOnServer({
+        ...paramsOf(f),
+        resolvedDefaults: { source: f.sourceDefaults, destination: f.destinationDefaults },
+      });
+
+      expect(fetchChainDefaults).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(['source', 'destination'] as const)(
     'refuses a %s token the gateway lists no decimals for, before preparing',
     async (leg) => {

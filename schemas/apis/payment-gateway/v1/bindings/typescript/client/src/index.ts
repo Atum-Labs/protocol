@@ -25,6 +25,7 @@ import {
   assertServerPreparable,
   listedDecimals,
   newGatewayRequestId,
+  pinnedSourceDefaults,
   unitsToDecimal,
   withHeader,
   type ServerPreparePaymentParams,
@@ -1128,8 +1129,12 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     ]);
     // Read last before prepare, so a rotation has the least time to land between the two.
     const [sourceDefaults, destinationDefaults] = await Promise.all([
-      this.fetchChainDefaults(sourceChainId),
-      this.fetchChainDefaults(destinationChainId),
+      params.resolvedDefaults?.source
+        ? pinnedSourceDefaults(params.resolvedDefaults.source, () =>
+            this.fetchChainDefaults(sourceChainId),
+          )
+        : this.fetchChainDefaults(sourceChainId),
+      params.resolvedDefaults?.destination ?? this.fetchChainDefaults(destinationChainId),
     ]);
 
     // Sent as X-Request-ID, which the gateway logs the call under and echoes back, so a refusal

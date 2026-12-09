@@ -36,8 +36,8 @@ export interface PreparedPaymentTerms {
 export interface PreparedPaymentExpectations extends PreparedPaymentTerms {
   /** GET /v1/defaults for the source chain. */
   sourceDefaults: ChainDefaults;
-  /** GET /v1/defaults for the destination chain. */
-  destinationDefaults: ChainDefaults;
+  /** GET /v1/defaults for the destination chain; only its fulfillment proxy is checked. */
+  destinationDefaults: Pick<ChainDefaults, 'fulfillmentProxy'>;
   /** When the prepare request was sent, by the caller's clock. */
   sentAt: Date;
   /** When its response was received, by the caller's clock. */
@@ -262,7 +262,7 @@ function checkTerms(request: PaymentRequest, terms: PreparedPaymentTerms): void 
 function checkCorridor(
   request: PaymentRequest,
   source: ChainDefaults,
-  destination: ChainDefaults,
+  destination: Pick<ChainDefaults, 'fulfillmentProxy'>,
 ): void {
   requireAddress('escrow_contract_address', source.escrowContract, request.escrow_contract_address);
   requireAddress('quote_selector', source.quoteSelector, request.quote_selector);

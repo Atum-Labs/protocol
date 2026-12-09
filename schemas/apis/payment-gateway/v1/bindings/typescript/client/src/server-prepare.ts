@@ -2,6 +2,7 @@
 // inputs and the conversion of amounts to the decimal strings POST /v1/payments/prepare takes.
 
 import { ethers } from 'ethers';
+import type { ChainDefaults } from './chain-adapters';
 import type { BaseHttpRequest } from './generated/core/BaseHttpRequest';
 import type { PreparedPaymentTerms } from './prepared-payment';
 import { parseAssetIdentifier } from './asset-identifier';
@@ -73,6 +74,32 @@ export interface ServerPreparePaymentParams extends Omit<
   fulfillmentDeadlineSeconds?: number;
   /** The clock the quote deadline is checked by. Defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * Corridor addresses to check the prepared request against instead of the gateway's
+   * `GET /v1/defaults`, as `preparePaymentRequest` takes them, so a gateway that publishes and
+   * prepares the wrong corridor is refused. A pinned side is not fetched, except that a source
+   * pinned without a depositRequestHash version still reads the versions the gateway publishes.
+   */
+  resolvedDefaults?: {
+    source?: ChainDefaults;
+    destination?: Pick<ChainDefaults, 'fulfillmentProxy'>;
+  };
+}
+
+/**
+ * A pinned source's defaults, with the depositRequestHash versions `fetchPublished` reads when the
+ * pin names none, so a pin taken before the versions were published is not read as v1 only. The
+ * prepared permit's commitment is still checked at whichever version it names.
+ */
+export async function pinnedSourceDefaults(
+  pinned: ChainDefaults,
+  fetchPublished: () => Promise<ChainDefaults>,
+): Promise<ChainDefaults> {
+  if (pinned.depositRequestHashVersions != null || pinned.depositRequestHashVersion != null) {
+    return pinned;
+  }
+  const { depositRequestHashVersion, depositRequestHashVersions } = await fetchPublished();
+  return { ...pinned, depositRequestHashVersion, depositRequestHashVersions };
 }
 
 /** `http` with `name: value` added to every request's headers. */
