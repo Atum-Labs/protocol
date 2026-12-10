@@ -61,6 +61,7 @@ export {
   buildAllowStellarRawPayloadPolicy,
   buildDenyApproveToNonAllowedSpenderEvm,
   buildDenyApproveToNonAllowedSpenderTron,
+  dedupePolicies,
   deletePolicy,
   derivePoliciesFromAllowlist,
   listPolicies,
@@ -78,6 +79,13 @@ export type {
   TurnkeyAllowlistPolicy,
   TurnkeyPolicySummary,
 } from './policies';
+
+export {
+  MERGED_EVM_FAMILIES,
+  mergeEvmChainPolicies,
+  mergedEvmPolicyName,
+  splitTopLevelAnd,
+} from './merge-evm-chains';
 
 export { isStellarAccountId } from './stellar-address';
 

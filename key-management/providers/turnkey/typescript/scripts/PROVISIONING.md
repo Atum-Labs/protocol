@@ -172,14 +172,14 @@ Behavior:
 - **Idempotent by policy name.** A policy whose name already exists with the *same* effect,
   condition, and consensus is skipped.
 - **Drift is loud.** If a policy of the same name exists with a *different* condition, the run
-  fails and prints the diff before anything changes. Re-run with `--update` to replace the
-  drifted policies through a temporary copy, so no policy is ever absent.
+  fails and prints the diff before anything changes. Re-run with `--update` to update the
+  drifted policies in place, so no policy is ever absent.
 - **Credentials.** Applies with the sub-org root key (`TURNKEY_SUBORG_ROOT_API_*`). To read different
   env var names, add `--api-public-key-env NAME --api-private-key-env NAME`.
 
 ### What each type emits
 
-**settler** (`buildSettlerPolicies` in `apply-policies.ts`) assembles:
+**settler** (`buildSettlerPolicies` in `settler-policy-set.ts`) assembles:
 
 - the raw-payload set (`buildSettlerRawPayloadPolicies`, see "Settler raw-payload rules" below):
   `allowSettlerIdentityTypedData`, per EVM chain `allowTransferWithAuthorizationTypedData` from
@@ -196,14 +196,44 @@ Behavior:
   `allowedSpendersHex`;
 - optional recipient allowlists and gas/fee caps from the `extras` block (`buildExtrasPolicies`).
 
+Turnkey allows 100 policies per org, so the settler set merges these families into one policy each
+instead of one per EVM chain (`mergeEvmChainPolicies`): `allowSelfSendNonceBurn`, `maxNativeValue`,
+`maxGasLimit`, `maxFeePerGasWei`, `allowedErc20Recipients/transfer`,
+`allowedErc20Recipients/transferFrom`, `denyApproveToNonAllowedSpender` and
+`allowTransferWithAuthorizationTypedData`, each named `<family> (evm)`. Each chain keeps its own
+`chain_id` clause inside the merged condition, so one chain's tokens, spenders or caps never apply on
+another chain. `denyNoOpHash` names no chain and is emitted once. `allowedTo` stays per chain, so a
+condition that fails to evaluate refuses one chain, not all. A new EVM chain adds its `allowedTo`
+policy and clauses in the merged ones.
+
+The first apply after this change finds the per-chain copies live. Run it with `--update --prune`:
+`--update` turns one live copy of each family into the merged policy in place, and `--prune`
+deletes the other copies right after, before any new policy is created. Other stale policies are
+still deleted last, so each new policy the run adds takes a slot while they are live. The dry run
+prints `Most live at once during this run`: record it for each sub-org before applying. Above 100
+the apply refuses before writing anything. Split it then: apply once without the new policies,
+which deletes the per-chain copies, then apply the full config.
+
+The change is one way. The apply-policies before it creates every per-chain copy before it deletes
+the merged policies, so going back peaks at the old set plus 9, over 100 for every current settler
+org, and it refuses before writing anything. Do not delete merged policies by hand to make room:
+their DENYs would be absent until the copies exist. Fix forward instead. A corrected merge updates
+in place under the same name, and a family taken out of the merge creates its per-chain copies
+while the merged policy is live and deletes it last.
+
+Each new EVM chain adds one policy (`allowedTo`), or two with CoW hook pairs, and one clause in each
+merged policy. The settler orgs sit at 32 to 37 policies, so condition length will likely bind
+before the count: `denyApproveToNonAllowedSpender (evm)` grows by about 400 characters per chain.
+Past Turnkey's limit, split a merged family into one policy per group of chains.
+
 `allowedSelectorsByTo` (EVM and Tron) maps each `allowedTo` address to the 4-byte selectors it may be
 called with, or `'any'`. Without it an allowlisted token accepts every selector. Once a chain has the
 map, every `allowedTo` entry needs a key, and the chain may not also set `allowedSelectors` (that
 allow would admit its selectors on any address). Quote addresses and selectors: unquoted `0x` values
 are read as numbers and refused. A selector the settler signs that is missing from the map is a 403
 on that call, so dry-run first and run `turnkey:test-policies` after the apply. Adding or changing
-the map drifts `allowedTo (<chain>)`; `--update` replaces it through a temporary copy, so the chain
-always has an allow. apply-policies refuses a map that lets an address be called with an allowance
+the map drifts `allowedTo (<chain>)`; `--update` updates it in place, so the chain always has an
+allow. apply-policies refuses a map that lets an address be called with an allowance
 grant (approve, increaseAllowance, increaseApproval, approveAndCall, or `'any'`) unless that address
 is a token in the chain's `approveDeny` entry, since the grant could otherwise name any spender.
 
@@ -453,19 +483,21 @@ the old user, and its API key, before applying the new id. `--prune`
 refuses to delete a hook user's denies while `list_users` still lists that user, and refuses on any
 failed lookup, since that proves nothing.
 
-`--update` replaces a drifted policy, ALLOW or DENY, through a temporary copy named
-`<name> [replacing]`: it creates that copy, deletes the old one, creates the new one under the real
-name, then deletes the copy, so a copy of the policy is live at every step (Turnkey refuses two
-policies with one name). A missing DENY admits what it fenced, and a missing ALLOW refuses live
-signatures, which the settler treats as terminal. An interrupted run can leave the `[replacing]`
-copy. The next apply that goes through deletes it by itself, never while it is the only copy: it
-first makes sure the real copy is live (with `--update` if the old copy is still live and drifted).
-A live policy named `<emitted name> [replacing]` is treated as such a copy and deleted without
-`--prune`. Each replacement briefly holds one extra policy, and Turnkey refuses a create past 100
-policies per org ("Exceeded maximum number of policies: 100"). Stale policies are deleted last, so
-they count too. Apply works out the most policies live at once before writing and refuses a run
-that would pass 100, and the dry run prints that number beside the live count. Free slots with
-`turnkey:delete-policies` first. Never delete a `[replacing]` copy by hand, since it may be the
+`--update` rewrites a drifted policy, ALLOW or DENY, in place with one `UPDATE_POLICY_V2`
+activity, so it is never absent: a missing DENY admits what it fenced, and a missing ALLOW refuses
+live signatures, which the settler treats as terminal. An emitted policy whose name is not live and
+that `supersedes` a live policy of the same effect (a merged policy and its per-chain copies) takes
+that policy over in place too, under `--update`. An update cannot clear a consensus, so a policy
+whose consensus must go is replaced through a temporary copy named `<name> [replacing]` instead: it
+creates that copy, deletes the old one, creates the new one under the real name, then deletes the
+copy (Turnkey refuses two policies with one name). An interrupted run can leave the `[replacing]`
+copy. The next apply that goes through deletes it by itself once the real copy is live. A live
+policy named `<emitted name> [replacing]` is treated as such a copy and deleted without `--prune`.
+Turnkey refuses a create past 100 policies per org ("Exceeded maximum number of policies: 100").
+New policies and temporary copies count, in-place updates do not, and stale policies are deleted
+last, so they count too. Apply works out the most policies live at once before writing and refuses
+a run that would pass 100, and the dry run prints that number beside the live count. Free slots
+with `turnkey:delete-policies` first. Never delete a `[replacing]` copy by hand, since it may be the
 only live copy of that policy, and never run two applies against one sub-org at once.
 
 ### The sender set
@@ -485,7 +517,28 @@ only live copy of that policy, and never run two applies against one sub-org at 
 - three universal raw-signing denies: `denyNonTypedDataHashFunctions` (NO_OP, SHA256, KECCAK256),
   `denyAccountDelegationEncoding` (EIP-7702) and `denyBatchRawPayloads`;
 - per-chain `allowApproveToPermit2` allow, zero-native-value deny, gas/fee caps, and the Solana
-  program allowlist (system + SPL + escrow programs).
+  program allowlist (system + SPL + escrow programs);
+- optionally, per EVM chain listed under `senderExtras.originatorDeposit`, the two allows of an
+  originator-executed direct deposit: `allowApproveToEscrow` (`approve(spender, amount)` on an
+  allowlisted token, spender in the listed escrows, amount at most `maxAmount`) and
+  `allowDirectDepositToEscrow (<caip2>) [<n>]`, one policy per ABI-encoded destination length
+  (`directDeposit` on a listed escrow, selector `0xf0028919`, with token, amount, reserver, releaser
+  and destination bound; `n` is the calldata length in hex chars of a canonical call, `0x`
+  included, which is where the destination slice ends, and each policy holds only the destinations
+  of that length). A config without the block emits the same set as before, and a
+  chain not listed gets nothing. The zero-native-value deny and the gas/fee caps apply to both. The
+  listed escrows are their own list, not a subset of `escrows`, because the escrow that supports
+  `directDeposit` can be a different deployment from the Permit2 one; they never widen the Permit2
+  `spender` list. Check each one's bytecode for the `directDeposit` selector before listing it.
+  With `refundUnreserved: true` on the chain's entry it also emits
+  `allowRefundUnreservedFromEscrow (<caip2>)`: `refundUnreserved` on a listed escrow, selector
+  `0x9c52c24f`, so the wallet can take back its own deposit that was never reserved. Only the
+  escrow and the selector are bound: the escrow pays the refund to the caller, the depositor, and
+  only for an unreserved deposit that caller made, and binding the token or roles would strand a
+  deposit made before those lists changed. The allow lists the same escrows, so keep an escrow in
+  `escrows`, and the chain's block in place, while it holds unreserved deposits from this wallet.
+  Otherwise the agent key loses its refund path, and only the root user or re-adding the escrow
+  gets it back.
 
 Notes on this set:
 
@@ -538,6 +591,58 @@ Solana, release returns anything above it to the depositor. The depositor cannot
 `sourceAmount` itself. List it only for a sender that pays through Quote API awards, and keep that
 wallet's balance to what it pays. Adding it changes `allowPermit2DepositTypedData`, so a sub-org
 that already has the sender set applies it with `--update`.
+
+**The originator-deposit allows** (`senderExtras.originatorDeposit`, off unless listed) sign a
+transaction, not a typed-data struct, and bind it from calldata:
+
+- The escrows named here are the contracts the sender may approve and call, and nothing else checks
+  them: the builder validates only that each is a 20-byte address. A reviewer must compare each
+  with the deployment record (and its bytecode with the `directDeposit` selector), since a wrong
+  entry is an allow for an arbitrary contract.
+- `approve` is bound to an allowlisted token, a listed escrow as spender and an amount of at most
+  `maxAmount`. `maxAmount` is required, in token base units, one number per chain for every token on
+  it. The policy language has no numeric comparison on calldata, so the cap is a digit-by-digit
+  string test on the amount word. It is exact, not rounded.
+- `directDeposit` is bound to a listed escrow, an allowlisted token, an amount of at most
+  `maxAmount`, `witness.reserver` in `reservers`, `witness.releaser` in `releasers` and
+  `witness.destination` in `allowedDestinations`, the same lists the Permit2 allow binds. They are
+  read from calldata at fixed positions, which is sound only because the allow also pins the three
+  ABI offsets (`input` at 0x20, the witness at 0x80, the destination at 0x80) to the canonical
+  encoding; the escrow decodes through those offsets, which the caller otherwise picks.
+  `contract_call_args` is not used: it needs an uploaded ABI per contract and does not reliably fire.
+- Why the roles and destination are bound: `reserve` needs the reserver's signature over the settler
+  that is paid, and `release` the releaser's, each checked against the addresses in the deposit's
+  witness (`EscrowReserveLib.reserve`, `Escrow._consumeActiveDeposit`). A deposit that named a
+  reserver and a releaser the key holder controls could be reserved and released to an address of
+  their choosing, so a stolen key would drain the wallet. Bound as above, they must be Atum's.
+- **One deposit policy per destination length, and why.** Turnkey evaluates a slice past the end of
+  `eth.tx.data` as an error, `&&` and `||` do not short-circuit, and an ALLOW that errors does not
+  match. A single policy that ORed destinations of different lengths therefore matched only calls
+  as long as its longest alternative: measured on staging-testnet, a canonical call with an EVM
+  destination (906 chars) was refused, the same call plus 32 zero bytes (970) and a Solana-destination
+  call (970) were allowed. Each bucket's slices all end at its own `n`, so they are in range for the
+  calls it is meant to match. **Upgrading an already-applied sub-org:** the earlier single,
+  unsuffixed `allowDirectDepositToEscrow (<caip2>)` is not emitted any more, so it becomes stale.
+  Apply creates the `[n]` policies; the old one only ever matched calls at least as long as its
+  longest destination, which a bucket also matches, so it is dead weight, but delete it with
+  `--prune` (or `turnkey:delete-policies`) after the new ones are live. Adding a destination of a
+  length not yet seen adds a policy; removing the last one of a length leaves a stale policy.
+  Turnkey's documentation states no maximum number of policies per organization or condition length.
+- Trailing bytes after the destination are NOT bound: the policy language has no calldata length
+  test (an out-of-range slice is an error, indistinguishable from a mismatch), so a policy refuses a
+  call shorter than its destination slice but accepts extra bytes after it. Solidity's ABI decoder
+  for a `calldata` parameter reads only what its offsets point at and does not reject extra
+  trailing bytes, so they cannot change what is deposited (from the decoder's semantics; not
+  re-run against the escrow here, as the forge dependencies are not installed in this checkout).
+- Still unbound: `nonce` (replay protection only) and `witness.depositRequestHash` (a commitment the
+  settlement checks later; it directs no funds). The cap is per approve and per deposit, not
+  cumulative: a stolen key can repeat approve and deposit, each up to `maxAmount`, until the wallet
+  is empty, into a listed escrow, naming Atum's roles and an allowlisted destination, as on the
+  Permit2 path, where `permitted.amount` is also unbound.
+- Not live-verified. The slices use `eth.tx.data[a..b]` equality and `in` as the existing
+  approve policy does, but the long destination literal, the `||` groups and the single-digit
+  slices have only been checked against a local evaluator of the emitted grammar, not against
+  Turnkey. Run the `turnkey:test-policies` matrix before relying on them.
 
 `eth.eip_712.primary_type` carries more weight than it looks: it is what shuts out Permit2's
 `PermitSingle` / `PermitBatch` allowance modes and a bare `PermitTransferFrom`, each of which would
