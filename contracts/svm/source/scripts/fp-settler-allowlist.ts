@@ -24,6 +24,11 @@
  *     --allow-empty-allowlist is passed. For a v4 predecessor, disabling enforcement or removing
  *     the last settler also requires --confirm-v2-drained.
  *   - The allowlist is capped at MAX_AUTHORIZED_SETTLERS (16) and lives inline in ProtocolConfig.
+ *   - The program comes from Anchor.toml and the target IDL, which name the v2 proxy once the tree is set up
+ *     for it (deploy README STEP 8). From that tree the 636-byte v4 predecessor is out of reach, so
+ *     --program <id> selects it explicitly. It is accepted only when that program's ProtocolConfig is the
+ *     636-byte v4 layout, which is decoded with the v4 snapshot IDL, so the --confirm-v2-drained guard
+ *     applies to it. Run the predecessor commands in the cutover runbook with --program.
  *
  * Dry by default: every mutating subcommand only builds and prints the instruction. --send broadcasts.
  *
@@ -36,6 +41,8 @@
  *
  * Flags:
  *   --rpc <url>                 RPC endpoint. Defaults to SOLANA_RPC_URL, then testnet.
+ *   --program <id>              Target this program instead of the one in Anchor.toml. Accepted only if its
+ *                               ProtocolConfig is the 636-byte v4 layout. Use it for the v4 predecessor.
  *   --keypair <path>            default_admin keypair. Required by every mutating subcommand.
  *   --settler <pubkey>          Settler to add/remove.
  *   --send                      Broadcast. Without it nothing is sent.
@@ -56,7 +63,9 @@ import type { AccountInfo } from "@solana/web3.js";
 import {
   fetchProtocolConfig,
   formatNullablePubkey,
+  getProtocolConfigAddress,
   loadVerifiedProgramInfo,
+  resolveAnchorCluster,
 } from "./solana-admin-utils.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -87,16 +96,17 @@ type Command = "show" | MutatingCommand;
 
 const USAGE = [
   "Usage:",
-  "  fp-settler-allowlist.ts show [--rpc <url>]",
-  "  fp-settler-allowlist.ts add    --keypair <admin.json> --settler <pubkey> [--send]",
-  "  fp-settler-allowlist.ts remove --keypair <admin.json> --settler <pubkey> [--send] [--confirm-v2-drained]",
-  "  fp-settler-allowlist.ts enforce-on  --keypair <admin.json> [--send] [--allow-empty-allowlist]",
-  "  fp-settler-allowlist.ts enforce-off --keypair <admin.json> [--send] [--confirm-v2-drained]",
+  "  fp-settler-allowlist.ts show [--rpc <url>] [--program <v4-predecessor-id>]",
+  "  fp-settler-allowlist.ts add    --keypair <admin.json> --settler <pubkey> [--send] [--program <v4-predecessor-id>]",
+  "  fp-settler-allowlist.ts remove --keypair <admin.json> --settler <pubkey> [--send] [--confirm-v2-drained] [--program <v4-predecessor-id>]",
+  "  fp-settler-allowlist.ts enforce-on  --keypair <admin.json> [--send] [--allow-empty-allowlist] [--program <v4-predecessor-id>]",
+  "  fp-settler-allowlist.ts enforce-off --keypair <admin.json> [--send] [--confirm-v2-drained] [--program <v4-predecessor-id>]",
 ].join("\n");
 
 interface Args {
   command: Command;
   rpcUrl: string;
+  programId: string;
   keypairPath: string;
   settler: string;
   send: boolean;
@@ -131,6 +141,7 @@ function parseArgs(): Args {
   const command: Command = rawCommand;
 
   let rpcUrl = process.env.SOLANA_RPC_URL ?? "https://api.testnet.solana.com";
+  let programId = "";
   let keypairPath = "";
   let settler = "";
   let send = false;
@@ -142,6 +153,8 @@ function parseArgs(): Args {
   for (let i = 1; i < args.length; i++) {
     if (args[i] === "--rpc" && args[i + 1]) {
       rpcUrl = args[++i]!;
+    } else if (args[i] === "--program" && args[i + 1]) {
+      programId = args[++i]!;
     } else if (args[i] === "--keypair" && args[i + 1]) {
       keypairPath = args[++i]!;
     } else if (args[i] === "--settler" && args[i + 1]) {
@@ -182,6 +195,7 @@ function parseArgs(): Args {
   return {
     command,
     rpcUrl,
+    programId,
     keypairPath,
     settler,
     send,
@@ -444,10 +458,72 @@ function buildMethod(
   }
 }
 
+export interface AllowlistTarget {
+  cluster: string;
+  label: string;
+  programId: PublicKey;
+  protocolConfig: PublicKey;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  idl: any;
+}
+
+/**
+ * The program an explicit --program names. It is accepted only when its ProtocolConfig is the
+ * 636-byte v4 layout, so the option can reach the predecessor that Anchor.toml no longer names
+ * after the v2 cutover, and cannot point the v2 decode (or any other layout) at a different program.
+ * The config is decoded with the v4 snapshot IDL, as it is for a predecessor found through Anchor.toml.
+ */
+export async function loadPredecessorTarget(
+  connection: Pick<Connection, "getAccountInfo">,
+  cluster: string,
+  programArg: string
+): Promise<AllowlistTarget> {
+  let programId: PublicKey;
+  try {
+    programId = new PublicKey(programArg);
+  } catch {
+    throw new Error(
+      `--program "${programArg}" is not a valid base58 program id.`
+    );
+  }
+  const programAccount = await connection.getAccountInfo(
+    programId,
+    "finalized"
+  );
+  if (!programAccount || !programAccount.executable) {
+    throw new Error(
+      `--program ${programId.toBase58()} is not a deployed, executable program on ${cluster}.`
+    );
+  }
+  const protocolConfig = getProtocolConfigAddress(programId);
+  const account = await connection.getAccountInfo(protocolConfig, "finalized");
+  if (account === null || account.data.length !== PREDECESSOR_CONFIG_SIZE) {
+    throw new Error(
+      `--program ${programId.toBase58()}: its ProtocolConfig ${protocolConfig.toBase58()} is ` +
+        `${
+          account === null ? "missing" : `${account.data.length} bytes`
+        } on ${cluster}, not the ` +
+        `${PREDECESSOR_CONFIG_SIZE}-byte v4 layout. --program only selects the v4 predecessor. ` +
+        `For the v2 proxy, run from the tree whose Anchor.toml and target IDL name it, without --program.`
+    );
+  }
+  return {
+    cluster,
+    label: "Fulfillment Proxy (v4 predecessor, --program)",
+    programId,
+    protocolConfig,
+    idl: {
+      ...JSON.parse(fs.readFileSync(PREDECESSOR_IDL_PATH, "utf8")),
+      address: programId.toBase58(),
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const {
     command,
     rpcUrl,
+    programId: programArg,
     keypairPath,
     settler,
     send,
@@ -484,12 +560,18 @@ async function main(): Promise<void> {
     commitment: "confirmed",
   });
 
-  const fpInfo = await loadVerifiedProgramInfo({
-    connection,
-    rpcUrl,
-    repoRoot: REPO_ROOT,
-    programName: "fulfillment_proxy",
-  });
+  const fpInfo: AllowlistTarget = programArg
+    ? await loadPredecessorTarget(
+        connection,
+        await resolveAnchorCluster(connection, rpcUrl),
+        programArg
+      )
+    : await loadVerifiedProgramInfo({
+        connection,
+        rpcUrl,
+        repoRoot: REPO_ROOT,
+        programName: "fulfillment_proxy",
+      });
   const protocolConfig = fpInfo.protocolConfig;
 
   console.log(`FulfillmentProxy: settler allowlist — ${command}`);

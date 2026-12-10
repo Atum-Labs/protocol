@@ -1712,7 +1712,8 @@ the predecessor's quote-only marker.
 
 1. Reconcile the predecessor allowlist against every signer still responsible for old-proxy
    payments. Enable enforcement, verify the known signers can still fulfill old assignments,
-   and record the finalized verification time.
+   and record the finalized verification time. Run the allowlist CLI against the predecessor
+   with `--program "$FP_PREDECESSOR_ID"` (see "Allowlist CLI against the predecessor" below).
 2. Verify that the successor's recorded predecessor matches the intended address and that
    the predecessor has the approved roster. Use the read-only checks below. Supply one
    `--settler` argument per approved old-proxy signer.
@@ -1724,6 +1725,33 @@ the predecessor's quote-only marker.
    v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has
    drained before disabling predecessor enforcement or removing its last settler. Apply the same
    rule to direct admin instructions. Recheck the approved roster after any change during overlap.
+   Use the `--program` form below for every predecessor change.
+
+#### Allowlist CLI against the predecessor
+
+After STEP 8 the tree's `Anchor.toml` and target IDL name the v2 proxy, so
+`fp-settler-allowlist.ts` without `--program` targets v2 and cannot reach the predecessor. Its
+`--confirm-v2-drained` guard applies only to a 636-byte (v4) config. Pass the predecessor with
+`--program`, which the script accepts only when that program's ProtocolConfig is 636 bytes; it
+reads that config with the v4 snapshot IDL and refuses anything else. Without `--send` it prints
+the instruction and sends nothing.
+
+```bash
+cd contracts/svm/source
+# 1. Reconcile the roster, then enforce. Add settlers first, enforce second.
+npx ts-node scripts/fp-settler-allowlist.ts show --program "$FP_PREDECESSOR_ID" \
+  --rpc "$SOLANA_RPC_URL"
+npx ts-node scripts/fp-settler-allowlist.ts add --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --settler "$APPROVED_PREDECESSOR_SIGNER" --rpc "$SOLANA_RPC_URL" --send
+npx ts-node scripts/fp-settler-allowlist.ts enforce-on --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --send
+# 4. Rollback only, after new v2 assignments stopped and every v2 payment drained on v2.
+npx ts-node scripts/fp-settler-allowlist.ts enforce-off --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --confirm-v2-drained --send
+```
+
+Check that the `Program:` line it prints is `$FP_PREDECESSOR_ID`. If it refuses with a byte-size
+message, the id is not the 636-byte v4 proxy; do not retry without `--program`.
 
 ```bash
 test "$(python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_ID" \
