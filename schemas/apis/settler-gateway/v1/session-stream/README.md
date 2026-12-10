@@ -405,6 +405,16 @@ every retry. If signing fails, retry it. Send the report with `presentation` and
 empty only as a last resort. A declared string holding a raw TAB cannot be hashed, so keep TABs out
 of `message` and `error_json`.
 
+**Send veri-fill's verdict with a fulfillment.** On a FULFILLMENT `SUCCESS`, set
+`fulfillment_verdict_json` to the `verdict` veri-fill returned on `POST /v1/fulfillment` for the
+payment, as a JSON object: the
+[`FulfillmentVerdict`](../../../veri-fill/v1/openapi.yaml) schema, at most 8 KiB of UTF-8. A gateway treats a
+larger verdict as missing. Leave it empty on every other report, and when veri-fill returned no
+verdict. It sits outside the declaration, so the presentation does not cover it: the verdict carries
+veri-fill's own signature, and the gateway checks it against the payer's named verifier. A gateway
+that requires it for a chain does not complete the payment on a report without a valid verdict; the
+payment then waits for the gateway to ask veri-fill itself after the fulfillment deadline.
+
 Signing and verification are implemented for you, with cross-language conformance fixtures pinning
 Go and TypeScript to byte-equal output:
 
