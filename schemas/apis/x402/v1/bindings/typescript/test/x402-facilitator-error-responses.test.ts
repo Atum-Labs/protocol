@@ -54,6 +54,39 @@ function desc(path: string): unknown {
   return node.description;
 }
 
+/**
+ * The units of `text` that claim, unconditionally, that an answer names no payment.
+ *
+ * A /settle 500 can name the payment the fault followed, so a unit asserting the
+ * answer names none is a false blanket claim. A unit is a sentence or a clause cut
+ * at . ! ? ; or : followed by whitespace or the end, so dotted member paths and
+ * URLs stay whole. Any condition word in the unit makes the claim conditional or
+ * attributive, so it is allowed: "When it names no payment, ...", "It names no
+ * payment unless ...", "An answer that names no payment ...". The claim is matched
+ * without a subject, so the subject's wording does not matter.
+ *
+ * This guards against the description being reworded back into a blanket claim
+ * in one of the listed phrasings; it is not a parser for every way English can
+ * say the same thing.
+ */
+function blanketNoPaymentClaims(text: string): string[] {
+  const condition = /\b(?:when|if|unless|where)\b|\bthat names\b/i;
+  const claim = new RegExp(
+    [
+      String.raw`\bnames no payment\b`,
+      String.raw`\bnever names (?:a|any) payment\b`,
+      String.raw`\b(?:does not|doesn't) name (?:a|any) payment\b`,
+      String.raw`\bcarr(?:y|ies) no paymentId\b`,
+      String.raw`\bno payment is named\b`,
+    ].join("|"),
+    "i",
+  );
+  return text
+    .split(/[.!?;:](?=\s|$)/)
+    .map((unit) => unit.replace(/\s+/g, " ").trim())
+    .filter((unit) => claim.test(unit) && !condition.test(unit));
+}
+
 describe("x402-facilitator OpenAPI error responses", () => {
   describe("declared status sets are exact", () => {
     it("POST /verify declares exactly 200, 400, 429, 500 and 503", () => {
@@ -184,6 +217,44 @@ describe("x402-facilitator OpenAPI error responses", () => {
           errorReason: "unexpected_settle_error",
           transaction: "",
           network: "",
+        },
+      },
+      // The two rows below prove only that the schema admits the shape: AtumExtension
+      // has no required list, so a body missing paymentId or statusUrl would pass too.
+      {
+        name: "/settle 500 unexpected_settle_error naming the payment it followed",
+        op: "settle",
+        status: "500",
+        body: {
+          success: false,
+          errorReason: "unexpected_settle_error",
+          transaction: "",
+          network: "",
+          extensions: {
+            atum: {
+              paymentId: `0x${"ab".repeat(32)}`,
+              statusUrl: `https://api.example.com/v1/payments/0x${"ab".repeat(32)}/status`,
+            },
+          },
+        },
+      },
+      {
+        name: "/settle 200 refusal relayed after the create, naming the payment",
+        op: "settle",
+        status: "200",
+        body: {
+          success: false,
+          errorReason: "INSUFFICIENT_FUNDS",
+          errorMessage: "the payer's balance does not cover the payment",
+          payer: `0x${"cd".repeat(20)}`,
+          transaction: "",
+          network: "eip155:8453",
+          extensions: {
+            atum: {
+              paymentId: `0x${"ef".repeat(32)}`,
+              retryClassification: "RECONCILE_THEN_DECIDE",
+            },
+          },
         },
       },
       {
@@ -353,9 +424,15 @@ describe("x402-facilitator OpenAPI error responses", () => {
           "GET /v1/payments/resolve",
           "paymentRequest.request_id",
           "does not by itself show that no payment will be made",
+          // A fault after the network created the payment can point the client at it;
+          // these phrases exist only in that paragraph of this description.
+          "the answer can name that payment in extensions.atum.paymentId",
+          "with a statusUrl to poll where one is configured, and no state",
+          "An answer that names no payment says nothing about whether one was created",
         ],
         // A class-level ban rather than one exact phrase, so a reworded promise that
-        // re-presenting recovers the payment is still caught.
+        // re-presenting recovers the payment is still caught. The blanket "names no
+        // payment" claim is banned separately, by blanketNoPaymentClaims below.
         excludes: [/same idempotency key|re-present/i],
       },
       {
@@ -387,8 +464,28 @@ describe("x402-facilitator OpenAPI error responses", () => {
           "rather than asking the payer to pay again",
           "also exports this string",
           "a departure from §9, which requires a non-empty one",
+          // A refusal relayed after the payment was created can point at it; the
+          // pending paragraph's pointer above cannot satisfy these.
+          "the refusal can name that payment in extensions.atum.paymentId",
+          "reconcile against it before the payer is asked to pay again",
+          // AUTHORIZATION_UNAVAILABLE speaks for this attempt only: another attempt
+          // for the same purchase may already have created the payment.
+          "refused before this attempt committed anything",
+          // Wherever an answer can name a payment, the description must also say what
+          // an answer naming none means. Only settlement_not_accepted proves nothing
+          // was created, and the caveat must reach AUTHORIZATION_UNAVAILABLE too;
+          // these phrases exist only in that caveat sentence.
+          "Except for settlement_not_accepted, a refusal that names no payment",
+          "including AUTHORIZATION_UNAVAILABLE, does not show that none was created",
+          "another attempt for the same purchase may have created one",
         ],
-        excludes: [/same idempotency key|re-present/i],
+        excludes: [
+          /same idempotency key|re-present/i,
+          // The unscoped forms overclaim: one says nothing was committed at all, the
+          // other makes the caveat cover settlement_not_accepted, which proves none.
+          "refused before anything was committed",
+          "A refusal that names no payment does not show that none was created",
+        ],
       },
       {
         name: "/verify 200 extensions.atum.retryClassification",
@@ -431,6 +528,61 @@ describe("x402-facilitator OpenAPI error responses", () => {
         if (typeof phrase === "string") expect(description).not.toContain(phrase);
         else expect(description).not.toMatch(phrase);
       }
+    });
+  });
+
+  describe("the /settle 500 description makes no blanket claim that it names no payment", () => {
+    // The helper is a filter, so it is pinned against sentences of known verdict
+    // first; a helper that banned nothing would pass the real description vacuously.
+    const samples: Array<{ sentence: string; banned: boolean }> = [
+      {
+        sentence:
+          "It names no payment, but on Atum's facilitator the payment the first attempt created can be found.",
+        banned: true,
+      },
+      { sentence: "The 500 names no payment.", banned: true },
+      { sentence: "It never names a payment.", banned: true },
+      { sentence: "It does not name any payment.", banned: true },
+      { sentence: "A 500 carries no paymentId.", banned: true },
+      { sentence: "No payment is named.", banned: true },
+      // "without" is an intensifier here, not a condition, so it must not excuse the claim.
+      { sentence: "It names no payment, without exception.", banned: true },
+      { sentence: "When the fault came before any create, it names no payment.", banned: false },
+      { sentence: "It names no payment unless the fault followed a create.", banned: false },
+      {
+        sentence: "An answer that names no payment says nothing about whether one was created.",
+        banned: false,
+      },
+    ];
+
+    it.each(samples)("helper verdict is banned=$banned for $sentence", ({ sentence, banned }) => {
+      const expected = banned ? [sentence.replace(/[.!?;:]$/, "")] : [];
+      expect(blanketNoPaymentClaims(sentence)).toEqual(expected);
+    });
+
+    it("helper keeps the condition scoped to its own unit", () => {
+      // A condition in one sentence must not excuse a blanket claim in the next.
+      expect(
+        blanketNoPaymentClaims("When it faults, it is not an outcome. It names no payment."),
+      ).toEqual(["It names no payment"]);
+    });
+
+    // A condition in one clause must not excuse a blanket claim in another clause
+    // of the same sentence, so ; and : cut units as sentence ends do.
+    it.each([
+      { text: "When it faults, nothing settles; it names no payment.", unit: "it names no payment" },
+      { text: "When it faults, nothing settles: it names no payment.", unit: "it names no payment" },
+      { text: "It names no payment; this holds when it faults.", unit: "It names no payment" },
+      { text: "It names no payment: this holds when it faults.", unit: "It names no payment" },
+    ])("helper cuts a clause at ; and : for $text", ({ text, unit }) => {
+      expect(blanketNoPaymentClaims(text)).toEqual([unit]);
+    });
+
+    it("/settle 500 description contains no banned unit", () => {
+      const description = desc("settle 500");
+      expect(typeof description).toBe("string");
+      expect((description as string).length).toBeGreaterThan(0);
+      expect(blanketNoPaymentClaims(description as string)).toEqual([]);
     });
   });
 });

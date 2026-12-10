@@ -134,8 +134,11 @@ paths:
             A fault in the facilitator, answered in the settlement shape because
             x402 clients parse this route as one: success is false, errorReason is
             unexpected_settle_error, and transaction and network are empty. It is
-            not a settlement outcome, and it says nothing about whether a payment was
-            created. It names no payment, but on Atum's facilitator the payment
+            not a settlement outcome. When the fault followed a payment the network
+            created, the answer can name that payment in extensions.atum.paymentId,
+            with a statusUrl to poll where one is configured, and no state; follow
+            those for the outcome. An answer that names no payment says nothing
+            about whether one was created: on Atum's facilitator the payment
             the first attempt created can be found by the payload's
             paymentRequest.request_id, with the payment gateway's
             GET /v1/payments/resolve. A 404 there does not by itself show that no
@@ -431,9 +434,19 @@ components:
             before acting; the x402 Go SDK (v2.24.0) also exports this string, with a generic
             meaning), settlement_not_accepted (200, the network declined to take the
             payment up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200,
-            refused before anything was committed; retry after a short wait), and
+            refused before this attempt committed anything; retry after a short
+            wait), and
             other codes from Atum's error catalog relayed from the network's own
-            refusal of the payment, such as UNAUTHENTICATED.
+            refusal of the payment, such as UNAUTHENTICATED. When the network refused
+            the payment after creating it, the refusal can name that payment in
+            extensions.atum.paymentId, with a statusUrl where one is configured;
+            reconcile against it before the payer is asked to pay again. Except for
+            settlement_not_accepted, a refusal that names no payment, including
+            AUTHORIZATION_UNAVAILABLE, does not show that none was created, since
+            another attempt for the same purchase may have created one: find it by
+            the payload's
+            paymentRequest.request_id, as the 500 answer describes, before asking
+            the payer to pay again.
 
 
             Free prose from the atum-escrow scheme, relayed from verification, naming
