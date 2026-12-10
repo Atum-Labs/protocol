@@ -268,7 +268,8 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 
 | Variable | What it is |
 |---|---|
-| `ESCROW_ID` · `FP_ID` | the two v4 program IDs — pubkeys of the Step 2c keypairs, deployed in Step 5 |
+| `ESCROW_ID` · `FP_ID` | program IDs for the Step 2c keypairs, deployed in Step 5 |
+| `FP_PREDECESSOR_ID` | existing v4 proxy on this cluster, required when deploying a v2 proxy. Escrow-only deployment does not use it |
 | `DEPLOYER_KEYPAIR` | what `atum-svm-import-deployer --write` produced (Step 2a) |
 | `ADMIN` | the deployer; all four roles point at it unless you split them |
 | `MINT` | the SPL mint to allowlist, from `config/tokens/*.yaml` under the `solana:<genesis-hash>` key for your cluster — see "Which mint" |
@@ -1580,10 +1581,9 @@ those would satisfy the emptiness check without authorising anything.
 > the script's `assertSafeOrdering` refuses that rather than warning about it — but do not rely on a
 > guard you could have avoided tripping.
 >
-> Note the flip side: dormant `strict_fulfill` is **permissionless**, so any funded caller can strict-fulfill
-> a quote. Since CORE-2515 the idempotency marker is seeded by the settler as well, so such a caller
-> only marks its own slot and cannot block the legitimate settler; it costs the caller its own funds.
-> The allowlist is no longer what protects the marker.
+> A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
+> overlap. Its roster members can write a marker shared by all v2 settlers, so each signer must use
+> the assigned proxy. See [Before assigning v2 traffic](#before-assigning-v2-traffic).
 
 *(Earlier revisions of this step said no allowlist tooling existed. True before `scripts/fp-settler-allowlist.ts` landed.)*
 
@@ -1677,29 +1677,87 @@ size:
 | PDA | Expected size |
 |---|---|
 | escrow `protocol_config` | **216 B** |
-| fulfillment_proxy `protocol_config` | **636 B** |
+| fulfillment_proxy `protocol_config` | **636 B** for the v4 predecessor, **668 B** for the v2 successor |
 
 **Detect layout by byte length, never by assumption.** A mismatched Anchor IDL does not fail — it
 *fabricates* trailing fields from adjacent bytes, so a 119-byte account decoded with the v4 IDL reads
 as plausible-looking wrong state. The size is the load-bearing assertion:
 
 ```bash
-solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # must be 636
+solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # 636 for v4, 668 for v2
 ```
 
-**636** is the v4 proxy layout; the old V1 accounts are **119**. The escrow's own config is 216 B —
-don't confuse the two programs' sizes.
+**636** is the v4 proxy layout. **668** is the v2 proxy layout with its immutable predecessor key.
+The old V1 accounts are **119** and the escrow config is **216**.
 
 A one-liner that asserts rather than prints:
 
 ```bash
-for pair in "$ESCROW_ID:216" "$FP_ID:636"; do
+if [ -n "${FP_PREDECESSOR_ID:-}" ]; then proxy_size=668; else proxy_size=636; fi
+for pair in "$ESCROW_ID:216" "$FP_ID:$proxy_size"; do
   id=${pair%%:*}; want=${pair##*:}
   pda=$(solana find-program-derived-address "$id" string:protocol_config)
   got=$(solana account "$pda" --url "$SOLANA_RPC_URL" 2>/dev/null | awk '/Length:/{print $2}')
   [ "$got" = "$want" ] && echo "  ok   $id  $pda  $got B" \
                        || echo "  FAIL $id  $pda  got ${got:-nothing}, want $want B"
 done
+```
+
+### Before assigning v2 traffic
+
+Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
+cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
+must enforce its settler allowlist before v2 starts taking traffic because v2 honors
+the predecessor's quote-only marker.
+
+1. Reconcile the predecessor allowlist against every signer still responsible for old-proxy
+   payments. Enable enforcement, verify the known signers can still fulfill old assignments,
+   and record the finalized verification time. Run the allowlist CLI against the predecessor
+   with `--program "$FP_PREDECESSOR_ID"` (see "Allowlist CLI against the predecessor" below).
+2. Verify that the successor's recorded predecessor matches the intended address and that
+   the predecessor has the approved roster. Use the read-only checks below. Supply one
+   `--settler` argument per approved old-proxy signer.
+3. Assign only newly issued quotes to v2 after that verification. Keep earlier quotes,
+   in-flight payments and retries on their assigned proxy. Verify that the settler and
+   Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
+4. Keep enforcement on while any payment can use v2. To roll back, stop new v2 assignments
+   and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
+   v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has
+   drained before disabling predecessor enforcement or removing its last settler. Apply the same
+   rule to direct admin instructions. Recheck the approved roster after any change during overlap.
+   Use the `--program` form below for every predecessor change.
+
+#### Allowlist CLI against the predecessor
+
+After STEP 8 the tree's `Anchor.toml` and target IDL name the v2 proxy, so
+`fp-settler-allowlist.ts` without `--program` targets v2 and cannot reach the predecessor. Its
+`--confirm-v2-drained` guard applies only to a 636-byte (v4) config. Pass the predecessor with
+`--program`, which the script accepts only when that program's ProtocolConfig is 636 bytes; it
+reads that config with the v4 snapshot IDL and refuses anything else. Without `--send` it prints
+the instruction and sends nothing.
+
+```bash
+cd contracts/svm/source
+# 1. Reconcile the roster, then enforce. Add settlers first, enforce second.
+npx ts-node scripts/fp-settler-allowlist.ts show --program "$FP_PREDECESSOR_ID" \
+  --rpc "$SOLANA_RPC_URL"
+npx ts-node scripts/fp-settler-allowlist.ts add --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --settler "$APPROVED_PREDECESSOR_SIGNER" --rpc "$SOLANA_RPC_URL" --send
+npx ts-node scripts/fp-settler-allowlist.ts enforce-on --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --send
+# 4. Rollback only, after new v2 assignments stopped and every v2 payment drained on v2.
+npx ts-node scripts/fp-settler-allowlist.ts enforce-off --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --confirm-v2-drained --send
+```
+
+Check that the `Program:` line it prints is `$FP_PREDECESSOR_ID`. If it refuses with a byte-size
+message, the id is not the 636-byte v4 proxy; do not retry without `--program`.
+
+```bash
+test "$(python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_ID" \
+  --url "$SOLANA_RPC_URL" --field predecessor_proxy)" = "$FP_PREDECESSOR_ID"
+python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_PREDECESSOR_ID" \
+  --url "$SOLANA_RPC_URL" --check-cutover --settler "$APPROVED_PREDECESSOR_SIGNER"
 ```
 
 ---
