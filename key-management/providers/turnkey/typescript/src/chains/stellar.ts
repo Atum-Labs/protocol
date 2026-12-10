@@ -106,9 +106,19 @@ export class TurnkeyStellarSigner implements Signer<StellarPrimitives> {
       );
     }
     const hash = tx.hash();
+    // The SDK appends on every addSignature, so a second call would leave a duplicate signature.
+    if (this.hasSigned(tx, hash)) return tx;
     const sig = await this.signMessage(hash);
     tx.addSignature(address, Buffer.from(sig).toString('base64'));
     return tx;
+  }
+
+  private hasSigned(tx: Transaction, hash: Uint8Array): boolean {
+    const { address, publicKey } = this.identity;
+    const hint = Buffer.from(Keypair.fromPublicKey(address).signatureHint());
+    return tx.signatures.some(
+      (d) => hint.equals(d.hint.toBytes()) && verify(publicKey, hash, d.signature.toBytes()),
+    );
   }
 }
 

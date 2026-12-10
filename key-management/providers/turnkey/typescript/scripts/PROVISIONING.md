@@ -93,11 +93,14 @@ pnpm turnkey:create-sub-org -- \
   --out ./settler-testnet.suborg.json
 ```
 
+Add `--stellar` for a sub-org that also signs for Stellar (see "Stellar" below).
+
 Prints and saves:
 
 - `subOrganizationId` — pin this in the agent's signer config.
 - `walletId` — the wallet holding all three chain accounts.
-- `addresses` — the derived EVM, Tron, and Solana addresses (fund these).
+- `addresses` — the derived EVM, Tron, and Solana addresses (fund these), plus `stellar` with
+  `--stellar`.
 - the **root user's** API public + private key (the break-glass credential for this sub-org).
 
 The wallet is created *inline* with the sub-org on purpose: the parent key has no membership
@@ -230,13 +233,37 @@ Stellar entry, and the `sign_transaction` type enum has no Stellar value. What t
 - An unscoped `allowEd25519RawPayload` in the same sub-org (emitted for Solana) also covers the
   Stellar account. A sub-org that must fence Stellar to its listed accounts should not carry a Solana
   chain.
-- To add the account to a sub-org's wallet, append `STELLAR_WALLET_ACCOUNT` (from `src/admin`) to the
-  wallet's accounts. The default three-account wallet is unchanged.
-- **Not live-verified.** Open: that `wallet_account.address` matches a Stellar account in
-  `SIGN_RAW_PAYLOAD_V2`, that `TEXT_UTF8` plus `NOT_APPLICABLE` is accepted on the XLM account, and
-  that Turnkey returns the address as a `G...` strkey. `turnkey:test-policies` rows
-  (`--stellar-address <G...>`, or `stellarSigners` in the config) probe all three; the positive
-  control runs first and the deny rows mean nothing until it passes.
+- **New sub-org:** pass `--stellar` to `turnkey:create-sub-org`. The Stellar account
+  (`STELLAR_WALLET_ACCOUNT`, `m/44'/148'/0'/0'/0`) goes into the same wallet as the other three, and
+  its `G...` address is saved as `addresses.stellar`, which `turnkey:test-policies --suborg-file`
+  reads.
+- **Existing sub-org:** Turnkey cannot add an account to a wallet that already exists, so create a
+  second, Stellar-only wallet with the sub-org root key:
+
+  ```ts
+  import { STELLAR_WALLET_ACCOUNT, createWalletWithChainAccounts } from '../src/admin';
+  import { DEFAULT_API_URL, makeClient, subOrgCreds } from './_shared';
+
+  const client = makeClient({ organizationId: '<sub-org id>', apiUrl: DEFAULT_API_URL, ...subOrgCreds() });
+  const { walletId, addresses } = await createWalletWithChainAccounts(client, {
+    walletName: 'stellar',
+    customAccounts: [STELLAR_WALLET_ACCOUNT],
+  });
+  ```
+
+  Pin that `walletId` in the Stellar signer's config and put the `G...` address in `stellarSigners`.
+  The sub-org file has no `addresses.stellar`, so pass `--stellar-address <G...>` to
+  `turnkey:test-policies`. Do not create a second wallet with the default accounts: two EVM
+  accounts make `apply-policies` stop and ask for `--wallet-id`.
+- **Live run, 2026-11-11, Stellar testnet:** Turnkey returned the `ADDRESS_FORMAT_XLM` address as a
+  `G...` strkey, and two transactions signed by `TurnkeyStellarSigner` (hash as `HEXADECIMAL` with
+  `NOT_APPLICABLE`) were accepted in ledgers 5675479 and 5675480. That sub-org also carried an
+  unscoped `allowEd25519RawPayload`, so the signatures passed through that allow, not the scoped one.
+- **Open:** that `wallet_account.address` matches a Stellar account in the scoped allow, and that
+  `TEXT_UTF8` plus `NOT_APPLICABLE` is accepted on the XLM account. The `turnkey:test-policies`
+  Stellar rows (`--stellar-address <G...>`, or `stellarSigners` in the config) probe both, on a
+  sub-org with no `allowEd25519RawPayload`. The positive control runs first and the deny rows mean
+  nothing until it passes.
 
 ### Settler raw-payload rules
 

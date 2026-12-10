@@ -2,7 +2,8 @@
  * Create a new Turnkey sub-organization with an inline wallet (EVM + Tron + Solana accounts) and
  * one root user whose root API keypair is generated locally. Prints and saves the values you need
  * downstream: the sub-organization ID, the wallet ID, the three chain addresses, and the root
- * user's API keypair (root keys).
+ * user's API keypair (root keys). `--stellar` adds a Stellar account to the same wallet and saves
+ * its `G...` address as `addresses.stellar`, which `turnkey:test-policies` reads.
  *
  * Run with PARENT-org root credentials (env: TURNKEY_PARENT_ORG_ID, TURNKEY_PARENT_API_PUBLIC_KEY,
  * TURNKEY_PARENT_API_PRIVATE_KEY). The wallet must be created inline here — the parent API key has
@@ -15,14 +16,14 @@
  *   pnpm turnkey:create-sub-org -- \
  *     --name "settler-testnet" \
  *     [--root-user-name ops-root] [--root-user-email root@example.com] \
- *     [--wallet-name settler-wallet] \
+ *     [--wallet-name settler-wallet] [--stellar] \
  *     [--parent-org <uuid>] [--api-url https://api.turnkey.com] \
  *     [--out ./settler-testnet.suborg.json]
  *
  * This is a run-once-per-sub-org operation. It does NOT check for an existing sub-org of the same
  * name — running it twice creates two sub-orgs.
  */
-import { createSubOrganization } from '../src/admin';
+import { STELLAR_WALLET_ACCOUNT, createSubOrganization } from '../src/admin';
 import {
   DEFAULT_API_URL,
   activityIdFromError,
@@ -68,6 +69,8 @@ async function main() {
   const walletName = args.get('wallet-name') ?? `${name}-wallet`;
   const apiUrl = args.get('api-url') ?? DEFAULT_API_URL;
   const outPath = args.get('out') ?? `./${name.replace(/[^a-zA-Z0-9._-]/g, '_')}.suborg.json`;
+  const withStellar = args.flag('stellar');
+  const accounts = withStellar ? [...WALLET_ACCOUNTS, STELLAR_WALLET_ACCOUNT] : WALLET_ACCOUNTS;
 
   const parent = parentCreds(args.get('parent-org'));
   const client = makeClient({ ...parent, apiUrl });
@@ -89,7 +92,7 @@ async function main() {
         },
       ],
       rootQuorumThreshold: 1,
-      wallet: { walletName, accounts: WALLET_ACCOUNTS },
+      wallet: { walletName, accounts },
     });
   } catch (err) {
     if (!isConsensusNeeded(err)) throw err;
@@ -119,13 +122,16 @@ async function main() {
   if (!result.wallet) {
     throw new Error('Turnkey did not return a wallet in the sub-org creation response.');
   }
-  const [evm, tron, solana] = result.wallet.addresses;
+  const [evm, tron, solana, stellar] = result.wallet.addresses;
+  if (withStellar && !stellar) {
+    throw new Error('Turnkey did not return the Stellar address requested with --stellar.');
+  }
 
   const record = {
     subOrganizationName: name,
     subOrganizationId: result.subOrganizationId,
     walletId: result.wallet.walletId,
-    addresses: { evm, tron, solana },
+    addresses: { evm, tron, solana, ...(withStellar ? { stellar } : {}) },
     rootUser: {
       userName: rootUserName,
       apiKey: { name: `${rootUserName}-root`, ...rootKey },
@@ -139,6 +145,7 @@ async function main() {
   console.log(`  EVM address:       ${evm}`);
   console.log(`  Tron address:      ${tron}`);
   console.log(`  Solana address:    ${solana}`);
+  if (withStellar) console.log(`  Stellar address:   ${stellar}`);
   console.log('\nRoot user (root quorum 1-of-1, scoped to this sub-org):');
   console.log(`  userName:    ${rootUserName}`);
   console.log(`  public key:  ${rootKey.publicKey}`);
