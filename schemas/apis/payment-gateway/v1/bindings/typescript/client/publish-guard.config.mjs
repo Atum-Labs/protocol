@@ -78,6 +78,10 @@ commander, dotenv, jsonld, tweetnacl, and zod)`,
         'ensureSourceApproval',
         'needsSourceApproval',
         'isUnconfirmed',
+        // The server-prepare surface the README documents.
+        'submitPaymentShadow',
+        'serverPreparedPaymentShadow',
+        'PreparedPaymentMismatchError',
       ],
       // The signing surface moved to its own subpath so the JSON-LD stack is opt-in. Checking it
       // HERE is what proves the subpath actually resolves from the packed tarball -- an exports

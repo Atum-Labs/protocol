@@ -18,9 +18,14 @@ import type { AwardedQuote, CreateQuoteRequest } from '../index';
 import { startFakeGateway, type FakeGateway, type Responder } from '../test-support/fake-gateway';
 import { signedQuoteFor } from '../test-support/quotes';
 import {
+  fixtureDefaultsBody,
+  freshPreparedResponse,
+} from '../test-support/server-prepare-fixtures';
+import {
   BUILD_ONLY_OPTIONS,
   HIDDEN_BUILD_ONLY_OPTIONS,
   SEND_OPTIONS,
+  SUBMIT_FORM_OPTIONS,
   SUBMIT_ONLY_OPTIONS,
   FORM_OPTIONS,
 } from './option-groups';
@@ -249,6 +254,7 @@ describe('send-payment option groups', () => {
     // silently accepted by --submit and ignored.
     const classified = new Set<string>([
       ...BUILD_ONLY_OPTIONS,
+      ...SUBMIT_FORM_OPTIONS,
       ...SEND_OPTIONS,
       ...FORM_OPTIONS,
       '--version',
@@ -263,15 +269,18 @@ describe('send-payment option groups', () => {
     // The other direction: a group naming an option that no longer exists would silently stop
     // protecting anything.
     const flags = new Set(await published());
-    const missing = [...BUILD_ONLY_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS].filter(
-      (flag) => !flags.has(flag),
-    );
+    const missing = [
+      ...BUILD_ONLY_OPTIONS,
+      ...SUBMIT_FORM_OPTIONS,
+      ...SEND_OPTIONS,
+      ...FORM_OPTIONS,
+    ].filter((flag) => !flags.has(flag));
 
     expect(missing).toEqual([]);
   });
 
   it('puts no option in two groups at once', () => {
-    const all = [...BUILD_ONLY_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS];
+    const all = [...BUILD_ONLY_OPTIONS, ...SUBMIT_FORM_OPTIONS, ...SEND_OPTIONS, ...FORM_OPTIONS];
 
     expect(all).toHaveLength(new Set(all).size);
   });
@@ -1830,5 +1839,316 @@ describe('a 404 names the gateway that answered, on stderr only', () => {
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout).code).toBe('CONFLICT');
     expect(result.stderr).not.toContain('Gateway:');
+  });
+});
+
+describe('send-payment --server-prepare, refused before a key is asked for', () => {
+  const UNREACHABLE = 'http://127.0.0.1:1';
+  const PAYMENT = [
+    '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+    '1000000',
+    'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    '--max-source-amount',
+    '1020000',
+  ];
+
+  it.each([
+    ['--allow-settler', 'did:web:settler.test'],
+    ['--whitelistSettler', 'did:web:settler.test'],
+    ['--solana-rpc-url', 'http://127.0.0.1:2'],
+    ['--stellar-rpc-url', 'http://127.0.0.1:2'],
+    ['--stellar-delegate-epoch', '1'],
+    ['--delegate-signer'],
+  ])('refuses %s alongside it', async (...flag) => {
+    const result = await run(binPath('send-payment'), [
+      ...PAYMENT,
+      '--server-prepare',
+      ...flag,
+      '--gateway',
+      UNREACHABLE,
+    ]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(flag[0]);
+    expect(result.stderr).toContain('cannot be used with');
+    expect(result.stderr).not.toContain('private key');
+  });
+
+  it('refuses a source that is not EVM', async () => {
+    const solana = [...PAYMENT];
+    solana[0] = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
+    solana[2] =
+      'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const result = await run(binPath('send-payment'), [
+      ...solana,
+      '--server-prepare',
+      '--gateway',
+      UNREACHABLE,
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('prepares EVM Permit2 deposits only');
+    expect(result.stderr).not.toContain('private key');
+  });
+});
+
+describe('send-payment --server-prepare, against a gateway that prepares', () => {
+  let gateway: FakeGateway;
+  // The fixture's depositor, Anvil account 0. It signs; it guards nothing.
+  const PRIVATE_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+  const SENDER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+  const PAYMENT = [
+    SENDER,
+    '1000000',
+    'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    '--max-source-amount',
+    '1020000',
+    '--request-id',
+    'sdk-fixture-server-prepare-v1',
+    '--quote-deadline-seconds',
+    '30',
+    '--fulfillment-deadline-seconds',
+    '600',
+    '--server-prepare',
+  ];
+
+  /** A gateway that serves the v1 fixture, stamped from the clock when prepare is called. */
+  async function startPreparingGateway(overrides: Record<string, Responder> = {}, lax = false) {
+    gateway = await startFakeGateway({
+      responders: {
+        'GET /v1/defaults': (req) => ({
+          body: fixtureDefaultsBody('v1', req.query.chain_id ?? ''),
+        }),
+        'POST /v1/payments/prepare': () => ({ body: freshPreparedResponse(Date.now()) }),
+        ...overrides,
+      },
+      allowInvalidResponses: lax,
+    });
+  }
+
+  afterEach(async () => {
+    await gateway?.close();
+  });
+
+  function sendPayment(extra: string[] = []): Promise<Ran> {
+    return run(binPath('send-payment'), [...PAYMENT, '--gateway', gateway.url, ...extra], {
+      env: { PRIVATE_KEY },
+    });
+  }
+
+  it('prints the request the gateway prepared, signed, and submits nothing with --prepare-only', async () => {
+    await startPreparingGateway();
+
+    const result = await sendPayment(['--prepare-only']);
+
+    expect(result.status).toBe(0);
+    const [prepared] = gateway.received('POST', '/v1/payments/prepare');
+    expect(prepared!.body).toEqual(
+      expect.objectContaining({ max_source_amount: '1.02', fulfillment_amount: '1' }),
+    );
+    const request = JSON.parse(result.stdout);
+    const [entry] = request.sender_auth.signed_messages;
+    expect(ethers.recoverAddress(entry.message, entry.signature)).toBe(SENDER);
+    expect(request.escrow_contract_address).toBe('0x1111111111111111111111111111111111111111');
+    expect(gateway.received('POST', '/v1/payments')).toHaveLength(0);
+  });
+
+  it('refuses a token the gateway lists no decimals for, before asking for a key', async () => {
+    await startPreparingGateway({
+      'GET /v1/defaults': (req) => ({
+        body: { ...(fixtureDefaultsBody('v1', req.query.chain_id ?? '') as object), tokens: [] },
+      }),
+    });
+
+    const result = await run(binPath('send-payment'), [...PAYMENT, '--gateway', gateway.url]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the gateway lists no decimals for');
+    expect(result.stderr).not.toContain('private key');
+    expect(gateway.received('POST', '/v1/payments/prepare')).toHaveLength(0);
+  });
+
+  it('says to build locally when the gateway does not prepare payments', async () => {
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        status: 501,
+        body: { code: 'NOT_IMPLEMENTED', message: 'payment preparation is not available' },
+      }),
+    });
+
+    const result = await sendPayment();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'this gateway does not prepare payments for eip155:8453; drop --server-prepare to build ' +
+        'the request locally on the same --gateway',
+    );
+    expect(result.stderr).not.toContain('to retry this same payment');
+    expect(gateway.received('POST', '/v1/payments')).toHaveLength(0);
+  });
+
+  it('signs nothing and names both ids when the prepared request does not match', async () => {
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => {
+        const response = freshPreparedResponse(Date.now());
+        response.payment_request.escrow_contract_address = '0x' + '9'.repeat(40);
+        return { body: response };
+      },
+    });
+
+    const result = await sendPayment();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('escrow_contract_address');
+    expect(result.stderr).toContain(
+      'the gateway prepared a request that does not match what you asked for; nothing was signed',
+    );
+    const [prepared] = gateway.received('POST', '/v1/payments/prepare');
+    expect(result.stderr).toContain(prepared!.headers['x-request-id']);
+    expect(result.stderr).toContain('sdk-fixture-server-prepare-v1');
+    expect(result.stderr).not.toContain('to retry this same payment');
+    expect(gateway.received('POST', '/v1/payments')).toHaveLength(0);
+  });
+
+  it('names --server-prepare and the gateway in the retry hint when the submit fails', async () => {
+    await startPreparingGateway(
+      {
+        'POST /v1/payments': () => ({
+          status: 503,
+          body: { code: 'UNAVAILABLE', message: 'try again' },
+        }),
+      },
+      true,
+    );
+
+    const result = await sendPayment();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `re-run with --request-id sdk-fixture-server-prepare-v1 --server-prepare --gateway ${gateway.url}`,
+    );
+  });
+
+  it('submits what it signed with the prepare producer', async () => {
+    await startPreparingGateway();
+
+    const result = await sendPayment();
+
+    expect(result.status).not.toBe(1);
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.body).toEqual(
+      expect.objectContaining({ request_id: 'sdk-fixture-server-prepare-v1' }),
+    );
+  });
+
+  it('submits with the X-Atum-Deposit-Request-Hash-V2 the gateway sent with the prepared request', async () => {
+    const sent = '0x' + 'cd'.repeat(32);
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        body: freshPreparedResponse(Date.now()),
+        headers: { 'X-Atum-Deposit-Request-Hash-V2': sent },
+      }),
+    });
+
+    const result = await sendPayment();
+
+    expect(result.status).not.toBe(1);
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
+
+  it('carries the prepare producer and v2 from --prepare-only to --submit --server-prepared', async () => {
+    const sent = '0x' + 'cd'.repeat(32);
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        body: freshPreparedResponse(Date.now()),
+        headers: { 'X-Atum-Deposit-Request-Hash-V2': sent },
+      }),
+    });
+    const prepared = await sendPayment(['--prepare-only']);
+    expect(prepared.stderr).toContain(`send-payment --submit <file> --server-prepared ${sent}`);
+    const file = join(SCRATCH, 'server-prepared.json');
+    writeFileSync(file, prepared.stdout);
+
+    const result = await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      sent,
+      '--gateway',
+      gateway.url,
+    ]);
+
+    expect(result.status).not.toBe(1);
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
+
+  it('says --server-prepared none for a response without the v2, which sends the producer alone', async () => {
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({ body: freshPreparedResponse(Date.now()) }),
+    });
+    const prepared = await sendPayment(['--prepare-only']);
+    expect(prepared.stderr).toContain('send-payment --submit <file> --server-prepared none`');
+    const file = join(SCRATCH, 'server-prepared-no-v2.json');
+    writeFileSync(file, prepared.stdout);
+
+    await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      'none',
+      '--gateway',
+      gateway.url,
+    ]);
+
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBe('prepare');
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBeUndefined();
+  });
+
+  it('sends no shadow with a bare --server-prepared, which cannot tell a missing value from none', async () => {
+    await startPreparingGateway();
+    const prepared = await sendPayment(['--prepare-only']);
+    const file = join(SCRATCH, 'server-prepared-bare.json');
+    writeFileSync(file, prepared.stdout);
+
+    await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      '--gateway',
+      gateway.url,
+    ]);
+
+    const [submit] = gateway.received('POST', '/v1/payments');
+    expect(submit!.headers['x-atum-producer']).toBeUndefined();
+    expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBeUndefined();
+  });
+
+  it.each<[string, string[], string]>([
+    ['without --submit', ['--server-prepared'], 'describes a request sent with --submit'],
+    [
+      'with a value that is not a v2',
+      ['--submit', 'nonexistent.json', '--server-prepared', '0xABC'],
+      'takes what --prepare-only printed',
+    ],
+  ])('refuses --server-prepared %s before reading a file or a key', async (_, flags, message) => {
+    await startPreparingGateway();
+    const args = flags.includes('--submit') ? flags : [...PAYMENT, ...flags];
+
+    const result = await run(binPath('send-payment'), [...args, '--gateway', gateway.url]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain('private key');
+    expect(gateway.requests).toHaveLength(0);
   });
 });
