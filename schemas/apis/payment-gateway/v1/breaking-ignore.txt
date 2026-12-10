@@ -236,3 +236,18 @@ POST /v1/payments/quote-requests added the new `awarded` enum value to the `stat
 POST /v1/payments/quote-requests added the new `expired` enum value to the `status` response property for the response status `200`
 POST /v1/payments/quote-requests added the new `expired` enum value to the `status` response property for the response status `202`
 POST /v1/payments/quote-requests added the new `ready` enum value to the `status` response property for the response status `202`
+#
+# 2026-12-07 — the 401 of POST /v1/payments/authorizations is one of two shapes, as its 500
+# already was: both are now the named `AuthorizationErrorBody`, an ErrorResponse or an
+# AuthorizationResult. A request that does not prove its originator is refused before
+# authorization is attempted, with an ErrorResponse whose `code` is `UNAUTHENTICATED`, as
+# POST /v1/payments refuses it. A rejected counterparty proof (`PROOF_INVALID` or
+# `PROOF_STALE`) still answers with the AuthorizationResult it always did, so a caller that
+# reads that body is unaffected; a caller that decodes every 401 as an AuthorizationResult
+# should check for `code` first.
+#
+# oasdiff warns because a oneOf rejects a payload that matches both alternatives. The two
+# share no required field (`code` and `message`, against `payment_id`, `counterparty_did` and
+# `status`), and no 401 carries both sets. The 500 moved from an inline oneOf of the same two
+# shapes to the named one, which oasdiff reads as no change, so it has no line here.
+POST /v1/payments/authorizations the response body was restructured into a oneOf, keeping the original schema as one of the alternatives

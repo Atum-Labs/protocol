@@ -392,9 +392,9 @@ The rules for a supplied context, the same on every call that takes one:
   or `@`, or defined with `"@prefix": true`), or aliases `@id` or `@type`. A term definition may set `@id`, `@reverse`,
   `@type` (an IRI or `@id`), `@container` (`@set`, `@list` or `@language`), a scoped `@context`
   under the same rules, `@protected`, `@prefix`, `@language` and `@direction`; the context
-  itself only `@version`, `@protected`, `@propagate`, `@language` and `@direction`. So
-  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base` and
-  `@import` are refused.
+  itself only `@version`, `@protected`, `@language` and `@direction`. So
+  `"until": "https://www.w3.org/2018/credentials#expirationDate"`, `@vocab`, `@base`,
+  `@import` and `@propagate` are refused.
 
 **Every member of a partner credential must be signed.** Canonicalization drops a member no
 context defines, a null, an empty list and an id or type that is not an absolute IRI, so no
@@ -430,8 +430,8 @@ const session = await requestSessionToken({
 ```
 
 - **The holder is the wallet your credentials are issued to.** Every credential must name the
-  same holder, and the signer must be that wallet, or the call throws before anything is signed.
-  Holders are EVM wallets (`did:pkh:eip155:<chain>:<address>`).
+  same holder, and the signer must be that wallet, or the call throws before anything is sent.
+  Holders are EVM, Tron or Solana accounts; see [Solana and Tron holders](#solana-and-tron-holders).
 - **There is no refresh.** Request a new token before `expiresAt`. Each call is a new session with
   a fresh nonce, so retrying is calling again; never resend a presentation.
 - **A refusal throws `SessionTokenError`**, carrying the HTTP `status`, the error `code` from the
@@ -485,3 +485,63 @@ always sends `Authorization: Bearer`, so the gateway serves every call as anonym
 exchanges the presentation itself. `createDPoPKey` and `createDPoPProof` are the binding on its
 own: pass the key to `requestSessionToken` as `dpop`, then send each request with
 `Authorization: DPoP <accessToken>` and a proof made for it.
+
+### Solana and Tron holders
+
+A session vouches for the requests its holder signs on the holder's own chain, so a wallet that
+pays from Tron or Solana holds a credential issued to that account and signs its session and its
+requests as that account. The signer is the one `signDeclaration` takes:
+
+| Holder | Signer |
+| --- | --- |
+| `did:pkh:eip155:<chain>:<0x address>` | a secp256k1 signer, such as `signerFromEthersWallet(wallet)` |
+| `did:pkh:tron:<network>:<T address>` | a secp256k1 signer whose `getAddress` returns the 0x address of the account's key. The SDK writes it in Tron's base58check and compares it with the account |
+| `did:pkh:solana:<network>:<base58 account>` | an ed25519 signer for that account, such as `ed25519SignerFromSecretKey(keypair.secretKey)` |
+
+```ts
+import {
+  createSessionTokenSource,
+  ed25519SignerFromSecretKey,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const session = createSessionTokenSource({
+  authUrl: 'https://auth.production-testnet.atum.xyz',
+  credentials: [solanaKnownToAtumCredential],
+  signer: ed25519SignerFromSecretKey(keypair.secretKey),
+});
+```
+
+Any other holder, a Stellar account included, is refused. So is a signer whose key type the
+holder's chain does not use, and a signer that is not the holder: a Tron account is compared with
+the signer's address exactly as base58check spells it, and an ed25519 signer, which need not expose
+its public key, is checked by verifying its signature under the holder's key as it signs. All of
+these throw before the presentation is sent.
+
+A Solana holder's presentation is signed under the ed25519 suite, while a Known to Atum credential
+carries a secp256k1 issuer proof. That proof names its suite's context in its own `@context`, as
+Atum's issuer writes it, which is what lets it travel in an ed25519 presentation. A credential that
+names the suite's context at its top level instead, with none on its proof, travels too: JSON-LD
+carries a credential's `@context` into its proof. A credential whose proof is of the other suite
+than the presentation, with that suite's context named neither on the proof nor on the credential,
+is refused before anything is signed, whatever the holder.
+
+The requests the session vouches for are signed by the same account. A Solana holder passes its
+`verificationMethod` to `signDeclaration`, as for [the identity envelope](#the-identity-envelope).
+A Tron holder signs with its secp256k1 signer and passes its Tron `verificationMethod`, so the proof
+names the Tron account the request pays from:
+
+```ts
+import {
+  signDeclaration,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const signed = await signDeclaration(request, signerFromEthersWallet(wallet), {
+  verificationMethod: verificationMethodForAccount('tron:<network>', tronAddress),
+});
+```
+
+The Tron `verificationMethod` must be on the request's source chain and must be the signer's own
+account, and `chainId` is refused beside it. `verifyDeclaration` reports the Tron DID, with the key's
+`0x` address as `address`.

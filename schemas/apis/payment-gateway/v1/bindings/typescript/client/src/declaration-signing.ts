@@ -33,15 +33,26 @@ import {
    entry points fail the DTS build with TS6059. See the comment above. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ldSigning: any = require('@atum-labs/payment-request-ld-signing');
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const vpSigning: any = require('@atum-labs/ld-signing');
+
+// did:pkh:tron:<network>:<account>, with an optional fragment. The prefix is matched in any case,
+// as the verifiers match it; the account's spelling is checked by the signing library.
+const TRON_VERIFICATION_METHOD =
+  /^did:pkh:tron:([-_a-zA-Z0-9]{1,32}):[^:#]+(?:#[A-Za-z0-9._~-]*)?$/i;
 
 /** Options for {@link signDeclaration}. */
 export interface SignDeclarationOptions {
   /** EVM chain id used in a secp256k1 signer's verificationMethod DID. Defaults to 1. */
   chainId?: number;
   /**
-   * An ed25519 signer's verification method, as `verificationMethodForAccount` returns it for a
-   * Solana or Stellar account. Required with an ed25519 signer, whose key cannot be recovered from
-   * its signature; a secp256k1 signer's comes from its address, so it is refused there.
+   * The signer's verification method, as `verificationMethodForAccount` returns it.
+   *
+   * Required with an ed25519 signer, for a Solana or Stellar account: its key cannot be recovered
+   * from its signature. With a secp256k1 signer it is for a Tron account,
+   * `did:pkh:tron:<network>:<T address>#blockchainAccountId`, which must be the signer's address
+   * in base58check; an EVM signer's comes from its address and `chainId`, so an EVM one is
+   * refused. Either way it must be on the request's source chain.
    */
   verificationMethod?: string;
   /**
@@ -106,6 +117,17 @@ export interface VerifyDeclarationResult {
 // comparison, and it means the SDK fails closed even against an older bundled copy of the
 // library. Whichever runs first, the outcome is the same.
 function assertRecoveredMatchesClaim(recovered: string, did: string): void {
+  // A Tron DID names the recovered key's account in base58check, compared exactly.
+  if (/^did:pkh:tron:/i.test(did)) {
+    if (!vpSigning.matchesSecp256k1DID(recovered, did)) {
+      throw new Error(
+        `verifyDeclaration: the signature recovers ${recovered}, which is not the Tron account ` +
+          `${did.slice(did.lastIndexOf(':') + 1)} the document claims. The document has been ` +
+          'altered since it was signed.',
+      );
+    }
+    return;
+  }
   const claimed = did.slice(did.lastIndexOf(':') + 1).toLowerCase();
   if (!claimed || claimed !== recovered.toLowerCase()) {
     throw new Error(
@@ -166,6 +188,10 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
  * A Solana or Stellar holder signs with an ed25519 signer (`ed25519SignerFromSecretKey`, or any
  * `Ed25519EnvelopeSigner`) and passes `verificationMethod`; the same signer then signs the
  * identity envelope, whose holder must be this document's signer.
+ *
+ * A Tron holder signs with its secp256k1 signer and passes its Tron `verificationMethod`
+ * (`verificationMethodForAccount('tron:<network>', tronAddress)`), so the proof names the Tron
+ * account the request pays from, as a session or an envelope for that account names it.
  */
 export async function signDeclaration<R extends DeclarationRequest>(
   request: R,
@@ -209,10 +235,33 @@ export async function signDeclaration<R extends DeclarationRequest>(
     }) as Promise<SignedDeclaration<R>>;
   }
   if (verificationMethod !== undefined) {
-    throw new Error(
-      "signDeclaration: verificationMethod is for an ed25519 signer; a secp256k1 signer's " +
-        'comes from its address',
-    );
+    // A Tron account is the same key as an EVM address, so the signer cannot say which one it
+    // signs as: the caller names the Tron account. The signing library checks it is the signer's.
+    const tron = TRON_VERIFICATION_METHOD.exec(verificationMethod);
+    if (!tron) {
+      throw new Error(
+        "signDeclaration: a secp256k1 signer's verificationMethod names a Tron account, " +
+          'did:pkh:tron:<network>:<address>; an EVM one comes from its address and chainId',
+      );
+    }
+    if (rest.chainId !== undefined) {
+      throw new Error(
+        'signDeclaration: chainId names an EVM account; a Tron signer is named by ' +
+          'verificationMethod alone',
+      );
+    }
+    const chain = `tron:${tron[1]}`;
+    const source = request.source?.asset_identifier?.split('/')[0];
+    if (source !== undefined && source.toLowerCase() !== chain.toLowerCase()) {
+      throw new Error(
+        `signDeclaration: verificationMethod names ${chain}, but the request's source chain is ` +
+          source,
+      );
+    }
+    return ldSigning.signPaymentRequestWithSigner(request, signer, {
+      verificationMethod,
+      created: rest.created,
+    }) as Promise<SignedDeclaration<R>>;
   }
   return ldSigning.signPaymentRequestWithSigner(request, signer, rest) as Promise<
     SignedDeclaration<R>

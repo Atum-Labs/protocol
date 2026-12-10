@@ -20,6 +20,7 @@ import {
 import { signPaymentRequest } from './index';
 import type { DeclarationSigner } from './signing';
 import type { PaymentRequest, SignedMessage } from './generated/types.gen';
+import { tronBase58 } from './test-support/quotes';
 
 const PRIVATE_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 // ethers owns the key; the SDK only borrows a digest-signing capability from it.
@@ -425,12 +426,103 @@ describe('signDeclaration with an ed25519 signer', () => {
       /^signDeclaration: chainId is for a secp256k1 signer/,
     ],
     [
-      'a verificationMethod with a secp256k1 signer',
+      'an EVM verificationMethod with a secp256k1 signer',
       () =>
         signDeclaration(request(), signer, {
           verificationMethod: verificationMethodForAccount('eip155:1', wallet.address),
         }),
-      /^signDeclaration: verificationMethod is for an ed25519 signer/,
+      /^signDeclaration: a secp256k1 signer's verificationMethod names a Tron account/,
+    ],
+  ])('refuses %s', async (_label, sign, message) => {
+    await expect(sign()).rejects.toThrow(message);
+  });
+});
+
+describe('signDeclaration for a Tron account', () => {
+  const TRON = 'tron:shasta';
+  const tronAccount = tronBase58(wallet.address);
+  const tronMethod = verificationMethodForAccount(TRON, tronAccount);
+  const tronRequest = (chainId = TRON, account = tronAccount): PaymentRequest =>
+    ({
+      ...request(),
+      source: { account, asset_identifier: `${chainId}/trc20:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` },
+    }) as PaymentRequest;
+
+  it('names the Tron account, and verifies as the key it recovers', async () => {
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: tronMethod,
+      created: CREATED,
+    });
+    expect(signed.proof.type).toBe('EcdsaSecp256k1RecoverySignature2020');
+    expect(signed.proof.verificationMethod).toBe(tronMethod);
+    await expect(verifyDeclaration(signed)).resolves.toEqual({
+      cryptosuite: 'EcdsaSecp256k1RecoverySignature2020',
+      signer: {
+        kind: 'recovered-secp256k1',
+        address: wallet.address.toLowerCase(),
+        did: `did:pkh:${TRON}:${tronAccount}`,
+      },
+    });
+  });
+
+  // The verifiers read a did:pkh prefix in any case, so a method written did:pkh:TRON signs and
+  // verifies as the same account.
+  it('takes a Tron verificationMethod whose prefix is written in another case', async () => {
+    const method = tronMethod.replace('did:pkh:tron:', 'did:pkh:TRON:');
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: method,
+      created: CREATED,
+    });
+    expect(signed.proof.verificationMethod).toBe(method);
+    await expect(verifyDeclaration(signed)).resolves.toMatchObject({
+      signer: { address: wallet.address.toLowerCase() },
+    });
+  });
+
+  it('refuses a document whose Tron account was changed after signing', async () => {
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: tronMethod,
+      created: CREATED,
+    });
+    const other = tronBase58(new ethers.Wallet(ethers.id('another tron key')).address);
+    await expect(
+      verifyDeclaration({
+        ...signed,
+        proof: { ...signed.proof, verificationMethod: verificationMethodForAccount(TRON, other) },
+      }),
+    ).rejects.toThrow(/has been altered since it was signed/);
+  });
+
+  it.each<[string, () => Promise<unknown>, RegExp]>([
+    [
+      'a Tron account that is not the signer',
+      () =>
+        signDeclaration(tronRequest(), signer, {
+          verificationMethod: verificationMethodForAccount(
+            TRON,
+            tronBase58(new ethers.Wallet(ethers.id('another tron key')).address),
+          ),
+        }),
+      /does not name the signer's account/,
+    ],
+    [
+      'the Tron account written as a hex address',
+      () =>
+        signDeclaration(tronRequest(), signer, {
+          verificationMethod: verificationMethodForAccount(TRON, wallet.address),
+        }),
+      /does not name the signer's account/,
+    ],
+    [
+      'chainId beside a Tron verificationMethod',
+      () => signDeclaration(tronRequest(), signer, { chainId: 1, verificationMethod: tronMethod }),
+      /^signDeclaration: chainId names an EVM account/,
+    ],
+    [
+      'a Tron verificationMethod on another network than the source',
+      () =>
+        signDeclaration(tronRequest('tron:mainnet'), signer, { verificationMethod: tronMethod }),
+      /^signDeclaration: verificationMethod names tron:shasta, but the request's source chain is tron:mainnet/,
     ],
   ])('refuses %s', async (_label, sign, message) => {
     await expect(sign()).rejects.toThrow(message);

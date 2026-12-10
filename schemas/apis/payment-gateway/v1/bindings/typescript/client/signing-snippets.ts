@@ -58,6 +58,8 @@ declare function keysYouTrustFor(
 declare const keypair: { publicKey: { toBase58(): string }; secretKey: Uint8Array };
 declare const agreedTokenAddress: string;
 declare const agreedMaxAmount: string;
+declare const solanaKnownToAtumCredential: unknown;
+declare const tronAddress: string;
 
 // --- Keys never reach this package -----------------------------------------------
 // The doc reproduces the DeclarationSigner interface. These two assignments bind that
@@ -214,4 +216,21 @@ export function keepASessionTokenCurrent() {
 
   const client = new PaymentGatewayClient({ session });
   return client;
+}
+
+// --- Solana and Tron holders --------------------------------------------------------
+export function keepASolanaSessionCurrent() {
+  const session = createSessionTokenSource({
+    authUrl: 'https://auth.production-testnet.atum.xyz',
+    credentials: [solanaKnownToAtumCredential],
+    signer: ed25519SignerFromSecretKey(keypair.secretKey),
+  });
+  return session;
+}
+
+export async function signTronDeclaration() {
+  const signed = await signDeclaration(request, signerFromEthersWallet(wallet), {
+    verificationMethod: verificationMethodForAccount('tron:<network>', tronAddress),
+  });
+  return signed;
 }

@@ -68,6 +68,15 @@ if** each retry carries the **same** nonce. The SDK derives that nonce from your
 `request_id`, so retries reuse it automatically. A direct caller sets the nonce
 themselves in the signed permit.
 
+On EVM and Tron that nonce belongs to your paying account on the chain, not to an
+Atum environment: every environment that settles on a chain uses the same Permit2
+contract there, so any two Atum environments on one chain spend from the same
+nonces. Use each `request_id` in one environment only. A reused one is not refused
+when you submit it: the payment is accepted, then ends `failed` with
+`SETTLEMENT_FAILED`, because the other environment already spent the nonce. Before
+you retry that payment under a new `request_id`, look the old one up in the other
+environment, where the deposit may have landed.
+
 A changing `request_id` defeats both guarantees, because each attempt is then
 treated as a different request — keep it stable and reuse it on retry.
 
@@ -194,7 +203,8 @@ The SDK gives you the same guarantee on every chain; the on-chain half works
 slightly differently underneath:
 
 - **EVM / Tron:** the on-chain nonce is spent permanently, so guarantee 2 lasts
-  indefinitely.
+  indefinitely. It is spent in every Atum environment on that chain at once, so use
+  each `request_id` in one environment only (see guarantee 2 above).
 - **Stellar:** the escrow records every spent deposit nonce permanently, so guarantee 2
   lasts indefinitely, as on EVM. The SDK derives the nonce from `request_id` and the
   depositor, so a rebuild reuses it; a rebuilt deposit has a later `issued_at` and is a

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
+- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
+- The bundled Solana escrow encoding's v5 escrow IDL derives the deposit hash on-chain and takes the reserver and releaser as read-only deposit accounts. It adds `quote_lock`, `payer` and `system_program` to `reserve` (the lock is the PDA `["quote_lock", reserver, quote_hash]`) and the `QuoteHashAlreadyActive` error (6054). This package builds no escrow instructions, so its payments are unchanged.
+- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1 with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap against another token with `ASSETS_NOT_COMPARABLE`.
+- The bundled payment gateway client signs session presentations for Tron and Solana holders, signs and verifies payment and quote requests that name a Tron account, and refuses a credential in a presentation whose proof is of the other signature suite unless that suite's context is named. This package requests no session tokens and signs or verifies no presentations or declarations, so its payments are unchanged.
+- The bundled payment-gateway client types the `401` and `500` of `authorizePayment` as the new `AuthorizationErrorBody`, an `ErrorResponse` (on a `401`, `UNAUTHENTICATED` for a request that does not prove its originator) or an `AuthorizationResult` (a rejected counterparty proof), and its `401` description of `submitPayment` names `UNAUTHENTICATED` for the same case. Payments made through this package never request counterparty authorization, and the `submitPayment` change is to its description only, so they behave as before.
+
 ## [0.8.0] - 2026-12-10
 
 ### Changed

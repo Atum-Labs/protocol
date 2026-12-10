@@ -6,7 +6,14 @@
 // token it earns is not permission to move money.
 
 import { createHash, randomBytes, webcrypto } from 'crypto';
+import nacl from 'tweetnacl';
 import type { DeclarationSigner } from './declaration-signing';
+import { parseEd25519Did } from './ed25519-did';
+import {
+  assertSignerFitsHolder,
+  isEd25519Signer,
+  type Ed25519EnvelopeSigner,
+} from './envelope-signing';
 
 // Loaded through require rather than a static import so no type edge to the upstream package is
 // created. See envelope-signing.ts and declaration-signing.ts.
@@ -19,6 +26,18 @@ const vpSigning: any = require('@atum-labs/ld-signing');
 const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
 const PRESENTATION_TOKEN_TYPE = 'urn:atum:params:oauth:token-type:ldp_vp';
 const EVM_HOLDER = /^did:pkh:eip155:[0-9]+:(0x[0-9a-fA-F]{40})$/;
+// A Tron account is base58check, case-sensitive, and always 34 characters starting with T.
+const TRON_HOLDER = /^did:pkh:tron:[-_a-zA-Z0-9]{1,32}:(T[1-9A-HJ-NP-Za-km-z]{33})$/;
+// A Solana account is the base58 of its 32-byte ed25519 public key, case-sensitive.
+const SOLANA_HOLDER = /^did:pkh:solana:[-_a-zA-Z0-9]{1,32}:([1-9A-HJ-NP-Za-km-z]{32,44})$/;
+
+/**
+ * Signs a session presentation for the holder the credentials are issued to: a
+ * {@link DeclarationSigner} (secp256k1) for an EVM or Tron account, an {@link Ed25519EnvelopeSigner}
+ * for a Solana account. It is the same signer `signDeclaration` takes, so one signer signs the
+ * holder's session and the requests the session vouches for.
+ */
+export type SessionSigner = DeclarationSigner | Ed25519EnvelopeSigner;
 
 /** The `POST /v1/auth/nonce` answer a session presentation is signed against. */
 export interface SessionNonce {
@@ -61,10 +80,12 @@ export interface SignSessionPresentationOptions {
    */
   credentials: readonly unknown[];
   /**
-   * Signs for the wallet the credentials were issued to. {@link signerFromEthersWallet} covers a
-   * local key; any signer that can return its address and sign a digest works.
+   * Signs for the account the credentials were issued to. For an EVM or Tron account, a
+   * secp256k1 signer that can return its address and sign a digest: {@link signerFromEthersWallet}
+   * covers a local key. For a Solana account, an ed25519 signer: `ed25519SignerFromSecretKey`
+   * covers a local key, and any signer with `keyType: 'ed25519'` and `signMessage` works.
    */
-  signer: DeclarationSigner;
+  signer: SessionSigner;
   /** The nonce to answer, exactly as `POST /v1/auth/nonce` returned it. */
   nonce: SessionNonce;
   /** ISO timestamp for `proof.created`. Defaults to now; set it only to make output reproducible. */
@@ -74,9 +95,12 @@ export interface SignSessionPresentationOptions {
 /**
  * Signs the presentation that `POST /v1/auth/token` exchanges for a session token.
  *
- * Supports holders identified by an EVM wallet (`did:pkh:eip155:<chain>:<address>`). Throws
- * before signing if the credentials name more than one holder, or if the signer is not the
- * holder's wallet: either would be refused by the authorization service.
+ * Supports holders identified by an EVM, Tron or Solana account:
+ * `did:pkh:eip155:<chain>:<0x address>` and `did:pkh:tron:<network>:<T address>` with a secp256k1
+ * signer, `did:pkh:solana:<network>:<base58 account>` with an ed25519 signer. Any other holder,
+ * a Stellar account included, is refused. Throws before anything is sent if the credentials name
+ * more than one holder, if the signer's key type is not the one the holder's chain uses, or if
+ * the signer is not the holder's account: each would be refused by the authorization service.
  */
 export async function signSessionPresentation(
   options: SignSessionPresentationOptions,
@@ -89,12 +113,17 @@ export async function signSessionPresentation(
         'the Known to Atum credential issued to the holder',
     );
   }
+  const ed25519 = isEd25519Signer(signer);
   if (
-    !signer ||
-    typeof signer.signDigest !== 'function' ||
-    typeof signer.getAddress !== 'function'
+    !ed25519 &&
+    (!signer ||
+      typeof (signer as DeclarationSigner).signDigest !== 'function' ||
+      typeof (signer as DeclarationSigner).getAddress !== 'function')
   ) {
-    throw new Error('signSessionPresentation: signer must implement getAddress and signDigest');
+    throw new Error(
+      'signSessionPresentation: signer must implement getAddress and signDigest, or be an ' +
+        "ed25519 signer (keyType 'ed25519' and signMessage)",
+    );
   }
   if (!nonce || typeof nonce.nonce !== 'string' || nonce.nonce === '') {
     throw new Error('signSessionPresentation: nonce.nonce is required');
@@ -104,30 +133,91 @@ export async function signSessionPresentation(
   }
 
   const holder = holderOf(credentials);
-  const match = EVM_HOLDER.exec(holder);
-  if (!match) {
+  const evm = EVM_HOLDER.exec(holder);
+  const tron = TRON_HOLDER.exec(holder);
+  const solana = SOLANA_HOLDER.exec(holder);
+  if (!evm && !tron && !solana) {
     throw new Error(
       `signSessionPresentation: the credentials are issued to ${holder}; a session holder must ` +
-        'be an EVM wallet, did:pkh:eip155:<chain>:<address>',
+        'be an EVM, Tron or Solana account: did:pkh:eip155:<chain>:<0x address>, ' +
+        'did:pkh:tron:<network>:<T address> or did:pkh:solana:<network>:<base58 account>',
     );
   }
-  // Compared case-insensitively: an EVM address is the same account in any case, and the
-  // credential may carry it checksummed or lowercase.
-  const signerAddress = String(await signer.getAddress());
-  if (signerAddress.toLowerCase() !== match[1].toLowerCase()) {
-    throw new Error(
-      `signSessionPresentation: the signer is ${signerAddress}, but the credentials are issued ` +
-        `to ${match[1]}; sign with the wallet the credentials name`,
-    );
-  }
-
-  return vpSigning.signVPWithSigner([...credentials], signer, {
+  assertSignerFitsHolder('signSessionPresentation', ed25519, holder);
+  const proofOptions = {
     holder,
     verificationMethod: `${holder}#blockchainAccountId`,
     challenge: nonce.nonce,
     domain: nonce.expected_domain,
     created,
-  });
+  };
+
+  if (solana) {
+    const key = parseEd25519Did(holder)?.key;
+    if (!ed25519 || key === undefined) {
+      throw new Error(
+        `signSessionPresentation: ${solana[1]} is not a Solana account: its base58 is not a ` +
+          '32-byte ed25519 public key',
+      );
+    }
+    return vpSigning.signVPEd25519WithSigner(
+      [...credentials],
+      holderKeySigner(signer, key, solana[1]),
+      proofOptions,
+    );
+  }
+
+  const secp256k1 = signer as DeclarationSigner;
+  const signerAddress = String(await secp256k1.getAddress());
+  if (evm) {
+    // Compared case-insensitively: an EVM address is the same account in any case, and the
+    // credential may carry it checksummed or lowercase.
+    if (signerAddress.toLowerCase() !== evm[1].toLowerCase()) {
+      throw new Error(
+        `signSessionPresentation: the signer is ${signerAddress}, but the credentials are issued ` +
+          `to ${evm[1]}; sign with the wallet the credentials name`,
+      );
+    }
+  } else if (tron && !vpSigning.matchesSecp256k1DID(signerAddress, holder)) {
+    // A Tron account is the same key hash as an EVM address, written in base58check. The
+    // verifiers compare that spelling exactly, so this does too.
+    throw new Error(
+      `signSessionPresentation: the signer is ${signerAddress}, which is not the Tron account ` +
+        `${tron[1]} the credentials are issued to; sign with the wallet the credentials name`,
+    );
+  }
+
+  return vpSigning.signVPWithSigner([...credentials], secp256k1, proofOptions);
+}
+
+// The ed25519 signer, checked against the holder's key as it signs: a signature the holder's key
+// does not verify is refused here, before the presentation is sent, rather than by the
+// authorization service once the nonce is spent. An ed25519 signer need not expose its public
+// key, so the signature is the only way to tell. Anything but a 64-byte signature is passed back
+// for the signing library to refuse with its own message. A signature is taken by its tag, as the
+// library takes it, so one from another realm (a vm context, an iframe) passes; tweetnacl insists
+// on its own realm's Uint8Array, so it checks a copy.
+function holderKeySigner(
+  signer: Ed25519EnvelopeSigner,
+  key: Uint8Array,
+  account: string,
+): Ed25519EnvelopeSigner {
+  return {
+    keyType: 'ed25519',
+    async signMessage(message) {
+      const signature = await signer.signMessage(message);
+      const tag = Object.prototype.toString.call(signature).slice(8, -1);
+      if (ArrayBuffer.isView(signature) && tag === 'Uint8Array' && signature.length === 64) {
+        if (!nacl.sign.detached.verify(message, new Uint8Array(signature), key)) {
+          throw new Error(
+            `signSessionPresentation: the signer's key is not ${account}, the Solana account ` +
+              'the credentials are issued to; sign with the key the credentials name',
+          );
+        }
+      }
+      return signature;
+    },
+  };
 }
 
 // The one holder every credential is issued to. A presentation names a single holder and each
@@ -175,7 +265,7 @@ export interface RequestSessionTokenOptions {
   /** As for {@link signSessionPresentation}. */
   credentials: readonly unknown[];
   /** As for {@link signSessionPresentation}. */
-  signer: DeclarationSigner;
+  signer: SessionSigner;
   /** Defaults to the global `fetch`. */
   fetch?: SessionFetch;
   /**

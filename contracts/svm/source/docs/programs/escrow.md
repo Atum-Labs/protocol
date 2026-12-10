@@ -288,29 +288,32 @@ other than `MintFeeConfig.permanent_delegate`. A cleared delegate passes.
 | `deposit_request_hash` | `[u8; 32]` | Depositor-signed commitment to the offchain deposit request (non-zero) |
 | `destination_hash`     | `[u8; 32]` | `keccak256(destination)`, must be non-zero                  |
 | `amount`               | `u64`      | Token amount to deposit                                     |
-| `reserver`             | `Pubkey`   | Entity authorized to reserve                                |
-| `releaser`             | `Pubkey`   | Entity authorized to release                                |
 | `nonce`                | `u64`      | Replay protection nonce                                     |
 | `issued_at`            | `u64`      | Signature timestamp                                         |
 | `deadline`             | `u64`      | Transaction deadline                                        |
-| `deposit_hash`         | `[u8; 32]` | Keccak hash of deposit message                              |
 
 The destination string never reaches the program. Clients hash it off chain and enforce its rules
 first: non-empty and at most 256 bytes (`ValidateAndHashDestination` / `validateAndHashDestination` in
 the escrow-encoding bindings). `DestinationTooLong` (`6036`) is kept in the error table but is not
 raised.
 
+The program derives the deposit PDA from the signed deposit hash. Clients provide the
+PDA computed from the same preimage. The reserver and releaser come from read-only
+accounts and remain bound by the deposit signature.
+
 | Account                    | Type             | Mut | Description                   |
 | -------------------------- | ---------------- | --- | ----------------------------- |
-| `protocol_config`          | PDA              |     | Protocol config (pause check) |
-| `mint_fee_config`          | PDA              |     | Fee config for mint           |
 | `escrow_delegate`          | PDA              | Yes | Delegate authorizing deposit  |
 | `authority`                | UncheckedAccount |     | The depositor                 |
 | `replay_bucket`            | PDA              | Yes | Replay protection bucket      |
 | `authority_ata`            | ATA              | Yes | Source of tokens              |
+| `protocol_config`          | PDA              |     | Protocol config (pause check) |
+| `reserver` | UncheckedAccount | | Reserver public key bound by the deposit signature |
+| `releaser` | UncheckedAccount | | Releaser public key bound by the deposit signature |
 | `deposit`                  | PDA              | Yes | Created deposit account       |
 | `escrow_ata`               | ATA              | Yes | Escrow token account          |
 | `mint`                     | Mint             |     | Token mint                    |
+| `mint_fee_config`          | PDA              |     | Fee config for mint           |
 | `payer`                    | Signer           | Yes | Pays for account creation     |
 | `token_program`            | Program          |     | SPL Token program             |
 | `associated_token_program` | Program          |     | Associated Token program      |
@@ -332,11 +335,24 @@ Sets the recipient for an existing deposit via Ed25519 signature from reserver. 
 
 | Account           | Type   | Mut | Description                   |
 | ----------------- | ------ | --- | ----------------------------- |
-| `protocol_config` | PDA    |     | Protocol config (pause check) |
 | `deposit`         | PDA    | Yes | The deposit being reserved    |
+| `protocol_config` | PDA    |     | Protocol config (pause check) |
 | `instructions`    | Sysvar |     | For Ed25519 verification      |
+| `quote_lock`      | PDA | Yes | Permanent marker for `(reserver, quote_hash)` |
+| `payer`           | Signer | Yes | Pays the marker's rent |
+| `system_program`  | Program | | System program |
 
 **Payload:** `recipient, deposit_hash, quote_hash, source_amount`
+
+**One use per `(reserver, quote_hash)`.** A successful reserve creates a permanent
+`quote_lock` PDA (`[b"quote_lock", reserver, quote_hash]`). A later reserve using that key
+fails with `QuoteHashAlreadyActive`. Release and refund leave the marker in place and do not
+take it as an account. A deposit refunded before reserve never creates a marker. The
+9-byte marker locks the rent-exempt minimum for each successful reserve.
+
+The one-signature atomic transaction with both witnesses in v0 text envelopes measures
+1,187 of 1,232 bytes when the existing cluster lookup table contains both role keys.
+Clients must check the serialized size if they add transfer-hook accounts or other instructions.
 
 ### release
 
@@ -483,6 +499,14 @@ Fee configuration for an allowlisted mint.
 
 **PDA Seeds:** `[b"replay", authority, nonce[4..8]]`
 
+### QuoteLock
+
+| Field          | Type       | Description                                              |
+| -------------- | ---------- | -------------------------------------------------------- |
+| `consumed` | `bool` | Set by the successful reserve and retained permanently |
+
+**PDA Seeds:** `[b"quote_lock", reserver, quote_hash]`
+
 ## Error Codes
 
 Written from the committed IDL by `pnpm run gen:error-tables` in
@@ -551,6 +575,7 @@ declared.
 | `6051` | `MintExtensionNotAllowed` | The mint carries a Token-2022 extension the escrow does not accept |
 | `6052` | `HookAccountSignerNotAllowed` | A transfer hook account other than the transfer authority is a signer |
 | `6053` | `PermanentDelegateChanged` | The mint's permanent delegate is not the pinned key |
+| `6054` | `QuoteHashAlreadyActive` | A deposit already consumed this reserver and quote hash |
 
 <!-- END GENERATED ERROR TABLE -->
 

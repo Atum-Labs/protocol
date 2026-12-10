@@ -504,6 +504,11 @@ describe('buildReserveMessage on Stellar', () => {
       'reserve_auth: the settler is not a Stellar G... or C... address',
     ],
     [
+      'the zero account as settler',
+      { settler: Address.account(new Uint8Array(32)).toString() },
+      'reserve_auth: the settler is the zero address',
+    ],
+    [
       'an escrow that is an account',
       { escrowContract: SETTLER },
       'reserve_auth: the Stellar escrow is not a contract (C...) address',
@@ -538,6 +543,29 @@ describe('buildReserveMessage on Stellar', () => {
   it('refuses a sourceAmount the escrow cannot hold', () => {
     expect(() =>
       buildReserveMessage({ ...STELLAR_INPUT, sourceAmount: (1n << 127n).toString() }),
-    ).toThrow(/^reserve_auth: /);
+    ).toThrow('reserve_auth: the sourceAmount exceeds i128');
   });
+
+  // The Stellar reserves in reserve-auth-vectors.json are signed by the ed25519 seed 1..32, as the
+  // Solana ones are.
+  const RESERVER_SEED = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString('hex');
+  for (const name of [
+    'stellar-verified',
+    'stellar-contract-settler-verified',
+    'stellar-source-amount-i128-max-verified',
+  ]) {
+    it(`builds ${name} byte for byte, and a reserve built here and signed by the reserver verifies`, async () => {
+      const v = vector(name);
+      const { reserver, ...input } = v.expected;
+      const auth = await signed(input, RESERVER_SEED);
+
+      expect(auth).toEqual(v.auth);
+      expect(await verifyReserveAuth(auth, { ...input, reserver })).toEqual({
+        valid: true,
+        path: 'eoa',
+        reason: 'verified',
+        detail: 'the signature verifies against the reserver',
+      });
+    });
+  }
 });

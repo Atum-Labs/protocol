@@ -17,6 +17,7 @@ settlement that a won bid commits you to, and the one call you make outside the 
 - [Connecting and authenticating](#connecting-and-authenticating)
 - [Subscribing to assets and corridors](#subscribing-to-assets-and-corridors)
 - [Reconnecting and replay](#reconnecting-and-replay)
+- [Running more than one instance](#running-more-than-one-instance)
 - [Signing: quotes, credentials, and envelopes](#signing-quotes-credentials-and-envelopes)
 - [Bidding](#bidding)
 - [Declining to bid](#declining-to-bid)
@@ -232,22 +233,40 @@ The signature itself uses your chain's own message-signing scheme, always over t
 
 The Solana domain string is matched exactly, including its trailing newline and version suffix.
 
-The gateway replies with exactly one `InitAck`:
+The gateway replies with at most one `InitAck`:
 
 - **`success: true`** — keep `agent_id`, `server_version`, `latest_sequence_id` and
   `settlement_result_acks`. Compare `latest_sequence_id` against your own last-processed sequence to
   detect a gap after a reconnect. `settlement_result_acks` says whether this gateway acks each
   `SettlementResult` (see [Acknowledged reports](#acknowledged-reports)).
-- **`success: false`** — read `error_code` (for example `AUTHENTICATION_FAILED` when a wallet proof
-  does not verify, or `HANDSHAKE_FAILED` when your first message is not a `SessionInit`) and
-  `error_message`, fix the cause, reconnect. Retrying an identical rejected handshake will not
-  succeed.
+- **`success: false`** — the handshake failed, and the stream ends. Read `error_code` and
+  `error_message`, and act on the code:
 
-A `SessionInit` over the [message size limit](#message-size-limits) gets no `InitAck`: the stream
-closes with `RESOURCE_EXHAUSTED`.
+| `error_code` | Cause | What to do |
+|---|---|---|
+| `HANDSHAKE_FAILED` | Your first message was not a `SessionInit`, or did not arrive in time. | Reconnect and send `SessionInit` first. |
+| `AUTHENTICATION_FAILED` | A wallet proof did not verify or none was sent, `agent_domain` is malformed, a `chain_id` is malformed or unsupported, or a wallet is not registered for your organization. `error_message` says which. | Fix the cause and reconnect. For a proof, sign it again with a fresh `timestamp`: the same proof fails the same way. For an unregistered wallet, contact Atum. |
+| `REGISTRATION_FAILED` | The gateway could not store the session. | Retry with backoff. |
+| `SUBSCRIPTION_FAILED` | The gateway could not store the subscription. | Retry with backoff. |
+| `SUPERSEDED_BY_NEWER_GENERATION` | A connection with a higher `x-agent-generation` holds a live claim on the session. The stream ends with `FAILED_PRECONDITION`. | Stand down: do not reconnect this instance. See [Running more than one instance](#running-more-than-one-instance). |
+| `SESSION_HELD` | Another instance at the same generation holds a live claim on the session. `error_message` is `holder=<instance id> generation=<n> expires_in_ms=<n>`. The stream ends with `ALREADY_EXISTS`. | Reconnect once `expires_in_ms` has passed: you take the session only if that claim has lapsed by then. |
+| `SESSION_CLAIM_UNAVAILABLE` | The gateway could not read who holds the session. The stream ends with `UNAVAILABLE`. | Retry with backoff. |
+| `INVALID_INSTANCE_ID` | `x-agent-instance-id` is longer than 256 characters, or holds a space or a character outside printable ASCII. The stream ends with `INVALID_ARGUMENT`. | Fix the header, then reconnect. |
 
-Send a `Heartbeat` periodically to keep the session alive; the gateway answers with `HeartbeatAck`.
-Agree the interval with Atum during onboarding.
+No `InitAck` arrives when the stream ends first:
+
+- A `SessionInit` over the [message size limit](#message-size-limits) closes the stream with
+  `RESOURCE_EXHAUSTED`.
+- Another connection that takes the session during your handshake closes it with `ABORTED`: see
+  [Running more than one instance](#running-more-than-one-instance).
+
+Do not assume the `InitAck` is the first message you receive: an event, such as your
+`SubscriptionUpdated`, can arrive before it.
+
+Send a `Heartbeat` at least every 10 seconds; every 5 leaves room for delays. The gateway answers
+each one with a `HeartbeatAck`. Only `Heartbeat` messages keep the session: if they stop, the
+gateway ends the stream shortly after with `ABORTED` and the message
+`session superseded by newer connection`, the same ending as a takeover.
 
 ## Subscribing to assets and corridors
 
@@ -273,7 +292,7 @@ Persist the last one you fully processed. On reconnect, set `from_sequence_id`:
 | `-1` | Skip replay; receive only new events. |
 | `0` | Replay everything from the beginning. |
 | `> 0` | Replay from this sequence id, inclusive. |
-| `< -1` | Rejected. |
+| `< -1` | Treated as `-1`. Do not send it. |
 
 Upstream messages (`SubmitBid`, `FulfillmentAuthorized`, `BidDeclined`) are **fire-and-forget —
 there is no acknowledgement**. `SettlementResult` is the exception when
@@ -285,6 +304,40 @@ covers gateway→settler events only, so if the stream drops mid-send, re-derive
 sending from your own persisted settlement state rather than expecting the gateway to ask again.
 Persist before you send, and make your handlers idempotent: a replayed event may be one you already
 acted on.
+
+## Running more than one instance
+
+The gateway keeps one session per `agent_domain`, held by one connection at a time through a claim.
+The claim stays live while that connection's heartbeats arrive. It ends when the stream closes, and
+lapses shortly after the heartbeats stop.
+
+Two gRPC metadata headers on the `SessionStream` call decide who may take a live claim:
+
+- `x-agent-generation`: a decimal integer from `0` to 2^63 − 1, such as a release number. Without
+  it, or with a value the gateway cannot parse, the generation is `0`.
+- `x-agent-instance-id`: a name for this instance, unique among your instances: at most 256
+  printable ASCII characters, with no spaces. Optional.
+
+While the claim is live, a new connection:
+
+| Its generation, against the holder's | Its `x-agent-instance-id` | Result |
+|---|---|---|
+| Lower | Any | Refused with `SUPERSEDED_BY_NEWER_GENERATION`. |
+| Higher | Any | Takes the session. |
+| Equal | The holder's own, or none | Takes the session. |
+| Equal | Another one | Refused with `SESSION_HELD`. |
+
+Once the claim has ended or lapsed, any connection takes the session, whatever its generation. The
+connection that loses the session ends with `ABORTED` and the message
+`session superseded by newer connection`. The same ending can come when nobody took the session
+over, for example when the gateway could not keep the claim, and you cannot tell the two apart. So
+do not reconnect straight away, and do not stand down: wait a minute or two, then reconnect. If
+another instance still holds the session, the handshake tells you with `SESSION_HELD` or
+`SUPERSEDED_BY_NEWER_GENERATION`; otherwise you take it.
+
+Run one active instance per `agent_domain`, give each new deployment a higher generation, and give
+each instance a stable `x-agent-instance-id`. Without the header, two instances at the same
+generation take the session from each other every time either one reconnects.
 
 ## Signing: quotes, credentials, and envelopes
 
@@ -469,8 +522,9 @@ party approved it. To check it:
 signature, so never treat it as a lookup key or commit it on-chain.
 
 The award authority is whoever selected the winning quote; the binding you verify is the same either
-way. An award may arrive without these fields populated, so gate the check on their presence rather
-than rejecting every award that lacks them.
+way. An award may arrive with `presentation` and `settler_id` empty, so gate steps 1 and 2 on their
+presence rather than rejecting every award that lacks them. `quote_hash` is set on every award: run
+step 3 on every award.
 
 Deadlines come from the absolute `fulfillment_deadline` inside the signed `BidAward` /
 `PaymentRequest`, **never** from an event's `created_at`, which is emission time for observability
@@ -658,7 +712,7 @@ When `InitAck.settlement_result_acks` is true, the gateway answers each `Settlem
 verdict on the report. Set all three on every report: a report missing any of them is never
 accepted, and any ack it gets cannot be matched to it.
 Keep resending a report until it is acked, with a capped backoff interval and an overall budget,
-then alert. The reference settler waits at most 2 minutes between resends and stops after 2 hours.
+then alert. The reference settler waits at most 2 minutes between resends and stops after 6 hours.
 
 | `status` | Meaning | What to do |
 |---|---|---|

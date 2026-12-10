@@ -1,0 +1,91 @@
+{
+  "description": "POST /v1/payments/prepare and GET /v1/defaults, captured from payment-gw's handlers",
+  "defaults": {
+    "eip155:42161": {
+      "chain_id": "eip155:42161",
+      "deposit_request_hash_versions": [1],
+      "direct_deposit_request_hash_version": 2,
+      "escrow_contract": "0x1111111111111111111111111111111111111111",
+      "fulfillment_proxy": "0x7777777777777777777777777777777777777777",
+      "fulfillment_verifier": {
+        "account": "0x4444444444444444444444444444444444444444",
+        "endpoint": "http://verifill:8088"
+      },
+      "quote_selector": "0x3333333333333333333333333333333333333333",
+      "tokens": [
+        {
+          "address": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+          "decimals": 6,
+          "symbol": "USDC"
+        },
+        {
+          "address": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
+          "decimals": 6,
+          "symbol": "USDT"
+        },
+        {
+          "address": "0x46850ad61c2b7d64d08c9c754f45254596696984",
+          "decimals": 6,
+          "symbol": "PYUSD"
+        }
+      ]
+    },
+    "eip155:8453": {
+      "chain_id": "eip155:8453",
+      "deposit_request_hash_versions": [1],
+      "direct_deposit_request_hash_version": 2,
+      "escrow_contract": "0x1111111111111111111111111111111111111111",
+      "fulfillment_proxy": "0x2222222222222222222222222222222222222222",
+      "fulfillment_verifier": {
+        "account": "0x4444444444444444444444444444444444444444",
+        "endpoint": "http://verifill:8088"
+      },
+      "quote_selector": "0x3333333333333333333333333333333333333333",
+      "tokens": [
+        {
+          "address": "0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b",
+          "decimals": 6,
+          "symbol": "GBPA"
+        },
+        {
+          "address": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+          "decimals": 6,
+          "symbol": "USDT"
+        },
+        {
+          "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          "decimals": 6,
+          "symbol": "USDC"
+        },
+        {
+          "address": "0xd899c2254c1f4b11fff038571d6cb02ab8860ec8",
+          "decimals": 6,
+          "symbol": "rUSD"
+        },
+        {
+          "address": "0xb2000000000000000000002feb517dfec7415344",
+          "decimals": 6,
+          "symbol": "OUSD"
+        }
+      ]
+    }
+  },
+  "prepare": {
+    "request": {
+      "destination_account": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "destination_asset": "eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "fulfillment_amount": "1",
+      "fulfillment_deadline_seconds": 600,
+      "max_source_amount": "1.02",
+      "quote_deadline_seconds": 30,
+      "request_id": "sdk-fixture-server-prepare-v1",
+      "source_account": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "source_asset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "sent_at": "2026-12-09T14:49:04.681871Z",
+    "received_at": "2026-12-09T14:49:04.685393Z",
+    "status": 200,
+    "deposit_request_hash_v2_header": "0x05a2350b6eec9baff37104d671b874312913db8c1ee3f79f06d00a859906a3c2",
+    "response_body": "{\"funds_moved\":false,\"next_steps\":[\"sign_sender_auth\",\"submit\"],\"payment_request\":{\"destination\":[{\"account\":\"0x70997970C51812dc3A010C7d01b50e0d17dc79C8\",\"asset_identifier\":\"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831\"}],\"escrow_contract_address\":\"0x1111111111111111111111111111111111111111\",\"fulfillment_amount\":\"1000000\",\"fulfillment_deadline\":\"2026-12-09T14:59:04.682308Z\",\"fulfillment_proxy\":\"0x7777777777777777777777777777777777777777\",\"fulfillment_verifier\":{\"account\":\"0x4444444444444444444444444444444444444444\",\"endpoint\":\"http://verifill:8088\"},\"max_source_amount\":\"1020000\",\"quote_deadline\":\"2026-12-09T14:49:34.682308Z\",\"quote_selector\":\"0x3333333333333333333333333333333333333333\",\"request_id\":\"sdk-fixture-server-prepare-v1\",\"sender_auth\":{\"message_scheme\":\"EVM_PERMIT2\",\"signed_messages\":[{\"message\":\"0x4f91c7edc2ff89bcf62b1e653db6f3860bb92ea38ecfc5601f8f97a1384cbc84\",\"message_prehash\":\"{\\\"types\\\":{\\\"DepositWitness\\\":[{\\\"name\\\":\\\"depositRequestHash\\\",\\\"type\\\":\\\"bytes32\\\"},{\\\"name\\\":\\\"destination\\\",\\\"type\\\":\\\"string\\\"},{\\\"name\\\":\\\"reserver\\\",\\\"type\\\":\\\"address\\\"},{\\\"name\\\":\\\"releaser\\\",\\\"type\\\":\\\"address\\\"}],\\\"EIP712Domain\\\":[{\\\"name\\\":\\\"name\\\",\\\"type\\\":\\\"string\\\"},{\\\"name\\\":\\\"chainId\\\",\\\"type\\\":\\\"uint256\\\"},{\\\"name\\\":\\\"verifyingContract\\\",\\\"type\\\":\\\"address\\\"}],\\\"PermitWitnessTransferFrom\\\":[{\\\"name\\\":\\\"permitted\\\",\\\"type\\\":\\\"TokenPermissions\\\"},{\\\"name\\\":\\\"spender\\\",\\\"type\\\":\\\"address\\\"},{\\\"name\\\":\\\"nonce\\\",\\\"type\\\":\\\"uint256\\\"},{\\\"name\\\":\\\"deadline\\\",\\\"type\\\":\\\"uint256\\\"},{\\\"name\\\":\\\"witness\\\",\\\"type\\\":\\\"DepositWitness\\\"}],\\\"TokenPermissions\\\":[{\\\"name\\\":\\\"token\\\",\\\"type\\\":\\\"address\\\"},{\\\"name\\\":\\\"amount\\\",\\\"type\\\":\\\"uint256\\\"}]},\\\"primaryType\\\":\\\"PermitWitnessTransferFrom\\\",\\\"domain\\\":{\\\"name\\\":\\\"Permit2\\\",\\\"version\\\":\\\"\\\",\\\"chainId\\\":\\\"0x2105\\\",\\\"verifyingContract\\\":\\\"0x000000000022D473030F116dDEE9F6B43aC78BA3\\\",\\\"salt\\\":\\\"\\\"},\\\"message\\\":{\\\"deadline\\\":\\\"1796828344\\\",\\\"nonce\\\":\\\"111478397302647274345507999110292059274449872243681998446268007665224120643351\\\",\\\"permitted\\\":{\\\"amount\\\":\\\"1020000\\\",\\\"token\\\":\\\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\\\"},\\\"spender\\\":\\\"0x1111111111111111111111111111111111111111\\\",\\\"witness\\\":{\\\"depositRequestHash\\\":\\\"0x75bead7145eb8156966fadd08297c93691912d29450f9116f5a688f064f07c92\\\",\\\"destination\\\":\\\"eip155:42161/erc20:0xaf88d065e77c8cc2239327c5edb3a432268e5831@0x70997970c51812dc3a010c7d01b50e0d17dc79c8\\\",\\\"releaser\\\":\\\"0x4444444444444444444444444444444444444444\\\",\\\"reserver\\\":\\\"0x3333333333333333333333333333333333333333\\\"}}}\",\"signature\":\"\"}]},\"source\":{\"account\":\"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266\",\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\"},\"version\":\"1.3\"},\"request_hash\":\"0x5747ee75148252bfd8fa6118f5e7bb57a510c2114b3f6aa97991c782b4ed2c51\",\"submit_endpoint\":{\"method\":\"POST\",\"path\":\"/v1/payments\"}}"
+  }
+}

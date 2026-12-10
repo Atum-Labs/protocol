@@ -65,7 +65,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         view
         returns (IEscrow.ReserveWitness memory witness)
     {
-        return _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, _settler, DEPOSIT_AMOUNT);
+        return _constructReserveWitness(depositId, _quoteHashFor(depositId), _settler, DEPOSIT_AMOUNT);
     }
 
     function _reserveWitness(bytes32 depositId, bytes32 quoteHash, address _settler)
@@ -324,7 +324,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         vm.expectEmit(true, true, true, true);
         emit IEscrow.Deposited(
             depositId,
-            DEFAULT_QUOTE_HASH,
+            _quoteHashFor(depositId),
             depositor,
             settler,
             address(s_token),
@@ -364,7 +364,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -401,7 +401,7 @@ contract EscrowDepositTest is Test, TestHelpers {
 
         // Reserver (the quote selector) attests the winning source amount.
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, winningSourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, winningSourceAmount);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         IEscrow.DepositInput memory depositInput = IEscrow.DepositInput({
@@ -442,7 +442,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             _constructDepositSignature(permit, depositWitness, s_permit2, address(s_escrow), depositorPrivateKey);
         bytes32 depositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, winningSourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, winningSourceAmount);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
         uint256 feeAmount = s_escrow.determineFee(winningSourceAmount, s_escrow.getTokenConfig(s_token));
 
@@ -501,7 +501,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             _constructDepositSignature(permit, depositWitness, s_permit2, address(s_escrow), depositorPrivateKey);
         bytes32 depositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, sourceAmount);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         vm.expectRevert(selector);
@@ -551,7 +551,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -1181,7 +1181,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -1207,7 +1207,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -1264,7 +1264,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -1286,7 +1286,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create release witness
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1334,7 +1334,7 @@ contract EscrowDepositTest is Test, TestHelpers {
 
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: nonExistentId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(nonExistentId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1361,7 +1361,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create release witness with invalid values
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1474,7 +1474,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Try to release again
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1499,7 +1499,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         (bytes32 depositId, uint256 feeAmount) = test_deposit_success();
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1526,7 +1526,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create signature with wrong private key (using depositor instead of releaser)
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1553,7 +1553,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Try to release after refund
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1579,7 +1579,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create releaser signature for release
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1642,7 +1642,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         for (uint256 i = 0; i < 2; i++) {
             IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
                 depositId: depositIds[i],
-                quoteHash: DEFAULT_QUOTE_HASH,
+                quoteHash: _quoteHashFor(depositIds[i]),
                 depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                 destinationHash: DEFAULT_DESTINATION_HASH,
                 depositor: depositor,
@@ -1678,7 +1678,7 @@ contract EscrowDepositTest is Test, TestHelpers {
             abi.encode(
                 IEscrow.ActiveDeposit({
                     depositor: depositor,
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositId),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     token: address(s_token),
@@ -1695,7 +1695,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create releaser signature for release
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1795,7 +1795,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create refund witness and signature
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1848,7 +1848,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create refund witness and signature
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1893,7 +1893,7 @@ contract EscrowDepositTest is Test, TestHelpers {
 
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: nonExistentId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(nonExistentId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -1919,7 +1919,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create refund witness with invalid values
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2052,7 +2052,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Try to refund after release
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2078,7 +2078,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Try to refund again
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2104,7 +2104,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create signature with wrong private key (using depositor instead of releaser)
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2129,7 +2129,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create releaser signature for refund
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2191,7 +2191,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         for (uint256 i = 0; i < 2; i++) {
             IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
                 depositId: depositIds[i],
-                quoteHash: DEFAULT_QUOTE_HASH,
+                quoteHash: _quoteHashFor(depositIds[i]),
                 depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                 destinationHash: DEFAULT_DESTINATION_HASH,
                 depositor: depositor,
@@ -2224,7 +2224,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create releaser signature for refund
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2446,7 +2446,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Release it
         IEscrow.ReleaseWitness memory releaseWitness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2471,7 +2471,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Now try to refund - should fail
         IEscrow.RefundWitness memory refundWitness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2499,7 +2499,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create signature with reserver's private key (should fail)
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2524,7 +2524,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // Create signature with reserver's private key (should fail)
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2551,7 +2551,7 @@ contract EscrowDepositTest is Test, TestHelpers {
         // 2. Release with releaser's signature
         IEscrow.ReleaseWitness memory releaseWitness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -2726,7 +2726,7 @@ contract EscrowDepositTest is Test, TestHelpers {
                 // Construct release witness
                 IEscrow.ReleaseWitness memory releaseWitness = IEscrow.ReleaseWitness({
                     depositId: depositIds[j],
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositIds[j]),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     depositor: depositor,
@@ -2818,7 +2818,7 @@ contract EscrowDepositTest is Test, TestHelpers {
                 // Construct refund witness
                 IEscrow.RefundWitness memory refundWitness = IEscrow.RefundWitness({
                     depositId: depositIds[j],
-                    quoteHash: DEFAULT_QUOTE_HASH,
+                    quoteHash: _quoteHashFor(depositIds[j]),
                     depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                     destinationHash: DEFAULT_DESTINATION_HASH,
                     depositor: depositor,

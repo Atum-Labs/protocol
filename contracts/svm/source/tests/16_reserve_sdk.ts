@@ -214,14 +214,13 @@ describe("16. SDK-built reserve", () => {
         Array.from(hexBytes(prehash.deposit_request_hash)),
         Array.from(await destinationHash(prehash.destination)),
         new anchor.BN(prehash.amount),
-        new PublicKey(prehash.reserver),
-        new PublicKey(prehash.releaser),
         nonce,
         new anchor.BN(prehash.issued_at),
-        new anchor.BN(prehash.deadline),
-        Array.from(depositHash)
+        new anchor.BN(prehash.deadline)
       )
       .accountsPartial({
+        reserver: new PublicKey(prehash.reserver),
+        releaser: new PublicKey(prehash.releaser),
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,

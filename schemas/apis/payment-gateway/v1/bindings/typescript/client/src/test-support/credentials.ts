@@ -20,8 +20,14 @@ export const ENVELOPE_DOMAIN = 'did:web:devnet.atum.network';
 
 /**
  * A KnownToAtum credential about `holder`. Its proof is structural: the presentation check does
- * not verify the credential's own signature, and its type need not match the holder's key.
+ * not verify the credential's own signature, and its type need not match the holder's key. When it
+ * doesn't, the proof names its suite's context in its own @context, as an issuer's proof does, since
+ * the holder's presentation is signed under the other suite; otherwise it is left as before.
  */
+// Solana and Stellar holders sign their presentations under the ed25519 suite, EVM and Tron ones
+// under secp256k1.
+const signsEd25519 = (holder: string) => /^did:pkh:(solana|stellar):/.test(holder);
+
 export function credentialFor(holder: string, ed25519 = false): Record<string, unknown> {
   return {
     '@context': [
@@ -34,6 +40,13 @@ export function credentialFor(holder: string, ed25519 = false): Record<string, u
     issuanceDate: '2026-04-01T00:00:00.000Z',
     credentialSubject: { id: holder, role: 'psp' },
     proof: {
+      ...(ed25519 !== signsEd25519(holder)
+        ? {
+            '@context': ed25519
+              ? 'https://w3id.org/security/suites/ed25519-2020/v1'
+              : 'https://w3id.org/security/suites/secp256k1recovery-2020/v2',
+          }
+        : {}),
       type: ed25519 ? 'Ed25519Signature2020' : 'EcdsaSecp256k1RecoverySignature2020',
       created: '2026-04-01T00:00:00.000Z',
       verificationMethod: `${holder}#blockchainAccountId`,

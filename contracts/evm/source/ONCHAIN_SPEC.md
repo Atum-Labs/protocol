@@ -18,7 +18,7 @@ The Atum protocol implements an **intent-based payment system** using a dual-con
 
 **FulfillmentProxy Contract (Destination/Any Chain)**  
 - Executes token transfers from settlers to recipients
-- Provides on-chain audit trail linking to escrow deposits via `depositId`
+- Provides an on-chain audit trail linking to escrow deposits via the `quoteHash`
 - Supports batch operations for efficiency
 - Optional deadline enforcement for time-sensitive payments
 
@@ -58,9 +58,9 @@ sequenceDiagram
     E-->>All: Deposited event (depositId, quoteHash, depositor, settler)
 
     Note over D,RL: Phase 3: Settlement Fulfillment
-    S->>F: fulfill(depositId, recipient, token, amount)
+    S->>F: fulfill(Fulfillment(quoteHash, to, token, amount))
     F->>F: Transfer tokens: settler → recipient
-    F-->>All: Fulfilled event (depositId, settler, recipient)
+    F-->>All: Fulfilled event (quoteHash, settler, to, token, amount, timestamp)
 
     Note over D,RL: Phase 4a: Successful Release
     RL->>RL: Verify fulfillment occurred (offchain)
@@ -389,7 +389,7 @@ stateDiagram-v2
 - Transfers tokens from `msg.sender` (settler) to recipient
 - `msg.sender` is recorded as the settler in event
 - No deadline check - use for gas-efficient fulfillment
-- Emits `Fulfilled` event with `depositId`, settler, and timestamp
+- Emits `Fulfilled` with the `quoteHash`, the settler, `to`, `token`, `amount`, and the block timestamp
 - Uses standard ERC20 `transferFrom` (requires prior approval)
 
 **`strictFulfill(Fulfillment calldata params, uint256 deadline)`**
@@ -1215,8 +1215,8 @@ event FeeRevenueWithdrawn(IERC20 indexed token, address indexed recipient, uint2
 
 ### Fulfillment Events
 ```solidity
-event Fulfilled(Fulfillment indexed fulfillment, address indexed settler, uint256 indexed timestamp)
-event FulfilledMany(Fulfillment[] indexed fulfillments, address indexed settler, uint256 indexed timestamp)
+event Fulfilled(bytes32 indexed quoteHash, address indexed settler, address to, address token, uint256 amount, uint256 timestamp)
+event FulfilledMany(Fulfillment[] fulfillments, address indexed settler, uint256 timestamp)
 ```
 
 ## ABI Selector and Event Topic Registry
@@ -1236,12 +1236,10 @@ event FulfilledMany(Fulfillment[] indexed fulfillments, address indexed settler,
 >    and must be run in a checkout of `Atum-Labs/evm-contracts`. The Before columns answer "what did
 >    this release change relative to upstream's current source".
 >
-> 2. **Deployed baseline (what production actually runs):** the `Atum-Labs/evm-contracts` sha that
->    `atum-core` pins, which is OLDER than `96c4a5a` and does not contain evm-contracts #80
->    (`paymentId` → `depositId` plus `indexed quoteHash` on `Deposited`) or #84 (the `sourceAmount` fee
->    basis). Every offchain consumer we operate — `atum-core`'s generated binding
->    `contracts/evm/bindings/go/generated/IEscrow.go` and the settler agents — is built against THAT
->    ABI. The **Deployed → After** table below is the one that matters for cutover planning.
+> 2. **Deployed baseline (the ABI before the v4 escrows):** an older ABI, without
+>    `paymentId` → `depositId`, the `indexed quoteHash` on `Deposited`, or the `sourceAmount` fee
+>    basis. The **Deployed → After** table below shows what changed for consumers of that ABI.
+>    v4 escrows emit the After values: read the Deployed columns as history.
 >
 > **How to re-derive every value.** "After" (current) values come from the canonical signature strings
 > quoted below, hashed with `cast sig` / `cast keccak`, and cross-checked against the committed ABI at
@@ -1256,8 +1254,7 @@ event FulfilledMany(Fulfillment[] indexed fulfillments, address indexed settler,
 > Feed a signature from that ABI to `cast sig` / `cast keccak` to reproduce a cell. (Expand a struct
 > parameter to its ABI tuple first: `ReleaseWitness[]` at `96c4a5a` was
 > `(bytes32,bytes32,address,address,uint256,uint256,address,address,address)[]`.) Deployed-baseline
-> values are reproducible with `cast keccak` alone from the signatures quoted in the Deployed table,
-> which are transcribed from `atum-core`'s generated binding.
+> values are reproducible with `cast keccak` alone from the signatures quoted in the Deployed table.
 >
 > `testdata/event_topic0_golden.json` cannot substitute for either baseline column: it stores ONE
 > value per event (current only), so it pins the After column and nothing else.
@@ -1326,18 +1323,17 @@ witness struct:
 #### INTEGRATION-BREAKING: `Deposited` DOES move relative to the deployed baseline
 
 **Do not read the "unchanged" table above as "`Deposited` consumers need no work."** It is unchanged
-only against `96c4a5a`, which was never deployed. Against the ABI production actually runs —
-`atum-core`'s pinned binding, which predates evm-contracts #80 — `Deposited` moves, and so does the
-**position of every one of its topics**:
+only against `96c4a5a`, which was never deployed. Against the ABI deployed before the v4 escrows,
+`Deposited` moves, and so does the **position of every one of its topics**:
 
-| Event | Deployed (what our consumers are built against) | After | What changed |
+| Event | Deployed before v4 | After | What changed |
 | --- | --- | --- | --- |
 | `Deposited` | `0x31948d15e56056b6f2969fe36d2e27cdcf0ac122acb7c733e5f8adb7b3c16a95` | `0x00d99cb530e2d4ecb11da22fd966de4bd68000fdbc6b822f902163642404000e` | `bytes32 indexed quoteHash` added at position 2; `settler` **de-indexed** |
 | `DepositedMany` | `0xa6b3de687c0813f6874a3e17f8c4970e933f2697f15ec63389af5504f05a0893` | `0x837f538e17106ab6df4c0f8a1de4e8127c1dc86827e956daebf9942a0406e2d0` | both witness tuples widened |
 | `ReleasedMany` | `0x8652a28a8f49225fec7b60e4fb91d36a586f4d3c19d67bc6ce4044f5b697f657` | `0x63ae99db9a784d0cfddbfc24a172533fca09ed92f286131b04742dbceac30016` | `ReleaseWitness` 8 → 11 members |
 | `RefundedMany` | `0xc38b88c6b133127b1db2f7e618e9ffb9f0087b89b9900443f88cea8a39d65fe2` | `0x949fa5cc9abe2cf38fdd057482e67cc01d31361a8981e80cc0ac93396ecfa801` | `RefundWitness` 8 → 11 members |
 
-Deployed-baseline signature strings (from `atum-core`'s generated binding):
+Deployed-baseline signature strings, before v4:
 
 ```
 Deposited(bytes32,address,address,address,uint256,uint256,address,address)
@@ -1350,7 +1346,7 @@ RefundedMany((bytes32,address,address,uint256,uint256,address,address,address)[]
 topic by index — an `eth_getLogs` filter, a subgraph, a hand-rolled decoder — must be updated, not
 just re-pinned:
 
-| | Deployed | After |
+| | Deployed before v4 | After |
 | --- | --- | --- |
 | `topics[1]` | `paymentId` | `depositId` (same value, renamed) |
 | `topics[2]` | `depositor` | `quoteHash` |
@@ -1360,10 +1356,10 @@ just re-pinned:
 Consequences to plan for:
 
 - **Per-settler `eth_getLogs` filtering on `Deposited` is gone.** It was possible against the deployed
-  ABI and is not after the cutover; `quoteHash` takes that topic slot. No indexer we operate relies on
-  it (`atum-core`'s block-scanner filters on topic0 only and reads `settler` out of the abigen-decoded
-  struct, which is indexing-agnostic), but the generated binding does expose
-  `FilterDeposited(opts, ..., settlerRule)` today, so any third party using it loses that capability.
+  ABI and is not after the cutover: `quoteHash` takes the old depositor slot at `topics[2]`, the
+  depositor moves into the old settler slot at `topics[3]`, and `settler` moves into event data. A
+  consumer that filtered on the settler topic has to filter on topic0 and read `settler` from the
+  data instead.
 - **A decoder pinned to the deployed topic0 stops matching entirely** at the cutover — which is the
   safe failure. A decoder that matches on topic0 loosely but reads topics positionally will decode
   `quoteHash` as an address and report a nonsense depositor, which is not safe. Prefer re-pinning
@@ -1452,6 +1448,7 @@ Escrow deposit/settlement errors:
 | `InvalidWitnessValues(bytes32,bytes32,bytes32)` | `0x6896e030` |
 | `NotReserved(bytes32)` | `0x33529975` |
 | `Permit2CannotBeZeroAddress()` | `0x0207dd3e` |
+| `QuoteHashAlreadyActive(address,bytes32,bytes32)` | `0x8b382b5d` |
 | `QuoteHashCannotBeEmpty()` | `0x7b59c1fd` |
 | `ReleaserCannotBeZeroAddress()` | `0x8346757c` |
 | `ReserverCannotBeZeroAddress()` | `0x36f18e62` |
@@ -1618,8 +1615,8 @@ that slot. The unreserved refund now includes a library delegatecall too.
 
 ### Contract size and the reserve library
 
-`Escrow` is 24,537 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
-Solidity 0.8.27), 39 bytes under EIP-170. `EscrowReserveLib` is 4,401 bytes. Both `reserve()` and
+`Escrow` is 24,381 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
+Solidity 0.8.27), 195 bytes under EIP-170. `EscrowReserveLib` is 5,055 bytes. Both `reserve()` and
 `refundUnreserved()` delegate their raw calldata after the selector (`msg.data[4:]`) to this
 external library. Moving the unreserved refund body into the library makes room for the
 per-deposit fee snapshot and its getter without changing the optimizer profile or the existing
@@ -1636,6 +1633,19 @@ must deploy first and link. Its address is part of the escrow's initcode hash, s
 pins change with this fix. The library's reserve-witness typehash mirrors the escrow's private
 one and test/EncodingExamples.verify.t.sol ties both copies to source. Any subsequent change must
 recheck the small remaining EIP-170 margin.
+
+The quote consumption check fits because `validateFeeConfig`, the pure fee-bounds
+checks of `setTokenFeeConfig` and `allowTokenAndSetFeeConfig`, moved into the library unchanged
+(external, so its reverts are the escrow's own errors). That move is what paid for the check; it
+costs the two admin functions one delegatecall and no deposit path anything.
+
+### One use per reserver and quote hash
+
+`deposit()`, `depositMany()` and `reserve()` revert `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)`
+if a deposit already consumed the `(reserver, quoteHash)` key. The key is
+`keccak256(abi.encode(reserver, quoteHash))`. Release and refund clear the active deposit without
+clearing the quote key. The error still identifies the deposit that consumed it. An unreserved direct deposit consumes no key.
+
 
 ### The batch settlement events re-publish the whole witness — a deliberate trade
 

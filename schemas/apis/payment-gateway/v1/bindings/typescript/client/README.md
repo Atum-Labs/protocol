@@ -180,7 +180,9 @@ send-payment --submit <file> [options]
 - `--max-source-amount <amount>` - Required to build a payment: the most the payer authorizes from source, in the source token's smallest units, signed into the Permit2. Never derived for you; the quoted `source_amount` from `request-quote` plus a slippage margin is the usual basis (the SDK's `capFromQuote` computes it). Not accepted with `--submit`
 - `--allow-settler <did>` - Only take quotes from this settler DID; repeat it to allow several. `--whitelistSettler` still works
 - `--prepare-only` - Build and sign the request, print it to stdout, and stop without submitting. For inspecting an authorization, or for review before paying; send it later with `--submit` (see [Preparing a payment for review](#preparing-a-payment-for-review)). Cannot be combined with `--wait`, `--wait-for`, `--wait-seconds` or `--auto-accept`
+- `--server-prepare` - Have the gateway prepare the request instead of building it here, and check it before signing (see [Having the gateway prepare a payment](#having-the-gateway-prepare-a-payment)). EVM sources only. Cannot be combined with `--allow-settler`, `--solana-rpc-url`, `--stellar-rpc-url`, `--stellar-delegate-epoch`, `--delegate-signer` or `--submit`
 - `--submit <file>` - Send a request built earlier by `--prepare-only`, instead of building one. Signs nothing and needs no private key; `-` reads stdin. Takes no corridor arguments
+- `--server-prepared [deposit-request-hash-v2]` - With `--submit`: the file came from `--server-prepare --prepare-only`, which prints the command to send it with: the gateway's `X-Atum-Deposit-Request-Hash-V2`, or `none` when it sent none. Without a value no compatibility headers are sent. Sets the diagnostic headers the submit carries; it never changes how the payment is processed
 - `--auto-accept` - Award the first valid quote at or under `max_source_amount` instead of waiting for `quote_deadline`; faster, but gives up competitive pricing. Not signed and never sent to settlers, so pass it when you submit, with `--submit` for a prepared request
 - `--wait` - After submitting, keep checking until the payout is on chain (`finalizing`) or the payment fails
 - `--wait-for <state>` - What `--wait` waits for: `finalizing` (default) or `completed`. `completed` waits until the payout is final, which takes minutes on some chains, so raise `--wait-seconds`. Implies `--wait`
@@ -809,6 +811,54 @@ anything. `awardQuote` awards the quote you choose: it checks the quote against 
 signs the deposit for exactly its `source_amount` and the reserve naming its settler, and sends the
 award. `verifyFulfillmentQuote` in `/signing` checks a quote's settler signature before you choose
 it. See [docs/awarding.md](docs/awarding.md).
+
+### Having the gateway prepare a payment
+
+`preparePaymentOnServer` takes the terms `preparePaymentRequest` takes, for an EVM source, and has
+the gateway build the request (`POST /v1/payments/prepare`). Before returning it, it checks the
+request against your terms and the gateway's published defaults: the request id, accounts, assets
+and exact amounts, the corridor addresses, the Permit2 (token, cap, spender, reserver, releaser and
+the nonce derived from the request id and depositor), the deadlines, and the deposit commitment. A request that
+differs throws `PreparedPaymentMismatchError` naming the field, and nothing is signed.
+
+The quote deadline is checked against this machine's clock: it must fall within the auction window
+of when the call was sent and answered, give or take 2 minutes. On a machine whose clock is off by
+more than that, every prepared request is refused at `quote_deadline`; set the clock right, or pass
+a trusted clock as `now`. `send-payment --server-prepare` uses the system clock.
+
+Amounts are in the token's smallest units, as everywhere else; they are sent as whole tokens with
+the decimals the gateway lists for the token (`readTokenDecimals`), and a token it lists none for is
+refused. Not every gateway prepares payments; one that does not answers `501`.
+
+```typescript
+const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
+const prepared = await client.preparePaymentOnServer({
+  depositor,
+  fulfillmentAmount: '100000',
+  maxSourceAmount: '101000',
+  sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+  destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+  destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+  requestId: 'order-1234',
+});
+const signer = createSenderSigner('eip155:42161', {
+  provider: 'raw',
+  privateKey: process.env.PRIVATE_KEY ?? '',
+  pinnedAddress: depositor,
+});
+const signed = await signPaymentRequest(prepared.paymentRequest, signer);
+await client.payments.submitPayment({
+  requestBody: signed,
+  ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
+});
+```
+
+`serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
+gateway returned with the prepared request, so the gateway can compare what it prepared with what
+it receives. On a transport that does not run response interceptors the response is not seen, and it
+sends neither header. These headers are diagnostic only.
+
+`send-payment --server-prepare` does the same from the command line.
 
 ### Solana signing
 
