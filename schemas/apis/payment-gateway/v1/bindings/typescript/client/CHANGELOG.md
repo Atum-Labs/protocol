@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-10
+
+> **Breaking for TypeScript: `PreparePaymentResponse` has four new required members**,
+> `request_hash`, `next_steps`, `submit_endpoint` and `funds_moved`. Only code that builds one
+> itself, such as a test double, must set them.
+>
+> **Breaking for TypeScript: `SignedPaymentRequestEnvelope` is the generated
+> `PaymentRequestEnvelope`.** Only code that builds an envelope itself must use its field types.
+>
+> **Breaking: `awardQuote` needs a `quote_selector` on the quote request**, and throws before
+> signing anything when it has none.
+>
+> **`zod` moves from 3 to 4.** Code that imports `zod` without declaring it should add it.
+>
+> **New: credentials.** Payments, quote requests and awards can carry the payer's `presentation`,
+> which Solana and Stellar holders can now sign too. `verifyEnvelope` and `verifyVCProof` check an
+> envelope and a credential, and `verifySettlerIdentity` checks the winning settler's.
+
 ### Added
 
 - Partner credentials in the identity envelope. `buildEnvelope` and `buildEnvelopeForAccount` take an optional `extraCredentialContexts`: the JSON-LD contexts of credentials in `holderVCs` that the library does not bundle, such as a partner's credential about the originator, as context URL → the parsed context document. Each URL must be a plain `https://` URL outside `schemas.atum.xyz` and `schemas.atum.network` and not a bundled context, and each document an object with an `@context` member that only adds terms of the partner's own: no term may map into the W3C credentials, security or RDF namespaces or under Atum's hosts, alias a keyword other than `@id` or `@type`, or set `@vocab`, `@base` or `@import`. Anything else is refused before signing. Only the terms a context defines are signed. Without the option, envelopes are built as before.
