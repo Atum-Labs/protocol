@@ -599,7 +599,11 @@ Gateways, settlers and clients read this one list:
   `@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript`.
 
 A token qualifies when, on that chain, `authorizationState(address,bytes32)` returns a bool and
-`TRANSFER_WITH_AUTHORIZATION_TYPEHASH()` returns the EIP-3009 typehash. Edit the JSON only.
+`TRANSFER_WITH_AUTHORIZATION_TYPEHASH()` returns the EIP-3009 typehash, and the settler can read
+the token's EIP-712 domain: `version()` or `eip712Domain()` returns a non-empty name and version.
+PYUSD on Ethereum and Arbitrum, USDT0 on Arbitrum and USDT on Celo pass the first two checks but
+expose neither getter, so the settler cannot sign for them and they are not listed. Edit the JSON
+only.
 `make generate-go-bindings` and `make generate-ts-bindings` refresh the binding copies, and the
 drift guards fail when they are stale.
 

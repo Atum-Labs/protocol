@@ -12,10 +12,6 @@ export const EIP3009_TOKENS: Readonly<Record<string, readonly Eip3009Token[]>> =
     {
       "symbol": "USDC",
       "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
-    },
-    {
-      "symbol": "PYUSD",
-      "address": "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8"
     }
   ],
   "eip155:10": [
@@ -40,24 +36,12 @@ export const EIP3009_TOKENS: Readonly<Record<string, readonly Eip3009Token[]>> =
     {
       "symbol": "USDC",
       "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
-    },
-    {
-      "symbol": "USDT0",
-      "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"
-    },
-    {
-      "symbol": "PYUSD",
-      "address": "0x46850aD61C2B7d64d08c9C754F45254596696984"
     }
   ],
   "eip155:42220": [
     {
       "symbol": "USDC",
       "address": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C"
-    },
-    {
-      "symbol": "USDT",
-      "address": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e"
     },
     {
       "symbol": "USAT",

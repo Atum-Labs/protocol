@@ -28,8 +28,9 @@
     "./SettlementResultEnvelope/v1/bindings/typescript/version": "./SettlementResultEnvelope/v1/bindings/typescript/version.ts"
   },
   "scripts": {
-    "generate": "pnpm run generate:payment && pnpm run generate:fulfillment && pnpm run generate:bid && pnpm run generate:envelope && pnpm run generate:pre-envelope && pnpm run generate:auth-response && pnpm run generate:are-envelope && pnpm run generate:fulfillment-authorization && pnpm run generate:settlement-result && pnpm run generate:sre-envelope && pnpm run generate:bid-decline && pnpm run generate:bde-envelope",
+    "generate": "pnpm run generate:payment && pnpm run generate:eip3009-tokens && pnpm run generate:fulfillment && pnpm run generate:bid && pnpm run generate:envelope && pnpm run generate:pre-envelope && pnpm run generate:auth-response && pnpm run generate:are-envelope && pnpm run generate:fulfillment-authorization && pnpm run generate:settlement-result && pnpm run generate:sre-envelope && pnpm run generate:bid-decline && pnpm run generate:bde-envelope",
     "generate:payment": "mkdir -p PaymentRequest/v1/bindings/typescript/generated && json2ts -i PaymentRequest/v1/schema.json -o PaymentRequest/v1/bindings/typescript/generated/index.ts --unreachableDefinitions",
+    "generate:eip3009-tokens": "node PaymentRequest/v1/bindings/typescript/generate-eip3009-tokens.mjs",
     "generate:fulfillment": "mkdir -p FulfillmentQuote/v1/bindings/typescript/generated && json2ts -i FulfillmentQuote/v1/schema.json -o FulfillmentQuote/v1/bindings/typescript/generated/index.ts --unreachableDefinitions",
     "generate:bid": "mkdir -p BidAward/v1/bindings/typescript/generated && json2ts -i BidAward/v1/schema.json -o BidAward/v1/bindings/typescript/generated/index.ts --unreachableDefinitions",
     "generate:envelope": "mkdir -p FulfillmentQuoteEnvelope/v1/bindings/typescript/generated && json2ts -i FulfillmentQuoteEnvelope/v1/schema.json -o FulfillmentQuoteEnvelope/v1/bindings/typescript/generated/index.ts --unreachableDefinitions",

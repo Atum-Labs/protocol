@@ -195,6 +195,50 @@
       "destinations": ["eip155:8453/erc721:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"],
       "wantErr": false,
       "wantAsset": ""
+    },
+    {
+      "name": "originator fulfill to PYUSD on Ethereum, which has EIP-3009 but exposes neither version() nor eip712Domain()",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": ["eip155:1/erc20:0x6c3ea9036406852006290770BEdFcAbA0e23A0e8"],
+      "wantErr": true,
+      "wantAsset": "eip155:1/erc20:0x6c3ea9036406852006290770BEdFcAbA0e23A0e8"
+    },
+    {
+      "name": "originator fulfill to PYUSD on Arbitrum, which has EIP-3009 but exposes neither version() nor eip712Domain()",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": ["eip155:42161/erc20:0x46850aD61C2B7d64d08c9C754F45254596696984"],
+      "wantErr": true,
+      "wantAsset": "eip155:42161/erc20:0x46850aD61C2B7d64d08c9C754F45254596696984"
+    },
+    {
+      "name": "originator fulfill to USDT0 on Arbitrum, which has EIP-3009 but exposes neither version() nor eip712Domain()",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": ["eip155:42161/erc20:0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"],
+      "wantErr": true,
+      "wantAsset": "eip155:42161/erc20:0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"
+    },
+    {
+      "name": "originator fulfill to USDT on Celo, which has EIP-3009 but exposes neither version() nor eip712Domain()",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": ["eip155:42220/erc20:0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e"],
+      "wantErr": true,
+      "wantAsset": "eip155:42220/erc20:0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e"
     }
   ],
   "_rawDocuments_maintained_by": "Raw JSON text, not a document to re-serialize: these vectors exist because encoding/json folds member names and keeps the last match while JSON.parse keeps every spelling, so the twin only survives in the bytes. Go passes the string to ValidateRules and TypeScript to validatePaymentRequestJSON, so both readers see identical bytes. wantErrKind is 'ambiguous' (refused before the rule runs), 'unsupported' (the rule refused it) or '' (admitted).",
