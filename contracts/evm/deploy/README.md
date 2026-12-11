@@ -644,9 +644,9 @@ SRC_SHA=$(git rev-parse HEAD) atum-evm-run-all --check
 ```
 
 **A new escrow next to a deployed proxy: `DEPLOY_PROXY=0`.** The `FulfillmentProxy` gained
-`authorizeFulfillment` after v4 (#167), so a tree built from main derives a different proxy
-(`0xd1254EF0…0144` with these salts) from the live v4 one, and deploying "both" would add a second, unpinned proxy
-beside it. `DEPLOY_PROXY=0 deploy.sh` (and `run-all.sh`, `funding-check.sh`) deploy, size and verify the library and
+`authorizeFulfillment` after v4 (#167), so a tree built from main derives a different proxy from the live v4 one
+(that generation derives `0xd1254EF0…0144` with these salts, and every later change to the proxy's bytecode
+derives another address), and deploying "both" would add a second, unpinned proxy beside it. `DEPLOY_PROXY=0 deploy.sh` (and `run-all.sh`, `funding-check.sh`) deploy, size and verify the library and
 the Escrow only, with `script/deploy/DeployEscrowOnly.s.sol`, and leave the existing proxy alone; `FPROXY` names
 it and is only checked for code. The escrow's three roles are granted as usual; the proxy's are not checked.
 Phase 6 and phase 9 skip the proxy rows.
@@ -1095,11 +1095,12 @@ EIP-3009), and `apply-policies` refuses one without it, so add that in the same 
 
 **Record it.** Step 11 lists where the address lives. `deployments-v4.json` records the new proxy as
 `FulfillmentProxyPreview`, beside `FulfillmentProxy` (#218). The env files' `FPROXY` stays the old
-proxy until the cutover, and this tree builds the new one. The templates default `DEPLOY_PROXY` to
+proxy until the cutover. A tree built from main may derive neither: any change to the proxy's
+bytecode after the preview moves its address again. The templates default `DEPLOY_PROXY` to
 `0`, under which `run-all.sh` phase 6 does not check the proxy at all. With `DEPLOY_PROXY=1` it fails
-on both networks (`fproxy initcode-hash drift`, then a derived address that is not `$FPROXY`:
-`0x1FaF…` on mainnet, `0xd125…` on testnet, both already live as `FulfillmentProxyPreview`). That is
-expected until the cutover moves `FPROXY`.
+on both networks (`fproxy initcode-hash drift`, then a derived address that is not `$FPROXY`; for the
+preview's bytecode that is `0x1FaF…` on mainnet and `0xd125…` on testnet, both already live as
+`FulfillmentProxyPreview`). That is expected until the cutover moves `FPROXY`.
 
 ### Outputs (default `~/atum-v4-deploy-run/`)
 
