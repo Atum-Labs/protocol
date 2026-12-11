@@ -42,6 +42,8 @@ export class TurnkeyStellarSigner implements Signer<StellarPrimitives> {
   private readonly client: TurnkeyClient;
   private readonly deps: TurnkeySignerCommonDeps;
   private ident: StellarIdentity | null = null;
+  /** Signing in flight per transaction, so overlapping calls share one Turnkey request. */
+  private readonly inflight = new WeakMap<Transaction, Promise<Transaction>>();
 
   constructor(client: TurnkeyClient, deps: Omit<TurnkeySignerCommonDeps, 'client'>) {
     this.client = client;
@@ -105,11 +107,19 @@ export class TurnkeyStellarSigner implements Signer<StellarPrimitives> {
         `Stellar signTransaction: source account is ${tx.source}, expected ${address}`,
       );
     }
+    const pending = this.inflight.get(tx);
+    if (pending) return pending;
+    const signing = this.signOnce(tx).finally(() => this.inflight.delete(tx));
+    this.inflight.set(tx, signing);
+    return signing;
+  }
+
+  private async signOnce(tx: Transaction): Promise<Transaction> {
     const hash = tx.hash();
     // The SDK appends on every addSignature, so a second call would leave a duplicate signature.
     if (this.hasSigned(tx, hash)) return tx;
     const sig = await this.signMessage(hash);
-    tx.addSignature(address, Buffer.from(sig).toString('base64'));
+    tx.addSignature(this.identity.address, Buffer.from(sig).toString('base64'));
     return tx;
   }
 

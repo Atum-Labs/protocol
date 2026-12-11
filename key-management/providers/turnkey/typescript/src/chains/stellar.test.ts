@@ -153,6 +153,40 @@ describe('TurnkeyStellarSigner', () => {
     expect(signed.toXDR()).toBe(reference.toXDR());
   });
 
+  it('makes one Turnkey call and adds one signature when two calls overlap on the same transaction', async () => {
+    const f = fake();
+    const s = await ready(f);
+    const tx = buildTx(kp.publicKey());
+    const [a, b] = await Promise.all([s.signTransaction(tx), s.signTransaction(tx)]);
+    expect(a).toBe(tx);
+    expect(b).toBe(tx);
+    expect(f.calls).toHaveLength(1);
+    expect(tx.signatures).toHaveLength(1);
+  });
+
+  it('lets a later call retry after an overlapping signing failed', async () => {
+    const f = fake();
+    let fail = true;
+    const sign = f.client.signRawPayload.bind(f.client);
+    f.client.signRawPayload = async (input: SignRawPayloadInput) => {
+      if (fail) {
+        f.calls.push(input);
+        throw new Error('turnkey down');
+      }
+      return sign(input);
+    };
+    const s = await ready(f);
+    const tx = buildTx(kp.publicKey());
+    const results = await Promise.allSettled([s.signTransaction(tx), s.signTransaction(tx)]);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(f.calls).toHaveLength(1);
+    expect(tx.signatures).toHaveLength(0);
+    fail = false;
+    await s.signTransaction(tx);
+    expect(f.calls).toHaveLength(2);
+    expect(tx.signatures).toHaveLength(1);
+  });
+
   it('still signs when the transaction holds a signature from another key', async () => {
     const f = fake();
     const s = await ready(f);
