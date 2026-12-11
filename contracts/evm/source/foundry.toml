@@ -39,9 +39,21 @@ fs_permissions = [
 [fuzz]
 runs = 10000
 
+# Every PR's `forge test` runs each invariant_ function with this many sequences of `depth` calls.
+# Sized to keep the EVM job's test step fast: the revived Escrow.invariants.t.sol adds about 10 s
+# at two threads locally, which scales to roughly 40 s on a hosted runner.
 [invariant]
 fail_on_revert = true
-runs = 1
+runs = 64
+depth = 100
+
+# The scheduled deep run (.github/workflows/evm-invariants-nightly.yml), selected with
+# FOUNDRY_PROFILE=nightly and inheriting everything else from the default profile. Depth stays at
+# 100 so the vacuity checks in each suite's afterInvariant hold; the depth of search comes from runs.
+# Do not set `forge-config: default.invariant.*` inline on an invariant_ function: forge v1.7.1
+# applies it under this profile too, which pins that function to the PR's runs every night.
+[profile.nightly.invariant]
+runs = 4000
 depth = 100
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
