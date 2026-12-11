@@ -5,7 +5,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {FulfillmentProxy} from "../src/FulfillmentProxy.sol";
 import {IFulfillmentProxy} from "../src/interfaces/IFulfillmentProxy.sol";
 import {MockToken} from "./mock/MockToken.sol";
-import {ReceivePolicyToken} from "./mock/ReceivePolicyToken.sol";
+import {ReceivePolicyToken, RECEIVE_POLICY_GUARD} from "./mock/ReceivePolicyToken.sol";
 import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
 
 /**
@@ -15,7 +15,7 @@ import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
  * fulfillment that the guard absorbed, and must keep reporting the ones that were delivered.
  */
 contract FulfillmentProxyReceivePolicyTest is Test {
-    address public constant GUARD = 0xB10C000000000000000000000000000000000000;
+    address public constant GUARD = RECEIVE_POLICY_GUARD;
     uint256 public constant AMOUNT = 1000;
     bytes32 public constant DEFAULT_QUOTE_HASH = keccak256("quoteHash");
 
@@ -61,8 +61,10 @@ contract FulfillmentProxyReceivePolicyTest is Test {
         return abi.encodeWithSelector(IFulfillmentProxy.PayoutHeld.selector, token, to, amount);
     }
 
-    /// @dev A reverted fulfillment must not leave a Fulfilled or FulfilledMany behind for an offchain
-    /// verifier to pick up.
+    /// @dev On chain a reverted call's logs are discarded, so no reverted fulfillment can leave a
+    /// Fulfilled behind. Foundry's vm.recordLogs, however, keeps logs a reverted call emitted, so this
+    /// pins that the proxy emits Fulfilled/FulfilledMany only after the delivery check has passed:
+    /// moving the emit above the delivery makes the blocked-recipient tests fail here.
     function _assertNoFulfilledEvents(Vm.Log[] memory logs) internal view {
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != address(s_fp) || logs[i].topics.length == 0) {
@@ -136,6 +138,21 @@ contract FulfillmentProxyReceivePolicyTest is Test {
         _assertNoFulfilledEvents(vm.getRecordedLogs());
         assertEq(s_tempo.balanceOf(s_settler), settlerBefore);
         assertEq(s_tempo.balanceOf(s_recipient), 0);
+        assertEq(s_tempo.balanceOf(GUARD), 0);
+    }
+
+    /// @dev Tempo refuses a transfer addressed to the guard outright rather than crediting it, so on
+    /// the Tempo token the payout fails inside the token, before the proxy's own check is reached.
+    function test_fulfill_toGuardOnDivertingToken_revertsAddressReserved() public {
+        uint256 settlerBefore = s_tempo.balanceOf(s_settler);
+
+        vm.recordLogs();
+        vm.expectRevert(ReceivePolicyToken.AddressReserved.selector);
+        vm.prank(s_settler);
+        s_fp.fulfill(_f(DEFAULT_QUOTE_HASH, GUARD, address(s_tempo), AMOUNT));
+
+        _assertNoFulfilledEvents(vm.getRecordedLogs());
+        assertEq(s_tempo.balanceOf(s_settler), settlerBefore);
         assertEq(s_tempo.balanceOf(GUARD), 0);
     }
 

@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FulfillmentProxy} from "../src/FulfillmentProxy.sol";
 import {IFulfillmentProxy} from "../src/interfaces/IFulfillmentProxy.sol";
 import {MockToken} from "./mock/MockToken.sol";
+import {RECEIVE_POLICY_GUARD} from "./mock/ReceivePolicyToken.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import {IAccessControl, AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
@@ -291,7 +292,7 @@ contract FulfillmentProxyTest is Test {
             }
             totalAmount += params[i].amount;
             // A payout to the receive-policy guard address always reverts (pinned in the receive-policy suite).
-            if (params[i].to == address(0) || params[i].to == 0xB10C000000000000000000000000000000000000) {
+            if (params[i].to == address(0) || params[i].to == RECEIVE_POLICY_GUARD) {
                 params[i].to = makeAddr("to");
             }
             fulfillmentParams[i] = IFulfillmentProxy.Fulfillment({
