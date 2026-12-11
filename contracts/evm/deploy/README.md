@@ -996,6 +996,11 @@ finality after the last payment created on it. Separately, veri-fill's refund ga
 payment that is not released before its deadline can be refunded on request whatever the tables
 say (CORE-2781).
 
+On Tempo, a proxy built before the `PayoutHeld` check reports a payout the recipient's receive
+policy held as fulfilled, so keeping it listed keeps that exposure open. Once the drain above ends,
+drop the pre-check proxies from veri-fill, unless a release-side check that refuses such a
+fulfillment is already deployed. Pointing `FPROXY` back at one of them reopens it.
+
 **Run it through `deploy-fulfillment-proxy.sh`.** A human runs it, from any directory, with
 `$NETWORK.env` in place; the chain set is that file's `CHAIN_TABLE` narrowed by `CHAINS`. Both
 templates default `CHAINS` to one Tempo chain (`4217` on mainnet, `42431` on testnet), so a run on

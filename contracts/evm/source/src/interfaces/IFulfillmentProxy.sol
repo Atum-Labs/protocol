@@ -37,7 +37,10 @@ interface IFulfillmentProxy {
     /// @dev The cheaper form of the same problem: it emits a genuine FulfilledMany carrying nothing.
     error EmptyFulfillmentBatch();
 
-    /// @notice Thrown when a payout was credited to Tempo's ReceivePolicyGuard instead of `to`.
+    /// @notice Thrown when the ReceivePolicyGuard address's balance of `token` rose during a payout. On
+    /// Tempo that is a payout the recipient's receive policy held instead of crediting `to`; on any
+    /// other chain it fires only for a payout addressed to that address, and the revert leaves
+    /// nothing credited there.
     /// @dev Under TIP-1028 a transfer that the recipient's receive policy blocks does not revert: it
     /// succeeds and credits the guard, so a non-reverting transferFrom is not proof of delivery.
     /// Applies to fulfill, every item of fulfillMany, and strictFulfill.
