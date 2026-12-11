@@ -391,6 +391,7 @@ stateDiagram-v2
 - No deadline check - use for gas-efficient fulfillment
 - Emits `Fulfilled` with the `quoteHash`, the settler, `to`, `token`, `amount`, and the block timestamp
 - Uses standard ERC20 `transferFrom` (requires prior approval)
+- Reverts `PayoutHeld(token, to, amount)` if the balance of Tempo's `ReceivePolicyGuard` (`0xB10C000000000000000000000000000000000000`) in `token` rose during the transfer (see the note below)
 
 **`strictFulfill(Fulfillment calldata params, uint256 deadline)`**
 - Same as `fulfill()` but with deadline enforcement
@@ -398,6 +399,7 @@ stateDiagram-v2
 - Provides safety check against transaction delays
 - Emits `Fulfilled` event on success
 - Slightly higher gas cost due to deadline check
+- Reverts `PayoutHeld` like `fulfill()`; the revert also rolls back the strict marker, so the same `quoteHash` can be fulfilled once the payout can be delivered
 
 **`fulfillMany(Fulfillment[] calldata params)`**
 - Batch version of `fulfill()` for gas efficiency
@@ -406,6 +408,9 @@ stateDiagram-v2
 - No deadline checks - optimized for gas
 - Emits single `FulfilledMany` event with all fulfillments
 - Reverts entire batch if any transfer fails
+- Reverts entire batch with `PayoutHeld` if any item's payout was credited to the `ReceivePolicyGuard`; the guard's balance is checked per item, in that item's token
+
+> **Note — a non-reverting transfer is not proof of delivery on Tempo.** Under TIP-1028, a TIP-20 transfer that the recipient's receive policy blocks does not revert: it debits the sender and credits the `ReceivePolicyGuard`, emitting `Transfer(from, guard)` and `TransferBlocked`. Every payout therefore compares the guard's balance of the token before and after the transfer and reverts with `PayoutHeld` if it rose, so `Fulfilled` and `FulfilledMany` are never emitted for a payout the guard is holding. The check proves only that: it does not prove that `to` received the full `amount` from a token that delivers less without crediting the guard. The guard is watched rather than the recipient because a TIP-1022 virtual address is credited on its master account and always reports a zero balance. The check is the same on every chain: elsewhere the guard address is ordinary, and the check fires only when the transfer itself credits it, such as a payout addressed to it. Each payout costs two extra `balanceOf` reads (measured against a standard ERC-20: about 3.8k gas for `fulfill` and `strictFulfill`, about 1.85k per `fulfillMany` item).
 
 > **Note**: FulfillmentProxy has its own administrative functions (pause, unpause, role management) separate from Escrow. It carries a `PAUSER_ROLE` for pause control and a `SETTLER_ROLE` that gates `strictFulfill` when the settler allowlist is enforced (CORE-2116).
 >

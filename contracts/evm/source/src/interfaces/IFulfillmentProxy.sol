@@ -51,12 +51,9 @@ interface IFulfillmentProxy {
     /// @param quoteHash The quote hash used by the offchain system to identify the fulfillment
     /// @param settler The address that funded the fulfillment (msg.sender of fulfill()).
     ///
-    /// Redundant with the transaction sender, and deliberately so: atum-core's block scanner filters
-    /// logs by topic0 and never sees the ERC-20 Transfer in the same transaction, so without this it
-    /// would need an extra eth_getTransactionByHash per event purely to learn who settled. The
-    /// fulfillment verifier compares it against the expected settler
-    /// (atum-core core/block-scanner-orchestrator/monitor.go), so it is a verification input, not
-    /// decoration.
+    /// Redundant with the transaction sender, and deliberately so: a verifier that filters logs by
+    /// topic0 never sees the ERC-20 Transfer in the same transaction, so without this it would need
+    /// an extra eth_getTransactionByHash per event purely to learn who settled.
     /// @param to The recipient address (non-indexed, readable in logs)
     /// @param token The token address (non-indexed, readable in logs)
     /// @param amount The amount transferred (non-indexed, readable in logs)
