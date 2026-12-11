@@ -23,6 +23,14 @@ contract FulfillmentProxy is IFulfillmentProxy, AccessControlDefaultAdminRules, 
     // (CORE-2116).
     bytes32 public constant SETTLER_ROLE = keccak256("SETTLER_ROLE");
 
+    // Tempo's TIP-1028 ReceivePolicyGuard. When a recipient's receive policy blocks a TIP-20
+    // transfer, the transfer does not revert: it succeeds and credits this address instead of the
+    // recipient. The guard's balance equals the sum of its open receipts and a direct transfer to it
+    // reverts, so within one transfer it can only rise because that transfer was diverted. On a chain
+    // without TIP-1028 this is an ordinary address, and the check fires only when the transfer itself
+    // credits it: a payout addressed to it, or a token whose transfer pays it a side amount.
+    address internal constant RECEIVE_POLICY_GUARD = 0xB10C000000000000000000000000000000000000;
+
     // When true, strictFulfill requires SETTLER_ROLE. Ships false (dormant) so a redeploy is
     // permissionless as before; the admin flips it on after settler wallets are granted the role,
     // and can flip it back off for an instant rollback without a redeploy (CORE-2116).
@@ -53,7 +61,7 @@ contract FulfillmentProxy is IFulfillmentProxy, AccessControlDefaultAdminRules, 
         // strictFulfill emits a genuine Fulfilled, so closing it there means inverting a green test
         // rather than adding one (CORE-2072). Do not read this line as "all three VMs are covered".
         require(params.amount != 0, ZeroAmount());
-        IERC20(params.token).safeTransferFrom(msg.sender, params.to, params.amount);
+        _deliver(params);
         emit Fulfilled(params.quoteHash, msg.sender, params.to, params.token, params.amount, block.timestamp);
     }
 
@@ -64,7 +72,7 @@ contract FulfillmentProxy is IFulfillmentProxy, AccessControlDefaultAdminRules, 
         require(params.length != 0, EmptyFulfillmentBatch());
         for (uint256 i; i < params.length; i++) {
             require(params[i].amount != 0, ZeroAmount());
-            IERC20(params[i].token).safeTransferFrom(msg.sender, params[i].to, params[i].amount);
+            _deliver(params[i]);
         }
         emit FulfilledMany(params, msg.sender, block.timestamp);
     }
@@ -110,6 +118,19 @@ contract FulfillmentProxy is IFulfillmentProxy, AccessControlDefaultAdminRules, 
     function setSettlerAllowlistEnforced(bool enforced) external onlyRole(DEFAULT_ADMIN_ROLE) {
         s_settlerAllowlistEnforced = enforced;
         emit SettlerAllowlistEnforcementSet(enforced);
+    }
+
+    /// @dev Pulls the payout from the settler to `to` and reverts if the guard's balance of the token
+    /// rose during the transfer. A non-reverting transferFrom only proves the call succeeded, not
+    /// that `to` was credited: on Tempo a blocked payout is credited to the guard. This does not
+    /// prove that `to` received the full amount. The guard's balance is compared rather than
+    /// the recipient's because a TIP-1022 virtual address is credited on its master account and
+    /// always reports a balance of zero.
+    function _deliver(Fulfillment calldata params) private {
+        IERC20 token = IERC20(params.token);
+        uint256 heldBefore = token.balanceOf(RECEIVE_POLICY_GUARD);
+        token.safeTransferFrom(msg.sender, params.to, params.amount);
+        require(token.balanceOf(RECEIVE_POLICY_GUARD) <= heldBefore, PayoutHeld(params.token, params.to, params.amount));
     }
 
     ///////////////// ///////

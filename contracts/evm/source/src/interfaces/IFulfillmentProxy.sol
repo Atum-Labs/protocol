@@ -37,6 +37,15 @@ interface IFulfillmentProxy {
     /// @dev The cheaper form of the same problem: it emits a genuine FulfilledMany carrying nothing.
     error EmptyFulfillmentBatch();
 
+    /// @notice Thrown when the ReceivePolicyGuard address's balance of `token` rose during a payout. On
+    /// Tempo that is a payout the recipient's receive policy held instead of crediting `to`; on any
+    /// other chain it fires only for a payout addressed to that address, and the revert leaves
+    /// nothing credited there.
+    /// @dev Under TIP-1028 a transfer that the recipient's receive policy blocks does not revert: it
+    /// succeeds and credits the guard, so a non-reverting transferFrom is not proof of delivery.
+    /// Applies to fulfill, every item of fulfillMany, and strictFulfill.
+    error PayoutHeld(address token, address to, uint256 amount);
+
     /// @notice Emitted when the admin toggles settler-allowlist enforcement on strictFulfill.
     /// @param enforced True when strictFulfill requires SETTLER_ROLE, false when permissionless.
     event SettlerAllowlistEnforcementSet(bool enforced);
@@ -45,12 +54,9 @@ interface IFulfillmentProxy {
     /// @param quoteHash The quote hash used by the offchain system to identify the fulfillment
     /// @param settler The address that funded the fulfillment (msg.sender of fulfill()).
     ///
-    /// Redundant with the transaction sender, and deliberately so: atum-core's block scanner filters
-    /// logs by topic0 and never sees the ERC-20 Transfer in the same transaction, so without this it
-    /// would need an extra eth_getTransactionByHash per event purely to learn who settled. The
-    /// fulfillment verifier compares it against the expected settler
-    /// (atum-core core/block-scanner-orchestrator/monitor.go), so it is a verification input, not
-    /// decoration.
+    /// Redundant with the transaction sender, and deliberately so: a verifier that filters logs by
+    /// topic0 never sees the ERC-20 Transfer in the same transaction, so without this it would need
+    /// an extra eth_getTransactionByHash per event purely to learn who settled.
     /// @param to The recipient address (non-indexed, readable in logs)
     /// @param token The token address (non-indexed, readable in logs)
     /// @param amount The amount transferred (non-indexed, readable in logs)
