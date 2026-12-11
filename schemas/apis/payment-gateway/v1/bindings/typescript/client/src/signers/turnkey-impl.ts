@@ -171,7 +171,7 @@ export async function signWithTurnkeyClient(
       };
     }
     case 'stellar':
-      // SEAM(turnkey-stellar): Turnkey's Stellar address format is unconfirmed; refuse, never guess.
+      // SEAM(turnkey-stellar): no Stellar signing path through Turnkey here yet, so refuse.
       throw new Error(STELLAR_TURNKEY_UNSUPPORTED);
     default:
       throw new Error(`Unsupported source chain for Turnkey signing: ${chainPrefix}`);

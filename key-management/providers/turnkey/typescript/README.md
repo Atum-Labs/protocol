@@ -31,8 +31,9 @@ the network passphrase) as a raw ed25519 payload with `HASH_FUNCTION_NOT_APPLICA
 the result locally against the hash and the account's public key. Consequence: Turnkey policy can
 fence the activity, encoding, hash function and wallet account, but not what is signed. The
 settler's client-side `PolicyCheckedSigner` is the only thing that inspects a Stellar transaction,
-and the Stellar key should hold only what its role needs. Not live-verified: no Stellar signature has
-been requested from Turnkey by this code (see `scripts/PROVISIONING.md`, "Stellar").
+and the Stellar key should hold only what its role needs. Live-verified on Stellar testnet on
+2026-11-11: two transactions signed this way were accepted. Still open: that the scoped policy
+matches the Stellar account, and the `TEXT_UTF8` pairing (see `scripts/PROVISIONING.md`, "Stellar").
 
 Each signer exposes `signMessage`, `signTransaction`/`sendTransaction`, `signPreimage`, and — on
 EVM and Tron — `signTypedData(domain, types, message)` for EIP-712/TIP-712.
