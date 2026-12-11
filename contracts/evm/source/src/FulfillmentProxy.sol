@@ -120,9 +120,10 @@ contract FulfillmentProxy is IFulfillmentProxy, AccessControlDefaultAdminRules, 
         emit SettlerAllowlistEnforcementSet(enforced);
     }
 
-    /// @dev Pulls the payout from the settler to `to` and reverts unless it was delivered. A
-    /// non-reverting transferFrom only proves the call succeeded, not that `to` was credited: on
-    /// Tempo a blocked payout is credited to the guard. The guard's balance is compared rather than
+    /// @dev Pulls the payout from the settler to `to` and reverts if the guard's balance of the token
+    /// rose during the transfer. A non-reverting transferFrom only proves the call succeeded, not
+    /// that `to` was credited: on Tempo a blocked payout is credited to the guard. This does not
+    /// prove that `to` received the full amount. The guard's balance is compared rather than
     /// the recipient's because a TIP-1022 virtual address is credited on its master account and
     /// always reports a balance of zero.
     function _deliver(Fulfillment calldata params) private {

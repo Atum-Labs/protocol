@@ -1100,7 +1100,10 @@ bytecode after the preview moves its address again. The templates default `DEPLO
 `0`, under which `run-all.sh` phase 6 does not check the proxy at all. With `DEPLOY_PROXY=1` it fails
 on both networks (`fproxy initcode-hash drift`, then a derived address that is not `$FPROXY`; for the
 preview's bytecode that is `0x1FaF…` on mainnet and `0xd125…` on testnet, both already live as
-`FulfillmentProxyPreview`). That is expected until the cutover moves `FPROXY`.
+`FulfillmentProxyPreview`). That is expected until the cutover moves `FPROXY`. The preview's bytecode
+predates the `PayoutHeld` check on every chain, and the check only matters on Tempo. A Tempo cutover
+that needs it must deploy a proxy from code that has the check, at a new derived address, rather
+than adopt the preview.
 
 ### Outputs (default `~/atum-v4-deploy-run/`)
 
