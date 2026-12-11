@@ -187,6 +187,19 @@ describe('TurnkeyStellarSigner', () => {
     expect(tx.signatures).toHaveLength(1);
   });
 
+  it('still signs when this key signed the same transaction for another network', async () => {
+    const f = fake();
+    const s = await ready(f);
+    const pub = buildTx(kp.publicKey(), Networks.PUBLIC);
+    pub.sign(kp);
+    const tx = buildTx(kp.publicKey(), Networks.TESTNET);
+    tx.signatures.push(pub.signatures[0]!);
+    await s.signTransaction(tx);
+    expect(tx.signatures).toHaveLength(2);
+    expect(f.calls).toHaveLength(1);
+    expect(kp.verify(Buffer.from(tx.hash()), Buffer.from(tx.signatures[1]!.signature.toBytes()))).toBe(true);
+  });
+
   it('still signs when the transaction holds a signature from another key', async () => {
     const f = fake();
     const s = await ready(f);
