@@ -290,7 +290,8 @@ contract FulfillmentProxyTest is Test {
                 params[i].amount = 1;
             }
             totalAmount += params[i].amount;
-            if (params[i].to == address(0)) {
+            // A payout to the receive-policy guard address always reverts (pinned in the receive-policy suite).
+            if (params[i].to == address(0) || params[i].to == 0xB10C000000000000000000000000000000000000) {
                 params[i].to = makeAddr("to");
             }
             fulfillmentParams[i] = IFulfillmentProxy.Fulfillment({

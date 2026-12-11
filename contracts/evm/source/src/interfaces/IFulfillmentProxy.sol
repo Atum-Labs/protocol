@@ -37,6 +37,12 @@ interface IFulfillmentProxy {
     /// @dev The cheaper form of the same problem: it emits a genuine FulfilledMany carrying nothing.
     error EmptyFulfillmentBatch();
 
+    /// @notice Thrown when a payout was credited to Tempo's ReceivePolicyGuard instead of `to`.
+    /// @dev Under TIP-1028 a transfer that the recipient's receive policy blocks does not revert: it
+    /// succeeds and credits the guard, so a non-reverting transferFrom is not proof of delivery.
+    /// Applies to fulfill, every item of fulfillMany, and strictFulfill.
+    error PayoutHeld(address token, address to, uint256 amount);
+
     /// @notice Emitted when the admin toggles settler-allowlist enforcement on strictFulfill.
     /// @param enforced True when strictFulfill requires SETTLER_ROLE, false when permissionless.
     event SettlerAllowlistEnforcementSet(bool enforced);
