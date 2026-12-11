@@ -21,7 +21,7 @@ describe('stellar chain adapter', () => {
     expect(getChainAdapter('STELLAR:testnet')).toBe(stellarAdapter);
   });
 
-  it('claims no Turnkey address format until one is confirmed', () => {
+  it('claims no Turnkey address format while Stellar has no Turnkey signing path', () => {
     expect(stellarAdapter.turnkeyAddressFormat).toBeUndefined();
     // Neither a plausible guess nor the empty string is mapped to stellar.
     for (const guess of ['ADDRESS_FORMAT_STELLAR', 'ADDRESS_FORMAT_XLM', '']) {

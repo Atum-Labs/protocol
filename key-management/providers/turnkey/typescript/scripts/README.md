@@ -20,6 +20,7 @@ Turnkey sub-organization. They create real resources against the live Turnkey AP
 | Script | pnpm alias | Purpose |
 | --- | --- | --- |
 | `create-sub-organization.ts` | `turnkey:create-sub-org` | New sub-org + inline EVM/Tron/Solana wallet (`--stellar` adds a Stellar account) + root user. Prints sub-org ID, wallet ID, addresses, root keys. |
+| `create-stellar-wallet.ts` | `turnkey:create-stellar-wallet` | Adds a Stellar-only wallet to an existing sub-org (sub-org root key). Prints wallet ID and `G...` address. |
 | `create-api-key.ts` | `turnkey:create-api-key` | Non-human machine API-key user for the agent to sign with. Creates a **new user** each run, so use `rotate-api-key.ts` to replace a key. |
 | `rotate-api-key.ts` | `turnkey:rotate-api-key` | Rotate the API key on an existing user, root or agent. Two phases: `--add` registers the new key, `--revoke` deletes the old one. See [Rotating an API key](#rotating-an-api-key). |
 | `approve-activity.ts` | `turnkey:approve-activity` | Approve (or `--list`) activities waiting on root-quorum consensus. Needed whenever the threshold is above 1. See [Root quorum](#root-quorum-and-consensus). |

@@ -237,24 +237,16 @@ Stellar entry, and the `sign_transaction` type enum has no Stellar value. What t
   (`STELLAR_WALLET_ACCOUNT`, `m/44'/148'/0'/0'/0`) goes into the same wallet as the other three, and
   its `G...` address is saved as `addresses.stellar`, which `turnkey:test-policies --suborg-file`
   reads.
-- **Existing sub-org:** Turnkey cannot add an account to a wallet that already exists, so create a
-  second, Stellar-only wallet with the sub-org root key:
+- **Existing sub-org:** create a second, Stellar-only wallet with the sub-org root key:
 
-  ```ts
-  import { STELLAR_WALLET_ACCOUNT, createWalletWithChainAccounts } from '../src/admin';
-  import { DEFAULT_API_URL, makeClient, subOrgCreds } from './_shared';
-
-  const client = makeClient({ organizationId: '<sub-org id>', apiUrl: DEFAULT_API_URL, ...subOrgCreds() });
-  const { walletId, addresses } = await createWalletWithChainAccounts(client, {
-    walletName: 'stellar',
-    customAccounts: [STELLAR_WALLET_ACCOUNT],
-  });
+  ```
+  pnpm turnkey:create-stellar-wallet -- --sub-org <sub-org-uuid>
   ```
 
-  Pin that `walletId` in the Stellar signer's config and put the `G...` address in `stellarSigners`.
-  The sub-org file has no `addresses.stellar`, so pass `--stellar-address <G...>` to
-  `turnkey:test-policies`. Do not create a second wallet with the default accounts: two EVM
-  accounts make `apply-policies` stop and ask for `--wallet-id`.
+  It prints the new `walletId` and the `G...` address. Pin that `walletId` in the Stellar signer's
+  config and put the address in `stellarSigners`, where `turnkey:test-policies` also finds it
+  (`--stellar-address <G...>` overrides it). Do not create a second wallet with the
+  default accounts: two EVM accounts make `apply-policies` stop and ask for `--wallet-id`.
 - **Live run, 2026-11-11, Stellar testnet:** Turnkey returned the `ADDRESS_FORMAT_XLM` address as a
   `G...` strkey, and two transactions signed by `TurnkeyStellarSigner` (hash as `HEXADECIMAL` with
   `NOT_APPLICABLE`) were accepted in ledgers 5675479 and 5675480. That sub-org also carried an

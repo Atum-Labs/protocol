@@ -49,8 +49,8 @@ const DEFAULT_ACCOUNTS = [
 /**
  * The Stellar wallet account. Format, curve and path are the row Turnkey lists for Stellar in its
  * wallet docs (docs.turnkey.com/concepts/wallets, checked 2026-11-10). `create-sub-org --stellar`
- * appends it to the new sub-org's wallet. For an existing sub-org, pass `customAccounts:
- * [STELLAR_WALLET_ACCOUNT]` to `createWalletWithChainAccounts`, which creates a second wallet.
+ * appends it to the new sub-org's wallet, and `create-stellar-wallet` puts it in a second,
+ * Stellar-only wallet of an existing sub-org.
  */
 export const STELLAR_WALLET_ACCOUNT = {
   curve: 'CURVE_ED25519',
