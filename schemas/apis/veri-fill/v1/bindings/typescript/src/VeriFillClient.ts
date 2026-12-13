@@ -7,6 +7,7 @@ import { EscrowsService } from './services.gen';
 import { FinalityService } from './services.gen';
 import { FulfillmentService } from './services.gen';
 import { HealthService } from './services.gen';
+import { HistoryService } from './services.gen';
 import { KeysService } from './services.gen';
 import { RefundService } from './services.gen';
 import { SignaturesService } from './services.gen';
@@ -19,6 +20,7 @@ export class VeriFillClient {
 	public readonly finality: FinalityService;
 	public readonly fulfillment: FulfillmentService;
 	public readonly health: HealthService;
+	public readonly history: HistoryService;
 	public readonly keys: KeysService;
 	public readonly refund: RefundService;
 	public readonly signatures: SignaturesService;
@@ -46,6 +48,7 @@ export class VeriFillClient {
 		this.finality = new FinalityService(this.request);
 		this.fulfillment = new FulfillmentService(this.request);
 		this.health = new HealthService(this.request);
+		this.history = new HistoryService(this.request);
 		this.keys = new KeysService(this.request);
 		this.refund = new RefundService(this.request);
 		this.signatures = new SignaturesService(this.request);

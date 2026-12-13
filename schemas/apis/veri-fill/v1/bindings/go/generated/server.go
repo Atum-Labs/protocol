@@ -25,6 +25,12 @@ type ServerInterface interface {
 	// Verify a blockchain fulfillment
 	// (POST /v1/fulfillment)
 	VerifyFulfillment(c *gin.Context)
+	// Get how far back this verifier can read release and refund evidence, per chain
+	// (GET /v1/history-support)
+	GetHistorySupport(c *gin.Context)
+	// Get release and refund history support for one chain
+	// (GET /v1/history-support/{chain_id})
+	GetChainHistorySupport(c *gin.Context, chainId string)
 	// Get signing addresses for all configured chains
 	// (GET /v1/public-keys)
 	GetPublicKeys(c *gin.Context)
@@ -101,6 +107,43 @@ func (siw *ServerInterfaceWrapper) VerifyFulfillment(c *gin.Context) {
 	}
 
 	siw.Handler.VerifyFulfillment(c)
+}
+
+// GetHistorySupport operation middleware
+func (siw *ServerInterfaceWrapper) GetHistorySupport(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetHistorySupport(c)
+}
+
+// GetChainHistorySupport operation middleware
+func (siw *ServerInterfaceWrapper) GetChainHistorySupport(c *gin.Context) {
+
+	var err error
+
+	// ------------- Path parameter "chain_id" -------------
+	var chainId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "chain_id", c.Param("chain_id"), &chainId, runtime.BindStyledParameterOptions{Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter chain_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetChainHistorySupport(c, chainId)
 }
 
 // GetPublicKeys operation middleware
@@ -214,6 +257,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/escrows", wrapper.GetEscrows)
 	router.GET(options.BaseURL+"/v1/finality-config", wrapper.GetFinalityConfig)
 	router.POST(options.BaseURL+"/v1/fulfillment", wrapper.VerifyFulfillment)
+	router.GET(options.BaseURL+"/v1/history-support", wrapper.GetHistorySupport)
+	router.GET(options.BaseURL+"/v1/history-support/:chain_id", wrapper.GetChainHistorySupport)
 	router.GET(options.BaseURL+"/v1/public-keys", wrapper.GetPublicKeys)
 	router.GET(options.BaseURL+"/v1/public-keys/:chain_id", wrapper.GetPublicKey)
 	router.POST(options.BaseURL+"/v1/refund", wrapper.GenerateRefundSignature)

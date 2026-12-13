@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, CheckSignatureValidityData, CheckSignatureValidityResponse, CheckReserveSignatureValidityData, CheckReserveSignatureValidityResponse, GetHealthResponse } from './types.gen';
+import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, GetHistorySupportResponse, GetChainHistorySupportData, GetChainHistorySupportResponse, CheckSignatureValidityData, CheckSignatureValidityResponse, CheckReserveSignatureValidityData, CheckReserveSignatureValidityResponse, GetHealthResponse } from './types.gen';
 
 export class FulfillmentService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -168,6 +168,73 @@ export class EscrowsService {
         return this.httpRequest.request({
             method: 'GET',
             url: '/v1/escrows'
+        });
+    }
+    
+}
+
+export class HistoryService {
+    constructor(public readonly httpRequest: BaseHttpRequest) { }
+    
+    /**
+     * Get how far back this verifier can read release and refund evidence, per chain
+     * Returns, for every chain this veri-fill instance serves, how long after its anchor a
+     * release or refund can still be verified: whether the verifier can retrieve the evidence
+     * each check needs, and for how long. Read it before choosing a verifier for a payment
+     * whose release or refund may be asked for late.
+     *
+     * Each chain carries exactly four windows, one per pair of `operation` (`release`,
+     * `refund`) and `chain_role` (`source`, `destination`), so a caller can tell release
+     * support from refund support and the escrow side from the payout side. A window's
+     * `status` is one of:
+     *
+     * * `supported`: the verifier can retrieve this evidence for a request made up to
+     * `max_age_seconds` after the window's `anchor`.
+     * * `unsupported`: the verifier does not perform this check on this chain, or has
+     * declared it cannot. Do not expect a signature that needs it.
+     * * `unknown`: the verifier has not established how far back it can read. Treat it
+     * as no support. It never means unlimited.
+     *
+     * A chain absent from the list is not served, which is the same as `unsupported` for
+     * every window. A missing window, a missing `max_age_seconds`, or a `status` you do not
+     * recognize is likewise no support.
+     *
+     * The windows describe the verifier's evidence sources, not a payment. Signing still
+     * depends on each payment's own evidence: a request inside a `supported` window is
+     * refused when the evidence it needs cannot be retrieved or does not satisfy the
+     * release or refund rules, and the response is not a promise to sign.
+     *
+     * @returns HistorySupportResponse Per-chain release and refund history support
+     * @throws ApiError
+     */
+    public getHistorySupport(): CancelablePromise<GetHistorySupportResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/history-support'
+        });
+    }
+    
+    /**
+     * Get release and refund history support for one chain
+     * The entry GET /v1/history-support returns for one chain. A chain this instance does
+     * not serve answers 404 (`ErrorResponse` with code `NOT_FOUND`), never an entry with
+     * empty windows: no window on it is supported.
+     *
+     * @param data The data for the request.
+     * @param data.chainId CAIP-2 chain identifier (case-insensitive).
+     * @returns ChainHistorySupport History support for the chain
+     * @throws ApiError
+     */
+    public getChainHistorySupport(data: GetChainHistorySupportData): CancelablePromise<GetChainHistorySupportResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/v1/history-support/{chain_id}',
+            path: {
+                chain_id: data.chainId
+            },
+            errors: {
+                404: 'Chain is not served by this veri-fill instance'
+            }
         });
     }
     

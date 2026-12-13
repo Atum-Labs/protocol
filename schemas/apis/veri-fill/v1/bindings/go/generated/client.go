@@ -103,6 +103,12 @@ type ClientInterface interface {
 
 	VerifyFulfillment(ctx context.Context, body VerifyFulfillmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetHistorySupport request
+	GetHistorySupport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetChainHistorySupport request
+	GetChainHistorySupport(ctx context.Context, chainId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetPublicKeys request
 	GetPublicKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -175,6 +181,30 @@ func (c *Client) VerifyFulfillmentWithBody(ctx context.Context, contentType stri
 
 func (c *Client) VerifyFulfillment(ctx context.Context, body VerifyFulfillmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewVerifyFulfillmentRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetHistorySupport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHistorySupportRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetChainHistorySupport(ctx context.Context, chainId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetChainHistorySupportRequest(c.Server, chainId)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +428,67 @@ func NewVerifyFulfillmentRequestWithBody(server string, contentType string, body
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetHistorySupportRequest generates requests for GetHistorySupport
+func NewGetHistorySupportRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/history-support")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetChainHistorySupportRequest generates requests for GetChainHistorySupport
+func NewGetChainHistorySupportRequest(server string, chainId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "chain_id", runtime.ParamLocationPath, chainId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/history-support/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -640,6 +731,12 @@ type ClientWithResponsesInterface interface {
 
 	VerifyFulfillmentWithResponse(ctx context.Context, body VerifyFulfillmentJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifyFulfillmentHTTPResponse, error)
 
+	// GetHistorySupportWithResponse request
+	GetHistorySupportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHistorySupportHTTPResponse, error)
+
+	// GetChainHistorySupportWithResponse request
+	GetChainHistorySupportWithResponse(ctx context.Context, chainId string, reqEditors ...RequestEditorFn) (*GetChainHistorySupportHTTPResponse, error)
+
 	// GetPublicKeysWithResponse request
 	GetPublicKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPublicKeysHTTPResponse, error)
 
@@ -749,6 +846,51 @@ func (r VerifyFulfillmentHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r VerifyFulfillmentHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetHistorySupportHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *HistorySupportResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHistorySupportHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHistorySupportHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetChainHistorySupportHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ChainHistorySupport
+	JSON404      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r GetChainHistorySupportHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetChainHistorySupportHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -920,6 +1062,24 @@ func (c *ClientWithResponses) VerifyFulfillmentWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseVerifyFulfillmentHTTPResponse(rsp)
+}
+
+// GetHistorySupportWithResponse request returning *GetHistorySupportHTTPResponse
+func (c *ClientWithResponses) GetHistorySupportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHistorySupportHTTPResponse, error) {
+	rsp, err := c.GetHistorySupport(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHistorySupportHTTPResponse(rsp)
+}
+
+// GetChainHistorySupportWithResponse request returning *GetChainHistorySupportHTTPResponse
+func (c *ClientWithResponses) GetChainHistorySupportWithResponse(ctx context.Context, chainId string, reqEditors ...RequestEditorFn) (*GetChainHistorySupportHTTPResponse, error) {
+	rsp, err := c.GetChainHistorySupport(ctx, chainId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetChainHistorySupportHTTPResponse(rsp)
 }
 
 // GetPublicKeysWithResponse request returning *GetPublicKeysHTTPResponse
@@ -1124,6 +1284,65 @@ func ParseVerifyFulfillmentHTTPResponse(rsp *http.Response) (*VerifyFulfillmentH
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetHistorySupportHTTPResponse parses an HTTP response from a GetHistorySupportWithResponse call
+func ParseGetHistorySupportHTTPResponse(rsp *http.Response) (*GetHistorySupportHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHistorySupportHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HistorySupportResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetChainHistorySupportHTTPResponse parses an HTTP response from a GetChainHistorySupportWithResponse call
+func ParseGetChainHistorySupportHTTPResponse(rsp *http.Response) (*GetChainHistorySupportHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetChainHistorySupportHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ChainHistorySupport
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

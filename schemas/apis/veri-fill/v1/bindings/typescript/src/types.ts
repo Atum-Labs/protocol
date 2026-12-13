@@ -158,6 +158,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/history-support": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get how far back this verifier can read release and refund evidence, per chain
+         * @description Returns, for every chain this veri-fill instance serves, how long after its anchor a
+         *     release or refund can still be verified: whether the verifier can retrieve the evidence
+         *     each check needs, and for how long. Read it before choosing a verifier for a payment
+         *     whose release or refund may be asked for late.
+         *
+         *     Each chain carries exactly four windows, one per pair of `operation` (`release`,
+         *     `refund`) and `chain_role` (`source`, `destination`), so a caller can tell release
+         *     support from refund support and the escrow side from the payout side. A window's
+         *     `status` is one of:
+         *
+         *       * `supported`: the verifier can retrieve this evidence for a request made up to
+         *         `max_age_seconds` after the window's `anchor`.
+         *       * `unsupported`: the verifier does not perform this check on this chain, or has
+         *         declared it cannot. Do not expect a signature that needs it.
+         *       * `unknown`: the verifier has not established how far back it can read. Treat it
+         *         as no support. It never means unlimited.
+         *
+         *     A chain absent from the list is not served, which is the same as `unsupported` for
+         *     every window. A missing window, a missing `max_age_seconds`, or a `status` you do not
+         *     recognize is likewise no support.
+         *
+         *     The windows describe the verifier's evidence sources, not a payment. Signing still
+         *     depends on each payment's own evidence: a request inside a `supported` window is
+         *     refused when the evidence it needs cannot be retrieved or does not satisfy the
+         *     release or refund rules, and the response is not a promise to sign.
+         *
+         */
+        get: operations["getHistorySupport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/history-support/{chain_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get release and refund history support for one chain
+         * @description The entry GET /v1/history-support returns for one chain. A chain this instance does
+         *     not serve answers 404 (`ErrorResponse` with code `NOT_FOUND`), never an entry with
+         *     empty windows: no window on it is supported.
+         *
+         */
+        get: operations["getChainHistorySupport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/signature-validity": {
         parameters: {
             query?: never;
@@ -1940,6 +2008,87 @@ export interface components {
              *      */
             escrow_addresses: string[];
         };
+        /** @description Per-chain release and refund history support served by veri-fill. See
+         *     GET /v1/history-support for how to read it.
+         *      */
+        HistorySupportResponse: {
+            /** @description One entry per chain this veri-fill instance serves, sorted by `chain_id`. A chain
+             *     absent from the list is not served: no window on it is supported.
+             *      */
+            chains: components["schemas"]["ChainHistorySupport"][];
+        };
+        /** @description The release and refund history windows of one chain. */
+        ChainHistorySupport: {
+            /** @description The chain, using CAIP-2 format (e.g. "eip155:42161", "stellar:pubnet"). */
+            chain_id: string;
+            /** @description One window per pair of `operation` and `chain_role`: four in all. A pair with no
+             *     window is no support.
+             *      */
+            windows: components["schemas"]["HistoryWindow"][];
+        };
+        /** @description How long after its anchor the verifier can retrieve one kind of evidence on one chain.
+         *
+         *     Units and time anchor: `max_age_seconds` is in seconds of wall-clock time, measured
+         *     from the anchor's chain time (the close time of the block or ledger that holds it) to
+         *     the time the release or refund is asked for. A request is inside the window when that
+         *     age is at most `max_age_seconds`. The anchor is fixed by `operation` and `chain_role`:
+         *
+         *       * `release` / `source`: `deposit_time`, the escrow deposit on this chain.
+         *       * `release` / `destination`: `fulfillment_time`, the fulfillment transaction on this
+         *         chain.
+         *       * `refund` / `source`: `deposit_time`, the escrow deposit on this chain.
+         *       * `refund` / `destination`: `refund_scan_start`, the start of the range of this chain
+         *         the refund rules require the verifier to scan for a payout and find none. It is no
+         *         later than the deposit time, and may be earlier.
+         *
+         *     The window is about evidence retrieval only. It does not change the payment's own
+         *     deadlines or the release and refund rules, and a request inside it is still refused
+         *     when the evidence it needs is missing, unreadable or does not satisfy those rules.
+         *      */
+        HistoryWindow: {
+            /**
+             * @description The signature the evidence serves. `release` pays the settler after delivery;
+             *     `refund` returns the deposit when the payment was not delivered.
+             *
+             * @enum {string}
+             */
+            operation: "release" | "refund";
+            /**
+             * @description The role this chain plays in the payments the window covers. `source` is the chain
+             *     holding the escrow deposit; `destination` is the chain the payout lands on.
+             *
+             * @enum {string}
+             */
+            chain_role: "source" | "destination";
+            /**
+             * @description `supported` comes with `max_age_seconds`. `unsupported` and `unknown` carry no
+             *     window and both mean no support; `unknown` says the verifier has not established
+             *     its coverage, never that it is unlimited. Treat any other value as no support.
+             *
+             * @enum {string}
+             */
+            status: "supported" | "unsupported" | "unknown";
+            /**
+             * @description The point in chain time `max_age_seconds` is measured from (see above).
+             * @enum {string}
+             */
+            anchor: "deposit_time" | "fulfillment_time" | "refund_scan_start";
+            /**
+             * Format: int64
+             * @description Present only when `status` is `supported`: the oldest request age, in seconds after
+             *     the anchor, for which the verifier can retrieve this evidence.
+             *
+             * @example 604800
+             */
+            max_age_seconds?: number;
+            /**
+             * @description Optional, human-readable note on why the window is `unsupported` or `unknown`. An
+             *     open set for display and logs; do not branch on it.
+             *
+             * @example refund_not_served_for_source_chain
+             */
+            reason?: string;
+        };
         /** @description Finality parameters for one chain. Block-depth chains (`eip155:*`, `tron:*`) carry
          *     `min_confirmations` and may carry `finality` and `time_to_final_ms`; Tron also carries
          *     `soft_blocks_at_tip`. Commitment-based chains (`solana:*`) carry `commitment` and may
@@ -2395,6 +2544,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EscrowsResponse"];
+                };
+            };
+        };
+    };
+    getHistorySupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Per-chain release and refund history support */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistorySupportResponse"];
+                };
+            };
+        };
+    };
+    getChainHistorySupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description CAIP-2 chain identifier (case-insensitive).
+                 * @example stellar:pubnet
+                 */
+                chain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description History support for the chain */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainHistorySupport"];
+                };
+            };
+            /** @description Chain is not served by this veri-fill instance */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
