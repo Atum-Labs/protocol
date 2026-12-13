@@ -24,4 +24,5 @@ Canonical sources:
 - `schemas/declarations/PaymentRequest/v1/bindings/go/signing`
 - `schemas/declarations/PaymentRequestEnvelope/v1/bindings/go`
 - `schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing`
+- `schemas/declarations/common/chain-address/go`
 - `schemas/declarations/common/ld-data-integrity/go`

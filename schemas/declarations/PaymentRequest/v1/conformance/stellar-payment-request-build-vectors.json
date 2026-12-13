@@ -1,0 +1,243 @@
+{
+  "_comment": "Stellar PaymentRequests built by payment-gateway-client preparePaymentRequest (TypeScript) and BuildStellarPaymentRequestJSON (Go): the inputs, the unsigned request as the SDK serializes it, and the request signed by the ed25519 seed of 32 signerSeedByte bytes, whose account is the depositor. Both SDKs must build unsigned byte for byte, and both verifiers must accept signed. Each refusal is a build both SDKs refuse before anything is signed. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/stellar-payment-request-vectors.test.ts",
+  "builds": [
+    {
+      "name": "v1-defaults",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-1",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "3",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA"
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002"
+      },
+      "signerSeedByte": 90,
+      "expected": {
+        "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+        "reserver": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+        "releaser": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+        "depositRequestHashV2Mode": "enforce"
+      },
+      "unsigned": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-1\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xba4d13a0ed2acfcf4d4cf02428930250e82bf6f70fbea764d37a5590125292d7\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xcadfeae3b2e72d577a22c6565319e6b5cbb154729ddf889ee215823159583d48\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"9754626128093033918\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"\"}]}}",
+      "signed": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-1\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xba4d13a0ed2acfcf4d4cf02428930250e82bf6f70fbea764d37a5590125292d7\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xcadfeae3b2e72d577a22c6565319e6b5cbb154729ddf889ee215823159583d48\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"9754626128093033918\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"0x6e5e60f250c9877e1f1cd20697046342d593ae7f789447758780539ad8d14c13cf626b1e62505fc0a301fe6a07e48d6ff6def9c38dd354476b31ddd3cdb75804\",\"payload\":{\"delegate_signer\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"}}]}}"
+    },
+    {
+      "name": "v2-settler-executor-whitelist",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-2",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "3",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA",
+          "depositRequestHashVersions": [
+            1,
+            2
+          ]
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002",
+        "executor": "settler",
+        "settlerRequirements": {
+          "whitelist": [
+            "GB3XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XPNJ3"
+          ]
+        }
+      },
+      "signerSeedByte": 90,
+      "expected": {
+        "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+        "reserver": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+        "releaser": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+        "depositRequestHashV2Mode": "enforce"
+      },
+      "unsigned": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-2\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"executor\":\"settler\",\"settler_requirements\":{\"whitelist\":[\"GB3XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XPNJ3\"]},\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xc9e019fd16ed1284657946e1f17907f1f7b4173d11cd4ccb52c727d160f3f06e\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0x0e887fbc33226235cfe0590fe7773a6323bd0503ffb4ac00e8a903813de5d640\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"11979495963842318723\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"\"}]}}",
+      "signed": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-2\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"executor\":\"settler\",\"settler_requirements\":{\"whitelist\":[\"GB3XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XO53XPNJ3\"]},\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xc9e019fd16ed1284657946e1f17907f1f7b4173d11cd4ccb52c727d160f3f06e\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0x0e887fbc33226235cfe0590fe7773a6323bd0503ffb4ac00e8a903813de5d640\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"11979495963842318723\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"0x948526d3f797ae29dbb0752d0fc4cdf6c78f5d0278e8d910f25de43691199232946bdb27fe3b3e31794a7f6595dd6b73628df423ed6ea78b84e0df4ffdbe410b\",\"payload\":{\"delegate_signer\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"}}]}}"
+    },
+    {
+      "name": "v2-legacy-version-field",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-3",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "3",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA",
+          "depositRequestHashVersion": 2
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002"
+      },
+      "signerSeedByte": 90,
+      "expected": {
+        "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+        "reserver": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+        "releaser": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+        "depositRequestHashV2Mode": "enforce"
+      },
+      "unsigned": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-3\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0x9e4624cae3f98a7a1ed1144a6e41ce78816865c71cb86ca93c8945e41fe887a4\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xe0db3dbd3e8de0157bf856014d255a7da92b58b83ea10373e0eda02646ab5cee\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"13129550646732716283\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"\"}]}}",
+      "signed": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-3\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0x9e4624cae3f98a7a1ed1144a6e41ce78816865c71cb86ca93c8945e41fe887a4\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xe0db3dbd3e8de0157bf856014d255a7da92b58b83ea10373e0eda02646ab5cee\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"13129550646732716283\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"0x37c13ffcca6bd38210a8b7d4b26541f94c6c934c9953ff6b63e2ec7b681b6896935e298ef6f6b0b05b083c2d2fb80868f730f6e9f72c87178f3e7300c6eb1d0b\",\"payload\":{\"delegate_signer\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"}}]}}"
+    },
+    {
+      "name": "explicit-deadline-nonce-sub-second-clock",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-4",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400437,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "18446744073709551615",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA",
+          "depositRequestHashVersions": [
+            2
+          ]
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002",
+        "deadlineSeconds": 7200,
+        "nonce": "18446744073709551615"
+      },
+      "signerSeedByte": 90,
+      "expected": {
+        "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+        "reserver": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+        "releaser": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+        "depositRequestHashV2Mode": "enforce"
+      },
+      "unsigned": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-4\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.437Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.437Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xef1d049ff5062065aa5520d44ce4cd7f63684cbe2f178583046fe17b9cfc1f1a\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xb2c11ff28604af99f178598237e461cc533ad67c0505fbef5ec9bc01345f2561\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"18446744073709551615\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"18446744073709551615\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051229601\\\"}\",\"signature\":\"\"}]}}",
+      "signed": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-4\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0xc0ffee254729296a45a3885639ac7e10f9d54979\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.437Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.437Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0xef1d049ff5062065aa5520d44ce4cd7f63684cbe2f178583046fe17b9cfc1f1a\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xb2c11ff28604af99f178598237e461cc533ad67c0505fbef5ec9bc01345f2561\\\",\\\"destination\\\":\\\"eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"18446744073709551615\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"18446744073709551615\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051229601\\\"}\",\"signature\":\"0xc0b83c2b526248909dcfad11de09c5fbbf9e8904599a54f2b58c9c7cb8b54fb7f474526d3d23f9734293b82402919400c22f613ccb0993914ff5efff2a49220c\",\"payload\":{\"delegate_signer\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"}}]}}"
+    },
+    {
+      "name": "mixed-case-source-namespace",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "Stellar:testnet/SEP41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "GCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIQAN7",
+        "destinationAsset": "stellar:testnet/sep41:CDROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROEN7O",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-5",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "3",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA"
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002"
+      },
+      "signerSeedByte": 90,
+      "expected": {
+        "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+        "reserver": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+        "releaser": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+        "depositRequestHashV2Mode": "enforce"
+      },
+      "unsigned": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-5\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"stellar:testnet/sep41:CDROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROEN7O\",\"account\":\"GCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIQAN7\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0x5ae3da2959620040c70734d71ea15cd7dd245b71ac45fc0b663cacf218a2d5b4\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xe5bcfa78e066b47a77ac5598a9235a4db5c72248cffd76ab9b5c508bcbe6bc46\\\",\\\"destination\\\":\\\"stellar:testnet/sep41:CDROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROEN7O@GCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIQAN7\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"8196900627613023030\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"\"}]}}",
+      "signed": "{\"version\":\"1.3\",\"request_id\":\"req-stellar-go-ts-5\",\"source\":{\"asset_identifier\":\"stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\",\"account\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"},\"destination\":[{\"asset_identifier\":\"stellar:testnet/sep41:CDROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROEN7O\",\"account\":\"GCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIQAN7\"}],\"fulfillment_amount\":\"100000\",\"max_source_amount\":\"103000\",\"quote_deadline\":\"2035-01-01T00:00:20.000Z\",\"fulfillment_deadline\":\"2035-01-01T01:00:00.000Z\",\"escrow_contract_address\":\"CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4\",\"quote_selector\":\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\",\"fulfillment_verifier\":{\"account\":\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x0000000000000000000000000000000000000002\",\"sender_auth\":{\"message_scheme\":\"STELLAR\",\"signed_messages\":[{\"message\":\"0x5ae3da2959620040c70734d71ea15cd7dd245b71ac45fc0b663cacf218a2d5b4\",\"message_prehash\":\"{\\\"deposit_request_hash\\\":\\\"0xe5bcfa78e066b47a77ac5598a9235a4db5c72248cffd76ab9b5c508bcbe6bc46\\\",\\\"destination\\\":\\\"stellar:testnet/sep41:CDROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROEN7O@GCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIQAN7\\\",\\\"depositor\\\":\\\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\\\",\\\"token\\\":\\\"CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ\\\",\\\"epoch\\\":\\\"3\\\",\\\"amount\\\":\\\"103000\\\",\\\"reserver\\\":\\\"GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J\\\",\\\"releaser\\\":\\\"GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS\\\",\\\"nonce\\\":\\\"8196900627613023030\\\",\\\"issued_at\\\":\\\"2051222396\\\",\\\"deadline\\\":\\\"2051226001\\\"}\",\"signature\":\"0x4e7b419e33d1a041677e6c80a284a853e9fe7b448f9907fb9d19093d1a5cb46c9d24930692ec0805a46c6cda38ac7ad331500b749d18de7f797390d134f0530a\",\"payload\":{\"delegate_signer\":\"GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA\"}}]}}"
+    }
+  ],
+  "refusals": [
+    {
+      "name": "no-delegate-record",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-1",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA"
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002",
+        "delegateReader": "none"
+      }
+    },
+    {
+      "name": "delegate-epoch-zero",
+      "input": {
+        "depositor": "GAGXKUDVJYEABJOSG7XPLATAGV3GXGZ6LIKYNCUUBKZITFMHRDR3BMEA",
+        "fulfillmentAmount": "100000",
+        "sourceAsset": "stellar:testnet/sep41:CDQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6D5XJ",
+        "destinationAccount": "0xc0ffee254729296a45a3885639ac7e10f9d54979",
+        "destinationAsset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "maxSourceAmount": "103000",
+        "requestId": "req-stellar-go-ts-1",
+        "quoteDeadlineSeconds": 20,
+        "fulfillmentDeadlineSeconds": 3600,
+        "nowMs": 2051222400000,
+        "ledgerCloseTime": "2051222396",
+        "delegateEpoch": "0",
+        "sourceDefaults": {
+          "escrowContract": "CDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBKN4",
+          "quoteSelector": "GBKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKVKK3J",
+          "fulfillmentVerifierAccount": "GBTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGN6QS",
+          "fulfillmentVerifierEndpoint": "https://verifier.example",
+          "fulfillmentProxy": "CDYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPBOOA"
+        },
+        "destinationFulfillmentProxy": "0x0000000000000000000000000000000000000002"
+      }
+    }
+  ]
+}
