@@ -180,6 +180,20 @@ interface IEscrow {
         bytes reserveSignature;
     }
 
+    /// @notice Input for `directDepositAndReserve`: a direct deposit and its reservation in one call.
+    /// @dev The members are exactly those of the two separate calls, with nothing derived from the
+    ///      first passed again: the `ReserveInput` of the reserve half is `depositor = msg.sender`
+    ///      and `deposit`'s token, amount and witness. `reserveWitness.depositId` must be the id
+    ///      `deposit` derives (see `directDeposit`), which the reserver computes before signing.
+    /// @param deposit The direct deposit, as passed to `directDeposit`
+    /// @param reserveWitness Same witness as on `reserve`; `depositId` must be this deposit's id
+    /// @param reserveSignature Reserver's EIP-712 signature over `reserveWitness`
+    struct DirectDepositAndReserveInput {
+        DirectDepositInput deposit;
+        ReserveWitness reserveWitness;
+        bytes reserveSignature;
+    }
+
     /// @dev ReleaseInput is used to release the deposit to the settler
     /// @param releaseWitness Contains full deposit information for validation
     /// @param releaseSignature EIP-712 signature from the authorized releaser address
@@ -562,6 +576,10 @@ interface IEscrow {
     /// @param nonce The nonce that was passed
     error NonceAlreadyUsed(uint256 nonce);
 
+    /// @dev `directDepositAndReserve`'s reserve witness names a deposit other than the one the call
+    ///      just made
+    error ReserveDepositIdMismatch(bytes32 depositId, bytes32 reserveDepositId);
+
     // Core Functions
 
     /// @notice Deposit and reserve the deposit for a specific settler address, using Permit2 signature
@@ -615,6 +633,22 @@ interface IEscrow {
     ///      unchanged on the charged amount.
     /// @param input The reserve input
     function reserve(ReserveInput calldata input) external;
+
+    /// @notice `directDeposit` and `reserve` in one call, for an originator that executes both
+    ///         itself: the deposit is funded and reserved atomically, or nothing happens.
+    /// @dev Runs the `directDeposit` body, then the `reserve` body on the deposit it just stored,
+    ///      with `depositor = msg.sender` and the deposit's token, amount and witness. Every check,
+    ///      storage write, event and token transfer of the two halves is the same, in the same
+    ///      order, as calling `directDeposit` then `reserve` from the same account: `Deposited` and
+    ///      `DepositCommitments` (unreserved), then `DepositReserved`, with the full `amount` pulled
+    ///      and `amount - sourceAmount` sent back. The one extra check: `reserveWitness.depositId`
+    ///      must equal the id derived for the deposit, else `ReserveDepositIdMismatch`. Any revert
+    ///      in either half reverts the whole call, so no unreserved deposit is left behind and the
+    ///      nonce stays unspent. No caller restriction beyond `directDeposit`'s: the caller is the
+    ///      depositor and the reserver's signature is the gate on the reservation.
+    /// @param input The direct deposit and its reservation
+    /// @return depositId The derived deposit id, the same `directDeposit` returns for the deposit
+    function directDepositAndReserve(DirectDepositAndReserveInput calldata input) external returns (bytes32 depositId);
 
     /// @notice Release the deposit to the settler (requires the settler to be set, by deposit() or reserve())
     /// @dev This function validates that all witness data matches the stored deposit hash,
