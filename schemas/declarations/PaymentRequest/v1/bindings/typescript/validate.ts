@@ -209,10 +209,14 @@ function validateDirectDeposit(document: unknown): void {
       );
     return;
   }
-  if (stringMember(executor, 'reserve') !== 'settler')
+  // Either the settler reserves after the deposit lands, or the originator deposits and reserves in
+  // one transaction and the settler fulfills. Every leg to the originator stays refused.
+  const reserve = stringMember(executor, 'reserve');
+  const fulfill = stringMember(executor, 'fulfill');
+  if (reserve !== 'settler' && (reserve !== 'originator' || fulfill !== 'settler'))
     throw new DirectDepositRuleError(
       'executor',
-      'an originator-executed deposit names each leg, with reserve by the settler',
+      'an originator-executed deposit names each leg, with reserve by the settler, or reserve by the originator and fulfill by the settler',
     );
   if (hasOwn(root, 'sender_auth'))
     throw new DirectDepositRuleError(

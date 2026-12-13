@@ -100,10 +100,17 @@ export function deriveDirectDeposit(
   const { terms } = read;
   if (terms.executor.deposit !== EXECUTOR_ORIGINATOR)
     refuse('executor', 'the deposit leg is not originator-executed');
-  // The settler submits reserve(), as the Validate rules require: an id for any other request would
-  // name a deposit payment-gw refuses.
-  if (terms.executor.reserve !== EXECUTOR_SETTLER)
-    refuse('executor', 'an originator-executed deposit is reserved by the settler');
+  // The legs the Validate rules allow: the settler submits reserve(), or the originator deposits and
+  // reserves in one transaction and the settler fulfills. An id for any other request would name a
+  // deposit payment-gw refuses.
+  if (
+    terms.executor.reserve !== EXECUTOR_SETTLER &&
+    (terms.executor.reserve !== EXECUTOR_ORIGINATOR || terms.executor.fulfill !== EXECUTOR_SETTLER)
+  )
+    refuse(
+      'executor',
+      'an originator-executed deposit is reserved by the settler, or reserved by the originator and fulfilled by the settler',
+    );
   // The reader refused a case twin of any root member, so an own-property lookup sees the one
   // sender_auth there is. null counts as present: the settler refuses it too.
   const root = JSON.parse(requestJson) as Record<string, unknown>;

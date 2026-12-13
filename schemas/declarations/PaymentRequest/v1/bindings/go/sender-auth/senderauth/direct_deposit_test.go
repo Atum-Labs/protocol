@@ -196,9 +196,9 @@ func directDepositRefusals() []directDepositRefusal {
 			delete(d, "deposit_nonce")
 		}, DirectDepositHashV1, DirectDepositReasonExecutor, nil},
 		{"no executor", func(d map[string]any) { delete(d, "executor"); delete(d, "deposit_nonce") }, DirectDepositHashV1, DirectDepositReasonExecutor, nil},
-		// The settler reserves: the escrow's reserve() is the settler's to submit, so a request giving
-		// that leg to the originator names a deposit payment-gw refuses (the Validate executor rule).
-		{"reserve by the originator", func(d map[string]any) {
+		// The settler reserves, or the originator reserves and the settler fulfills: a request giving
+		// every leg to the originator names a deposit payment-gw refuses (the Validate executor rule).
+		{"reserve and fulfill by the originator", func(d map[string]any) {
 			d["executor"] = map[string]any{"deposit": "originator", "reserve": "originator", "fulfill": "originator"}
 		}, DirectDepositHashV1, DirectDepositReasonExecutor, nil},
 		{"executor as the string originator", func(d map[string]any) { d["executor"] = "originator" }, DirectDepositHashV1, DirectDepositReasonExecutor, nil},
