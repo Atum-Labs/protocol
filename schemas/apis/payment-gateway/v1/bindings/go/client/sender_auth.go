@@ -26,7 +26,10 @@ var ErrNoSignedMessages = errors.New("pgclient: sender_auth.signed_messages must
 //
 // A Stellar request, or a signer bound to a Stellar network, is checked first: every message must
 // be the deposit digest of its own message_prehash under the request's source network and escrow
-// (senderauth.AssertStellarSignable), or nothing is signed. A Stellar key signs 32 bytes with plain
+// (senderauth.AssertStellarSignable), or nothing is signed. The Stellar signer itself makes the same
+// check over each message it is handed (with the request's network and escrow, which this passes
+// it), so a caller that skips this entry point is refused too; this up-front pass keeps a bad later
+// message from leaving earlier ones signed. A Stellar key signs 32 bytes with plain
 // ed25519, which is also how a Stellar transaction is signed, so without the check a requester could
 // set message to a transaction hash and get the payer's key's signature on it. A signer bound to a
 // network (senderauth.NetworkBoundSigner, as LocalKeySigner's is) is refused a request whose source
@@ -64,6 +67,7 @@ func SignSenderAuthWithScheme(req *PaymentRequest, signer senderauth.SenderSigne
 	if err := assertRequestSignable(req, signer); err != nil {
 		return err
 	}
+	requestNetwork := strings.SplitN(req.Source.AssetIdentifier, "/", 2)[0]
 	signatures := make([]senderauth.SenderSignature, len(messages))
 	for i, m := range messages {
 		// The adapters consume the binding-agnostic SignedMessageInput rather than the
@@ -76,6 +80,10 @@ func SignSenderAuthWithScheme(req *PaymentRequest, signer senderauth.SenderSigne
 			MessagePrehash:   &m.MessagePrehash,
 			Payload:          m.Payload,
 			SvmMessageScheme: svmMessageScheme,
+			// The signer rebuilds a Stellar deposit digest under these and refuses anything else, as
+			// the check above did; other chains ignore them.
+			Network:        requestNetwork,
+			EscrowContract: req.EscrowContractAddress,
 		})
 		if err != nil {
 			return fmt.Errorf("pgclient: signing sender_auth.signed_messages[%d]: %w", i, err)

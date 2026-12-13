@@ -18,6 +18,9 @@ export async function signReserveAuth(
     ...reserve,
     signature: '',
     svmMessageScheme: options?.svmMessageScheme ?? '',
+    // The Stellar signer rebuilds the reserve digest under these before it signs.
+    network: input.network,
+    escrowContract: input.escrowContract,
   });
   return { ...reserve, signature };
 }

@@ -7,13 +7,46 @@ import { TurnkeySenderSigner } from './turnkey';
 import { signWithTurnkeyClient } from './turnkey-impl';
 import { STELLAR_TURNKEY_UNSUPPORTED } from './stellar-turnkey';
 import type { SignedMessage } from '../generated/types.gen';
+import type { SenderSignInput } from './types';
 
 const HEX_KEY = '22'.repeat(32);
 const KEYS = nacl.sign.keyPair.fromSeed(Uint8Array.from(Buffer.from(HEX_KEY, 'hex')));
 const DELEGATE = Pubkey.fromBytes(KEYS.publicKey).toString();
-const DIGEST = '0x' + 'ab'.repeat(32);
+const fill = (byte: number) => new Uint8Array(32).fill(byte);
+const ESCROW = Address.contract(fill(0xc0)).toString();
 
-const message = (): SignedMessage => ({ message: DIGEST, signature: '' }) as SignedMessage;
+// A real deposit by the key's own account: the Stellar signer signs only the deposit digest of its
+// message_prehash under the network and escrow it is given (CORE-4280).
+let DIGEST = '';
+let PREHASH = '';
+beforeAll(async () => {
+  const built = await getSenderAuthAdapter('stellar:testnet').buildAuthMessage({
+    sourceAsset: `stellar:testnet/sep41:${Address.contract(fill(0xe1)).toString()}`,
+    depositor: DELEGATE,
+    maxSourceAmount: '1000000',
+    requestId: 'req_pgc_stellar_signer',
+    destinationAsset: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    destinationAccount: '0xC0FFEE254729296a45a3885639AC7E10F9d54979',
+    sourceDefaults: {
+      escrowContract: ESCROW,
+      quoteSelector: Address.account(fill(0x55)).toString(),
+      fulfillmentVerifierAccount: Address.account(fill(0x66)).toString(),
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
+      fulfillmentProxy: Address.contract(fill(0xf1)).toString(),
+    },
+    nonce: 5n,
+    issuedAt: 1700000000n,
+    delegateEpoch: 1n,
+    deadline: 1700000128n,
+  });
+  DIGEST = built.messageHash;
+  PREHASH = built.messagePrehash;
+});
+
+const message = (): SenderSignInput => ({
+  ...({ message: DIGEST, message_prehash: PREHASH, signature: '' } as SignedMessage),
+  escrowContract: ESCROW,
+});
 
 describe('raw Stellar signer', () => {
   it('signs the digest with ed25519 and attaches the delegate signer', async () => {
@@ -59,6 +92,21 @@ describe('raw Stellar signer', () => {
     expect(() =>
       createSenderSigner('stellar:testnet', { privateKey: HEX_KEY, pinnedAddress: other }),
     ).toThrow(/does not match the sender address/);
+  });
+
+  // CORE-4280: called directly, with no signPaymentRequest in front, the signer refuses 32 bytes that
+  // are not the deposit digest (a transaction hash, say), and a message with no escrow to rebuild it.
+  it('refuses, when called directly, bytes that are not the deposit digest', async () => {
+    const signer = createSenderSigner('stellar:testnet', { privateKey: HEX_KEY });
+    await expect(signer.sign({ ...message(), message: '0x' + 'ab'.repeat(32) })).rejects.toThrow(
+      /refusing to sign bytes that are not the deposit/,
+    );
+    await expect(signer.sign({ ...message(), escrowContract: undefined })).rejects.toThrow(
+      /signed only with its network and escrow contract/,
+    );
+    await expect(signer.sign({ ...message(), network: 'stellar:pubnet' })).rejects.toThrow(
+      /the signer is for stellar:testnet/,
+    );
   });
 
   it('signs what the sender_auth adapter verifies', async () => {

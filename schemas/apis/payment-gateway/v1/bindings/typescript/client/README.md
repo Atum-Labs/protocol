@@ -150,8 +150,14 @@ whose registered signer is another key. A supplied `stellarDelegateEpoch` (or an
 A Stellar key signs 32 bytes with plain ed25519, which is also how a Stellar transaction is signed, so
 `signPaymentRequest` (and `send-payment`) sign a Stellar message only when it is the deposit digest of
 its own `message_prehash` under the request's network and escrow, and refuse a Stellar key for a
-request whose source is another network. A caller that signs with its own signer outside them calls
-`assertRequestSignable(request, signer)` first.
+request whose source is another network. The Stellar signer enforces this itself: the private-key
+signer (`createSenderSigner`) rebuilds the deposit digest from `message_prehash` under the `network`
+and `escrowContract` it is given with each message, and refuses any other 32 bytes, so a caller that
+calls `signer.sign(...)` directly must pass the request's `escrowContract` (and may pass `network`; it
+defaults to the signer's) or nothing is signed. `assertRequestSignable(request, signer)` still checks
+every message up front, so a bad later message leaves the earlier ones unsigned; a caller that signs a
+whole request outside `signPaymentRequest` should call it first. A signer you implement yourself is not
+covered: run `assertStellarSignable` (from `@atum-labs/payment-request-sender-auth`) inside its `sign`.
 
 ## CLI Usage
 

@@ -98,6 +98,20 @@ only when it is the deposit digest of its own `message_prehash` under the reques
 (`assertRequestSignable`). That proves the bytes are a deposit for the escrow the request names; it
 does not decide that the escrow is the one you meant, which is what `verifyPaymentRequest` below is for.
 
+The same check is enforced at the signer, not only at these entry points. The Stellar adapter's `sign`
+(and so the private-key signer, and the Go `LocalKeySigner`) takes the SDK-local `network` and
+`escrowContract` with each message (Go: `SignedMessageInput.Network` and `EscrowContract`), rebuilds
+the deposit digest of `message_prehash` under them, and refuses anything else; a reserve record is
+checked the same way against its reserve digest. A message without an escrow is refused. The private-key
+signer fills `network` with its own and refuses a message that names another. `signPaymentRequest`,
+`send-payment`, `awardQuote`, `signReserveAuth` and the Go `SignSenderAuth` pass both for you.
+`assertRequestSignable` stays as the early, all-messages check.
+
+Migration: code that calls a Stellar `signer.sign(...)` directly must add `escrowContract` (the
+request's `escrow_contract_address`) to the message it passes. EVM, Tron and Solana signers ignore both
+members and sign as before. A `SenderSigner` you implement yourself does not get this check from the
+SDK: call `assertStellarSignable(message, network, escrowContract)` in its `sign` before the key signs.
+
 Bind the signed permit to the terms **you** agreed before the request leaves your process.
 `verifyPaymentRequest` recovers every `signed_messages[]` entry and checks the terms it commits
 to:

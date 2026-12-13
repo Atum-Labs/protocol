@@ -267,6 +267,8 @@ export async function signAward(params: {
   const { signature, delegateSigner } = await params.depositorSigner.sign({
     ...unsigned,
     svmMessageScheme,
+    network: inputs.chainId,
+    escrowContract: quoteRequest.escrow_contract_address,
   });
   if (
     stellar &&

@@ -388,12 +388,17 @@ export async function signPaymentRequest(
     );
   }
   assertRequestSignable(request, signer);
+  const network = request.source?.asset_identifier?.split('/')[0];
   for (const signedMessage of request.sender_auth.signed_messages) {
-    // The scheme rides on a copy, so it never reaches the request that is sent. It comes only from
-    // the caller: one carried in the request data is overridden, never signed with.
+    // The scheme, network and escrow ride on a copy, so they never reach the request that is sent.
+    // They come only from the caller and the request's own fields: any carried in the message data
+    // are overridden, never signed with. The Stellar signer rebuilds the deposit digest under the
+    // network and escrow and refuses anything else, as assertRequestSignable did above.
     const { signature, delegateSigner } = await signer.sign({
       ...signedMessage,
       svmMessageScheme: options?.svmMessageScheme ?? '',
+      network,
+      escrowContract: request.escrow_contract_address,
     });
     signedMessage.signature = signature;
     if (delegateSigner) {

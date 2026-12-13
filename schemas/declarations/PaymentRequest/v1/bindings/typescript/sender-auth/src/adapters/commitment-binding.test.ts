@@ -228,7 +228,7 @@ async function stellarFixture(): Promise<Fixture> {
     payload: { delegate_signer: Address.account(keys.publicKey).toString() },
   };
   signed.signature = await stellarAdapter.sign(
-    signed,
+    { ...signed, network: 'stellar:testnet', escrowContract: defaults.escrowContract },
     Buffer.from(keys.secretKey.slice(0, 32)).toString('hex'),
   );
   return {

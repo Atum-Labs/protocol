@@ -78,6 +78,8 @@ func stellarFixtureFor(t *testing.T, depositor string) (SignedMessageInput, Sour
 		Message:        res.MessageHash,
 		MessagePrehash: &prehash,
 		Payload:        map[string]interface{}{"delegate_signer": delegateSigner},
+		Network:        "stellar:testnet",
+		EscrowContract: defaults.EscrowContract,
 	}
 	sig, err := adapter.Sign(signed, priv)
 	require.NoError(t, err)

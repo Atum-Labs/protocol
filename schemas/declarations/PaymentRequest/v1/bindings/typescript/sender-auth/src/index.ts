@@ -2,7 +2,7 @@ export * from './types.js';
 export * from './utils.js';
 export * from './chain-id.js';
 export { getChainAdapter } from './adapters/index.js';
-export { assertStellarSignable } from './adapters/stellar.js';
+export { assertStellarSignable, STELLAR_SIGN_CONTEXT_MISSING } from './adapters/stellar.js';
 export {
   buildEscrowDestination,
   deriveDepositRequestHash,

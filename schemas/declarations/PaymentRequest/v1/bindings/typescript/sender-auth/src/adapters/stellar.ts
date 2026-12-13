@@ -35,6 +35,7 @@ import {
   STELLAR_SIGNATURE,
 } from '../commitment-stellar.js';
 import { verifyEd25519Strict } from '../commitment-solana.js';
+import { readStellarReserveExpectations, stellarReserveDigest } from '../reserve-auth.js';
 import {
   assertToken,
   assertPermitAmount,
@@ -88,8 +89,10 @@ function hashDeposit(prehash: StellarDepositPrehash, domain: EscrowDomain): stri
  *
  * The escrow only has to be the one the request names: the check does not decide whether that escrow
  * is trustworthy (`verifyPaymentRequest` binds it to the payer's own configuration), only that the
- * bytes are a deposit digest for it. The adapter's `sign` cannot run this itself because it is given
- * the message and no network or escrow, so every entry point that holds a request runs it first.
+ * bytes are a deposit digest for it. The adapter's `sign` runs it too, over the SDK-local `network`
+ * and `escrowContract` of its input, so a caller that hands a signer a message directly is refused the
+ * same way; an entry point that holds a request still runs it first over every message, so a bad
+ * later message leaves the earlier ones unsigned.
  *
  * @throws If `message` is not a 32-byte digest, `message_prehash` is missing or is not a usable
  * Stellar deposit record, or the digest of that record under `network` and `escrowContract` differs
@@ -122,6 +125,98 @@ export function assertStellarSignable(
   if (digest.toLowerCase() !== signed.message.toLowerCase()) {
     throw new Error(
       `sender_auth: message_prehash implies deposit digest ${digest} but message is ${signed.message}: refusing to sign bytes that are not the deposit`,
+    );
+  }
+}
+
+/**
+ * The refusal of a Stellar `sign` whose input names no `network` or no `escrowContract`: without them
+ * the deposit digest cannot be rebuilt, so the message cannot be shown to be a deposit. Same text as
+ * the Go `ErrStellarSignContextMissing`.
+ */
+export const STELLAR_SIGN_CONTEXT_MISSING =
+  'sender_auth: a Stellar message is signed only with its network and escrow contract (network and escrowContract), which the deposit digest is rebuilt from';
+
+/** The members of the Stellar reserve record `buildReserveMessage` emits, and no others. */
+const STELLAR_RESERVE_RECORD = ['deposit_id', 'quote_hash', 'settler', 'source_amount'];
+
+/**
+ * The signing guard: the message must be the escrow digest of its own `message_prehash` under
+ * `network` and `escrowContract`. The two records a Stellar key signs are a deposit (the payer's
+ * delegate, {@link assertStellarSignable}) and a reserve (the reserver, `buildReserveMessage`); a
+ * prehash that carries `deposit_id` is read as a reserve record and anything else as a deposit. Either
+ * digest is rebuilt under the escrow's domain, so neither can be a transaction hash. Mirrors the Go
+ * `assertStellarSignableRecord`.
+ */
+function assertStellarSignableRecord(
+  signed: SignedMessageInput,
+  network: string,
+  escrowContract: string,
+): void {
+  let root: unknown;
+  try {
+    root =
+      typeof signed.message_prehash === 'string' ? JSON.parse(signed.message_prehash) : undefined;
+  } catch {
+    root = undefined;
+  }
+  if (
+    typeof root === 'object' &&
+    root !== null &&
+    !Array.isArray(root) &&
+    Object.hasOwn(root, 'deposit_id')
+  ) {
+    assertStellarReserveSignable(
+      signed.message,
+      root as Record<string, unknown>,
+      network,
+      escrowContract,
+    );
+    return;
+  }
+  assertStellarSignable(signed, network, escrowContract);
+}
+
+/**
+ * Refuses a message that is not the reserve digest of the reserve record `root` (exactly
+ * `deposit_id`, `quote_hash`, `settler`, `source_amount`) under `network` and `escrowContract`.
+ */
+function assertStellarReserveSignable(
+  message: unknown,
+  root: Record<string, unknown>,
+  network: string,
+  escrowContract: string,
+): void {
+  if (typeof message !== 'string' || !STELLAR_DIGEST.test(message)) {
+    throw new Error('sender_auth: message must be the 0x-prefixed 32-byte reserve digest');
+  }
+  const keys = Object.keys(root);
+  if (
+    keys.length !== STELLAR_RESERVE_RECORD.length ||
+    !keys.every((k) => STELLAR_RESERVE_RECORD.includes(k))
+  ) {
+    throw new Error(
+      `sender_auth: Stellar reserve record must carry exactly ${STELLAR_RESERVE_RECORD.join(', ')}`,
+    );
+  }
+  const member = (name: string) => (typeof root[name] === 'string' ? (root[name] as string) : '');
+  const read = readStellarReserveExpectations(
+    {
+      network,
+      escrowContract,
+      depositId: member('deposit_id'),
+      quoteHash: member('quote_hash'),
+      settler: member('settler'),
+      sourceAmount: member('source_amount'),
+    },
+    true,
+  );
+  if ('detail' in read)
+    throw new Error(`sender_auth: Stellar reserve is not usable: ${read.detail}`);
+  const digest = hexlify(stellarReserveDigest(read.witness));
+  if (digest.toLowerCase() !== message.toLowerCase()) {
+    throw new Error(
+      `sender_auth: message_prehash implies reserve digest ${digest} but message is ${message}: refusing to sign bytes that are not the reserve`,
     );
   }
 }
@@ -225,10 +320,22 @@ export const stellarAdapter: ChainAdapter = {
     };
   },
 
+  // Signs a deposit digest and nothing else: the digest is rebuilt from `message_prehash` under the
+  // input's `network` and `escrowContract` before the key is read, and any other 32 bytes are refused.
+  // An ed25519 signature over 32 bytes is also a Stellar transaction signature, so a key that signed
+  // whatever it was handed could be made to sign a transaction from its own account. The guard lives
+  // here, at the signing boundary, so a caller that skips the entry-point check is refused too.
   async sign(signedMessage: SignedMessageInput, privateKey: string): Promise<string> {
-    if (typeof signedMessage.message !== 'string' || !STELLAR_DIGEST.test(signedMessage.message)) {
-      throw new Error('sender_auth: message must be the 0x-prefixed 32-byte deposit digest');
+    const { network, escrowContract } = signedMessage;
+    if (
+      typeof network !== 'string' ||
+      network === '' ||
+      typeof escrowContract !== 'string' ||
+      escrowContract === ''
+    ) {
+      throw new Error(STELLAR_SIGN_CONTEXT_MISSING);
     }
+    assertStellarSignableRecord(signedMessage, network, escrowContract);
     const sig = nacl.sign.detached(
       getBytes(signedMessage.message),
       secretKeyFromPrivate(privateKey),

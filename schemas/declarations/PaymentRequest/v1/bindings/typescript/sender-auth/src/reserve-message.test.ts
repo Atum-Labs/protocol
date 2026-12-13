@@ -52,6 +52,7 @@ async function signed(input: ReserveMessageInput, key = RESERVER_KEY) {
   const { signature } = await localKeySigner(input.network, key).sign({
     ...built,
     signature: '',
+    escrowContract: input.escrowContract,
   });
   return { ...built, signature };
 }
@@ -436,6 +437,7 @@ describe('buildReserveMessage on Stellar', () => {
     const { signature } = await localKeySigner('stellar:testnet', SEED).sign({
       ...built,
       signature: '',
+      escrowContract: STELLAR_INPUT.escrowContract,
     });
     const publicKey = nacl.sign.keyPair.fromSeed(Buffer.from(SEED, 'hex')).publicKey;
 

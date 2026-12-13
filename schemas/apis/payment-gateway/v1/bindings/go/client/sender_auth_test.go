@@ -261,7 +261,7 @@ func TestSignSenderAuth_ProducesASignatureTheAdapterVerifies(t *testing.T) {
 // If this fails: a field was added to SignedMessageInput. Map it in sender_auth.go, then update
 // the count here.
 func TestSignedMessageInputFieldCount(t *testing.T) {
-	const mapped = 5 // Message, Signature, MessagePrehash, Payload, SvmMessageScheme
+	const mapped = 7 // Message, Signature, MessagePrehash, Payload, SvmMessageScheme, Network, EscrowContract
 
 	got := reflect.TypeOf(senderauth.SignedMessageInput{}).NumField()
 	if got != mapped {

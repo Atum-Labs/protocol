@@ -242,6 +242,20 @@ export type SignedMessageInput = {
    * escrow text. Other chains ignore it. Mirrors the Go `SignedMessageInput.SvmMessageScheme`.
    */
   svmMessageScheme?: string;
+  /**
+   * SDK-local, never on the wire: the CAIP-2 network the message is signed for. A Stellar message is
+   * signed only when it is the deposit digest of its own `message_prehash` under `network` and
+   * `escrowContract` ({@link assertStellarSignable}), so signing on Stellar needs both;
+   * `localKeySigner` fills it with the network it is bound to. Other chains ignore it. Mirrors the Go
+   * `SignedMessageInput.Network`.
+   */
+  network?: string;
+  /**
+   * SDK-local, never on the wire: the escrow contract the request names (`escrow_contract_address`).
+   * Required to sign a Stellar message (see `network`). Other chains ignore it. Mirrors the Go
+   * `SignedMessageInput.EscrowContract`.
+   */
+  escrowContract?: string;
   [k: string]: unknown;
 };
 

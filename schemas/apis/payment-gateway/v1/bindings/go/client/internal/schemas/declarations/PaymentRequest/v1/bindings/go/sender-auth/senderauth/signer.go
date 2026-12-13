@@ -1,5 +1,10 @@
 package senderauth
 
+import (
+	"fmt"
+	"strings"
+)
+
 // SenderSignature is the result of signing one sender_auth message. Mirrors TS
 // SenderSignature.
 type SenderSignature struct {
@@ -59,7 +64,15 @@ func LocalKeySigner(network, privateKey string) (SenderSigner, error) {
 // Network is the CAIP-2 network LocalKeySigner was constructed for.
 func (s *localKeySigner) Network() string { return s.network }
 
+// Sign signs one message with the local key. The input's Network is the signer's own when unset; on
+// a Stellar signer an input that names another network is refused, so a Stellar key only ever signs a
+// deposit digest rebuilt under the network it is for (see stellarAdapter.Sign).
 func (s *localKeySigner) Sign(signedMessage SignedMessageInput) (SenderSignature, error) {
+	if signedMessage.Network == "" {
+		signedMessage.Network = s.network
+	} else if namespaceOf(s.network) == "stellar" && !strings.EqualFold(signedMessage.Network, s.network) {
+		return SenderSignature{}, fmt.Errorf("sender_auth: the signer is for %s but the message is for %s: refusing to sign", s.network, signedMessage.Network)
+	}
 	signature, err := s.adapter.Sign(signedMessage, s.privateKey)
 	if err != nil {
 		return SenderSignature{}, err

@@ -103,11 +103,51 @@ func TestStellarSignSenderAuthReproducesTheVectorSignature(t *testing.T) {
 }
 
 func TestStellarLocalSignerRefusesANonHexKey(t *testing.T) {
+	// A real deposit digest, so the refusal is the key's and not the message guard's.
+	req, _ := honestStellarRequest(t)
 	signer, err := senderauth.LocalKeySigner("stellar:testnet", "not-a-key")
 	require.NoError(t, err)
-	_, err = signer.Sign(senderauth.SignedMessageInput{Message: "0x" + hex.EncodeToString(bytes.Repeat([]byte{1}, 32))})
+	err = SignSenderAuth(&req, signer)
 	require.Error(t, err)
+	require.NotErrorIs(t, err, senderauth.ErrStellarNotADeposit)
 	require.NotContains(t, err.Error(), "not-a-key")
+}
+
+// directStellarInput is the honest vector's message as an integrator calling signer.Sign directly
+// would pass it, with the request's escrow.
+func directStellarInput(req PaymentRequest) senderauth.SignedMessageInput {
+	m := req.SenderAuth.SignedMessages[0]
+	return senderauth.SignedMessageInput{
+		Message:        m.Message,
+		MessagePrehash: &m.MessagePrehash,
+		EscrowContract: req.EscrowContractAddress,
+	}
+}
+
+// CORE-4280: the signer refuses on its own, with no SignSenderAuth in front of it.
+func TestStellarSignerCalledDirectlySignsOnlyTheDepositDigest(t *testing.T) {
+	req, signer := honestStellarRequest(t)
+
+	// The deposit digest signs, with the same signature SignSenderAuth produces.
+	sig, err := signer.Sign(directStellarInput(req))
+	require.NoError(t, err)
+	viaEntry, _ := honestStellarRequest(t)
+	require.NoError(t, SignSenderAuth(&viaEntry, signer))
+	require.Equal(t, viaEntry.SenderAuth.SignedMessages[0].Signature, sig.Signature)
+
+	// A transaction hash handed straight to the signer is refused, nothing signed.
+	in := directStellarInput(req)
+	in.Message = "0x" + hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))
+	sig, err = signer.Sign(in)
+	require.ErrorIs(t, err, senderauth.ErrStellarNotADeposit)
+	require.Empty(t, sig.Signature)
+
+	// So is the deposit digest with no escrow named: the digest cannot be rebuilt.
+	in = directStellarInput(req)
+	in.EscrowContract = ""
+	sig, err = signer.Sign(in)
+	require.ErrorIs(t, err, senderauth.ErrStellarSignContextMissing)
+	require.Empty(t, sig.Signature)
 }
 
 // honestStellarRequest is the frozen honest vector's request, unsigned, with the local signer for the

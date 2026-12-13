@@ -22,12 +22,21 @@ export interface SenderSignature {
 }
 
 /**
- * What a {@link SenderSigner} signs: one signed message, plus `svmMessageScheme`, which is
- * SDK-local and never sent. On Solana it names the escrow's message scheme: absent or `''` signs the
- * 32-byte hash itself, the default; `'escrow-text-v1'` signs the escrow text over it (the reserve
- * text for a reserve record). Other chains ignore it.
+ * What a {@link SenderSigner} signs: one signed message, plus SDK-local members that are never sent.
+ *
+ * - `svmMessageScheme`: on Solana, the escrow's message scheme. Absent or `''` signs the 32-byte hash
+ *   itself, the default; `'escrow-text-v1'` signs the escrow text over it (the reserve text for a
+ *   reserve record). Other chains ignore it.
+ * - `network` and `escrowContract`: the CAIP-2 network and the escrow (`escrow_contract_address`) the
+ *   message is for. The Stellar signer rebuilds the deposit (or reserve) digest of `message_prehash`
+ *   under them and refuses to sign anything else, so both are required on Stellar; the private-key
+ *   signer fills `network` with its own. Other chains ignore them.
  */
-export type SenderSignInput = SignedMessage & { svmMessageScheme?: string };
+export type SenderSignInput = SignedMessage & {
+  svmMessageScheme?: string;
+  network?: string;
+  escrowContract?: string;
+};
 
 /** Signs a single sender_auth signed message for a payment request. */
 export interface SenderSigner {

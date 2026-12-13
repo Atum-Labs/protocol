@@ -54,6 +54,13 @@ type SignedMessageInput struct {
 	// set only by a caller that knows it. "" (the default) signs the raw 32 byte hash;
 	// "escrow-text-v1" signs the escrow text. Other chains ignore it.
 	SvmMessageScheme string `json:"-"`
+	// Network and EscrowContract are SDK-local and never on the wire: the CAIP-2 network and the
+	// escrow contract (the request's escrow_contract_address) the message is signed for. A Stellar
+	// message is signed only when it is the deposit digest of its own message_prehash under them
+	// (AssertStellarSignable), so signing on Stellar needs both; LocalKeySigner fills Network with the
+	// network it is bound to. Other chains ignore them. Mirrors the TS `network` and `escrowContract`.
+	Network        string `json:"-"`
+	EscrowContract string `json:"-"`
 }
 
 // Reused Solana deposit prehash from the svm escrow-encoding lib (snake_case wire

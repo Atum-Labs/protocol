@@ -494,6 +494,8 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       const { signature, delegateSigner } = await signer.sign({
         ...signedMessage,
         svmMessageScheme: '',
+        network: sourceChainId,
+        escrowContract: paymentRequest.escrow_contract_address,
       });
       signedMessage.signature = signature;
       if (delegateSigner) {

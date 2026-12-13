@@ -1,5 +1,6 @@
 import type { SignedMessageInput } from './types.js';
 import { getChainAdapter } from './adapters/index.js';
+import { namespaceOf } from './chain-id.js';
 
 /** Result of signing one sender_auth message. */
 export interface SenderSignature {
@@ -44,8 +45,24 @@ export function localKeySigner(network: string, privateKey: string): SenderSigne
   const adapter = getChainAdapter(network);
   return {
     network,
+    // The input's network is this signer's own when unset. A Stellar signer refuses an input that
+    // names another network, so its key only signs a deposit digest rebuilt under the network it is
+    // for (see the Stellar adapter's sign).
     async sign(signedMessage: SignedMessageInput): Promise<SenderSignature> {
-      const signature = await adapter.sign(signedMessage, privateKey);
+      const requested = signedMessage.network;
+      if (
+        requested !== undefined &&
+        requested !== '' &&
+        namespaceOf(network) === 'stellar' &&
+        requested.toLowerCase() !== network.toLowerCase()
+      ) {
+        throw new Error(
+          `sender_auth: the signer is for ${network} but the message is for ${requested}: refusing to sign`,
+        );
+      }
+      const input =
+        requested === undefined || requested === '' ? { ...signedMessage, network } : signedMessage;
+      const signature = await adapter.sign(input, privateKey);
       const delegateSigner = adapter.deriveDelegateSigner?.(privateKey);
       return delegateSigner !== undefined ? { signature, delegateSigner } : { signature };
     },

@@ -32,6 +32,23 @@ const GOLDEN_TESTNET_DIGEST = '0xd28667e7c40efa69ab7ba45db817a82044cb10840fe95a4
 const GOLDEN_SIGNATURE =
   '0xec48e2d9cc0bff07e1d6c5fb9820fd8cc7a269fe3d3cc752afd46809472076d45327cc4482b64e91990cde344c545a667304692261d9fa526eddf8e6cd12fe0b';
 
+// The deposit record GOLDEN_TESTNET_DIGEST is the digest of (witness-layouts.md, "Golden vectors"),
+// under testnet and FIXTURE's escrow. The signer rebuilds the digest from it before signing.
+const GOLDEN_PREHASH = {
+  deposit_request_hash: '0x' + '44'.repeat(32),
+  destination:
+    'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979',
+  depositor: FIXTURE.depositor,
+  token: FIXTURE.token,
+  epoch: '1',
+  amount: '1250000',
+  reserver: FIXTURE.defaults.quoteSelector,
+  releaser: FIXTURE.defaults.fulfillmentVerifierAccount,
+  nonce: '4294967303',
+  issued_at: '1700000000',
+  deadline: '1700000128',
+};
+
 // The golden fixture has the request hash 0x44 repeated, which a request id cannot produce, so the
 // digest anchors are checked through the verifier in the conformance suite. Here: what the builder
 // commits, and the key and signature handling.
@@ -180,7 +197,13 @@ describe('stellar adapter', () => {
     const keys = nacl.sign.keyPair.fromSeed(fill(0x77));
     const digest = GOLDEN_TESTNET_DIGEST;
     const signature = await stellarAdapter.sign(
-      { message: digest, signature: '' },
+      {
+        message: digest,
+        message_prehash: JSON.stringify(GOLDEN_PREHASH),
+        signature: '',
+        network: 'stellar:testnet',
+        escrowContract: FIXTURE.defaults.escrowContract,
+      },
       Buffer.from(fill(0x77)).toString('hex'),
     );
     expect(
@@ -193,7 +216,15 @@ describe('stellar adapter', () => {
     // The golden signature in witness-layouts.md, derived out of band by another implementation.
     expect(signature).toBe(GOLDEN_SIGNATURE);
     await expect(
-      stellarAdapter.sign({ message: '0x12', signature: '' }, '11'.repeat(32)),
+      stellarAdapter.sign(
+        {
+          message: '0x12',
+          signature: '',
+          network: 'stellar:testnet',
+          escrowContract: FIXTURE.defaults.escrowContract,
+        },
+        '11'.repeat(32),
+      ),
     ).rejects.toThrow(/32-byte deposit digest/);
   });
 
@@ -247,7 +278,10 @@ describe('stellar adapter', () => {
         signature: '',
         payload: { delegate_signer: delegate },
       };
-      signed.signature = await stellarAdapter.sign(signed, SEED);
+      signed.signature = await stellarAdapter.sign(
+        { ...signed, network: 'stellar:testnet', escrowContract: FIXTURE.defaults.escrowContract },
+        SEED,
+      );
       return signed;
     }
     const sourceOf = (account: string) => ({

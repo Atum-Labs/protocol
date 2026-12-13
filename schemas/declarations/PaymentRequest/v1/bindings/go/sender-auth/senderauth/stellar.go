@@ -201,9 +201,11 @@ var ErrStellarNotADeposit = errors.New("sender_auth: Stellar message is not the 
 //
 // The escrow only has to be the one the request names: this does not decide whether that escrow is
 // trustworthy (VerifyPaymentRequest binds it to the payer's own configuration), only that the bytes
-// are a deposit digest for it. Sign cannot run this itself because it is given the message and no
-// network or escrow, so every entry point that holds a request runs it first. Mirrors the TS
-// assertStellarSignable. The error wraps ErrStellarNotADeposit when the digests differ.
+// are a deposit digest for it. The adapter's Sign runs it too, over the SDK-local Network and
+// EscrowContract of its input, so a caller that hands a signer a message directly is refused the same
+// way; an entry point that holds a request still runs it first over every message, so a bad later
+// message leaves the earlier ones unsigned. Mirrors the TS assertStellarSignable. The error wraps
+// ErrStellarNotADeposit when the digests differ.
 func AssertStellarSignable(signed SignedMessageInput, network, escrow string) error {
 	if !digestPattern.MatchString(signed.Message) {
 		return fmt.Errorf("sender_auth: message must be the 0x-prefixed 32-byte deposit digest")
@@ -233,9 +235,90 @@ func AssertStellarSignable(signed SignedMessageInput, network, escrow string) er
 	return nil
 }
 
+// ErrStellarSignContextMissing is the refusal of a Stellar Sign whose input names no network or no
+// escrow contract: without them the deposit digest cannot be rebuilt, so the message cannot be shown
+// to be a deposit and is not signed.
+var ErrStellarSignContextMissing = errors.New("sender_auth: a Stellar message is signed only with its network and escrow contract (network and escrowContract), which the deposit digest is rebuilt from")
+
+// ErrStellarNotAReserve is the refusal of a Stellar message whose message_prehash is a reserve record
+// but which is not the reserve digest of that record under the input's network and escrow.
+var ErrStellarNotAReserve = errors.New("sender_auth: Stellar message is not the reserve digest of its message_prehash")
+
+// assertStellarSignableRecord is the signing guard: the message must be the escrow digest of its own
+// message_prehash under network and escrow. The two records a Stellar key signs are a deposit (the
+// payer's delegate, AssertStellarSignable) and a reserve (the reserver, BuildReserveMessage in the TS
+// SDK); a prehash that carries deposit_id is read as a reserve record and anything else as a deposit.
+// Either digest is rebuilt under the escrow's domain, so neither can be a transaction hash.
+func assertStellarSignableRecord(signed SignedMessageInput, network, escrow string) error {
+	if signed.MessagePrehash != nil {
+		var root map[string]any
+		if err := json.Unmarshal([]byte(*signed.MessagePrehash), &root); err == nil {
+			if _, isReserve := root["deposit_id"]; isReserve {
+				return assertStellarReserveSignable(signed.Message, root, network, escrow)
+			}
+		}
+	}
+	return AssertStellarSignable(signed, network, escrow)
+}
+
+// assertStellarReserveSignable refuses a message that is not the reserve digest of the reserve record
+// root (exactly deposit_id, quote_hash, settler, source_amount) under network and escrow.
+func assertStellarReserveSignable(message string, root map[string]any, network, escrow string) error {
+	if !digestPattern.MatchString(message) {
+		return fmt.Errorf("sender_auth: message must be the 0x-prefixed 32-byte reserve digest")
+	}
+	if len(root) != len(stellarReserveMembers) || memberSpelledTwice(root) {
+		return fmt.Errorf("sender_auth: Stellar reserve record must carry exactly %s", strings.Join(stellarReserveMembers, ", "))
+	}
+	member := func(name string) string { v, _ := root[name].(string); return v }
+	depositID, ok := readExpectedHash(member("deposit_id"))
+	if !ok {
+		return fmt.Errorf("sender_auth: Stellar reserve deposit_id is not a non-zero 0x-prefixed 32-byte hex value")
+	}
+	quoteHash, ok := readExpectedHash(member("quote_hash"))
+	if !ok {
+		return fmt.Errorf("sender_auth: Stellar reserve quote_hash is not a non-zero 0x-prefixed 32-byte hex value")
+	}
+	settler, err := stellar.ParseAddress(member("settler"))
+	if err != nil || settler.Key == [32]byte{} {
+		return fmt.Errorf("sender_auth: Stellar reserve settler is not a non-zero Stellar G... or C... address")
+	}
+	amountText := member("source_amount")
+	if !positiveUintPattern.MatchString(amountText) {
+		return fmt.Errorf("sender_auth: Stellar reserve source_amount is not a positive decimal integer string")
+	}
+	amount, _ := new(big.Int).SetString(amountText, 10)
+	if amount.Cmp(maxI128) > 0 {
+		return fmt.Errorf("sender_auth: Stellar reserve source_amount exceeds i128")
+	}
+	domain, err := stellarDomainFor(network, escrow)
+	if err != nil {
+		return err
+	}
+	digest, err := stellar.ComputeReserveHash(stellar.EscrowReserveParams{
+		DepositID: depositID, QuoteHash: quoteHash, Settler: settler, SourceAmount: amount,
+	}, domain)
+	if err != nil {
+		return err
+	}
+	if "0x"+hex.EncodeToString(digest[:]) != strings.ToLower(message) {
+		return fmt.Errorf("%w: message_prehash implies 0x%s but message is %s", ErrStellarNotAReserve, hex.EncodeToString(digest[:]), message)
+	}
+	return nil
+}
+
+// Sign signs a Stellar escrow digest, and nothing else: the deposit or reserve digest of the input's
+// own message_prehash, rebuilt under signed.Network and signed.EscrowContract before the key is read
+// (assertStellarSignableRecord). Any other 32 bytes are refused: an ed25519 signature over 32 bytes
+// is also a Stellar transaction signature, so a key that signed whatever it was handed could be made
+// to sign a transaction from its own account. The guard lives here, at the signing boundary, so a
+// caller that wires its own signing and skips the entry-point check is refused the same way.
 func (stellarAdapter) Sign(signed SignedMessageInput, privateKey string) (string, error) {
-	if !digestPattern.MatchString(signed.Message) {
-		return "", fmt.Errorf("sender_auth: message must be the 0x-prefixed 32-byte deposit digest")
+	if signed.Network == "" || signed.EscrowContract == "" {
+		return "", ErrStellarSignContextMissing
+	}
+	if err := assertStellarSignableRecord(signed, signed.Network, signed.EscrowContract); err != nil {
+		return "", err
 	}
 	messageBytes, err := hexToBytes(signed.Message)
 	if err != nil {
