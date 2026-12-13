@@ -58,10 +58,10 @@ export interface ParsedPermit {
    * Stellar only: the `payload.delegate_signer` (a G strkey) that signed the deposit digest. It
    * equals `depositor`: a different key throws `DelegateUnverifiedError`. Whether it is registered
    * for `depositor` (`create_delegate`) is on-chain state no offline check reads. The gateway
-   * applies the offline verdict only; the party
-   * that reads the chain (veri-fill, or the settler before it deposits) compares `delegateSigner`
-   * and `delegateEpoch` with the escrow's `get_delegate` for (depositor, token), and until that
-   * check has run the payer has not been shown to have consented.
+   * applies the offline verdict only and does not read the delegate record. The originator is
+   * responsible for a delegate record whose signer, epoch, expiry, per-transfer maximum and
+   * remaining capacity allow the deposit, and the escrow enforces each of them at deposit,
+   * refusing a deposit that fails any. No other party reads the record for this.
    */
   delegateSigner?: string;
   /**
@@ -73,9 +73,9 @@ export interface ParsedPermit {
    */
   delegateOnchainUnverified?: true;
   /**
-   * Stellar only: the delegate record `epoch` the deposit digest commits to, as a decimal string. A
-   * party that reads the chain compares it with `get_delegate(depositor, token).epoch`: a deposit signed under an
-   * earlier record is void on chain.
+   * Stellar only: the delegate record `epoch` the deposit digest commits to, as a decimal string. The
+   * escrow compares it with the record's epoch at deposit: a deposit signed under an earlier record is
+   * void on chain. Keeping it current is the originator's to do.
    */
   delegateEpoch?: string;
   /** The two escrow commitments as they were signed. */

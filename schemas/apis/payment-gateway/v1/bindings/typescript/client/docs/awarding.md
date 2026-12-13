@@ -27,6 +27,13 @@ A Stellar award is signed as on the other chains, with these differences:
   `deposit` (expired at `issued_at`, no capacity left, or, when you pass `stellarSigningKey`, a
   registered signer that is not that key) before anything is signed. A supplied epoch or an
   epoch-only `stellarDelegateEpochReader` reads no record, so none of that is checked.
+- Keeping the delegate usable is your responsibility as the originator. The gateway does not read the
+  delegate record before it awards: a payment whose delegate the escrow would refuse (wrong signer,
+  expired, `max_transfer_size` or remaining capacity too small, the allowance short, or a record
+  re-created since the deposit was signed) is accepted and awarded, and then fails when the
+  settler's `deposit` is refused by the escrow (escrow errors #70 to #76, or #47 for a re-created
+  record). No funds move. Let `awardQuote` read the record (`stellarRpcUrl` or
+  `stellarDelegateRecordReader`) so these are refused before anything is signed.
 - Before it signs, `awardQuote` runs the Stellar signing guard that `signPaymentRequest` runs: the
   deposit message must be the digest of its own `message_prehash` under the quote request's network and
   escrow, and a signer bound to another network (`signer.network`, as the private-key signer's is) is

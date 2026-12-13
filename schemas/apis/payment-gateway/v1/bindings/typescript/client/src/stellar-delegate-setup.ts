@@ -18,6 +18,16 @@
  * is built and signed by the SDK, but an offline verifier (`verifyPaymentRequest`) refuses it, since
  * the record is on chain.
  *
+ * Keeping the delegate usable is the originator's responsibility, for every payment and not only at
+ * setup: its signer, expiry, `max_transfer_size` and remaining capacity must allow each deposit, and
+ * the allowance must cover it. The payment gateway does not read the record before it awards a quote,
+ * and no other party checks it for you; the escrow enforces each rule at `deposit`. A payment whose
+ * delegate the escrow would refuse is still accepted and awarded, and then fails when the settler's
+ * deposit is refused by the escrow (escrow errors #70 to #76, or #47 for a record re-created since
+ * the deposit was signed). No funds move on such a deposit. `awardQuote` and `preparePaymentRequest`
+ * refuse an expired, spent or other-signer record before signing when they read it, which is the
+ * check to keep on.
+ *
  * The record's `epoch` is assigned by the escrow, not chosen: it is read back after the record is
  * created and returned, and it is what `awardQuote` and `preparePaymentRequest` take as
  * `stellarDelegateEpoch`.

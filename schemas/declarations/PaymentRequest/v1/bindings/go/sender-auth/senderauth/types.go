@@ -153,10 +153,10 @@ type ParsedPermit struct {
 	// DelegateSigner is Stellar only: the payload.delegate_signer (a G strkey) that signed the deposit
 	// digest. It equals Depositor: a different key is refused as ErrDelegateUnverified. Whether it is
 	// registered for Depositor (create_delegate) is on-chain state no offline check reads. The
-	// gateway applies the offline verdict only; the
-	// party that reads the chain (veri-fill, or the settler before it deposits) compares
-	// DelegateSigner and DelegateEpoch with the escrow's get_delegate for (depositor, token), and
-	// until that check has run the payer has not been shown to have consented.
+	// gateway applies the offline verdict only and does not read the delegate record. The
+	// originator is responsible for a delegate record whose signer, epoch, expiry, per-transfer
+	// maximum and remaining capacity allow the deposit, and the escrow enforces each of them at
+	// deposit, refusing a deposit that fails any. No other party reads the record for this.
 	DelegateSigner string `json:"delegateSigner,omitempty"`
 	// DelegateOnchainUnverified is Stellar only, always true there: the delegate's registration for
 	// the depositor was NOT verified here, although the delegate is the depositor's own key; consent is
@@ -165,8 +165,8 @@ type ParsedPermit struct {
 	// CommitmentResult: it documents the gap, it does not enforce the check.
 	DelegateOnchainUnverified bool `json:"delegateOnchainUnverified,omitempty"`
 	// DelegateEpoch is Stellar only: the delegate record epoch the deposit digest commits to, as a
-	// decimal string. The party that reads the chain compares it with get_delegate(depositor, token).epoch: a deposit
-	// signed under an earlier record is void on chain.
+	// decimal string. The escrow compares it with the record's epoch at deposit: a deposit signed
+	// under an earlier record is void on chain. Keeping it current is the originator's to do.
 	DelegateEpoch string `json:"delegateEpoch,omitempty"`
 	// Destination and DepositRequestHash are the two escrow commitments as they were signed.
 	Destination        string `json:"destination,omitempty"`
