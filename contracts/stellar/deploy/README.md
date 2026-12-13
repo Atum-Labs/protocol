@@ -113,6 +113,7 @@ file for a throwaway local network (`deploy/.gitignore` ignores `deployments-loc
 |---|---|
 | `deploy.ts deploy` | upload both wasms, create Escrow and FulfillmentProxy at deterministic addresses, run constructors, grant escrow roles, allow tokens and set fees, extend TTL of code and instances, write the deployments file |
 | `deploy.ts extend-ttl` | the TTL keeper for code, instances (from the deployments file) and the escrow's balance entry in each allowlisted token, whose list it reads from the escrow (`get_allowed_tokens`, a simulated read) at every run, so a token allowed since the last `deploy` run is covered; run it at least once per 30 days |
+| `keeper.ts run` / `check` / `import` / `restore` | the TTL keeper for open deposit entries (`ActiveDeposit`) and strict-fulfill markers (`StrictFulfilled`), found from the contracts' events and kept in a state file; `run` also does `extend-ttl`'s work. Bumps entries under 150 days, alerts under 140 (both flags), emits DogStatsD gauges. Not scheduled yet; see [TTL-KEEPER-RUNBOOK.md](./TTL-KEEPER-RUNBOOK.md) |
 | `smoke-deposit-release.ts` | `create_delegate` + SEP-41 `approve`, delegate-signed `deposit`, `release`; then a second deposit ending in `refund` (testnet/local only; run on local P30 and on testnet) |
 
 Constructors: Escrow `(default_admin, admin_delay_secs)`; FulfillmentProxy `(default_admin, pauser,
@@ -245,6 +246,7 @@ same digests with the same encoders; they do not prove the contract accepts the 
   `Keypair` read from the Keychain or, off mainnet, the environment.
 - A build step, a wasm download, or Friendbot calls.
 - Automatic restore of archived code/instance beyond what a simulation's restore preamble triggers.
+- A schedule, state-file storage and a Datadog monitor for `keeper.ts` (CORE-5303 follow-up).
 
 ## Open questions
 
