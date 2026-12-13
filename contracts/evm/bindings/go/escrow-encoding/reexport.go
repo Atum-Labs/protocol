@@ -60,6 +60,10 @@ type IEscrowDirectDepositInput = generated.IEscrowDirectDepositInput
 // (CORE-3048).
 type IEscrowReserveInput = generated.IEscrowReserveInput
 
+// IEscrowDirectDepositAndReserveInput re-exports [generated.IEscrowDirectDepositAndReserveInput],
+// the argument of `directDepositAndReserve` (CORE-5876).
+type IEscrowDirectDepositAndReserveInput = generated.IEscrowDirectDepositAndReserveInput
+
 // IEscrowReleaseInput re-exports [generated.IEscrowReleaseInput].
 type IEscrowReleaseInput = generated.IEscrowReleaseInput
 

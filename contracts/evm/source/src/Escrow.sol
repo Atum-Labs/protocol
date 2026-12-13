@@ -164,6 +164,27 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
 
     /// @inheritdoc IEscrow
     function directDeposit(DirectDepositInput calldata input) external whenNotPaused returns (bytes32 depositId) {
+        depositId = _directDeposit(input);
+    }
+
+    /// @inheritdoc IEscrow
+    /// @dev `_directDeposit` then the library's reserve body, in one call: no check, write, event or
+    ///      transfer of either half is skipped or reordered, so the state and logs equal those of
+    ///      `directDeposit()` followed by `reserve()` from the same caller, and a revert in the reserve
+    ///      half undoes the deposit half with it. The library decodes the raw calldata itself, as on
+    ///      `reserve()`, rather than the escrow re-encoding a `ReserveInput`, and checks that the
+    ///      reserve witness names the deposit made here.
+    function directDepositAndReserve(DirectDepositAndReserveInput calldata input)
+        external
+        whenNotPaused
+        returns (bytes32 depositId)
+    {
+        depositId = _directDeposit(input.deposit);
+        _reserve();
+    }
+
+    /// @dev The body of `directDeposit()`, shared with `directDepositAndReserve()`.
+    function _directDeposit(DirectDepositInput calldata input) private returns (bytes32 depositId) {
         IERC20 token = IERC20(input.token);
         TokenConfig memory tokenConfig = s_tokenConfigs[token];
         require(tokenConfig.tokenDecimals != 0, TokenNotAllowed(token));
@@ -232,12 +253,22 @@ contract Escrow is IEscrow, ITokenConfig, EIP712, AccessControlDefaultAdminRules
     ///      argument is left unnamed on purpose: the library decodes the raw calldata itself, and
     ///      naming it here would make the escrow decode it a second time.
     function reserve(ReserveInput calldata) external whenNotPaused {
+        _reserve();
+    }
+
+    /// @dev The one call site of the library's reserve body, shared by `reserve()` and
+    ///      `directDepositAndReserve()`. It hands over the whole calldata, selector included, and the
+    ///      library tells the two apart by the selector. One call site rather than two, and no
+    ///      argument, because a second site (or a constant argument, which the optimizer specializes
+    ///      into a second copy) costs more than the escrow's EIP-170 margin, see ONCHAIN_SPEC.md,
+    ///      "Contract size and the reserve library".
+    function _reserve() private {
         EscrowReserveLib.reserve(
             s_activeDepositHashes,
             s_consumedQuoteDeposits,
             s_tokenConfigs,
             s_directDepositFeeConfigs,
-            msg.data[4:],
+            msg.data,
             _domainSeparatorV4()
         );
     }

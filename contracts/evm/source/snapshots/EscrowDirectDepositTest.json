@@ -1,8 +1,8 @@
 {
-  "direct_deposit_success": "112045",
-  "refund_success": "16263",
-  "refund_unreserved_success": "11847",
-  "release_success": "60770",
-  "reserve_partial_success": "44938",
-  "reserve_success": "41514"
+  "direct_deposit_success": "112717",
+  "refund_success": "16285",
+  "refund_unreserved_success": "11850",
+  "release_success": "60792",
+  "reserve_partial_success": "45297",
+  "reserve_success": "41851"
 }
