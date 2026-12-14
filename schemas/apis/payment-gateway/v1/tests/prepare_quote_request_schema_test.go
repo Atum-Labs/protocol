@@ -139,3 +139,35 @@ func TestPrepareQuoteRequestRequest_TakesFulfillmentAmountNotAmount(t *testing.T
 		t.Error("PrepareQuoteRequestRequest defines amount")
 	}
 }
+
+// The route refuses a request_id outside 1 to 128 letters, digits, `.`, `_` and `-` with
+// INVALID_REQUEST_ID, as POST /v1/payments/quote-requests does. The schema states the whole rule,
+// so generated clients and validators catch it before sending.
+func TestPrepareQuoteRequestRequest_RequestIDRule(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]map[string]interface{} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	id := doc.Components.Schemas["PrepareQuoteRequestRequest"].Properties["request_id"]
+	for attr, want := range map[string]string{"minLength": "1", "maxLength": "128", "pattern": "^[a-zA-Z0-9._-]+$"} {
+		if got := fmt.Sprint(id[attr]); got != want {
+			t.Errorf("request_id.%s: got %s, want %s", attr, got, want)
+		}
+	}
+	desc, _ := id["description"].(string)
+	for _, part := range []string{"128", "letter", "digit", "`.`", "`_`", "`-`"} {
+		if !strings.Contains(desc, part) {
+			t.Errorf("request_id's description does not state %s", part)
+		}
+	}
+}

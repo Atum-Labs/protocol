@@ -1609,8 +1609,12 @@ export const $PrepareQuoteRequestRequest = {
     properties: {
         request_id: {
             type: 'string',
+            minLength: 1,
+            maxLength: 128,
+            pattern: '^[a-zA-Z0-9._-]+$',
             description: `The quote request's \`request_id\`, its idempotency key at
-\`POST /v1/payments/quote-requests\`. At most 128 characters.
+\`POST /v1/payments/quote-requests\`: 1 to 128 characters, each a letter, a digit, \`.\`,
+\`_\` or \`-\`. Any other is refused with \`400\` \`INVALID_REQUEST_ID\`.
 `,
             example: 'qr-2026-04-29-001'
         },

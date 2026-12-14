@@ -1533,7 +1533,8 @@ type PrepareQuoteRequestRequest struct {
 	QuoteSelector *string `json:"quote_selector"`
 
 	// RequestId The quote request's `request_id`, its idempotency key at
-	// `POST /v1/payments/quote-requests`. At most 128 characters.
+	// `POST /v1/payments/quote-requests`: 1 to 128 characters, each a letter, a digit, `.`,
+	// `_` or `-`. Any other is refused with `400` `INVALID_REQUEST_ID`.
 	RequestId string `json:"request_id"`
 
 	// SettlerRequirements Optional settler filtering, copied into the quote request. If whitelist is present,
