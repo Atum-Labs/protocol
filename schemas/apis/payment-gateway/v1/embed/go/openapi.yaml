@@ -669,12 +669,16 @@ paths:
         Members this operation does not define are refused, so a misspelled member is never
         dropped in silence.
 
-        If the quote request is refused when you post it, nothing was created: prepare again,
-        with the same `request_id`. If the post's response was lost, post the same body again;
-        the gateway returns the quote request it already created. Once a quote request has been
-        accepted, a new attempt needs a new `request_id`, because the same `request_id` returns
-        the quote request already created, whatever else changed. A `503` `SERVICE_PAUSED` from
-        the post is retried with the same body, as long as its `quote_deadline` has not passed.
+        If the post is refused with a `400`, nothing was created: fix the request and prepare
+        again, with the same `request_id`. If the post's response was lost, post the same body
+        again; the gateway returns the quote request it already created. Once accepted, a
+        `request_id` stays bound, for the same `source_account`, to the source asset, the
+        destination accounts and assets, `fulfillment_amount` and `max_source_amount`: a post that
+        changes any of them is refused with `409` `IDEMPOTENCY_TERMS_MISMATCH`. A post that
+        changes only the deadlines, `quote_selector` or `settler_requirements` gets back the quote
+        request already created, without the change. Either way, a new quote request needs a new
+        `request_id`. A `503` `SERVICE_PAUSED` from the post is retried with the same body, as
+        long as its `quote_deadline` has not passed.
       operationId: prepareQuoteRequestOnServer
       tags:
         - Quote Requests
