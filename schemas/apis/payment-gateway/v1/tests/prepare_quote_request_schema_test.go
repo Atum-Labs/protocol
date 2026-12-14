@@ -47,7 +47,14 @@ func TestPrepareQuoteRequestRequest_MembersMatchPreparePaymentRequest(t *testing
 	}
 
 	onlyQuote := map[string]bool{"quote_selector": true, "settler_requirements": true}
-	want := keys(payment.Properties)
+	// `amount` caps the source on the payment prepare only; this route leaves it out.
+	onlyPayment := map[string]bool{"amount": true}
+	want := []string{}
+	for _, k := range keys(payment.Properties) {
+		if !onlyPayment[k] {
+			want = append(want, k)
+		}
+	}
 	got := []string{}
 	for _, k := range keys(quote.Properties) {
 		if !onlyQuote[k] {
@@ -108,4 +115,27 @@ func boolKeys(m map[string]bool) map[string]interface{} {
 		out[k] = nil
 	}
 	return out
+}
+
+// `amount` alone caps the source at the same number on POST /v1/payments/prepare, and would mean
+// no cap here. This route leaves it out, so each member has one meaning on every route.
+func TestPrepareQuoteRequestRequest_TakesFulfillmentAmountNotAmount(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]interface{} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	quote := doc.Components.Schemas["PrepareQuoteRequestRequest"]
+	if _, ok := quote.Properties["amount"]; ok {
+		t.Error("PrepareQuoteRequestRequest defines amount")
+	}
 }

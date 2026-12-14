@@ -657,8 +657,8 @@ paths:
         `501`, and the request can be built client-side instead.
 
         Amounts: give `fulfillment_amount` alone for no cap on what the source pays, or with
-        `max_source_amount` for a cap. `amount` alone is the fulfillment amount, with no cap.
-        `max_source_amount` alone is refused. Every quote states its source amount, so the
+        `max_source_amount` for a cap. `max_source_amount` alone is refused, and so is
+        `amount`, which this route does not define. Every quote states its source amount, so the
         choice is made at award.
 
         `quote_selector` is the account that signs the award's `reserve_auth`. It defaults to
@@ -2597,18 +2597,11 @@ components:
           type: string
           description: The account that receives the payment.
           example: "0x892BB2e4F6b14a2B5b82Ba8d33E5925D42D4431F"
-        amount:
-          type: string
-          description: |
-            The amount to deliver at the destination, in decimal format (e.g. "1.50"). The same
-            as `fulfillment_amount` given alone: no cap on what the source pays. Cannot be used
-            together with `fulfillment_amount` or `max_source_amount`.
-          example: "1.50"
         fulfillment_amount:
           type: string
           description: |
-            The exact amount to deliver at the destination, in decimal format. Alone, it sets no
-            cap on what the source pays. Cannot be used together with `amount`.
+            The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
+            Alone, it sets no cap on what the source pays.
           example: "1.50"
         max_source_amount:
           type: string

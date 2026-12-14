@@ -1497,19 +1497,14 @@ type PreparePaymentResponse struct {
 
 // PrepareQuoteRequestRequest Human-readable parameters for building an unsigned quote request.
 type PrepareQuoteRequestRequest struct {
-	// Amount The amount to deliver at the destination, in decimal format (e.g. "1.50"). The same
-	// as `fulfillment_amount` given alone: no cap on what the source pays. Cannot be used
-	// together with `fulfillment_amount` or `max_source_amount`.
-	Amount *string `json:"amount,omitempty"`
-
 	// DestinationAccount The account that receives the payment.
 	DestinationAccount string `json:"destination_account"`
 
 	// DestinationAsset Destination asset as `{chain}/{asset}`, in the same forms as `source_asset`.
 	DestinationAsset string `json:"destination_asset"`
 
-	// FulfillmentAmount The exact amount to deliver at the destination, in decimal format. Alone, it sets no
-	// cap on what the source pays. Cannot be used together with `amount`.
+	// FulfillmentAmount The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
+	// Alone, it sets no cap on what the source pays.
 	FulfillmentAmount *string `json:"fulfillment_amount,omitempty"`
 
 	// FulfillmentDeadlineSeconds Seconds from now until the fulfillment deadline: the time by which the payout to the

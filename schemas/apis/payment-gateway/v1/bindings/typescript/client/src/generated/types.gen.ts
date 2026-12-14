@@ -1286,15 +1286,8 @@ export type PrepareQuoteRequestRequest = {
      */
     destination_account: string;
     /**
-     * The amount to deliver at the destination, in decimal format (e.g. "1.50"). The same
-     * as `fulfillment_amount` given alone: no cap on what the source pays. Cannot be used
-     * together with `fulfillment_amount` or `max_source_amount`.
-     *
-     */
-    amount?: string;
-    /**
-     * The exact amount to deliver at the destination, in decimal format. Alone, it sets no
-     * cap on what the source pays. Cannot be used together with `amount`.
+     * The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
+     * Alone, it sets no cap on what the source pays.
      *
      */
     fulfillment_amount?: string;

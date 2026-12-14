@@ -411,8 +411,8 @@ per quote-request.
      * `501`, and the request can be built client-side instead.
      *
      * Amounts: give `fulfillment_amount` alone for no cap on what the source pays, or with
-     * `max_source_amount` for a cap. `amount` alone is the fulfillment amount, with no cap.
-     * `max_source_amount` alone is refused. Every quote states its source amount, so the
+     * `max_source_amount` for a cap. `max_source_amount` alone is refused, and so is
+     * `amount`, which this route does not define. Every quote states its source amount, so the
      * choice is made at award.
      *
      * `quote_selector` is the account that signs the award's `reserve_auth`. It defaults to
