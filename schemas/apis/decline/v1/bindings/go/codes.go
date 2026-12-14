@@ -14,6 +14,7 @@ const (
 	ReasonInternal                     ReasonCode = "INTERNAL"
 	ReasonMaxSourceAmountTooLow        ReasonCode = "MAX_SOURCE_AMOUNT_TOO_LOW"
 	ReasonNoSettlementHorizon          ReasonCode = "NO_SETTLEMENT_HORIZON"
+	ReasonPayerNotServed               ReasonCode = "PAYER_NOT_SERVED"
 	ReasonQuoteGenerationFailed        ReasonCode = "QUOTE_GENERATION_FAILED"
 	ReasonQuoteInvalid                 ReasonCode = "QUOTE_INVALID"
 	ReasonQuoteWindowTooLong           ReasonCode = "QUOTE_WINDOW_TOO_LONG"
@@ -40,6 +41,7 @@ var AllReasonCodes = []ReasonCode{
 	ReasonInternal,
 	ReasonMaxSourceAmountTooLow,
 	ReasonNoSettlementHorizon,
+	ReasonPayerNotServed,
 	ReasonQuoteGenerationFailed,
 	ReasonQuoteInvalid,
 	ReasonQuoteWindowTooLong,

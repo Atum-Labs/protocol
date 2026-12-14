@@ -331,6 +331,13 @@ export enum DeclineReason {
    * amount, or max_source_amount when it caps the quote.
    */
   DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23,
+  /**
+   * DECLINE_REASON_PAYER_NOT_SERVED - The settler bids only for a fixed set of payers, and the request's payer (its source account
+   * on its source chain) is not one of them. The same request gets the same answer from this
+   * settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+   * projection tells the payer to contact support.
+   */
+  DECLINE_REASON_PAYER_NOT_SERVED = 24,
   UNRECOGNIZED = -1,
 }
 
@@ -402,6 +409,9 @@ export function declineReasonFromJSON(object: any): DeclineReason {
     case 23:
     case "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM":
       return DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM;
+    case 24:
+    case "DECLINE_REASON_PAYER_NOT_SERVED":
+      return DeclineReason.DECLINE_REASON_PAYER_NOT_SERVED;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -455,6 +465,8 @@ export function declineReasonToJSON(object: DeclineReason): string {
       return "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED";
     case DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM:
       return "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM";
+    case DeclineReason.DECLINE_REASON_PAYER_NOT_SERVED:
+      return "DECLINE_REASON_PAYER_NOT_SERVED";
     case DeclineReason.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
