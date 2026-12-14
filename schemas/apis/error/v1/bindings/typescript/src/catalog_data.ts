@@ -527,6 +527,14 @@ export const catalog = {
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
+    "INVALID_QUOTE_SELECTOR": {
+      "public_code": "INVALID_QUOTE_SELECTOR",
+      "public_message": "quote_selector is not an account on the source chain. Name the account that signs the reserve, in the source chain's address format, normally source.account.",
+      "http_status": 400,
+      "docs_slug": "invalid-quote-selector",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "MISSING_QUOTE_SELECTOR": {
       "public_code": "MISSING_QUOTE_SELECTOR",
       "public_message": "A quote request needs quote_selector: the account that signs the award's reserve, normally source.account.",

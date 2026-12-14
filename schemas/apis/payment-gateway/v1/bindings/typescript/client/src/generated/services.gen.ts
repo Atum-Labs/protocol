@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
+import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareQuoteRequestOnServerData, PrepareQuoteRequestOnServerResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
 
 export class PaymentsService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -395,6 +395,67 @@ per quote-request.
 `,
                 500: 'Internal server error',
                 503: 'The request was not accepted: a dependency is temporarily unavailable, or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
+            }
+        });
+    }
+    
+    /**
+     * Prepare an unsigned quote request
+     * Builds a quote request from human-readable inputs: the gateway fills in the chain
+     * defaults (`GET /v1/defaults`), converts decimal amounts to the token's smallest units and
+     * stamps the deadlines, then returns the request with its `request_hash`. Post it unchanged
+     * to `POST /v1/payments/quote-requests`. Nothing is signed, stored or sent, and no funds
+     * move: the spend authorization is given later, at award.
+     *
+     * Not available on every gateway or every source chain; where it is not, this returns
+     * `501`, and the request can be built client-side instead.
+     *
+     * Amounts: give `fulfillment_amount` alone for no cap on what the source pays, or with
+     * `max_source_amount` for a cap. `amount` alone is the fulfillment amount, with no cap.
+     * `max_source_amount` alone is refused. Every quote states its source amount, so the
+     * choice is made at award.
+     *
+     * `quote_selector` is the account that signs the award's `reserve_auth`. It defaults to
+     * `source_account`. It cannot be the gateway's own selector (`400`
+     * `QUOTE_SELECTOR_NOT_ALLOWED`), and an empty value is refused with `400`
+     * `MISSING_QUOTE_SELECTOR`.
+     *
+     * Members this operation does not define are refused, so a misspelled member is never
+     * dropped in silence.
+     *
+     * If the quote request is refused when you post it, nothing was created: prepare again,
+     * with the same `request_id`. If the post's response was lost, post the same body again;
+     * the gateway returns the quote request it already created. Once a quote request has been
+     * accepted, a new attempt needs a new `request_id`, because the same `request_id` returns
+     * the quote request already created, whatever else changed. A `503` `SERVICE_PAUSED` from
+     * the post is retried with the same body, as long as its `quote_deadline` has not passed.
+     *
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns PrepareQuoteRequestResponse Quote request prepared
+     * @throws ApiError
+     */
+    public prepareQuoteRequestOnServer(data: PrepareQuoteRequestOnServerData): CancelablePromise<PrepareQuoteRequestOnServerResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/payments/quote-requests/prepare',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid request parameters. Nothing was prepared. \`MISSING_QUOTE_SELECTOR\`:
+\`quote_selector\` is empty. \`QUOTE_SELECTOR_NOT_ALLOWED\`: \`quote_selector\`, or
+\`source_account\` when \`quote_selector\` is omitted, is the gateway's own selector.
+\`INVALID_QUOTE_SELECTOR\`: \`quote_selector\` is not an account on the source chain.
+`,
+                413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the request body is over the size limit. Nothing was
+prepared.
+`,
+                500: `Internal server error. Nothing was prepared.
+`,
+                501: 'Not available on this gateway for the source chain',
+                503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+delay.
+`
             }
         });
     }

@@ -34,6 +34,9 @@ type ServerInterface interface {
 	// Create a quote-request batch
 	// (POST /v1/payments/quote-requests)
 	CreateQuoteRequest(c *gin.Context, params CreateQuoteRequestParams)
+	// Prepare an unsigned quote request
+	// (POST /v1/payments/quote-requests/prepare)
+	PrepareQuoteRequestOnServer(c *gin.Context)
 	// Get quote-request batch status
 	// (GET /v1/payments/quote-requests/{quoteRequestId})
 	GetQuoteRequestStatus(c *gin.Context, quoteRequestId string)
@@ -240,6 +243,19 @@ func (siw *ServerInterfaceWrapper) CreateQuoteRequest(c *gin.Context) {
 	siw.Handler.CreateQuoteRequest(c, params)
 }
 
+// PrepareQuoteRequestOnServer operation middleware
+func (siw *ServerInterfaceWrapper) PrepareQuoteRequestOnServer(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PrepareQuoteRequestOnServer(c)
+}
+
 // GetQuoteRequestStatus operation middleware
 func (siw *ServerInterfaceWrapper) GetQuoteRequestStatus(c *gin.Context) {
 
@@ -379,6 +395,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/payments/awards", wrapper.AwardQuote)
 	router.POST(options.BaseURL+"/v1/payments/prepare", wrapper.PreparePayment)
 	router.POST(options.BaseURL+"/v1/payments/quote-requests", wrapper.CreateQuoteRequest)
+	router.POST(options.BaseURL+"/v1/payments/quote-requests/prepare", wrapper.PrepareQuoteRequestOnServer)
 	router.GET(options.BaseURL+"/v1/payments/quote-requests/:quoteRequestId", wrapper.GetQuoteRequestStatus)
 	router.GET(options.BaseURL+"/v1/payments/resolve", wrapper.ResolvePayment)
 	router.GET(options.BaseURL+"/v1/payments/:paymentId/status", wrapper.GetPaymentStatus)

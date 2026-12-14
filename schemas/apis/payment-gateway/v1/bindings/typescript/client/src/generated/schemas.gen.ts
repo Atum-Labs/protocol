@@ -1567,8 +1567,8 @@ request is submitted.
 export const $PrepareNextStep = {
     type: 'string',
     description: `A step left to submit a prepared request. \`sign_sender_auth\`: the sender signs the
-entries of \`sender_auth.signed_messages\`. \`submit\`: send the signed request to the
-submit endpoint. More steps may be added; a client that meets a step it does not know
+entries of \`sender_auth.signed_messages\`. \`submit\`: send the request, signed if a
+\`sign_sender_auth\` step came first, to the submit endpoint. More steps may be added; a client that meets a step it does not know
 must not submit the request.
 `,
     enum: ['sign_sender_auth', 'submit'],
@@ -1577,8 +1577,8 @@ must not submit the request.
 
 export const $PrepareSubmitEndpoint = {
     type: 'object',
-    description: `Where to send a signed prepared request: the HTTP method, and the path to append to the
-base URL the prepare request was sent to.
+    description: `Where to send a prepared request, once any signing step is done: the HTTP method, and
+the path to append to the base URL the prepare request was sent to.
 `,
     required: ['method', 'path'],
     properties: {
@@ -1595,9 +1595,186 @@ base URL the prepare request was sent to.
 
 export const $PrepareSubmitMethod = {
     type: 'string',
-    description: 'The HTTP method to submit a signed prepared request with.',
+    description: 'The HTTP method to submit a prepared request with.',
     enum: ['POST'],
     'x-enum-varnames': ['PrepareSubmitMethodPost']
+} as const;
+
+export const $PrepareQuoteRequestRequest = {
+    type: 'object',
+    description: `Human-readable parameters for building an unsigned quote request.
+`,
+    additionalProperties: false,
+    required: ['request_id', 'source_asset', 'source_account', 'destination_asset', 'destination_account'],
+    properties: {
+        request_id: {
+            type: 'string',
+            description: `The quote request's \`request_id\`, its idempotency key at
+\`POST /v1/payments/quote-requests\`. At most 128 characters.
+`,
+            example: 'qr-2026-04-29-001'
+        },
+        source_asset: {
+            type: 'string',
+            description: `Source asset as \`{chain}/{asset}\`: a full CAIP-19 identifier, or the chain's CAIP-2
+identifier and a token symbol the gateway lists for it.
+`,
+            example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+        },
+        source_account: {
+            type: 'string',
+            description: `The account the payment is sent from, in the source chain's address format.
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        destination_asset: {
+            type: 'string',
+            description: `Destination asset as \`{chain}/{asset}\`, in the same forms as \`source_asset\`.
+`,
+            example: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831'
+        },
+        destination_account: {
+            type: 'string',
+            description: 'The account that receives the payment.',
+            example: '0x892BB2e4F6b14a2B5b82Ba8d33E5925D42D4431F'
+        },
+        amount: {
+            type: 'string',
+            description: `The amount to deliver at the destination, in decimal format (e.g. "1.50"). The same
+as \`fulfillment_amount\` given alone: no cap on what the source pays. Cannot be used
+together with \`fulfillment_amount\` or \`max_source_amount\`.
+`,
+            example: '1.50'
+        },
+        fulfillment_amount: {
+            type: 'string',
+            description: `The exact amount to deliver at the destination, in decimal format. Alone, it sets no
+cap on what the source pays. Cannot be used together with \`amount\`.
+`,
+            example: '1.50'
+        },
+        max_source_amount: {
+            type: 'string',
+            description: `The most the source may pay, in decimal format. Only together with
+\`fulfillment_amount\`; alone, it is refused.
+`,
+            example: '1.60'
+        },
+        quote_deadline_seconds: {
+            type: 'integer',
+            description: `Seconds from now until the quote request's \`quote_deadline\`: how long settlers have to
+quote. A settler that must source the payout first, such as through a swap, may need
+longer than the default and declines a window too short for that work with
+QUOTE_WINDOW_TOO_SHORT; settlers also decline a window longer than they hold quotes
+for. The deadline is stamped when the request is prepared, so post the request
+promptly: one posted after its \`quote_deadline\` is refused with
+QUOTE_DEADLINE_NOT_FUTURE and needs a fresh prepare.
+`,
+            default: 3,
+            example: 3
+        },
+        fulfillment_deadline_seconds: {
+            type: 'integer',
+            description: `Seconds from now until the fulfillment deadline: the time by which the payout to the
+recipient must be mined on the destination chain. A failed payment is refunded only
+after this deadline. For a large payment a settler may wait until the source chain
+finalizes the deposit, so pass a longer value, for example 3600.
+`,
+            default: 300,
+            example: 300
+        },
+        quote_selector: {
+            type: 'string',
+            nullable: true,
+            description: `The account that picks the settler at award and signs the award's \`reserve_auth\`, in
+the source chain's address format. Omitted or \`null\`, it is \`source_account\`. A
+payment service provider paying for a customer names its own address. It cannot be
+the gateway's own selector (\`quote_selector\` in GET /v1/defaults).
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        settler_requirements: {
+            type: 'object',
+            description: `Optional settler filtering, copied into the quote request. If whitelist is present,
+only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
+excluded. Both can be specified; blacklist takes precedence. It is part of
+\`request_hash\`, so set it here rather than adding it to the returned request.
+`,
+            properties: {
+                whitelist: {
+                    type: 'array',
+                    description: 'Settler DIDs permitted to fulfill this request (W3C DID format). If present, only these may win.',
+                    minItems: 1,
+                    maxItems: 100,
+                    uniqueItems: true,
+                    items: {
+                        type: 'string',
+                        pattern: '^did:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$'
+                    },
+                    example: ['did:pkh:eip155:1:0x742D35cC6634c0532925a3b844Bc9e7595F41360']
+                },
+                blacklist: {
+                    type: 'array',
+                    description: 'Settler DIDs excluded from fulfilling this request (W3C DID format).',
+                    minItems: 1,
+                    maxItems: 100,
+                    uniqueItems: true,
+                    items: {
+                        type: 'string',
+                        pattern: '^did:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$'
+                    },
+                    example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
+                }
+            }
+        }
+    }
+} as const;
+
+export const $PrepareQuoteRequestResponse = {
+    type: 'object',
+    description: `An unsigned quote request, its content hash, and the steps left to submit it.
+Preparing a quote request submits nothing and moves no funds.
+`,
+    required: ['quote_request', 'request_hash', 'next_steps', 'submit_endpoint', 'funds_moved'],
+    properties: {
+        quote_request: {
+            '$ref': '#/components/schemas/CreateQuoteRequest',
+            description: `The complete quote request, to post unchanged to \`submit_endpoint\`. Check its
+accounts, amounts and deadlines against your own request, and the chain defaults
+against \`GET /v1/defaults\` for the source chain, before you post it.
+`
+        },
+        request_hash: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]{64}$',
+            description: `The content hash of \`quote_request\`, as \`0x\` and 64 lowercase hex digits. It is the
+\`challenge\` that a holder-signed presentation sent with the request binds to.
+Adding the request's own \`proof\` or that presentation does not change it. Changing
+any of the terms does, such as an amount, an account, a deadline or
+\`settler_requirements\`.
+`,
+            example: '0xbfbc93b3e51eb4ad108b8dff22b6fcd2bf066679dd9a3a6a22cab920f7a335d0'
+        },
+        next_steps: {
+            type: 'array',
+            description: `The steps left, in order: \`submit\`, posting \`quote_request\` to \`submit_endpoint\`
+before its \`quote_deadline\`. Steps may be added: a client that meets a step it does
+not know must not submit the request.
+`,
+            items: {
+                '$ref': '#/components/schemas/PrepareNextStep'
+            },
+            example: ['submit']
+        },
+        submit_endpoint: {
+            '$ref': '#/components/schemas/PrepareSubmitEndpoint'
+        },
+        funds_moved: {
+            type: 'boolean',
+            description: 'Always `false`: preparing a quote request moves no funds.',
+            example: false
+        }
+    }
 } as const;
 
 export const $ResolvePaymentResponse = {

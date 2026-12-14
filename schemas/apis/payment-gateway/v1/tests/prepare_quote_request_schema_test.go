@@ -1,0 +1,99 @@
+package paymentgateway
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The quote-request prepare takes the same terms as the payment prepare, plus the two members
+// only a quote request carries. Its own schema keeps the descriptions true to its route, so this
+// keeps the member lists from drifting apart.
+func TestPrepareQuoteRequestRequest_MembersMatchPreparePaymentRequest(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type schema struct {
+		Required             []string               `yaml:"required"`
+		Properties           map[string]interface{} `yaml:"properties"`
+		AdditionalProperties interface{}            `yaml:"additionalProperties"`
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string `yaml:"description"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+		Components struct {
+			Schemas map[string]schema `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	payment, ok := doc.Components.Schemas["PreparePaymentRequest"]
+	if !ok {
+		t.Fatal("no PreparePaymentRequest schema")
+	}
+	quote, ok := doc.Components.Schemas["PrepareQuoteRequestRequest"]
+	if !ok {
+		t.Fatal("no PrepareQuoteRequestRequest schema")
+	}
+
+	onlyQuote := map[string]bool{"quote_selector": true, "settler_requirements": true}
+	want := keys(payment.Properties)
+	got := []string{}
+	for _, k := range keys(quote.Properties) {
+		if !onlyQuote[k] {
+			got = append(got, k)
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("members apart from %v: got %v, want PreparePaymentRequest's %v", keys(boolKeys(onlyQuote)), got, want)
+	}
+	for k := range onlyQuote {
+		if _, ok := quote.Properties[k]; !ok {
+			t.Errorf("PrepareQuoteRequestRequest has no %s", k)
+		}
+	}
+	sort.Strings(payment.Required)
+	sort.Strings(quote.Required)
+	if strings.Join(quote.Required, ",") != strings.Join(payment.Required, ",") {
+		t.Errorf("required: got %v, want %v", quote.Required, payment.Required)
+	}
+	if closed, ok := quote.AdditionalProperties.(bool); !ok || closed {
+		t.Error("PrepareQuoteRequestRequest must refuse members it does not define")
+	}
+
+	op, ok := doc.Paths["/v1/payments/quote-requests/prepare"]["post"]
+	if !ok {
+		t.Fatal("no POST /v1/payments/quote-requests/prepare")
+	}
+	for _, code := range []string{"MISSING_QUOTE_SELECTOR", "QUOTE_SELECTOR_NOT_ALLOWED", "INVALID_QUOTE_SELECTOR"} {
+		if !strings.Contains(op.Responses["400"].Description, code) {
+			t.Errorf("the quote-request prepare 400 response does not name %s", code)
+		}
+	}
+}
+
+func keys(m map[string]interface{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func boolKeys(m map[string]bool) map[string]interface{} {
+	out := make(map[string]interface{}, len(m))
+	for k := range m {
+		out[k] = nil
+	}
+	return out
+}

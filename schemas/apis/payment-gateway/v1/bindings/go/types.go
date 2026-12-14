@@ -1393,8 +1393,8 @@ type PaymentTransactions struct {
 }
 
 // PrepareNextStep A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
-// entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
-// submit endpoint. More steps may be added; a client that meets a step it does not know
+// entries of `sender_auth.signed_messages`. `submit`: send the request, signed if a
+// `sign_sender_auth` step came first, to the submit endpoint. More steps may be added; a client that meets a step it does not know
 // must not submit the request.
 type PrepareNextStep string
 
@@ -1490,20 +1490,114 @@ type PreparePaymentResponse struct {
 	// different precision.
 	RequestHash string `json:"request_hash"`
 
-	// SubmitEndpoint Where to send a signed prepared request: the HTTP method, and the path to append to the
-	// base URL the prepare request was sent to.
+	// SubmitEndpoint Where to send a prepared request, once any signing step is done: the HTTP method, and
+	// the path to append to the base URL the prepare request was sent to.
 	SubmitEndpoint PrepareSubmitEndpoint `json:"submit_endpoint"`
 }
 
-// PrepareSubmitEndpoint Where to send a signed prepared request: the HTTP method, and the path to append to the
-// base URL the prepare request was sent to.
+// PrepareQuoteRequestRequest Human-readable parameters for building an unsigned quote request.
+type PrepareQuoteRequestRequest struct {
+	// Amount The amount to deliver at the destination, in decimal format (e.g. "1.50"). The same
+	// as `fulfillment_amount` given alone: no cap on what the source pays. Cannot be used
+	// together with `fulfillment_amount` or `max_source_amount`.
+	Amount *string `json:"amount,omitempty"`
+
+	// DestinationAccount The account that receives the payment.
+	DestinationAccount string `json:"destination_account"`
+
+	// DestinationAsset Destination asset as `{chain}/{asset}`, in the same forms as `source_asset`.
+	DestinationAsset string `json:"destination_asset"`
+
+	// FulfillmentAmount The exact amount to deliver at the destination, in decimal format. Alone, it sets no
+	// cap on what the source pays. Cannot be used together with `amount`.
+	FulfillmentAmount *string `json:"fulfillment_amount,omitempty"`
+
+	// FulfillmentDeadlineSeconds Seconds from now until the fulfillment deadline: the time by which the payout to the
+	// recipient must be mined on the destination chain. A failed payment is refunded only
+	// after this deadline. For a large payment a settler may wait until the source chain
+	// finalizes the deposit, so pass a longer value, for example 3600.
+	FulfillmentDeadlineSeconds *int `json:"fulfillment_deadline_seconds,omitempty"`
+
+	// MaxSourceAmount The most the source may pay, in decimal format. Only together with
+	// `fulfillment_amount`; alone, it is refused.
+	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
+
+	// QuoteDeadlineSeconds Seconds from now until the quote request's `quote_deadline`: how long settlers have to
+	// quote. A settler that must source the payout first, such as through a swap, may need
+	// longer than the default and declines a window too short for that work with
+	// QUOTE_WINDOW_TOO_SHORT; settlers also decline a window longer than they hold quotes
+	// for. The deadline is stamped when the request is prepared, so post the request
+	// promptly: one posted after its `quote_deadline` is refused with
+	// QUOTE_DEADLINE_NOT_FUTURE and needs a fresh prepare.
+	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
+
+	// QuoteSelector The account that picks the settler at award and signs the award's `reserve_auth`, in
+	// the source chain's address format. Omitted or `null`, it is `source_account`. A
+	// payment service provider paying for a customer names its own address. It cannot be
+	// the gateway's own selector (`quote_selector` in GET /v1/defaults).
+	QuoteSelector *string `json:"quote_selector"`
+
+	// RequestId The quote request's `request_id`, its idempotency key at
+	// `POST /v1/payments/quote-requests`. At most 128 characters.
+	RequestId string `json:"request_id"`
+
+	// SettlerRequirements Optional settler filtering, copied into the quote request. If whitelist is present,
+	// only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
+	// excluded. Both can be specified; blacklist takes precedence. It is part of
+	// `request_hash`, so set it here rather than adding it to the returned request.
+	SettlerRequirements *struct {
+		// Blacklist Settler DIDs excluded from fulfilling this request (W3C DID format).
+		Blacklist *[]string `json:"blacklist,omitempty"`
+
+		// Whitelist Settler DIDs permitted to fulfill this request (W3C DID format). If present, only these may win.
+		Whitelist *[]string `json:"whitelist,omitempty"`
+	} `json:"settler_requirements,omitempty"`
+
+	// SourceAccount The account the payment is sent from, in the source chain's address format.
+	SourceAccount string `json:"source_account"`
+
+	// SourceAsset Source asset as `{chain}/{asset}`: a full CAIP-19 identifier, or the chain's CAIP-2
+	// identifier and a token symbol the gateway lists for it.
+	SourceAsset string `json:"source_asset"`
+}
+
+// PrepareQuoteRequestResponse An unsigned quote request, its content hash, and the steps left to submit it.
+// Preparing a quote request submits nothing and moves no funds.
+type PrepareQuoteRequestResponse struct {
+	// FundsMoved Always `false`: preparing a quote request moves no funds.
+	FundsMoved bool `json:"funds_moved"`
+
+	// NextSteps The steps left, in order: `submit`, posting `quote_request` to `submit_endpoint`
+	// before its `quote_deadline`. Steps may be added: a client that meets a step it does
+	// not know must not submit the request.
+	NextSteps []PrepareNextStep `json:"next_steps"`
+
+	// QuoteRequest Request body for opening a quote-request batch. Structurally the existing PaymentRequest
+	// with `sender_auth` omitted (the spend authorization is deferred to the award call); see
+	// schemas/declarations/PaymentRequest/v1/schema.json.
+	QuoteRequest CreateQuoteRequest `json:"quote_request"`
+
+	// RequestHash The content hash of `quote_request`, as `0x` and 64 lowercase hex digits. It is the
+	// `challenge` that a holder-signed presentation sent with the request binds to.
+	// Adding the request's own `proof` or that presentation does not change it. Changing
+	// any of the terms does, such as an amount, an account, a deadline or
+	// `settler_requirements`.
+	RequestHash string `json:"request_hash"`
+
+	// SubmitEndpoint Where to send a prepared request, once any signing step is done: the HTTP method, and
+	// the path to append to the base URL the prepare request was sent to.
+	SubmitEndpoint PrepareSubmitEndpoint `json:"submit_endpoint"`
+}
+
+// PrepareSubmitEndpoint Where to send a prepared request, once any signing step is done: the HTTP method, and
+// the path to append to the base URL the prepare request was sent to.
 type PrepareSubmitEndpoint struct {
-	// Method The HTTP method to submit a signed prepared request with.
+	// Method The HTTP method to submit a prepared request with.
 	Method PrepareSubmitMethod `json:"method"`
 	Path   string              `json:"path"`
 }
 
-// PrepareSubmitMethod The HTTP method to submit a signed prepared request with.
+// PrepareSubmitMethod The HTTP method to submit a prepared request with.
 type PrepareSubmitMethod string
 
 // Quote One collected quote — the content-hash identifier plus the verbatim settler-signed FulfillmentQuote.
@@ -2198,6 +2292,9 @@ type PreparePaymentJSONRequestBody = PreparePaymentRequest
 
 // CreateQuoteRequestJSONRequestBody defines body for CreateQuoteRequest for application/json ContentType.
 type CreateQuoteRequestJSONRequestBody = CreateQuoteRequest
+
+// PrepareQuoteRequestOnServerJSONRequestBody defines body for PrepareQuoteRequestOnServer for application/json ContentType.
+type PrepareQuoteRequestOnServerJSONRequestBody = PrepareQuoteRequestRequest
 
 // AsErrorResponse returns the union data inside the AuthorizationErrorBody as a ErrorResponse
 func (t AuthorizationErrorBody) AsErrorResponse() (ErrorResponse, error) {

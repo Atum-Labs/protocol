@@ -11,6 +11,7 @@ func TestCatalog_QuoteSelectorCodes(t *testing.T) {
 	want := map[Code]string{
 		CodeMissingQuoteSelector:    "MISSING_QUOTE_SELECTOR",
 		CodeQuoteSelectorNotAllowed: "QUOTE_SELECTOR_NOT_ALLOWED",
+		CodeInvalidQuoteSelector:    "INVALID_QUOTE_SELECTOR",
 	}
 	for code, publicCode := range want {
 		e, ok := catalog.Entries[string(code)]
