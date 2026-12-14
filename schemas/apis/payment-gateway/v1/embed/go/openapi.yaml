@@ -679,7 +679,7 @@ paths:
         request already created, without the change. Either way, a new quote request needs a new
         `request_id`. A `503` `SERVICE_PAUSED` from the post is retried with the same body, as
         long as its `quote_deadline` has not passed.
-      operationId: prepareQuoteRequestOnServer
+      operationId: prepareUnsignedQuoteRequest
       tags:
         - Quote Requests
       requestBody:

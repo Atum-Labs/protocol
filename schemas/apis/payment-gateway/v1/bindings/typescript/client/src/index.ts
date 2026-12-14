@@ -1800,7 +1800,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     );
     const now = params.now ?? Date.now;
     const sentAt = new Date(now());
-    const response = await prepare.prepareQuoteRequestOnServer({
+    const response = await prepare.prepareUnsignedQuoteRequest({
       requestBody: {
         request_id: params.requestId,
         source_asset: params.sourceAsset,

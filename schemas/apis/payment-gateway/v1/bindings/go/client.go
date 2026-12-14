@@ -120,10 +120,10 @@ type ClientInterface interface {
 
 	CreateQuoteRequest(ctx context.Context, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PrepareQuoteRequestOnServerWithBody request with any body
-	PrepareQuoteRequestOnServerWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// PrepareUnsignedQuoteRequestWithBody request with any body
+	PrepareUnsignedQuoteRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	PrepareQuoteRequestOnServer(ctx context.Context, body PrepareQuoteRequestOnServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PrepareUnsignedQuoteRequest(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetQuoteRequestStatus request
 	GetQuoteRequestStatus(ctx context.Context, quoteRequestId string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -282,8 +282,8 @@ func (c *Client) CreateQuoteRequest(ctx context.Context, params *CreateQuoteRequ
 	return c.Client.Do(req)
 }
 
-func (c *Client) PrepareQuoteRequestOnServerWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPrepareQuoteRequestOnServerRequestWithBody(c.Server, contentType, body)
+func (c *Client) PrepareUnsignedQuoteRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPrepareUnsignedQuoteRequestRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -294,8 +294,8 @@ func (c *Client) PrepareQuoteRequestOnServerWithBody(ctx context.Context, conten
 	return c.Client.Do(req)
 }
 
-func (c *Client) PrepareQuoteRequestOnServer(ctx context.Context, body PrepareQuoteRequestOnServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPrepareQuoteRequestOnServerRequest(c.Server, body)
+func (c *Client) PrepareUnsignedQuoteRequest(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPrepareUnsignedQuoteRequestRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -722,19 +722,19 @@ func NewCreateQuoteRequestRequestWithBody(server string, params *CreateQuoteRequ
 	return req, nil
 }
 
-// NewPrepareQuoteRequestOnServerRequest calls the generic PrepareQuoteRequestOnServer builder with application/json body
-func NewPrepareQuoteRequestOnServerRequest(server string, body PrepareQuoteRequestOnServerJSONRequestBody) (*http.Request, error) {
+// NewPrepareUnsignedQuoteRequestRequest calls the generic PrepareUnsignedQuoteRequest builder with application/json body
+func NewPrepareUnsignedQuoteRequestRequest(server string, body PrepareUnsignedQuoteRequestJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewPrepareQuoteRequestOnServerRequestWithBody(server, "application/json", bodyReader)
+	return NewPrepareUnsignedQuoteRequestRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewPrepareQuoteRequestOnServerRequestWithBody generates requests for PrepareQuoteRequestOnServer with any type of body
-func NewPrepareQuoteRequestOnServerRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// NewPrepareUnsignedQuoteRequestRequestWithBody generates requests for PrepareUnsignedQuoteRequest with any type of body
+func NewPrepareUnsignedQuoteRequestRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -983,10 +983,10 @@ type ClientWithResponsesInterface interface {
 
 	CreateQuoteRequestWithResponse(ctx context.Context, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateQuoteRequestHTTPResponse, error)
 
-	// PrepareQuoteRequestOnServerWithBodyWithResponse request with any body
-	PrepareQuoteRequestOnServerWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareQuoteRequestOnServerHTTPResponse, error)
+	// PrepareUnsignedQuoteRequestWithBodyWithResponse request with any body
+	PrepareUnsignedQuoteRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error)
 
-	PrepareQuoteRequestOnServerWithResponse(ctx context.Context, body PrepareQuoteRequestOnServerJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareQuoteRequestOnServerHTTPResponse, error)
+	PrepareUnsignedQuoteRequestWithResponse(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error)
 
 	// GetQuoteRequestStatusWithResponse request
 	GetQuoteRequestStatusWithResponse(ctx context.Context, quoteRequestId string, reqEditors ...RequestEditorFn) (*GetQuoteRequestStatusHTTPResponse, error)
@@ -1195,7 +1195,7 @@ func (r CreateQuoteRequestHTTPResponse) StatusCode() int {
 	return 0
 }
 
-type PrepareQuoteRequestOnServerHTTPResponse struct {
+type PrepareUnsignedQuoteRequestHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *PrepareQuoteRequestResponse
@@ -1207,7 +1207,7 @@ type PrepareQuoteRequestOnServerHTTPResponse struct {
 }
 
 // Status returns HTTPResponse.Status
-func (r PrepareQuoteRequestOnServerHTTPResponse) Status() string {
+func (r PrepareUnsignedQuoteRequestHTTPResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -1215,7 +1215,7 @@ func (r PrepareQuoteRequestOnServerHTTPResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r PrepareQuoteRequestOnServerHTTPResponse) StatusCode() int {
+func (r PrepareUnsignedQuoteRequestHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1422,21 +1422,21 @@ func (c *ClientWithResponses) CreateQuoteRequestWithResponse(ctx context.Context
 	return ParseCreateQuoteRequestHTTPResponse(rsp)
 }
 
-// PrepareQuoteRequestOnServerWithBodyWithResponse request with arbitrary body returning *PrepareQuoteRequestOnServerHTTPResponse
-func (c *ClientWithResponses) PrepareQuoteRequestOnServerWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareQuoteRequestOnServerHTTPResponse, error) {
-	rsp, err := c.PrepareQuoteRequestOnServerWithBody(ctx, contentType, body, reqEditors...)
+// PrepareUnsignedQuoteRequestWithBodyWithResponse request with arbitrary body returning *PrepareUnsignedQuoteRequestHTTPResponse
+func (c *ClientWithResponses) PrepareUnsignedQuoteRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
+	rsp, err := c.PrepareUnsignedQuoteRequestWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePrepareQuoteRequestOnServerHTTPResponse(rsp)
+	return ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp)
 }
 
-func (c *ClientWithResponses) PrepareQuoteRequestOnServerWithResponse(ctx context.Context, body PrepareQuoteRequestOnServerJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareQuoteRequestOnServerHTTPResponse, error) {
-	rsp, err := c.PrepareQuoteRequestOnServer(ctx, body, reqEditors...)
+func (c *ClientWithResponses) PrepareUnsignedQuoteRequestWithResponse(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
+	rsp, err := c.PrepareUnsignedQuoteRequest(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePrepareQuoteRequestOnServerHTTPResponse(rsp)
+	return ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp)
 }
 
 // GetQuoteRequestStatusWithResponse request returning *GetQuoteRequestStatusHTTPResponse
@@ -1925,15 +1925,15 @@ func ParseCreateQuoteRequestHTTPResponse(rsp *http.Response) (*CreateQuoteReques
 	return response, nil
 }
 
-// ParsePrepareQuoteRequestOnServerHTTPResponse parses an HTTP response from a PrepareQuoteRequestOnServerWithResponse call
-func ParsePrepareQuoteRequestOnServerHTTPResponse(rsp *http.Response) (*PrepareQuoteRequestOnServerHTTPResponse, error) {
+// ParsePrepareUnsignedQuoteRequestHTTPResponse parses an HTTP response from a PrepareUnsignedQuoteRequestWithResponse call
+func ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp *http.Response) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &PrepareQuoteRequestOnServerHTTPResponse{
+	response := &PrepareUnsignedQuoteRequestHTTPResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

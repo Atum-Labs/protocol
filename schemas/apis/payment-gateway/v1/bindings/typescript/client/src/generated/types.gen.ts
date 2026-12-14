@@ -2476,11 +2476,11 @@ export type CreateQuoteRequestData = {
 
 export type CreateQuoteRequestResponse = QuoteRequestResponse | QuoteRequestAccepted;
 
-export type PrepareQuoteRequestOnServerData = {
+export type PrepareUnsignedQuoteRequestData = {
     requestBody: PrepareQuoteRequestRequest;
 };
 
-export type PrepareQuoteRequestOnServerResponse = PrepareQuoteRequestResponse;
+export type PrepareUnsignedQuoteRequestResponse = PrepareQuoteRequestResponse;
 
 export type GetQuoteRequestStatusData = {
     /**
@@ -2807,7 +2807,7 @@ export type $OpenApiTs = {
     };
     '/v1/payments/quote-requests/prepare': {
         post: {
-            req: PrepareQuoteRequestOnServerData;
+            req: PrepareUnsignedQuoteRequestData;
             res: {
                 /**
                  * Quote request prepared

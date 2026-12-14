@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareQuoteRequestOnServerData, PrepareQuoteRequestOnServerResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
+import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareUnsignedQuoteRequestData, PrepareUnsignedQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
 
 export class PaymentsService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -439,7 +439,7 @@ per quote-request.
      * @returns PrepareQuoteRequestResponse Quote request prepared
      * @throws ApiError
      */
-    public prepareQuoteRequestOnServer(data: PrepareQuoteRequestOnServerData): CancelablePromise<PrepareQuoteRequestOnServerResponse> {
+    public prepareUnsignedQuoteRequest(data: PrepareUnsignedQuoteRequestData): CancelablePromise<PrepareUnsignedQuoteRequestResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/v1/payments/quote-requests/prepare',

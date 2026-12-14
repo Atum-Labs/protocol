@@ -2290,8 +2290,8 @@ type PreparePaymentJSONRequestBody = PreparePaymentRequest
 // CreateQuoteRequestJSONRequestBody defines body for CreateQuoteRequest for application/json ContentType.
 type CreateQuoteRequestJSONRequestBody = CreateQuoteRequest
 
-// PrepareQuoteRequestOnServerJSONRequestBody defines body for PrepareQuoteRequestOnServer for application/json ContentType.
-type PrepareQuoteRequestOnServerJSONRequestBody = PrepareQuoteRequestRequest
+// PrepareUnsignedQuoteRequestJSONRequestBody defines body for PrepareUnsignedQuoteRequest for application/json ContentType.
+type PrepareUnsignedQuoteRequestJSONRequestBody = PrepareQuoteRequestRequest
 
 // AsErrorResponse returns the union data inside the AuthorizationErrorBody as a ErrorResponse
 func (t AuthorizationErrorBody) AsErrorResponse() (ErrorResponse, error) {
