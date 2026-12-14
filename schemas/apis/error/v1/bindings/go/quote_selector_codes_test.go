@@ -32,8 +32,14 @@ func TestCatalog_QuoteSelectorCodes(t *testing.T) {
 		if strings.Contains(msg, "omit") {
 			t.Errorf("%s: message %q tells the caller to omit quote_selector", code, e.PublicMessage)
 		}
-		if !strings.Contains(msg, "source.account") {
-			t.Errorf("%s: message %q does not name source.account as the usual selector", code, e.PublicMessage)
+		// Only the quote-request prepare returns INVALID_QUOTE_SELECTOR, and its body names the
+		// account source_account; quote-create's body nests it as source.account.
+		usual := "source.account"
+		if code == CodeInvalidQuoteSelector {
+			usual = "source_account"
+		}
+		if !strings.Contains(msg, usual) {
+			t.Errorf("%s: message %q does not name %s as the usual selector", code, e.PublicMessage, usual)
 		}
 	}
 }
@@ -42,5 +48,16 @@ func TestCatalog_ReserverMismatchNamesNoFallback(t *testing.T) {
 	e := catalog.Entries[string(CodeReserverMismatch)]
 	if strings.Contains(strings.ToLower(e.PublicMessage), "source account") {
 		t.Errorf("message %q still describes a source account fallback", e.PublicMessage)
+	}
+}
+
+// INVALID_QUOTE_SELECTOR checks the selector as INVALID_SOURCE_ACCOUNT checks the source account, so
+// its message says which spellings pass.
+func TestCatalog_InvalidQuoteSelectorStatesTheRule(t *testing.T) {
+	msg := catalog.Entries[string(CodeInvalidQuoteSelector)].PublicMessage
+	for _, part := range []string{"whitespace", "lowercase 0x", "EIP-55 checksum"} {
+		if !strings.Contains(msg, part) {
+			t.Errorf("message %q does not say %q", msg, part)
+		}
 	}
 }

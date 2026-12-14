@@ -449,7 +449,9 @@ per quote-request.
                 400: `Invalid request parameters. Nothing was prepared. \`MISSING_QUOTE_SELECTOR\`:
 \`quote_selector\` is empty. \`QUOTE_SELECTOR_NOT_ALLOWED\`: \`quote_selector\`, or
 \`source_account\` when \`quote_selector\` is omitted, is the gateway's own selector.
-\`INVALID_QUOTE_SELECTOR\`: \`quote_selector\` is not an account on the source chain.
+\`INVALID_QUOTE_SELECTOR\`: \`quote_selector\` is not a valid account on the source chain:
+send it without surrounding whitespace, and write an EVM address with a lowercase \`0x\`
+prefix and, if it is mixed-case, a valid EIP-55 checksum.
 `,
                 413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the request body is over the size limit. Nothing was
 prepared.

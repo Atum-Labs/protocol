@@ -1319,7 +1319,9 @@ export type PrepareQuoteRequestRequest = {
     fulfillment_deadline_seconds?: number;
     /**
      * The account that picks the settler at award and signs the award's `reserve_auth`, in
-     * the source chain's address format. Omitted or `null`, it is `source_account`. A
+     * the source chain's address format, checked as `source_account` is: no surrounding
+     * whitespace, and on an EVM chain a lowercase `0x` prefix and, if it is mixed-case, a
+     * valid EIP-55 checksum. Omitted or `null`, it is `source_account`. A
      * payment service provider paying for a customer names its own address. It cannot be
      * the gateway's own selector (`quote_selector` in GET /v1/defaults).
      *
@@ -2817,7 +2819,9 @@ export type $OpenApiTs = {
                  * Invalid request parameters. Nothing was prepared. `MISSING_QUOTE_SELECTOR`:
                  * `quote_selector` is empty. `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector`, or
                  * `source_account` when `quote_selector` is omitted, is the gateway's own selector.
-                 * `INVALID_QUOTE_SELECTOR`: `quote_selector` is not an account on the source chain.
+                 * `INVALID_QUOTE_SELECTOR`: `quote_selector` is not a valid account on the source chain:
+                 * send it without surrounding whitespace, and write an EVM address with a lowercase `0x`
+                 * prefix and, if it is mixed-case, a valid EIP-55 checksum.
                  *
                  */
                 400: ErrorResponse;

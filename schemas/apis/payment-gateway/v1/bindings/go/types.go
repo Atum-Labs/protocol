@@ -1527,7 +1527,9 @@ type PrepareQuoteRequestRequest struct {
 	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
 
 	// QuoteSelector The account that picks the settler at award and signs the award's `reserve_auth`, in
-	// the source chain's address format. Omitted or `null`, it is `source_account`. A
+	// the source chain's address format, checked as `source_account` is: no surrounding
+	// whitespace, and on an EVM chain a lowercase `0x` prefix and, if it is mixed-case, a
+	// valid EIP-55 checksum. Omitted or `null`, it is `source_account`. A
 	// payment service provider paying for a customer names its own address. It cannot be
 	// the gateway's own selector (`quote_selector` in GET /v1/defaults).
 	QuoteSelector *string `json:"quote_selector"`

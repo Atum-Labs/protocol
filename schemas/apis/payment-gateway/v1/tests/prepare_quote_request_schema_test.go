@@ -202,3 +202,41 @@ func TestPrepareQuoteRequestRequest_SettlerRequirementsRefusesUndefinedMembers(t
 		t.Error("the operation does not say undefined members are refused at every level")
 	}
 }
+
+// INVALID_QUOTE_SELECTOR checks the selector as source_account is checked, so the field and the
+// 400 text say which spellings pass: a caller with a mistyped address learns why it was refused.
+func TestPrepareQuoteRequest_QuoteSelectorRuleIsWrittenDown(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Description string `yaml:"description"`
+			} `yaml:"responses"`
+		} `yaml:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Description string `yaml:"description"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{
+		"quote_selector description": doc.Components.Schemas["PrepareQuoteRequestRequest"].Properties["quote_selector"].Description,
+		"400 description":            doc.Paths["/v1/payments/quote-requests/prepare"]["post"].Responses["400"].Description,
+	}
+	for where, text := range texts {
+		flat := strings.Join(strings.Fields(text), " ")
+		for _, part := range []string{"whitespace", "lowercase `0x`", "EIP-55 checksum"} {
+			if !strings.Contains(flat, part) {
+				t.Errorf("the %s does not say %q", where, part)
+			}
+		}
+	}
+}
