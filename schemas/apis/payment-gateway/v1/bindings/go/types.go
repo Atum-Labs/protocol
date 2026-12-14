@@ -2257,18 +2257,27 @@ type SubmitPaymentParams struct {
 
 	// XAtumDepositRequestHashV2 Optional. The depositRequestHash version 2 the client computed over the body it posts, as `0x` and 64 lowercase hex digits. The gateway checks it against its own reading of the body for compatibility diagnostics only; it is never trusted and never changes how the payment is processed. A client sends `X-Atum-Producer` without it when its reading refuses the body, which a version 2 deposit could not pay.
 	XAtumDepositRequestHashV2 *string `json:"X-Atum-Deposit-Request-Hash-V2,omitempty"`
+
+	// XAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+	XAtumSdkVersion *string `json:"X-Atum-Sdk-Version,omitempty"`
 }
 
 // AwardQuoteParams defines parameters for AwardQuote.
 type AwardQuoteParams struct {
 	// Wait Return a handle immediately (`false`, default) or hold the connection for the payment result (`true`).
 	Wait *bool `form:"wait,omitempty" json:"wait,omitempty"`
+
+	// XAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+	XAtumSdkVersion *string `json:"X-Atum-Sdk-Version,omitempty"`
 }
 
 // CreateQuoteRequestParams defines parameters for CreateQuoteRequest.
 type CreateQuoteRequestParams struct {
 	// Wait Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
 	Wait *bool `form:"wait,omitempty" json:"wait,omitempty"`
+
+	// XAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+	XAtumSdkVersion *string `json:"X-Atum-Sdk-Version,omitempty"`
 }
 
 // ResolvePaymentParams defines parameters for ResolvePayment.

@@ -138,6 +138,28 @@ describe('X-Atum-Sdk-Version on the wire', () => {
     expect(seen[0].versions).toEqual(['9.9.9']);
   });
 
+  // The spec declares the header on these operations, so the generated method takes it as an argument.
+  it.each([
+    [
+      'payments.submitPayment',
+      (c: PaymentGatewayClient) =>
+        c.payments.submitPayment({ requestBody: body, xAtumSdkVersion: '9.9.9' }),
+    ],
+    [
+      'quoteRequests.createQuoteRequest',
+      (c: PaymentGatewayClient) =>
+        c.quoteRequests.createQuoteRequest({ requestBody: body, xAtumSdkVersion: '9.9.9' }),
+    ],
+    [
+      'quoteRequests.awardQuote',
+      (c: PaymentGatewayClient) =>
+        c.quoteRequests.awardQuote({ requestBody: body, xAtumSdkVersion: '9.9.9' }),
+    ],
+  ])('%s keeps a value passed as xAtumSdkVersion, once', async (_name, call) => {
+    await call(client());
+    expect(seen[0].versions).toEqual(['9.9.9']);
+  });
+
   it('does not change the request otherwise: same method, path and answer', async () => {
     const result = await client().health.healthCheck();
     expect(result).toEqual({});
