@@ -33,6 +33,29 @@ const params = {
   now: () => NOW,
 };
 
+/** A destination token with 18 decimals, so the two legs of a corridor differ in decimals. */
+const DESTINATION_18 = `${FIXTURE_DESTINATION_CHAIN}/erc20:0xda10009cbd5d07dd0cecc66161fc93d7c9000da1`;
+
+/** The captured `GET /v1/defaults` body for `chainId`, with {@link DESTINATION_18} on its chain. */
+function defaultsBody(chainId: string): { tokens: { address: string; decimals: number }[] } {
+  const body = fixtureDefaultsBody('v1', chainId) as {
+    tokens: { address: string; decimals: number; symbol: string }[];
+  };
+  if (chainId === FIXTURE_DESTINATION_CHAIN) {
+    body.tokens.push({ address: DESTINATION_18.split(':').pop()!, decimals: 18, symbol: 'DAI' });
+  }
+  return body;
+}
+
+/** `amount` in decimal format as the smallest units of `asset`, by the decimals its chain publishes. */
+function toUnits(amount: string, asset: string): string {
+  const [chainId, token] = asset.split('/');
+  const address = token!.split(':')[1]!.toLowerCase();
+  const { decimals } = defaultsBody(chainId!).tokens.find((t) => t.address === address)!;
+  const [whole, fraction = ''] = amount.split('.');
+  return BigInt(whole + fraction.padEnd(decimals, '0')).toString();
+}
+
 /**
  * A gateway that serves the captured `GET /v1/defaults` and builds the quote request a correct
  * gateway would from the prepare body, which `edit` may then change.
@@ -45,7 +68,7 @@ async function quoteGateway(edit: (quoteRequest: Record<string, any>) => void = 
       return new CancelablePromise<T>((resolve, reject) => {
         const chainId = options.query?.chain_id as string | undefined;
         if (options.url === '/v1/defaults' && chainId !== undefined) {
-          resolve(fixtureDefaultsBody('v1', chainId) as T);
+          resolve(defaultsBody(chainId) as T);
         } else if (options.url === '/v1/payments/quote-requests/prepare') {
           const body = options.body as PrepareQuoteRequestRequest;
           prepared.push(body);
@@ -57,9 +80,9 @@ async function quoteGateway(edit: (quoteRequest: Record<string, any>) => void = 
             destination: [
               { asset_identifier: body.destination_asset, account: body.destination_account },
             ],
-            fulfillment_amount: String(Math.round(Number(body.fulfillment_amount) * 1e6)),
+            fulfillment_amount: toUnits(body.fulfillment_amount, body.destination_asset),
             ...(body.max_source_amount !== undefined
-              ? { max_source_amount: String(Math.round(Number(body.max_source_amount) * 1e6)) }
+              ? { max_source_amount: toUnits(body.max_source_amount, body.source_asset) }
               : {}),
             quote_deadline: new Date(quote).toISOString(),
             fulfillment_deadline: new Date(
@@ -118,6 +141,21 @@ describe('PaymentGatewayClient.prepareQuoteRequestOnServer', () => {
       fulfillment_amount: '100000000',
       max_source_amount: '100500000',
       quote_selector: DEPOSITOR,
+    });
+  });
+
+  it('sends each amount in its own token decimals when the two tokens differ', async () => {
+    const { client, prepared } = await quoteGateway();
+    const quoteRequest = await client.prepareQuoteRequestOnServer({
+      ...params,
+      destinationAsset: DESTINATION_18,
+      fulfillmentAmount: '1500000000000000000',
+      maxSourceAmount: '1520000',
+    });
+    expect(prepared[0]).toMatchObject({ fulfillment_amount: '1.5', max_source_amount: '1.52' });
+    expect(quoteRequest).toMatchObject({
+      fulfillment_amount: '1500000000000000000',
+      max_source_amount: '1520000',
     });
   });
 
