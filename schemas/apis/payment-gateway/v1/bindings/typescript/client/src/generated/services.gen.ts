@@ -420,8 +420,8 @@ per quote-request.
      * `QUOTE_SELECTOR_NOT_ALLOWED`), and an empty value is refused with `400`
      * `MISSING_QUOTE_SELECTOR`.
      *
-     * Members this operation does not define are refused, so a misspelled member is never
-     * dropped in silence.
+     * Members this operation does not define are refused at every level, inside
+     * `settler_requirements` too, so a misspelled member is never dropped in silence.
      *
      * If the post is refused with a `400`, nothing was created: fix the request and prepare
      * again, with the same `request_id`. If the post's response was lost, post the same body

@@ -171,3 +171,34 @@ func TestPrepareQuoteRequestRequest_RequestIDRule(t *testing.T) {
 		}
 	}
 }
+
+// A misspelled list inside settler_requirements (white_list) must be refused, not dropped: the
+// quote request would then filter no settler, and re-posting under the same request_id returns that
+// unfiltered quote request. The route's promise to refuse undefined members holds at every level.
+func TestPrepareQuoteRequestRequest_SettlerRequirementsRefusesUndefinedMembers(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Description string `yaml:"description"`
+		} `yaml:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]map[string]interface{} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	sr := doc.Components.Schemas["PrepareQuoteRequestRequest"].Properties["settler_requirements"]
+	if closed, ok := sr["additionalProperties"].(bool); !ok || closed {
+		t.Error("PrepareQuoteRequestRequest.settler_requirements must refuse members it does not define")
+	}
+	desc := strings.Join(strings.Fields(doc.Paths["/v1/payments/quote-requests/prepare"]["post"].Description), " ")
+	if !strings.Contains(desc, "at every level") {
+		t.Error("the operation does not say undefined members are refused at every level")
+	}
+}

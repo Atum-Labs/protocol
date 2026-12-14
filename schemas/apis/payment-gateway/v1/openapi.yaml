@@ -666,8 +666,8 @@ paths:
         `QUOTE_SELECTOR_NOT_ALLOWED`), and an empty value is refused with `400`
         `MISSING_QUOTE_SELECTOR`.
 
-        Members this operation does not define are refused, so a misspelled member is never
-        dropped in silence.
+        Members this operation does not define are refused at every level, inside
+        `settler_requirements` too, so a misspelled member is never dropped in silence.
 
         If the post is refused with a `400`, nothing was created: fix the request and prepare
         again, with the same `request_id`. If the post's response was lost, post the same body
@@ -2649,11 +2649,13 @@ components:
           example: "0x742D35cC6634c0532925a3b844Bc9e7595F41360"
         settler_requirements:
           type: object
+          additionalProperties: false
           description: |
             Optional settler filtering, copied into the quote request. If whitelist is present,
             only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
             excluded. Both can be specified; blacklist takes precedence. It is part of
-            `request_hash`, so set it here rather than adding it to the returned request.
+            `request_hash`, so set it here rather than adding it to the returned request. Any
+            other member, such as `white_list`, is refused.
           properties:
             whitelist:
               type: array

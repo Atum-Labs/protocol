@@ -1540,7 +1540,8 @@ type PrepareQuoteRequestRequest struct {
 	// SettlerRequirements Optional settler filtering, copied into the quote request. If whitelist is present,
 	// only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
 	// excluded. Both can be specified; blacklist takes precedence. It is part of
-	// `request_hash`, so set it here rather than adding it to the returned request.
+	// `request_hash`, so set it here rather than adding it to the returned request. Any
+	// other member, such as `white_list`, is refused.
 	SettlerRequirements *struct {
 		// Blacklist Settler DIDs excluded from fulfilling this request (W3C DID format).
 		Blacklist *[]string `json:"blacklist,omitempty"`
