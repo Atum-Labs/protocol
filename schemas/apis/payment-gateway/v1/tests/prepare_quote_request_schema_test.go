@@ -80,10 +80,19 @@ func TestPrepareQuoteRequestRequest_MembersMatchPreparePaymentRequest(t *testing
 			t.Errorf("PrepareQuoteRequestRequest has no %s", k)
 		}
 	}
+	// fulfillment_amount is optional on the payment prepare only because `amount` can stand in for
+	// it; this route has no `amount`, so it requires fulfillment_amount.
+	onlyQuoteRequired := map[string]bool{"fulfillment_amount": true}
+	quoteRequired := []string{}
+	for _, k := range quote.Required {
+		if !onlyQuoteRequired[k] {
+			quoteRequired = append(quoteRequired, k)
+		}
+	}
 	sort.Strings(payment.Required)
-	sort.Strings(quote.Required)
-	if strings.Join(quote.Required, ",") != strings.Join(payment.Required, ",") {
-		t.Errorf("required: got %v, want %v", quote.Required, payment.Required)
+	sort.Strings(quoteRequired)
+	if strings.Join(quoteRequired, ",") != strings.Join(payment.Required, ",") {
+		t.Errorf("required apart from %v: got %v, want %v", keys(boolKeys(onlyQuoteRequired)), quoteRequired, payment.Required)
 	}
 	if closed, ok := quote.AdditionalProperties.(bool); !ok || closed {
 		t.Error("PrepareQuoteRequestRequest must refuse members it does not define")
@@ -138,6 +147,31 @@ func TestPrepareQuoteRequestRequest_TakesFulfillmentAmountNotAmount(t *testing.T
 	if _, ok := quote.Properties["amount"]; ok {
 		t.Error("PrepareQuoteRequestRequest defines amount")
 	}
+}
+
+// With no `amount` to stand in for it, the route refuses a body without fulfillment_amount, so the
+// schema requires it and generated clients type it as required.
+func TestPrepareQuoteRequestRequest_RequiresFulfillmentAmount(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required []string `yaml:"required"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range doc.Components.Schemas["PrepareQuoteRequestRequest"].Required {
+		if k == "fulfillment_amount" {
+			return
+		}
+	}
+	t.Error("PrepareQuoteRequestRequest does not require fulfillment_amount")
 }
 
 // The route refuses a request_id outside 1 to 128 letters, digits, `.`, `_` and `-` with

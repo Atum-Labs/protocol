@@ -1605,7 +1605,7 @@ export const $PrepareQuoteRequestRequest = {
     description: `Human-readable parameters for building an unsigned quote request.
 `,
     additionalProperties: false,
-    required: ['request_id', 'source_asset', 'source_account', 'destination_asset', 'destination_account'],
+    required: ['request_id', 'source_asset', 'source_account', 'destination_asset', 'destination_account', 'fulfillment_amount'],
     properties: {
         request_id: {
             type: 'string',

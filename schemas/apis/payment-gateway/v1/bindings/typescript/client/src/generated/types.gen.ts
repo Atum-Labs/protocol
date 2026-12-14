@@ -1291,7 +1291,7 @@ export type PrepareQuoteRequestRequest = {
      * Alone, it sets no cap on what the source pays.
      *
      */
-    fulfillment_amount?: string;
+    fulfillment_amount: string;
     /**
      * The most the source may pay, in decimal format. Only together with
      * `fulfillment_amount`; alone, it is refused.

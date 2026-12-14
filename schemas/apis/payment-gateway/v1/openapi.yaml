@@ -2576,6 +2576,7 @@ components:
         - source_account
         - destination_asset
         - destination_account
+        - fulfillment_amount
       properties:
         request_id:
           type: string

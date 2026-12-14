@@ -1505,7 +1505,7 @@ type PrepareQuoteRequestRequest struct {
 
 	// FulfillmentAmount The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
 	// Alone, it sets no cap on what the source pays.
-	FulfillmentAmount *string `json:"fulfillment_amount,omitempty"`
+	FulfillmentAmount string `json:"fulfillment_amount"`
 
 	// FulfillmentDeadlineSeconds Seconds from now until the fulfillment deadline: the time by which the payout to the
 	// recipient must be mined on the destination chain. A failed payment is refunded only
