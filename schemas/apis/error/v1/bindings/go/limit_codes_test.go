@@ -89,8 +89,8 @@ func TestSessionSignerMismatchHasItsOwnCode(t *testing.T) {
 	if e.RetryClassification != NotRetryableFixRequest {
 		t.Errorf("%s: retry_classification %q, want %q", key, e.RetryClassification, NotRetryableFixRequest)
 	}
-	// payment-gw asks auth before it writes anything, so the refused request_id is unused and
-	// the fixed request is sent under it, as after UNAUTHENTICATED.
+	// The gateway asks for authorization before it writes anything, so the refused request_id is
+	// unused and the fixed request is sent under it, as after UNAUTHENTICATED.
 	if e.RequestIdReusable == nil || !*e.RequestIdReusable {
 		t.Errorf("%s: request_id_reusable is %v, want true: nothing was written for the refused request", key, e.RequestIdReusable)
 	}
