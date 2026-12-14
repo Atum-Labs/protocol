@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment gateway client now sends an optional `X-Atum-Sdk-Version` header, with the client's own package version, on every gateway request. The merchant server's behaviour is unchanged.
 - The bundled payment gateway client gains `prepareUnsignedQuoteRequest` (`POST /v1/payments/quote-requests/prepare`) and the checked `prepareQuoteRequestOnServer` and the error code `INVALID_QUOTE_SELECTOR`. This package makes no quote requests, so its payments are unchanged.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
 - The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
