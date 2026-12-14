@@ -167,4 +167,23 @@ describe('PaymentGatewayClient.prepareQuoteRequestOnServer', () => {
     ).rejects.toThrow(/the gateway's own selector/);
     expect(prepared).toEqual([]);
   });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a quote window that is not whole seconds', { quoteDeadlineSeconds: 2.5 }, /whole seconds/],
+    [
+      'a fulfillment window that is not whole seconds',
+      { fulfillmentDeadlineSeconds: 300.5 },
+      /whole seconds/,
+    ],
+    ['a decimal fulfillmentAmount', { fulfillmentAmount: '1.5' }, /fulfillmentAmount must be/],
+    ['a request id outside the pattern', { requestId: 'order:42' }, /requestId/],
+    ['a quoteSelector that is not a source account', { quoteSelector: 'nope' }, /./],
+    ['a maxSourceAmount that is not a whole number', { maxSourceAmount: '1.5' }, /maxSourceAmount/],
+  ])('refuses %s without a request', async (_, change, message) => {
+    const { client, prepared } = await quoteGateway();
+    await expect(
+      client.prepareQuoteRequestOnServer({ ...params, ...change } as never),
+    ).rejects.toThrow(message);
+    expect(prepared).toEqual([]);
+  });
 });

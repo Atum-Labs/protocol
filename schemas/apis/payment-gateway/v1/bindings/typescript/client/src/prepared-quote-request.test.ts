@@ -4,6 +4,7 @@ import {
   type PreparedQuoteRequestExpectations,
 } from './prepared-quote-request';
 import type { PrepareQuoteRequestResponse } from './generated/types.gen';
+import captured from './test-support/quote-prepare-captured.json';
 
 const SOURCE = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const DESTINATION = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -219,5 +220,38 @@ describe('verifyPreparedQuoteRequest', () => {
       r.quote_request.fulfillment_deadline = '2026-12-14T10:06:00.100Z';
       expect(() => verifyPreparedQuoteRequest(r, expectations())).not.toThrow();
     });
+  });
+
+  it('accepts the quote request the gateway handler built for the captured request', () => {
+    const { request } = captured;
+    const corridor = {
+      // The corridor of the handler tests' gateway, for eip155:8453.
+      escrowContract: '0x1111111111111111111111111111111111111111',
+      fulfillmentVerifier: {
+        account: '0x4444444444444444444444444444444444444444',
+        endpoint: 'http://verifill:8088',
+      },
+      fulfillmentProxy: '0x2222222222222222222222222222222222222222',
+    };
+    const response = JSON.parse(captured.response_body) as PrepareQuoteRequestResponse;
+    expect(
+      verifyPreparedQuoteRequest(response, {
+        requestId: request.request_id,
+        depositor: request.source_account,
+        sourceAsset: request.source_asset,
+        destinationAsset: request.destination_asset,
+        destinationAccount: request.destination_account,
+        // 1.5 and 1.52 USDC, 6 decimals.
+        fulfillmentAmount: '1500000',
+        maxSourceAmount: '1520000',
+        quoteSelector: request.source_account,
+        settlerRequirements: request.settler_requirements,
+        ...corridor,
+        quoteDeadlineSeconds: request.quote_deadline_seconds,
+        fulfillmentDeadlineSeconds: request.fulfillment_deadline_seconds,
+        sentAt: new Date(captured.sent_at),
+        receivedAt: new Date(captured.received_at),
+      }),
+    ).toEqual(response.quote_request);
   });
 });
