@@ -3,6 +3,7 @@
 // later signs a deposit that commits to it, so a term the caller never asked for must not get that
 // far.
 
+import { readDepositRequest } from '@atum-labs/payment-request-sender-auth';
 import type { CreateQuoteRequest, PrepareQuoteRequestResponse } from './generated/types.gen';
 import {
   PreparedPaymentMismatchError,
@@ -64,6 +65,8 @@ export function verifyPreparedQuoteRequest(
   checkTerms(response.quote_request, expected);
   checkCorridor(response.quote_request, expected);
   checkDeadlines(response.quote_request, expected);
+  // Last, so a term checked above is refused under its own name.
+  checkStrictRead(response.quote_request);
   return response.quote_request;
 }
 
@@ -154,6 +157,24 @@ function checkMembers(request: Record<string, unknown>): void {
       ]
         .filter(Boolean)
         .join('; '),
+    );
+  }
+}
+
+/**
+ * POST /v1/payments/quote-requests reads the quote request with the strict PaymentRequest reader
+ * and refuses what it cannot read: a member not defined at any level, or a member of the wrong type.
+ * The same reader runs here, so such a quote request is refused before it is posted.
+ */
+function checkStrictRead(request: CreateQuoteRequest): void {
+  try {
+    readDepositRequest(JSON.stringify(request));
+  } catch (error) {
+    throw new PreparedPaymentMismatchError(
+      'quote_request',
+      'a quote request the strict PaymentRequest reader admits',
+      'one it refuses',
+      error instanceof Error ? error.message : String(error),
     );
   }
 }

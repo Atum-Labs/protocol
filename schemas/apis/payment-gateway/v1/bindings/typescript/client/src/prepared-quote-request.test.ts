@@ -182,6 +182,27 @@ describe('verifyPreparedQuoteRequest', () => {
     });
   });
 
+  // POST /v1/payments/quote-requests reads the quote request strictly, so one it would refuse is
+  // refused here, before it is posted.
+  describe('refuses a quote request the strict reader refuses', () => {
+    it.each<[string, (r: Mutable) => void]>([
+      ['a member inside source', (r) => (r.quote_request.source.memo = 'x')],
+      ['a member inside destination[0]', (r) => (r.quote_request.destination[0].memo = 'x')],
+      [
+        'a member inside fulfillment_verifier',
+        (r) => (r.quote_request.fulfillment_verifier.memo = 'x'),
+      ],
+      ['a number max_source_amount', (r) => (r.quote_request.max_source_amount = 100500000)],
+      [
+        'an array fulfillment_verifier.endpoint',
+        (r) => (r.quote_request.fulfillment_verifier.endpoint = ['https://verifier.example.com']),
+      ],
+      ['no escrow_contract_address', (r) => delete r.quote_request.escrow_contract_address],
+    ])('%s', (_, mutate) => {
+      expect(refusalOf(mutate)).toEqual(mismatch('quote_request'));
+    });
+  });
+
   describe('refuses deadlines that are not the windows asked for', () => {
     it.each<[string, string, (r: Mutable) => void]>([
       [
