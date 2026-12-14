@@ -86,6 +86,7 @@ const (
 	CodeSenderAuthNotAllowed               Code = "SENDER_AUTH_NOT_ALLOWED"
 	CodeServicePaused                      Code = "SERVICE_PAUSED"
 	CodeServiceUnavailable                 Code = "SERVICE_UNAVAILABLE"
+	CodeSessionSignerMismatch              Code = "SESSION_SIGNER_MISMATCH"
 	CodeSettlerGatewayAtCapacity           Code = "SETTLER_GATEWAY_AT_CAPACITY"
 	CodeSettlerGatewayInternalError        Code = "SETTLER_GATEWAY_INTERNAL_ERROR"
 	CodeSettlerReportedError               Code = "SETTLER_REPORTED_ERROR"

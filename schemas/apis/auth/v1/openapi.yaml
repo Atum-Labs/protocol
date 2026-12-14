@@ -602,8 +602,10 @@ components:
           type: string
           enum:
             - AMOUNT_LIMIT
+            - IDENTITY_MISMATCH
           x-enum-varnames:
             - DeclineReasonAmountLimit
+            - DeclineReasonIdentityMismatch
           description: |
             Why the payment was declined, sent only when it is safe for the caller to know.
             Present only when `decision` is `DECLINED` and every check passed except the one
@@ -613,6 +615,10 @@ components:
             amount, what is left of it, or the caller's tier.
 
             AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+            IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+            sent with the payment belongs to a different key than the one that signed the payment
+            request. The caller fixes it on its side: it signs the request with the session's key,
+            or sends the request without the session.
 
             New values may be added. Read a value you do not recognise as absent.
           example: "AMOUNT_LIMIT"

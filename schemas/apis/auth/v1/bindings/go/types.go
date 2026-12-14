@@ -16,7 +16,8 @@ const (
 
 // Defines values for AuthorizationResponseDeclineReason.
 const (
-	DeclineReasonAmountLimit AuthorizationResponseDeclineReason = "AMOUNT_LIMIT"
+	DeclineReasonAmountLimit      AuthorizationResponseDeclineReason = "AMOUNT_LIMIT"
+	DeclineReasonIdentityMismatch AuthorizationResponseDeclineReason = "IDENTITY_MISMATCH"
 )
 
 // Defines values for IssuedTokenType.
@@ -59,6 +60,10 @@ type AuthorizationResponse struct {
 	// amount, what is left of it, or the caller's tier.
 	//
 	// AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+	// IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+	// sent with the payment belongs to a different key than the one that signed the payment
+	// request. The caller fixes it on its side: it signs the request with the session's key,
+	// or sends the request without the session.
 	//
 	// New values may be added. Read a value you do not recognise as absent.
 	DeclineReason *AuthorizationResponseDeclineReason `json:"decline_reason,omitempty"`
@@ -82,6 +87,10 @@ type AuthorizationResponseDecision string
 // amount, what is left of it, or the caller's tier.
 //
 // AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+// IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+// sent with the payment belongs to a different key than the one that signed the payment
+// request. The caller fixes it on its side: it signs the request with the session's key,
+// or sends the request without the session.
 //
 // New values may be added. Read a value you do not recognise as absent.
 type AuthorizationResponseDeclineReason string

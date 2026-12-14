@@ -87,6 +87,8 @@ request does not prove its originator.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.
 - \`VOLUME_LIMIT_EXCEEDED\`: over the paying account's daily limit, which resets at
   00:00 UTC.
+- \`SESSION_SIGNER_MISMATCH\`: the session sent with the request belongs to a different
+  key than the one that signed it.
 
 Neither limit code states the limit's amount.
 `,
@@ -521,6 +523,8 @@ signed by the quote request's \`quote_selector\`.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.
 - \`VOLUME_LIMIT_EXCEEDED\`: over the paying account's daily limit, which resets at
   00:00 UTC.
+- \`SESSION_SIGNER_MISMATCH\`: the session sent with the request belongs to a different
+  key than the one that signed it.
 
 Neither limit code states the limit's amount.
 `,

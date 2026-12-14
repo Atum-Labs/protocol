@@ -65,6 +65,43 @@ func TestLimitRefusalsHaveTheirOwnCodes(t *testing.T) {
 	}
 }
 
+// A session/signer mismatch is the one decline a caller fixes on its own side, so it has
+// its own code: same 403 as AUTHORIZATION_DECLINED, not retryable as sent, and a message
+// that says what to fix without stating any limit.
+func TestSessionSignerMismatchHasItsOwnCode(t *testing.T) {
+	declined, ok := catalog.Entries["AUTHORIZATION_DECLINED"]
+	if !ok {
+		t.Fatal("AUTHORIZATION_DECLINED: no catalog entry")
+	}
+	const key = "SESSION_SIGNER_MISMATCH"
+	e, ok := catalog.Entries[key]
+	if !ok {
+		t.Fatalf("%s: no catalog entry, so the refusal falls back to INTERNAL_ERROR/500", key)
+	}
+	if e.PublicCode != key || e.PublicCode == declined.PublicCode {
+		t.Errorf("%s: public_code %q, want its own %q", key, e.PublicCode, key)
+	}
+	if e.HTTPStatus != declined.HTTPStatus {
+		t.Errorf("%s: HTTP %d, want %d, the status this refusal had as AUTHORIZATION_DECLINED", key, e.HTTPStatus, declined.HTTPStatus)
+	}
+	// Sent again unchanged, the same request is refused again: the caller signs it with the
+	// session's key, or drops the session.
+	if e.RetryClassification != NotRetryableFixRequest {
+		t.Errorf("%s: retry_classification %q, want %q", key, e.RetryClassification, NotRetryableFixRequest)
+	}
+	// payment-gw asks auth before it writes anything, so the refused request_id is unused and
+	// the fixed request is sent under it, as after UNAUTHENTICATED.
+	if e.RequestIdReusable == nil || !*e.RequestIdReusable {
+		t.Errorf("%s: request_id_reusable is %v, want true: nothing was written for the refused request", key, e.RequestIdReusable)
+	}
+	for _, want := range []string{"session", "key"} {
+		if !strings.Contains(e.PublicMessage, want) {
+			t.Errorf("%s: public_message does not mention the %s: %q", key, want, e.PublicMessage)
+		}
+	}
+	assertNamesNoAmount(t, key, e.PublicMessage)
+}
+
 // Every decline that is not a limit stays as opaque as it was: a sanctions or screening
 // decline must not start explaining itself because the limits now do.
 func TestAuthorizationDeclinedStaysOpaque(t *testing.T) {
