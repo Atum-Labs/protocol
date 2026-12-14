@@ -65,8 +65,8 @@ export interface VerifiedPreparedPayment {
 }
 
 /**
- * Thrown when a prepared request is not the payment the caller asked for, or not on the corridor
- * the gateway publishes. Nothing was signed. `field` names what differs.
+ * Thrown when a prepared payment or quote request is not the one the caller asked for, or not on
+ * the corridor the gateway publishes. Nothing was signed or posted. `field` names what differs.
  */
 export class PreparedPaymentMismatchError extends Error {
   override readonly name = 'PreparedPaymentMismatchError';
@@ -97,7 +97,12 @@ export class PreparedPaymentMismatchError extends Error {
 }
 
 /** Refuses unless `actual` is `expected`. */
-function requireEqual(field: string, expected: string, actual: string, detail?: string): void {
+export function requireEqual(
+  field: string,
+  expected: string,
+  actual: string,
+  detail?: string,
+): void {
   if (actual !== expected) throw new PreparedPaymentMismatchError(field, expected, actual, detail);
 }
 
@@ -133,12 +138,12 @@ const SUBMIT_ENDPOINT = { method: 'POST', path: '/v1/payments' };
 const REQUEST_HASH = /^0x[0-9a-f]{64}$/;
 
 /** How many entries `list` has, worded for a mismatch: `1 entry`, `2 entries`, `not a list`. */
-function entries(list: unknown): string {
+export function entries(list: unknown): string {
   if (!Array.isArray(list)) return 'not a list';
   return list.length === 1 ? '1 entry' : `${list.length} entries`;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -181,7 +186,12 @@ const MEMBERS = {
 };
 
 /** Refuses unless `value` is an object with exactly `members`. */
-function requireMembers(field: string, members: string[], value: unknown, detail?: string): void {
+export function requireMembers(
+  field: string,
+  members: string[],
+  value: unknown,
+  detail?: string,
+): void {
   const actual = isObject(value) ? Object.keys(value).sort() : [];
   const expected = [...members].sort();
   requireEqual(field, expected.join(','), actual.join(','), detail);
@@ -231,7 +241,7 @@ function checkMembers(request: Record<string, unknown>): void {
  * depositRequestHash version hashes `version`. So a gateway on a higher minor that emits nothing
  * new still prepares requests this build signs.
  */
-function checkVersion(version: unknown): void {
+export function checkVersion(version: unknown): void {
   const [major] = PAYMENT_REQUEST_VERSION.split('.');
   const match = typeof version === 'string' ? /^(\d+)\.(\d+)$/.exec(version) : null;
   if (!match || match[1] !== major) {
@@ -344,12 +354,17 @@ function requireAddress(field: string, expected: string, actual: unknown): void 
 }
 
 /** The namespace of an asset identifier's chain, `eip155` in `eip155:8453/erc20:0x...`. */
-function namespaceOf(assetIdentifier: string): string {
+export function namespaceOf(assetIdentifier: string): string {
   return assetIdentifier.slice(0, assetIdentifier.indexOf(':')).toLowerCase();
 }
 
 /** Refuses unless the two accounts of a chain in `namespace` are the same: EVM hex in any case. */
-function requireAccount(field: string, namespace: string, expected: string, actual: string): void {
+export function requireAccount(
+  field: string,
+  namespace: string,
+  expected: string,
+  actual: string,
+): void {
   if (typeof actual !== 'string' || !sameAccount(namespace, expected, actual)) {
     throw new PreparedPaymentMismatchError(field, expected, String(actual));
   }
@@ -359,7 +374,7 @@ function requireAccount(field: string, namespace: string, expected: string, actu
  * Refuses unless the two asset identifiers name the same chain, exactly, and the same token, EVM
  * hex in any case. An identifier that does not parse matches only itself.
  */
-function requireAsset(field: string, expected: string, actual: string): void {
+export function requireAsset(field: string, expected: string, actual: string): void {
   let same: boolean;
   try {
     const e = parseAssetIdentifier(expected);
@@ -432,12 +447,12 @@ function checkPermit(typedDataText: string, expected: PreparedPaymentExpectation
 }
 
 /** How far the quote deadline may sit from the requested window, by the caller's clock. */
-const QUOTE_DEADLINE_SLACK_MS = 120_000;
+export const QUOTE_DEADLINE_SLACK_MS = 120_000;
 /** How far past the fulfillment deadline's second the permit may stay valid. */
 const PERMIT_DEADLINE_SLACK_SECONDS = 60;
 
 /** An RFC 3339 UTC time as whole seconds and milliseconds, any number of fraction digits. */
-function instant(field: string, value: unknown): { seconds: number; ms: number } {
+export function instant(field: string, value: unknown): { seconds: number; ms: number } {
   const match =
     typeof value === 'string'
       ? /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$/.exec(value)
@@ -448,6 +463,52 @@ function instant(field: string, value: unknown): { seconds: number; ms: number }
   }
   const fraction = Number(`0.${match[2] ?? '0'}`);
   return { seconds: whole / 1000, ms: whole + Math.floor(fraction * 1000) };
+}
+
+/** The windows a prepare call asked for, and when it was sent and answered, by the caller's clock. */
+export interface DeadlineWindows {
+  quoteDeadlineSeconds: number;
+  fulfillmentDeadlineSeconds: number;
+  sentAt: Date;
+  receivedAt: Date;
+}
+
+/** The gap between the two deadlines is the requested gap, to the second. */
+export function checkDeadlineGap(
+  quote: { ms: number },
+  fulfillment: { ms: number },
+  expected: DeadlineWindows,
+): void {
+  const gap = (expected.fulfillmentDeadlineSeconds - expected.quoteDeadlineSeconds) * 1000;
+  if (Math.abs(fulfillment.ms - quote.ms - gap) > 1000) {
+    throw new PreparedPaymentMismatchError(
+      'fulfillment_deadline',
+      `${gap / 1000} s after quote_deadline`,
+      `${(fulfillment.ms - quote.ms) / 1000} s after it`,
+    );
+  }
+}
+
+/**
+ * The quote deadline is the requested window from when the request was sent, by the caller's
+ * clock, give or take two minutes for the two clocks.
+ */
+export function checkQuoteDeadlineWindow(
+  quote: { ms: number },
+  stamped: string,
+  expected: DeadlineWindows,
+): void {
+  const window = expected.quoteDeadlineSeconds * 1000;
+  const earliest = expected.sentAt.getTime() + window - QUOTE_DEADLINE_SLACK_MS;
+  const latest = expected.receivedAt.getTime() + window + QUOTE_DEADLINE_SLACK_MS;
+  if (quote.ms < earliest || quote.ms > latest) {
+    throw new PreparedPaymentMismatchError(
+      'quote_deadline',
+      `${new Date(earliest).toISOString()} to ${new Date(latest).toISOString()}`,
+      stamped,
+      'check the clock of the machine running this client',
+    );
+  }
 }
 
 /**
@@ -464,14 +525,7 @@ function checkDeadlines(
   const quote = instant('quote_deadline', request.quote_deadline);
   const fulfillment = instant('fulfillment_deadline', request.fulfillment_deadline);
 
-  const gap = (expected.fulfillmentDeadlineSeconds - expected.quoteDeadlineSeconds) * 1000;
-  if (Math.abs(fulfillment.ms - quote.ms - gap) > 1000) {
-    throw new PreparedPaymentMismatchError(
-      'fulfillment_deadline',
-      `${gap / 1000} s after quote_deadline`,
-      `${(fulfillment.ms - quote.ms) / 1000} s after it`,
-    );
-  }
+  checkDeadlineGap(quote, fulfillment, expected);
 
   const message = objectOr(parseObject(typedDataText)?.message);
   const deadline = Number(message.deadline);
@@ -487,17 +541,7 @@ function checkDeadlines(
     );
   }
 
-  const window = expected.quoteDeadlineSeconds * 1000;
-  const earliest = expected.sentAt.getTime() + window - QUOTE_DEADLINE_SLACK_MS;
-  const latest = expected.receivedAt.getTime() + window + QUOTE_DEADLINE_SLACK_MS;
-  if (quote.ms < earliest || quote.ms > latest) {
-    throw new PreparedPaymentMismatchError(
-      'quote_deadline',
-      `${new Date(earliest).toISOString()} to ${new Date(latest).toISOString()}`,
-      String(request.quote_deadline),
-      'check the clock of the machine running this client',
-    );
-  }
+  checkQuoteDeadlineWindow(quote, String(request.quote_deadline), expected);
 }
 
 /** The depositRequestHash version a deposit from a chain with these defaults signs. */
