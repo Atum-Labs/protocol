@@ -1474,6 +1474,8 @@ both of quote_deadline's bounds, so add only the time you expect to spend signin
 and submit promptly. A request
 submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
 needs a fresh prepare and a new signature.
+
+Must be a whole number from 1 to 2592000 (30 days).
 `,
             default: 3,
             example: 3
@@ -1487,6 +1489,9 @@ payer's funds back sooner. The default fits every supported source chain for eve
 payment sizes. For a large payment a settler may wait until the source chain finalizes
 the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 value, for example 3600.
+
+Must be a whole number from 1 to 2592000 (30 days), and greater than
+quote_deadline_seconds.
 `,
             default: 300,
             example: 300
@@ -1792,7 +1797,7 @@ A panic is caught by shared middleware that responds \`{"error": "Internal serve
             type: 'string',
             description: 'Curated, safe, human-readable message.',
             maxLength: 500,
-            example: 'The source asset identifier is not a valid CAIP-19 asset.'
+            example: 'The source asset is not a valid asset identifier. Use a CAIP-19 asset ID from the Supported assets page in the docs.'
         },
         request_id: {
             type: 'string',

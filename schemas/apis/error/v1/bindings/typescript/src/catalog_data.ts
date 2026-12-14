@@ -231,9 +231,17 @@ export const catalog = {
       "retry_classification": "CONTACT_SUPPORT",
       "request_id_reusable": true
     },
+    "PREPARE_UNAVAILABLE_FOR_CHAIN": {
+      "public_code": "PREPARE_UNAVAILABLE_FOR_CHAIN",
+      "public_message": "This gateway does not prepare requests for this source chain. Build and sign the PaymentRequest yourself and submit it to POST /v1/payments. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
+      "http_status": 501,
+      "docs_slug": "prepare-unavailable-for-chain",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "MALFORMED_REQUEST_BODY": {
       "public_code": "MALFORMED_REQUEST_BODY",
-      "public_message": "The request body could not be read or did not match the required schema. Check the JSON and required fields.",
+      "public_message": "The request body could not be read or does not match this endpoint's schema. Check its format, member names (including case), required members, and value types and rules.",
       "http_status": 400,
       "docs_slug": "malformed-request-body",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -265,23 +273,71 @@ export const catalog = {
     },
     "FULFILLMENT_DEADLINE_ORDER": {
       "public_code": "FULFILLMENT_DEADLINE_ORDER",
-      "public_message": "fulfillment_deadline must be after quote_deadline.",
+      "public_message": "fulfillment_deadline must be later than quote_deadline. When preparing a payment, fulfillment_deadline_seconds must be greater than quote_deadline_seconds.",
       "http_status": 400,
       "docs_slug": "fulfillment-deadline-order",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
+    "INVALID_DEADLINE_SECONDS": {
+      "public_code": "INVALID_DEADLINE_SECONDS",
+      "public_message": "quote_deadline_seconds and fulfillment_deadline_seconds must be whole numbers of seconds from 1 to 2592000 (30 days).",
+      "http_status": 400,
+      "docs_slug": "invalid-deadline-seconds",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "INVALID_FULFILLMENT_AMOUNT": {
       "public_code": "INVALID_FULFILLMENT_AMOUNT",
-      "public_message": "fulfillment_amount must be a positive integer in the asset smallest unit.",
+      "public_message": "fulfillment_amount must be a positive whole number in the destination token's smallest unit, at most 10^30, and must fit in 64 bits for a Solana destination.",
       "http_status": 400,
       "docs_slug": "invalid-fulfillment-amount",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
+    "AMOUNT_FIELDS_CONFLICT": {
+      "public_code": "AMOUNT_FIELDS_CONFLICT",
+      "public_message": "Send either amount alone, or max_source_amount and fulfillment_amount together: not both forms, not neither, and not only one of the pair.",
+      "http_status": 400,
+      "docs_slug": "amount-fields-conflict",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "AMOUNT_NEEDS_SAME_TOKEN": {
+      "public_code": "AMOUNT_NEEDS_SAME_TOKEN",
+      "public_message": "amount alone is accepted only when the source and destination are the same token, because it sets both to the same number. For two different tokens, send max_source_amount and fulfillment_amount instead.",
+      "http_status": 400,
+      "docs_slug": "amount-needs-same-token",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "INVALID_AMOUNT_DECIMAL": {
+      "public_code": "INVALID_AMOUNT_DECIMAL",
+      "public_message": "amount, max_source_amount and fulfillment_amount must be positive decimal numbers of whole tokens, such as 12.5, with no more decimal places than their token has. amount is converted into both tokens, so it must fit the decimal places of each.",
+      "http_status": 400,
+      "docs_slug": "invalid-amount-decimal",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "INVALID_DELIVERED_AMOUNT": {
+      "public_code": "INVALID_DELIVERED_AMOUNT",
+      "public_message": "The amount to deliver is too large: amount, or fulfillment_amount, converted to the destination token's smallest unit must be at most 10^30, and fit in 64 bits for a Solana destination.",
+      "http_status": 400,
+      "docs_slug": "invalid-delivered-amount",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "INVALID_MAX_SOURCE_AMOUNT": {
+      "public_code": "INVALID_MAX_SOURCE_AMOUNT",
+      "public_message": "max_source_amount is too large: converted to the source token's smallest unit, it must be at most 2^256 - 1.",
+      "http_status": 400,
+      "docs_slug": "invalid-max-source-amount",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "INVALID_REQUEST_ID": {
       "public_code": "INVALID_REQUEST_ID",
-      "public_message": "request_id may contain only letters, digits, underscore, hyphen, and dot.",
+      "public_message": "request_id must be 1 to 128 characters, each a letter, digit, underscore, hyphen or dot.",
       "http_status": 400,
       "docs_slug": "invalid-request-id",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -289,7 +345,7 @@ export const catalog = {
     },
     "INVALID_SOURCE_ASSET": {
       "public_code": "INVALID_SOURCE_ASSET",
-      "public_message": "The source asset identifier is not a valid CAIP-19 asset.",
+      "public_message": "The source asset is not a valid asset identifier. Use a CAIP-19 asset ID from the Supported assets page in the docs.",
       "http_status": 400,
       "docs_slug": "invalid-source-asset",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -297,7 +353,7 @@ export const catalog = {
     },
     "UNSUPPORTED_SOURCE_CHAIN": {
       "public_code": "UNSUPPORTED_SOURCE_CHAIN",
-      "public_message": "The source chain is not supported.",
+      "public_message": "The source chain is not supported in this environment. GET /v1/defaults lists the chains this gateway serves.",
       "http_status": 400,
       "docs_slug": "unsupported-source-chain",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -305,7 +361,7 @@ export const catalog = {
     },
     "INVALID_DESTINATION_ASSET": {
       "public_code": "INVALID_DESTINATION_ASSET",
-      "public_message": "A destination asset identifier is not a valid CAIP-19 asset.",
+      "public_message": "A destination asset is not a valid asset identifier. Use a CAIP-19 asset ID from the Supported assets page in the docs.",
       "http_status": 400,
       "docs_slug": "invalid-destination-asset",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -313,7 +369,7 @@ export const catalog = {
     },
     "UNSUPPORTED_DESTINATION_CHAIN": {
       "public_code": "UNSUPPORTED_DESTINATION_CHAIN",
-      "public_message": "A destination chain is not supported.",
+      "public_message": "A destination chain is not supported in this environment. GET /v1/defaults lists the chains this gateway serves.",
       "http_status": 400,
       "docs_slug": "unsupported-destination-chain",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -321,7 +377,7 @@ export const catalog = {
     },
     "UNSUPPORTED_SOURCE_ASSET": {
       "public_code": "UNSUPPORTED_SOURCE_ASSET",
-      "public_message": "The source asset is not a supported token on its chain, so no settler can be offered this payment.",
+      "public_message": "The source token is not supported on its chain. See the Supported assets page in the docs.",
       "http_status": 400,
       "docs_slug": "unsupported-source-asset",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
@@ -329,9 +385,17 @@ export const catalog = {
     },
     "UNSUPPORTED_DESTINATION_ASSET": {
       "public_code": "UNSUPPORTED_DESTINATION_ASSET",
-      "public_message": "A destination asset is not a supported token on its chain, or the payment gives fulfill to the originator and the destination token does not implement EIP-3009 transferWithAuthorization. No settler can be offered this payment.",
+      "public_message": "A destination token is not supported on its chain. See the Supported assets page in the docs.",
       "http_status": 400,
       "docs_slug": "unsupported-destination-asset",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "UNSUPPORTED_ORIGINATOR_FULFILL_DESTINATION": {
+      "public_code": "UNSUPPORTED_ORIGINATOR_FULFILL_DESTINATION",
+      "public_message": "executor gives the fulfill leg to the originator, so every destination token must implement EIP-3009 transferWithAuthorization, and this one does not. Choose a destination token that does, or leave fulfill to the settler.",
+      "http_status": 400,
+      "docs_slug": "unsupported-originator-fulfill-destination",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
@@ -345,7 +409,7 @@ export const catalog = {
     },
     "INVALID_SOURCE_ACCOUNT": {
       "public_code": "INVALID_SOURCE_ACCOUNT",
-      "public_message": "source.account is required and must not be empty or padded with whitespace.",
+      "public_message": "The source account is missing or is not a valid address on the source chain. Send it without surrounding whitespace; write an EVM address with a lowercase 0x prefix and, if it is mixed-case, a valid EIP-55 checksum.",
       "http_status": 400,
       "docs_slug": "invalid-source-account",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
