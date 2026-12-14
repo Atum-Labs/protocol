@@ -1232,16 +1232,16 @@ export type PreparePaymentResponse = {
 
 /**
  * A step left to submit a prepared request. `sign_sender_auth`: the sender signs the
- * entries of `sender_auth.signed_messages`. `submit`: send the signed request to the
- * submit endpoint. More steps may be added; a client that meets a step it does not know
+ * entries of `sender_auth.signed_messages`. `submit`: send the request, signed if a
+ * `sign_sender_auth` step came first, to the submit endpoint. More steps may be added; a client that meets a step it does not know
  * must not submit the request.
  *
  */
 export type PrepareNextStep = 'sign_sender_auth' | 'submit';
 
 /**
- * Where to send a signed prepared request: the HTTP method, and the path to append to the
- * base URL the prepare request was sent to.
+ * Where to send a prepared request, once any signing step is done: the HTTP method, and
+ * the path to append to the base URL the prepare request was sent to.
  *
  */
 export type PrepareSubmitEndpoint = {
@@ -1250,9 +1250,138 @@ export type PrepareSubmitEndpoint = {
 };
 
 /**
- * The HTTP method to submit a signed prepared request with.
+ * The HTTP method to submit a prepared request with.
  */
 export type PrepareSubmitMethod = 'POST';
+
+/**
+ * Human-readable parameters for building an unsigned quote request.
+ *
+ */
+export type PrepareQuoteRequestRequest = {
+    /**
+     * The quote request's `request_id`, its idempotency key at
+     * `POST /v1/payments/quote-requests`: 1 to 128 characters, each a letter, a digit, `.`,
+     * `_` or `-`. Any other is refused with `400` `INVALID_REQUEST_ID`.
+     *
+     */
+    request_id: string;
+    /**
+     * Source asset as `{chain}/{asset}`: a full CAIP-19 identifier, or the chain's CAIP-2
+     * identifier and a token symbol the gateway lists for it.
+     *
+     */
+    source_asset: string;
+    /**
+     * The account the payment is sent from, in the source chain's address format.
+     *
+     */
+    source_account: string;
+    /**
+     * Destination asset as `{chain}/{asset}`, in the same forms as `source_asset`.
+     *
+     */
+    destination_asset: string;
+    /**
+     * The account that receives the payment.
+     */
+    destination_account: string;
+    /**
+     * The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
+     * Alone, it sets no cap on what the source pays.
+     *
+     */
+    fulfillment_amount: string;
+    /**
+     * The most the source may pay, in decimal format. Only together with
+     * `fulfillment_amount`; alone, it is refused.
+     *
+     */
+    max_source_amount?: string;
+    /**
+     * Seconds from now until the quote request's `quote_deadline`: how long settlers have to
+     * quote. A settler that must source the payout first, such as through a swap, may need
+     * longer than the default and declines a window too short for that work with
+     * QUOTE_WINDOW_TOO_SHORT; settlers also decline a window longer than they hold quotes
+     * for. The deadline is stamped when the request is prepared, so post the request
+     * promptly: one posted after its `quote_deadline` is refused with
+     * QUOTE_DEADLINE_NOT_FUTURE and needs a fresh prepare.
+     *
+     */
+    quote_deadline_seconds?: number;
+    /**
+     * Seconds from now until the fulfillment deadline: the time by which the payout to the
+     * recipient must be mined on the destination chain. A failed payment is refunded only
+     * after this deadline. For a large payment a settler may wait until the source chain
+     * finalizes the deposit, so pass a longer value, for example 3600.
+     *
+     */
+    fulfillment_deadline_seconds?: number;
+    /**
+     * The account that picks the settler at award and signs the award's `reserve_auth`, in
+     * the source chain's address format, checked as `source_account` is: no surrounding
+     * whitespace, and on an EVM chain a lowercase `0x` prefix and, if it is mixed-case, a
+     * valid EIP-55 checksum. Omitted or `null`, it is `source_account`. A
+     * payment service provider paying for a customer names its own address. It cannot be
+     * the gateway's own selector (`quote_selector` in GET /v1/defaults).
+     *
+     */
+    quote_selector?: string | null;
+    /**
+     * Optional settler filtering, copied into the quote request. If whitelist is present,
+     * only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
+     * excluded. Both can be specified; blacklist takes precedence. It is part of
+     * `request_hash`, so set it here rather than adding it to the returned request. Any
+     * other member, such as `white_list`, is refused.
+     *
+     */
+    settler_requirements?: {
+        /**
+         * Settler DIDs permitted to fulfill this request (W3C DID format). If present, only these may win.
+         */
+        whitelist?: Array<(string)>;
+        /**
+         * Settler DIDs excluded from fulfilling this request (W3C DID format).
+         */
+        blacklist?: Array<(string)>;
+    };
+};
+
+/**
+ * An unsigned quote request, its content hash, and the steps left to submit it.
+ * Preparing a quote request submits nothing and moves no funds.
+ *
+ */
+export type PrepareQuoteRequestResponse = {
+    /**
+     * The complete quote request, to post unchanged to `submit_endpoint`. Check its
+     * accounts, amounts and deadlines against your own request, and the chain defaults
+     * against `GET /v1/defaults` for the source chain, before you post it.
+     *
+     */
+    quote_request: CreateQuoteRequest;
+    /**
+     * The content hash of `quote_request`, as `0x` and 64 lowercase hex digits. It is the
+     * `challenge` that a holder-signed presentation sent with the request binds to.
+     * Adding the request's own `proof` or that presentation does not change it. Changing
+     * any of the terms does, such as an amount, an account, a deadline or
+     * `settler_requirements`.
+     *
+     */
+    request_hash: string;
+    /**
+     * The steps left, in order: `submit`, posting `quote_request` to `submit_endpoint`
+     * before its `quote_deadline`. Steps may be added: a client that meets a step it does
+     * not know must not submit the request.
+     *
+     */
+    next_steps: Array<PrepareNextStep>;
+    submit_endpoint: PrepareSubmitEndpoint;
+    /**
+     * Always `false`: preparing a quote request moves no funds.
+     */
+    funds_moved: boolean;
+};
 
 export type ResolvePaymentResponse = {
     /**
@@ -2349,6 +2478,12 @@ export type CreateQuoteRequestData = {
 
 export type CreateQuoteRequestResponse = QuoteRequestResponse | QuoteRequestAccepted;
 
+export type PrepareUnsignedQuoteRequestData = {
+    requestBody: PrepareQuoteRequestRequest;
+};
+
+export type PrepareUnsignedQuoteRequestResponse = PrepareQuoteRequestResponse;
+
 export type GetQuoteRequestStatusData = {
     /**
      * The ID of the quote-request batch to query
@@ -2667,6 +2802,48 @@ export type $OpenApiTs = {
                 500: ErrorResponse;
                 /**
                  * The request was not accepted: a dependency is temporarily unavailable, or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.
+                 */
+                503: ErrorResponse;
+            };
+        };
+    };
+    '/v1/payments/quote-requests/prepare': {
+        post: {
+            req: PrepareUnsignedQuoteRequestData;
+            res: {
+                /**
+                 * Quote request prepared
+                 */
+                200: PrepareQuoteRequestResponse;
+                /**
+                 * Invalid request parameters. Nothing was prepared. `MISSING_QUOTE_SELECTOR`:
+                 * `quote_selector` is empty. `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector`, or
+                 * `source_account` when `quote_selector` is omitted, is the gateway's own selector.
+                 * `INVALID_QUOTE_SELECTOR`: `quote_selector` is not a valid account on the source chain:
+                 * send it without surrounding whitespace, and write an EVM address with a lowercase `0x`
+                 * prefix and, if it is mixed-case, a valid EIP-55 checksum.
+                 *
+                 */
+                400: ErrorResponse;
+                /**
+                 * With `code` `PAYLOAD_TOO_LARGE`, the request body is over the size limit. Nothing was
+                 * prepared.
+                 *
+                 */
+                413: ErrorResponse;
+                /**
+                 * Internal server error. Nothing was prepared.
+                 *
+                 */
+                500: ErrorResponse;
+                /**
+                 * Not available on this gateway for the source chain
+                 */
+                501: ErrorResponse;
+                /**
+                 * A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+                 * delay.
+                 *
                  */
                 503: ErrorResponse;
             };

@@ -15,12 +15,13 @@ import { $PreparePaymentRequest } from './generated/schemas.gen';
 import { type RequestTimeouts } from './request-timeout';
 import { timeoutHttpRequest, withRequestTimeout } from './timeout-http-request';
 import { ShadowingPaymentsService } from './payment-shadow';
-import { PaymentsService } from './generated/services.gen';
+import { PaymentsService, QuoteRequestsService } from './generated/services.gen';
 import {
   PreparedPaymentMismatchError,
   verifyPreparedPayment,
   type VerifiedPreparedPayment,
 } from './prepared-payment';
+import { verifyPreparedQuoteRequest } from './prepared-quote-request';
 import {
   assertServerPreparable,
   listedDecimals,
@@ -31,6 +32,7 @@ import {
   withHeader,
   withResponseObserver,
   type ServerPreparePaymentParams,
+  type ServerPrepareQuoteRequestParams,
 } from './server-prepare';
 // Aliased because the public `ChainDefaults` (from ./chain-adapters) shadows it: the generated
 // type is the snake_case wire shape, the public one the flat camelCase shape callers pass in.
@@ -174,7 +176,11 @@ export {
   type PreparedPaymentTerms,
   type VerifiedPreparedPayment,
 } from './prepared-payment';
-export type { ServerPreparePaymentParams } from './server-prepare';
+export type { ServerPreparePaymentParams, ServerPrepareQuoteRequestParams } from './server-prepare';
+export {
+  verifyPreparedQuoteRequest,
+  type PreparedQuoteRequestExpectations,
+} from './prepared-quote-request';
 // Typed accessors for the public gateway error. `ErrorResponse` itself is
 // re-exported above via ./generated/types.gen.
 export { getErrorResponse, isApiError, GatewayTimeoutError, isGatewayTimeoutError } from './errors';
@@ -565,6 +571,47 @@ function resolveDeadlineWindows(
     );
   }
   return { quoteDeadlineSeconds, fulfillmentDeadlineSeconds };
+}
+
+/**
+ * The corridor members of a quote request, resolved from the two chains' `GET /v1/defaults` as the
+ * payment path resolves them, so both carry identical fulfillment_verifier values and the selector
+ * is written in the same form. The quote selector is the caller's, or the depositor; the gateway's
+ * own selector signs no award and is refused.
+ */
+function quoteRequestCorridor(
+  params: { sourceAsset: string; depositor: string; quoteSelector?: string },
+  sourceDefaults: ChainDefaults,
+  destinationDefaults: ChainDefaults,
+): {
+  quoteSelector: string;
+  escrowContract: string;
+  fulfillmentVerifier: { account: string; endpoint: string };
+  fulfillmentProxy: string;
+} {
+  const source = parseAssetIdentifier(params.sourceAsset);
+  const adapter = getChainAdapter(source.chainId);
+  const contractOverrides = adapter.resolveContractOverrides?.(sourceDefaults);
+  const gatewaySelector = contractOverrides?.quote_selector ?? sourceDefaults.quoteSelector;
+  const selector = params.quoteSelector ?? params.depositor;
+  const quoteSelector =
+    adapter.resolveContractOverrides?.({ ...sourceDefaults, quoteSelector: selector })
+      ?.quote_selector ?? selector;
+  if (sameAccount(source.namespace, quoteSelector, gatewaySelector)) {
+    throw new Error(
+      `payment-gateway-client: quote_selector ${selector} is the gateway's own selector, which ` +
+        'signs no award; name the depositor or your own account',
+    );
+  }
+  return {
+    quoteSelector,
+    escrowContract: sourceDefaults.escrowContract,
+    fulfillmentVerifier: contractOverrides?.fulfillment_verifier ?? {
+      account: sourceDefaults.fulfillmentVerifierAccount,
+      endpoint: sourceDefaults.fulfillmentVerifierEndpoint,
+    },
+    fulfillmentProxy: destinationDefaults.fulfillmentProxy,
+  };
 }
 
 /**
@@ -1669,22 +1716,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     ]);
     // Stamped after the fetch, so its latency does not come out of the quote window.
     const { quote_deadline, fulfillment_deadline } = stampDeadlines(windows, Date.now());
-
-    // The same override resolution as the payment path, so both carry identical
-    // fulfillment_verifier values, and the selector is written in the same form.
-    const adapter = getChainAdapter(sourceChainId);
-    const contractOverrides = adapter.resolveContractOverrides?.(sourceDefaults);
-    const gatewaySelector = contractOverrides?.quote_selector ?? sourceDefaults.quoteSelector;
-    const selector = params.quoteSelector ?? params.depositor;
-    const quoteSelector =
-      adapter.resolveContractOverrides?.({ ...sourceDefaults, quoteSelector: selector })
-        ?.quote_selector ?? selector;
-    if (sameAccount(source.namespace, quoteSelector, gatewaySelector)) {
-      throw new Error(
-        `payment-gateway-client: quote_selector ${selector} is the gateway's own selector, which ` +
-          'signs no award; name the depositor or your own account',
-      );
-    }
+    const corridor = quoteRequestCorridor(params, sourceDefaults, destDefaults);
 
     return {
       version: PAYMENT_REQUEST_VERSION,
@@ -1703,15 +1735,106 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       ...(maxSourceAmount !== undefined ? { max_source_amount: maxSourceAmount } : {}),
       quote_deadline,
       fulfillment_deadline,
-      escrow_contract_address: sourceDefaults.escrowContract,
-      quote_selector: quoteSelector,
-      fulfillment_verifier: contractOverrides?.fulfillment_verifier ?? {
-        account: sourceDefaults.fulfillmentVerifierAccount,
-        endpoint: sourceDefaults.fulfillmentVerifierEndpoint,
-      },
-      fulfillment_proxy: destDefaults.fulfillmentProxy,
+      escrow_contract_address: corridor.escrowContract,
+      quote_selector: corridor.quoteSelector,
+      fulfillment_verifier: corridor.fulfillmentVerifier,
+      fulfillment_proxy: corridor.fulfillmentProxy,
       ...(params.settlerRequirements ? { settler_requirements: params.settlerRequirements } : {}),
     };
+  }
+
+  /**
+   * Asks the gateway to build a quote request (`POST /v1/payments/quote-requests/prepare`) and
+   * checks it before it is posted: the id, accounts, assets and amounts are the ones asked for,
+   * `quote_selector` and `settler_requirements` are as asked, the escrow, fulfillment verifier and
+   * fulfillment proxy are the ones `GET /v1/defaults` publishes, and the deadlines are the windows
+   * asked for. See {@link verifyPreparedQuoteRequest}. Takes the same terms as
+   * `prepareQuoteRequest`, which builds the request client-side, and returns the same body, ready
+   * to post with `createQuoteRequest`.
+   */
+  async prepareQuoteRequestOnServer(
+    params: ServerPrepareQuoteRequestParams,
+  ): Promise<CreateQuoteRequest> {
+    // Every input is checked before the first request.
+    assertPayableAccount(params.destinationAsset, params.destinationAccount);
+    assertRequestId(
+      params.requestId,
+      ' -- it is the idempotency key the gateway dedups on; supply a stable id per logical ' +
+        'quote-request and reuse it on retry',
+    );
+    const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
+    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
+      throw new Error(
+        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
+          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
+      );
+    }
+    const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);
+    for (const [name, value] of Object.entries(windows)) {
+      if (!Number.isInteger(value)) {
+        throw new Error(`payment-gateway-client: ${name} must be whole seconds, got ${value}`);
+      }
+    }
+    const sourceChainId = assetChainId(params.sourceAsset);
+    const destinationChainId = assetChainId(params.destinationAsset);
+    if (params.quoteSelector !== undefined) {
+      validateChainAccount(sourceChainId, params.quoteSelector);
+    }
+
+    const [sourceDecimals, destinationDecimals] = await Promise.all([
+      this.readTokenDecimals(params.sourceAsset),
+      this.readTokenDecimals(params.destinationAsset),
+    ]);
+    // Read last before prepare, so a rotation has the least time to land between the two.
+    const [sourceDefaults, destinationDefaults] = await Promise.all([
+      this.fetchChainDefaults(sourceChainId),
+      this.fetchChainDefaults(destinationChainId),
+    ]);
+    const corridor = quoteRequestCorridor(params, sourceDefaults, destinationDefaults);
+
+    // Sent as X-Request-ID, which the gateway logs the call under, so a refusal below can name the
+    // line to look for.
+    const gatewayRequestId = newGatewayRequestId();
+    const prepare = new QuoteRequestsService(
+      withHeader(this.request, 'X-Request-ID', gatewayRequestId),
+    );
+    const now = params.now ?? Date.now;
+    const sentAt = new Date(now());
+    const response = await prepare.prepareUnsignedQuoteRequest({
+      requestBody: {
+        request_id: params.requestId,
+        source_asset: params.sourceAsset,
+        source_account: params.depositor,
+        destination_asset: params.destinationAsset,
+        destination_account: params.destinationAccount,
+        fulfillment_amount: unitsToDecimal(params.fulfillmentAmount, destinationDecimals),
+        ...(maxSourceAmount !== undefined
+          ? { max_source_amount: unitsToDecimal(maxSourceAmount, sourceDecimals) }
+          : {}),
+        // Always both, so the gateway never applies a default of its own the check cannot see.
+        quote_deadline_seconds: windows.quoteDeadlineSeconds,
+        fulfillment_deadline_seconds: windows.fulfillmentDeadlineSeconds,
+        ...(params.quoteSelector !== undefined ? { quote_selector: params.quoteSelector } : {}),
+        ...(params.settlerRequirements ? { settler_requirements: params.settlerRequirements } : {}),
+      },
+    });
+    const receivedAt = new Date(now());
+
+    try {
+      return verifyPreparedQuoteRequest(response, {
+        ...params,
+        maxSourceAmount,
+        ...windows,
+        ...corridor,
+        sentAt,
+        receivedAt,
+      });
+    } catch (error) {
+      if (error instanceof PreparedPaymentMismatchError) {
+        error.identify(params.requestId, gatewayRequestId);
+      }
+      throw error;
+    }
   }
 
   /**

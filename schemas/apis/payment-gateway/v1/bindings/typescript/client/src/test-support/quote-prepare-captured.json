@@ -1,0 +1,20 @@
+{
+  "source": "the gateway's POST /v1/payments/quote-requests/prepare handler, from its handler tests",
+  "request": {
+    "destination_account": "0x6666666666666666666666666666666666666666",
+    "destination_asset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "fulfillment_amount": "1.5",
+    "fulfillment_deadline_seconds": 300,
+    "max_source_amount": "1.52",
+    "quote_deadline_seconds": 3,
+    "request_id": "qr-capture-1",
+    "settler_requirements": {
+      "whitelist": ["did:pkh:eip155:8453:0x7777777777777777777777777777777777777777"]
+    },
+    "source_account": "0x5555555555555555555555555555555555555555",
+    "source_asset": "eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  },
+  "response_body": "{\"funds_moved\":false,\"next_steps\":[\"submit\"],\"quote_request\":{\"destination\":[{\"account\":\"0x6666666666666666666666666666666666666666\",\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\"}],\"escrow_contract_address\":\"0x1111111111111111111111111111111111111111\",\"fulfillment_amount\":\"1500000\",\"fulfillment_deadline\":\"2026-12-14T15:21:26.510771Z\",\"fulfillment_proxy\":\"0x2222222222222222222222222222222222222222\",\"fulfillment_verifier\":{\"account\":\"0x4444444444444444444444444444444444444444\",\"endpoint\":\"http://verifill:8088\"},\"max_source_amount\":\"1520000\",\"quote_deadline\":\"2026-12-14T15:16:29.510771Z\",\"quote_selector\":\"0x5555555555555555555555555555555555555555\",\"request_id\":\"qr-capture-1\",\"settler_requirements\":{\"whitelist\":[\"did:pkh:eip155:8453:0x7777777777777777777777777777777777777777\"]},\"source\":{\"account\":\"0x5555555555555555555555555555555555555555\",\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\"},\"version\":\"1.3\"},\"request_hash\":\"0x2fa9cde2a2399b550c0028f7fed55a0fb67c43b04537f78e6bb641c192bd851f\",\"submit_endpoint\":{\"method\":\"POST\",\"path\":\"/v1/payments/quote-requests\"}}",
+  "sent_at": "2026-12-14T15:16:26.51017Z",
+  "received_at": "2026-12-14T15:16:26.514193Z"
+}
