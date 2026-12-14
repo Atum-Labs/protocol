@@ -1,6 +1,7 @@
 package paymentgateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -55,6 +56,17 @@ func TestPrepareQuoteRequestRequest_MembersMatchPreparePaymentRequest(t *testing
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("members apart from %v: got %v, want PreparePaymentRequest's %v", keys(boolKeys(onlyQuote)), got, want)
+	}
+	// Both routes take their defaults from the same place, so a shared member that drifted here
+	// would document a type or default the route does not use.
+	for _, k := range want {
+		p, _ := payment.Properties[k].(map[string]interface{})
+		q, _ := quote.Properties[k].(map[string]interface{})
+		for _, attr := range []string{"type", "default", "nullable"} {
+			if fmt.Sprint(p[attr]) != fmt.Sprint(q[attr]) {
+				t.Errorf("%s.%s: got %v, want PreparePaymentRequest's %v", k, attr, q[attr], p[attr])
+			}
+		}
 	}
 	for k := range onlyQuote {
 		if _, ok := quote.Properties[k]; !ok {
