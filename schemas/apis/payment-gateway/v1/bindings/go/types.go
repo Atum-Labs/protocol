@@ -1427,6 +1427,9 @@ type PreparePaymentRequest struct {
 	// payment sizes. For a large payment a settler may wait until the source chain finalizes
 	// the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 	// value, for example 3600.
+	//
+	// Must be a whole number from 1 to 2592000 (30 days), and greater than
+	// quote_deadline_seconds.
 	FulfillmentDeadlineSeconds *int `json:"fulfillment_deadline_seconds,omitempty"`
 
 	// MaxSourceAmount Maximum amount willing to spend from source (in decimal format).
@@ -1446,6 +1449,8 @@ type PreparePaymentRequest struct {
 	// and submit promptly. A request
 	// submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
 	// needs a fresh prepare and a new signature.
+	//
+	// Must be a whole number from 1 to 2592000 (30 days).
 	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
 
 	// RequestId Unique identifier for tracking this payment request.

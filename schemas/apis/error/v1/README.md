@@ -62,8 +62,8 @@ Error codes should follow this pattern:
 
 Prefixes group by what was wrong with the request:
 
-- **`INVALID_*`** (11) - the value is malformed (e.g. `INVALID_REQUEST`, `INVALID_AMOUNT`). `INVALID_PRESENTATION` is the exception: it is a 401 for a presentation that did not verify, which can be well formed.
-- **`UNSUPPORTED_*`** (4) - the value is well formed but not served (e.g. `UNSUPPORTED_DESTINATION_CHAIN`)
+- **`INVALID_*`** (16) - the value is malformed (e.g. `INVALID_REQUEST`, `INVALID_AMOUNT`). `INVALID_PRESENTATION` is the exception: it is a 401 for a presentation that did not verify, which can be well formed.
+- **`UNSUPPORTED_*`** (5) - the value is well formed but not served (e.g. `UNSUPPORTED_DESTINATION_CHAIN`)
 - **`MISSING_*`** (6) - a required field or parameter is absent (e.g. `MISSING_DESTINATION`)
 
 Prefixes also group by the subsystem that failed:

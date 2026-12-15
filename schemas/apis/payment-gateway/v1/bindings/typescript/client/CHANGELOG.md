@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `ErrorResponse` schema's example `message` is the current text for its example `code`, `INVALID_SOURCE_ASSET`, and the descriptions of `quote_deadline_seconds` and `fulfillment_deadline_seconds` on `PreparePaymentRequest` state the range the gateway accepts: whole seconds from 1 to 2592000 (30 days), with `fulfillment_deadline_seconds` greater than `quote_deadline_seconds`. Only descriptions and examples changed, so the client's requests and types are unchanged.
 - **Breaking for Go callers: the generated server interface (`paymentgateway.ServerInterface`) gains `PrepareUnsignedQuoteRequest`**, so a type that implements it no longer compiles until it adds the method. Clients are unaffected.
 - `PrepareNextStep`, `PrepareSubmitEndpoint` and `PrepareSubmitMethod` describe a prepared request as signed only when a `sign_sender_auth` step came first, since a prepared quote request has none. Their values are unchanged.
 - The `403` description of `submitPayment` names `SESSION_SIGNER_MISMATCH`: the session sent with the request belongs to a different key than the one that signed it. Its `retry_classification` is `NOT_RETRYABLE_FIX_REQUEST`, and the same `request_id` can be sent again once the request is signed with the session's key, or sent without the session. A gateway that does not answer it yet refuses the same request with `AUTHORIZATION_DECLINED`. No request, signature or type changed.

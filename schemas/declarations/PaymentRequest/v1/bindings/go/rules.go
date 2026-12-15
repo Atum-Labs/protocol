@@ -13,12 +13,11 @@ import (
 // rule. It is what separates this refusal from any other validation failure, so a caller can act
 // on it without matching on message text.
 //
-// payment-gw SHOULD answer errors.Is(err, paymentrequest.ErrUnsupportedOriginatorDestination)
-// with the UNSUPPORTED_DESTINATION_ASSET API error and leave every other Validate failure as a
-// malformed body. It does not yet: all three endpoints that call Validate answer any failure with
-// MALFORMED_REQUEST_BODY, and Validate runs ahead of their assetSupported check, so until that
-// mapping lands with the atum-core go.mod bump this refusal also pre-empts the
-// UNSUPPORTED_DESTINATION_ASSET those endpoints already return for an unlisted token.
+// A consumer SHOULD answer errors.Is(err, paymentrequest.ErrUnsupportedOriginatorDestination)
+// with the UNSUPPORTED_ORIGINATOR_FULFILL_DESTINATION API error and leave every other Validate
+// failure as a malformed body. That code is not UNSUPPORTED_DESTINATION_ASSET, which means a token
+// the deployment does not list: a listed token can fail this rule, and the fix differs (another
+// token, or a settler on the fulfill leg).
 var ErrUnsupportedOriginatorDestination = errors.New("originator fulfill requires a destination token that implements EIP-3009 transferWithAuthorization")
 
 // UnsupportedDestinationAssetError is the refusal itself, naming the leg that caused it. Callers
