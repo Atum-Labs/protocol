@@ -582,6 +582,14 @@ const catalogJSON = `{
       "docs_slug": "volume-limit-exceeded",
       "retry_classification": "RETRY_AFTER_DELAY"
     },
+    "SESSION_SIGNER_MISMATCH": {
+      "public_code": "SESSION_SIGNER_MISMATCH",
+      "public_message": "This payment request is signed by a different key than the session sent with it. Sign it with the key the session was issued for, or send it without a session.",
+      "http_status": 403,
+      "docs_slug": "session-signer-mismatch",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "AUTHORIZATION_UNAVAILABLE": {
       "public_code": "AUTHORIZATION_UNAVAILABLE",
       "public_message": "This payment could not be authorized because a check could not be completed. It was not declined.",
