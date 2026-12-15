@@ -10,6 +10,9 @@
  * accept to its page (`extra.atumResource`), `GET /paid` unless another URL is given. These helpers run both, in
  * x402's order, so tests exercise the same shape a real payer receives.
  *
+ * Also what differs between the supported `@x402/core` releases: {@link x402AtLeast} and
+ * {@link allowAnyAsset}.
+ *
  * Also the shared ways to capture a thrown or rejected error, and to assert one is the
  * config error a merchant would catch.
  *
@@ -17,13 +20,60 @@
  * fetch) — internal test surface, excluded from the published `dist`.
  */
 
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { expect } from 'vitest';
+import type { x402Client } from '@x402/core/client';
 import type { Network, PaymentRequirements, Price } from '@x402/core/types';
 import {
   AtumEscrowConfigError,
   type AtumEscrowConfigErrorCode,
   type AtumEscrowServerScheme,
 } from './index';
+
+/** The installed `@x402/core` version, read from disk: the package does not export its manifest. */
+const X402_CORE_VERSION = ((): string => {
+  let dir = dirname(createRequire(import.meta.url).resolve('@x402/core/client'));
+  for (;;) {
+    try {
+      const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+        name?: string;
+        version?: string;
+      };
+      if (manifest.name === '@x402/core' && manifest.version) return manifest.version;
+    } catch {
+      // No manifest here; look one directory up.
+    }
+    const parent = dirname(dir);
+    if (parent === dir) throw new Error('cannot find the installed @x402/core manifest');
+    dir = parent;
+  }
+})();
+
+/**
+ * Whether the installed `@x402/core` is 2.`minor` or later. Gate a test on this and not on the API
+ * it needs, so that an API a later release removes fails the test instead of skipping it.
+ */
+export function x402AtLeast(minor: number): boolean {
+  const [major, installed] = X402_CORE_VERSION.split('.').map(Number);
+  return major! > 2 || (major === 2 && installed! >= minor);
+}
+
+/** The spend controls `x402Client` has from 2.23 on, typed here so tests compile on 2.17 too. */
+export interface SpendControlledClient {
+  setSpendControls(controls: {
+    allowedAssets: true | { network: Network; asset: string; maxAmountPerPayment?: string }[];
+  }): unknown;
+}
+
+/** Lets `client` pay in any token, for tests that are not about the payer's spend controls. */
+export function allowAnyAsset(client: x402Client): x402Client {
+  if (x402AtLeast(23)) {
+    (client as unknown as SpendControlledClient).setSpendControls({ allowedAssets: true });
+  }
+  return client;
+}
 
 /** The route-level fields a merchant declares beside the price. */
 export interface RouteFields {

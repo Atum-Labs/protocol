@@ -63,6 +63,7 @@ export interface AtumEscrowServerRegistrar {
  *   fulfillmentProxy: "0x…proxy",
  *   reserver: "0x…reserver",
  *   releaser: "0x…releaser",
+ *   fulfillmentVerifierEndpoint: "https://…verifier",
  *   quoteDeadlineSeconds: 3,
  *   fulfillmentDeadlineSeconds: 300,
  *   sources: {

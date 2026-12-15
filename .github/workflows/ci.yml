@@ -375,6 +375,19 @@ jobs:
           test "$(node -p "require('./node_modules/mppx/package.json').version")" = "$min"
           pnpm test
           git checkout -- package.json "$GITHUB_WORKSPACE/pnpm-lock.yaml"
+      # The same for x402-atum-escrow: the workspace tests it on the top of its @x402 range, this
+      # on the bottom, so code that needs a newer @x402 fails here.
+      - name: Test x402-atum-escrow on the lowest supported @x402
+        working-directory: schemas/apis/x402/v1/bindings/x402-atum-escrow
+        run: |
+          min=$(node -p "require('./package.json').dependencies['@x402/core'].match(/^>=\s*(\S+)/)[1]")
+          pnpm add -E "@x402/core@$min" "@x402/fetch@$min"
+          pnpm add -D -E "@x402/express@$min" "@x402/extensions@$min"
+          for pkg in core fetch express extensions; do
+            test "$(node -p "require('./node_modules/@x402/$pkg/package.json').version")" = "$min"
+          done
+          pnpm test
+          git checkout -- package.json "$GITHUB_WORKSPACE/pnpm-lock.yaml"
       # Formatting runs LAST, even though it is the cheapest check in the lane.
       #
       # GitHub Actions stops a job at the first failing step, so putting it first meant a

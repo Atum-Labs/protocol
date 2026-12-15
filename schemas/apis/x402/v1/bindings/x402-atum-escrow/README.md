@@ -23,11 +23,31 @@ built (server) and how the `PAYMENT-SIGNATURE` payload is constructed and signed
 ## Install
 
 ```bash
-pnpm add @atumlabs/x402-atum-escrow
+# Merchant (Express)
+pnpm add @atumlabs/x402-atum-escrow @x402/core@2.34.0 @x402/express@2.34.0
+
+# Payer
+pnpm add @atumlabs/x402-atum-escrow @x402/core@2.34.0 @x402/fetch@2.34.0 ethers
 ```
 
-Peer stack: `@x402/core`, `ethers` v6 (EVM/Tron signing). Solana signing uses
-`tweetnacl`/`bs58`, bundled with the package.
+EVM and Tron signing uses `ethers` v6, and Solana signing uses `tweetnacl`/`bs58`. All are installed
+with the package; list `ethers` yourself when your own code imports it.
+
+### Supported `@x402` versions
+
+This package works with `@x402/core` 2.17 to 2.34. Keep every `@x402/*` package in your project on
+one version in that range, so that your code and this package share a single copy of `@x402/core`.
+A payer should list `@x402/fetch` too: this package uses it, and a package manager left to choose can
+install a different version, which shows up as a type error on `wrapFetchWithAtumPayment`.
+
+Prefer 2.29 or later, which uses the same major version of `zod` (4) as this package.
+
+Two things need your attention when you move up from an older release:
+
+| From `@x402/core` | Who      | What to do                                                                     |
+| ----------------- | -------- | ------------------------------------------------------------------------------ |
+| 2.21              | merchant | Set the [facilitator timeout](#facilitator-timeout) above `maxTimeoutSeconds`  |
+| 2.23              | payer    | [Allow the tokens you pay with](#spend-controls), or every payment is refused  |
 
 ## Roles
 
@@ -69,6 +89,7 @@ truth for which source chains you offer.
 
 ```ts
 import { x402ResourceServer } from '@x402/core/server';
+import type { Network } from '@x402/core/types';
 import { paymentMiddleware } from '@x402/express';
 import {
   atumEscrowPrice,
@@ -95,6 +116,8 @@ const config: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x…proxy',
   reserver: '0x…reserver',
   releaser: '0x…releaser',
+  // The fulfillment verifier's URL for the deployment your facilitator relays to.
+  fulfillmentVerifierEndpoint: 'https://…verifier',
   // Bidding closes this many seconds after the payer builds the payment. 3s covers signing,
   // the hop to you, /verify, /settle and the auction for a route handler that answers in a
   // few hundred ms; add your handler's typical run time on top. The payer's clock skew also
@@ -125,7 +148,7 @@ const server = registerAtumEscrowScheme(new x402ResourceServer(facilitatorClient
 // One accepts[] entry per source option, from the same config.
 const accepts = Object.entries(config.sources).map(([network, source]) => ({
   scheme: 'atum-escrow',
-  network,
+  network: network as Network,
   payTo: source.escrow, // funds lock in escrow, not with the merchant
   price: atumEscrowPrice(config), // the default fulfillment; see per-route prices below
   maxTimeoutSeconds: 60,
@@ -137,13 +160,32 @@ app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 `registerAtumEscrowScheme` registers under the `eip155:*` wildcard by default; pass an
 explicit network list as the third argument to pin it.
 
+### Facilitator timeout
+
+From `@x402/core` 2.21, `HTTPFacilitatorClient` gives up on a request after `timeoutMs`: 30 seconds
+by default in 2.21 to 2.25, and 90 seconds from 2.26. A facilitator may use up to the route's
+`maxTimeoutSeconds` to settle, so set `timeoutMs` above the largest one you use:
+
+```ts
+import { HTTPFacilitatorClient } from '@x402/core/server';
+
+// Routes use maxTimeoutSeconds: 60.
+const facilitatorClient = new HTTPFacilitatorClient({ url: FACILITATOR_URL, timeoutMs: 75_000 });
+```
+
+If the client gives up on a settle first, `@x402/express` answers the payer with a `502` that carries
+no payment id, while the payment may still settle. The payer should re-attempt under the same
+`paymentIdentifier`, which resolves to that payment.
+
 ### Per-route prices and several tokens per source
 
-Built and tested against `@x402/core` 2.17.0: register the scheme on an `x402ResourceServer` from
-that version. It passes the `extra` of `parsePrice`'s result on to `enhancePaymentRequirements`,
-which is how the scheme learns what a route was priced at; a server that does not is refused on
-the route's first request. The same holds for a scheme wrapper: it must hand on `parsePrice`'s result
-object itself (or read its `extra` by name), since a copy made with a spread drops that `extra`.
+Register the scheme on an `x402ResourceServer` from a
+[supported version](#supported-x402-versions). It passes the `extra` of `parsePrice`'s result on to
+`enhancePaymentRequirements`, which is how the scheme learns what a route was priced at; a server
+that does not is refused on the route's first request. The same holds for a scheme wrapper: it must
+hand on `parsePrice`'s result object itself (or read its `extra` by name), since a copy made with a
+spread drops that `extra`. From `@x402/core` 2.22 a wrapper must also expose the scheme's
+`defaultAssetTransferMethod` and `paymentFlows`.
 
 One registration serves every price. A route's price is what you receive for it, in atomic units
 of the destination token:
@@ -301,6 +343,17 @@ import { wrapFetchWithAtumPayment } from '@atumlabs/x402-atum-escrow/fetch';
 const client = new x402Client();
 registerAtumEscrowScheme(client, { signer: new ethers.Wallet(PRIVATE_KEY) });
 
+// @x402/core 2.23 and later: the tokens you pay with. See Spend controls below.
+client.setSpendControls({
+  allowedAssets: [
+    {
+      network: 'eip155:8453',
+      asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', // USDC on Base
+      maxAmountPerPayment: '25000000', // at most 25 USDC per payment
+    },
+  ],
+});
+
 const pay = wrapFetchWithAtumPayment(fetch, client);
 
 // Required. One value per purchase — see Idempotency below.
@@ -336,6 +389,22 @@ registerAtumEscrowScheme(client, {
   networks: ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'],
 });
 ```
+
+### Spend controls
+
+From `@x402/core` 2.23, an `x402Client` pays only in tokens its spend controls allow. `atum-escrow`
+names no default tokens, so until you call `setSpendControls` every payment is refused before
+anything is signed, with an error that names `spendControls`. Earlier versions have no
+`setSpendControls`; leave the call out there.
+
+- List each token you pay with in `allowedAssets`, once per source chain.
+- `maxAmountPerPayment` is the most one payment may take, in the source token's atomic units. It is
+  compared with the option's `amount`, which is the merchant's price plus its markup, so leave room
+  for the markup. Without it the token has no limit.
+- Each call replaces the controls set before it, for every scheme registered on the client.
+
+Set a limit even though this package checks the 402 itself: `maxMarkupBps`, below, bounds the markup
+over the merchant's price, not the price.
 
 ### Trusted corridors and the spend cap
 

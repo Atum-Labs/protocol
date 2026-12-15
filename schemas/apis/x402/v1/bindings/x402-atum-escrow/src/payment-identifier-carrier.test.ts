@@ -21,7 +21,7 @@ import type { PaymentPayload, PaymentRequired } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './server';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from './client';
 import { atumEscrowRequestId } from './request-id';
-import { httpRequest, pricedRequirement } from './server/test-support';
+import { allowAnyAsset, httpRequest, pricedRequirement } from './server/test-support';
 import {
   PAYMENT_IDENTIFIER,
   declarePaymentIdentifier,
@@ -44,7 +44,7 @@ const config: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -123,7 +123,7 @@ async function build402(
 
 /** Pay a 402 through the real client, returning the payload it produced. */
 async function pay(paymentRequired: PaymentRequired): Promise<PaymentPayload> {
-  const client = new x402Client();
+  const client = allowAnyAsset(new x402Client());
   client.register(
     SOURCE_NETWORK,
     new AtumEscrowClientScheme({

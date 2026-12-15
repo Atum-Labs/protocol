@@ -12,9 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1
   with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap
   against another token with `ASSETS_NOT_COMPARABLE`.
+- Support for `@x402/core` up to 2.34. `AtumEscrowServerScheme` declares the
+  `defaultAssetTransferMethod` and `paymentFlows` that `@x402/core` requires from 2.22: the
+  `authorization` flow, which verifies the payment, runs your handler, then settles once. The 402 and
+  the payment are the same on every supported version. A wrapper around the scheme must expose both
+  fields.
 
 ### Changed
 
+- `@x402/core` and `@x402/fetch` are accepted from 2.17.0 up to and including 2.34, instead of exactly
+  2.17.0. A project already on 2.17.0 can stay there. Keep every `@x402/*` package on one version, and
+  as a payer list `@x402/fetch` in your own dependencies, so that the version installed for this
+  package matches your `@x402/core`. We recommend 2.29 or later. When you move up:
+  - Payers, from 2.23: `x402Client` refuses every token you have not allowed, so call
+    `client.setSpendControls({ allowedAssets: [{ network, asset, maxAmountPerPayment }] })` with the
+    tokens you pay with.
+  - Merchants, from 2.21: `HTTPFacilitatorClient` gives up after `timeoutMs` (30 seconds by default,
+    90 from 2.26), so set it above your routes' `maxTimeoutSeconds`.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
 - The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
 - The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.

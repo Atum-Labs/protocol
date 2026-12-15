@@ -25,6 +25,7 @@ import {
   type AtumEscrowSourceAsset,
 } from './index';
 import {
+  allowAnyAsset,
   expectConfigError,
   httpRequest,
   pricedBase,
@@ -84,7 +85,7 @@ const BASE_CONFIG = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
 };
@@ -523,7 +524,7 @@ for (const [label, serverConfig, second] of VARIANTS) {
       expect(advertised.accepts[0]!.asset).toBe(second.asset);
       expect(advertised.accepts[0]!.amount).toBe(capOf(X, second));
 
-      const client = new x402Client().register(
+      const client = allowAnyAsset(new x402Client()).register(
         SOURCE_NETWORK,
         new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
       );
@@ -612,7 +613,9 @@ for (const [label, serverConfig, second] of VARIANTS) {
         const advertised = await advertiseBoth(server);
         expect(advertised.accepts[index]!.asset).toBe(token.asset);
 
-        const client = new x402Client((_version, requirements) => requirements[index]!).register(
+        const client = allowAnyAsset(
+          new x402Client((_version, requirements) => requirements[index]!),
+        ).register(
           SOURCE_NETWORK,
           new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
         );

@@ -674,6 +674,7 @@ function coveringCap(
  *   fulfillmentProxy: "0x…proxy",
  *   reserver: "0x…reserver",
  *   releaser: "0x…releaser",
+ *   fulfillmentVerifierEndpoint: "https://…verifier",
  *   quoteDeadlineSeconds: 3,
  *   fulfillmentDeadlineSeconds: 300,
  *   sources: {
@@ -689,6 +690,12 @@ function coveringCap(
  */
 export class AtumEscrowServerScheme implements SchemeNetworkServer {
   readonly scheme = ATUM_ESCROW_SCHEME;
+  /** The payment flow entry a route uses; `atum-escrow` has a single way to transfer the asset. */
+  readonly defaultAssetTransferMethod = 'default';
+  /** Verify the payment, run the route handler, then settle once. No other x402 flow is offered. */
+  readonly paymentFlows = {
+    default: { supported: ['authorization'], default: 'authorization' },
+  } as const;
 
   private readonly config: ParsedConfig;
   private readonly now: () => number;

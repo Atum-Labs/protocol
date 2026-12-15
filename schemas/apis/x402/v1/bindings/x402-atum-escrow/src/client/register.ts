@@ -41,6 +41,9 @@ export interface AtumEscrowClientRegistration extends AtumEscrowClientConfig {
  * One shared, corridor-agnostic scheme instance is registered under each network —
  * the `eip155:*` wildcard by default, or the explicit `networks` if given.
  *
+ * From `@x402/core` 2.23 the client also refuses every token its spend controls do not allow, so
+ * name the tokens you pay with through `client.setSpendControls({ allowedAssets: [...] })`.
+ *
  * @param client - the client to register onto (returned for chaining)
  * @param registration - the signer/clock config plus optional `networks`
  * @returns the same `client`, for chaining
