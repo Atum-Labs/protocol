@@ -50,6 +50,7 @@ const (
 	CodeInvalidFulfillmentAmount           Code = "INVALID_FULFILLMENT_AMOUNT"
 	CodeInvalidFulfillmentVerifier         Code = "INVALID_FULFILLMENT_VERIFIER"
 	CodeInvalidPresentation                Code = "INVALID_PRESENTATION"
+	CodeInvalidQuoteSelector               Code = "INVALID_QUOTE_SELECTOR"
 	CodeInvalidRequest                     Code = "INVALID_REQUEST"
 	CodeInvalidRequestId                   Code = "INVALID_REQUEST_ID"
 	CodeInvalidSourceAccount               Code = "INVALID_SOURCE_ACCOUNT"

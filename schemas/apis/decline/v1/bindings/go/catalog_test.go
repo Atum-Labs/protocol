@@ -304,3 +304,26 @@ func TestNewerReasonsProjectToTheirOwnCodes(t *testing.T) {
 		}
 	}
 }
+
+// A settler that serves a fixed set of payers declines every other payer by design. That decline
+// gets its own public code: under HOOK_DECLINED the payer was told to contact support for a choice
+// that is nobody's fault, and the message names no one, neither the settler nor its payers.
+func TestPayerNotServedProjectsToItsOwnCodeNotToSupport(t *testing.T) {
+	got := ReasonFor("PAYER_NOT_SERVED")
+	if got.Code != "PAYER_NOT_SERVED" {
+		t.Errorf("Code = %q, want its own public code", got.Code)
+	}
+	if got.RetryClassification != "NOT_RETRYABLE_FIX_REQUEST" {
+		t.Errorf("RetryClassification = %q, want NOT_RETRYABLE_FIX_REQUEST", got.RetryClassification)
+	}
+	if !strings.HasSuffix(got.DocsUrl, "#payer-not-served") {
+		t.Errorf("DocsUrl = %q, want a link ending in #payer-not-served", got.DocsUrl)
+	}
+	if !strings.Contains(got.Message, "fixed set of payers") {
+		t.Errorf("Message = %q, want it to say the settler quotes for a fixed set of payers", got.Message)
+	}
+	hook := ReasonFor("HOOK_DECLINED")
+	if got.Code == hook.Code || got.RetryClassification == hook.RetryClassification {
+		t.Errorf("projects like HOOK_DECLINED (%s, %s), which tells the payer to contact support", hook.Code, hook.RetryClassification)
+	}
+}

@@ -7,6 +7,7 @@ import type { ChainDefaults } from './chain-adapters';
 import type { BaseHttpRequest } from './generated/core/BaseHttpRequest';
 import { Interceptors, type OpenAPIConfig } from './generated/core/OpenAPI';
 import type { PreparedPaymentTerms } from './prepared-payment';
+import type { CreateQuoteRequest } from './generated/types.gen';
 import { parseAssetIdentifier } from './asset-identifier';
 import { sameAccount } from './award-quote';
 
@@ -86,6 +87,29 @@ export interface ServerPreparePaymentParams extends Omit<
     source?: ChainDefaults;
     destination?: Pick<ChainDefaults, 'fulfillmentProxy'>;
   };
+}
+
+/** What {@link PaymentGatewayClient.prepareQuoteRequestOnServer} asks the gateway to prepare. */
+export interface ServerPrepareQuoteRequestParams {
+  requestId: string;
+  /** The source account that will sign the deposit at award. */
+  depositor: string;
+  sourceAsset: string;
+  destinationAsset: string;
+  destinationAccount: string;
+  /** The amount to deliver, in the destination token's smallest units. */
+  fulfillmentAmount: string;
+  /** The most the source may pay, in the source token's smallest units. Omit it for no cap. */
+  maxSourceAmount?: string;
+  /** The account that signs the award's reserve. Defaults to `depositor`. */
+  quoteSelector?: string;
+  settlerRequirements?: CreateQuoteRequest['settler_requirements'];
+  /** How long the auction stays open, in whole seconds. Defaults to `prepareQuoteRequest`'s. */
+  quoteDeadlineSeconds?: number;
+  /** Seconds by which the payout must be mined, whole. Defaults to `prepareQuoteRequest`'s. */
+  fulfillmentDeadlineSeconds?: number;
+  /** The clock the quote deadline is checked by. Defaults to `Date.now`. */
+  now?: () => number;
 }
 
 /**
