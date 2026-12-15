@@ -16,7 +16,8 @@ const (
 
 // Defines values for AuthorizationResponseDeclineReason.
 const (
-	DeclineReasonAmountLimit AuthorizationResponseDeclineReason = "AMOUNT_LIMIT"
+	DeclineReasonAmountLimit      AuthorizationResponseDeclineReason = "AMOUNT_LIMIT"
+	DeclineReasonIdentityMismatch AuthorizationResponseDeclineReason = "IDENTITY_MISMATCH"
 )
 
 // Defines values for IssuedTokenType.
@@ -42,8 +43,9 @@ const (
 	TokenTypeDPoP   TokenResponseTokenType = "DPoP"
 )
 
-// AuthorizationResponse The decision, and `decline_reason` when the per-payment amount limit alone declined the
-// payment. No other internal detail about how the decision was reached is returned.
+// AuthorizationResponse The decision, and `decline_reason` when the per-payment amount limit alone, or a
+// session/signer mismatch alone, declined the payment. No other internal detail about how
+// the decision was reached is returned.
 type AuthorizationResponse struct {
 	// Decision APPROVED: every configured check passed.
 	// DECLINED: a check decided against the payment. It will not change on a retry.
@@ -54,11 +56,15 @@ type AuthorizationResponse struct {
 	// DeclineReason Why the payment was declined, sent only when it is safe for the caller to know.
 	// Present only when `decision` is `DECLINED` and every check passed except the one
 	// named here. Absent for every other decline. A compliance check that declined, or
-	// could not complete, alongside the limit leaves it absent too, so a compliance
-	// decline is never reported as a limit. It names the kind of limit and never its
-	// amount, what is left of it, or the caller's tier.
+	// could not complete, alongside the limit or the mismatch leaves it absent too, so a
+	// compliance decline is never reported as either. A limit reason names the kind of
+	// limit and never its amount, what is left of it, or the caller's tier.
 	//
 	// AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+	// IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+	// sent with the payment belongs to a different key than the one that signed the payment
+	// request. The caller fixes it on its side: it signs the request with the session's key,
+	// or sends the request without the session.
 	//
 	// New values may be added. Read a value you do not recognise as absent.
 	DeclineReason *AuthorizationResponseDeclineReason `json:"decline_reason,omitempty"`
@@ -77,11 +83,15 @@ type AuthorizationResponseDecision string
 // AuthorizationResponseDeclineReason Why the payment was declined, sent only when it is safe for the caller to know.
 // Present only when `decision` is `DECLINED` and every check passed except the one
 // named here. Absent for every other decline. A compliance check that declined, or
-// could not complete, alongside the limit leaves it absent too, so a compliance
-// decline is never reported as a limit. It names the kind of limit and never its
-// amount, what is left of it, or the caller's tier.
+// could not complete, alongside the limit or the mismatch leaves it absent too, so a
+// compliance decline is never reported as either. A limit reason names the kind of
+// limit and never its amount, what is left of it, or the caller's tier.
 //
 // AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+// IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+// sent with the payment belongs to a different key than the one that signed the payment
+// request. The caller fixes it on its side: it signs the request with the session's key,
+// or sends the request without the session.
 //
 // New values may be added. Read a value you do not recognise as absent.
 type AuthorizationResponseDeclineReason string
