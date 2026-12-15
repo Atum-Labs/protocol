@@ -2425,6 +2425,10 @@ export type SubmitPaymentData = {
      * Optional. Names the client library that built the request body, such as `sdk-ts`, `sdk-go`, `x402` or `mppx`. Used for compatibility diagnostics only; it never changes how the payment is processed.
      */
     xAtumProducer?: string;
+    /**
+     * Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+     */
+    xAtumSdkVersion?: string;
 };
 
 export type SubmitPaymentResponse = PaymentResponse;
@@ -2474,6 +2478,10 @@ export type CreateQuoteRequestData = {
      * Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
      */
     wait?: boolean;
+    /**
+     * Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+     */
+    xAtumSdkVersion?: string;
 };
 
 export type CreateQuoteRequestResponse = QuoteRequestResponse | QuoteRequestAccepted;
@@ -2499,6 +2507,10 @@ export type AwardQuoteData = {
      * Return a handle immediately (`false`, default) or hold the connection for the payment result (`true`).
      */
     wait?: boolean;
+    /**
+     * Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
+     */
+    xAtumSdkVersion?: string;
 };
 
 export type AwardQuoteResponse = PaymentResponse;

@@ -61,6 +61,7 @@ export class PaymentsService {
      * @param data.autoAccept Award the first valid quote at or under `max_source_amount` instead of waiting for `quote_deadline`; faster, but gives up competitive pricing. Requires `max_source_amount`.
      * @param data.xAtumProducer Optional. Names the client library that built the request body, such as `sdk-ts`, `sdk-go`, `x402` or `mppx`. Used for compatibility diagnostics only; it never changes how the payment is processed.
      * @param data.xAtumDepositRequestHashV2 Optional. The depositRequestHash version 2 the client computed over the body it posts, as `0x` and 64 lowercase hex digits. The gateway checks it against its own reading of the body for compatibility diagnostics only; it is never trusted and never changes how the payment is processed. A client sends `X-Atum-Producer` without it when its reading refuses the body, which a version 2 deposit could not pay.
+     * @param data.xAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
      * @returns PaymentResponse Payment request submitted successfully
      * @throws ApiError
      */
@@ -70,7 +71,8 @@ export class PaymentsService {
             url: '/v1/payments',
             headers: {
                 'X-Atum-Producer': data.xAtumProducer,
-                'X-Atum-Deposit-Request-Hash-V2': data.xAtumDepositRequestHashV2
+                'X-Atum-Deposit-Request-Hash-V2': data.xAtumDepositRequestHashV2,
+                'X-Atum-Sdk-Version': data.xAtumSdkVersion
             },
             query: {
                 auto_accept: data.autoAccept
@@ -361,6 +363,7 @@ export class QuoteRequestsService {
      * @param data The data for the request.
      * @param data.requestBody
      * @param data.wait Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
+     * @param data.xAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
      * @returns QuoteRequestResponse Quote-request resolved synchronously. For a new batch, `status` is `ready` when
      * collection completed, or `collecting` when the sync wait cap fired before the quote
      * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
@@ -374,6 +377,9 @@ export class QuoteRequestsService {
         return this.httpRequest.request({
             method: 'POST',
             url: '/v1/payments/quote-requests',
+            headers: {
+                'X-Atum-Sdk-Version': data.xAtumSdkVersion
+            },
             query: {
                 wait: data.wait
             },
@@ -552,6 +558,7 @@ delay.
      * @param data The data for the request.
      * @param data.requestBody
      * @param data.wait Return a handle immediately (`false`, default) or hold the connection for the payment result (`true`).
+     * @param data.xAtumSdkVersion Optional. The version of the TypeScript payment gateway client package that built the request, such as `7.1.0`; the TypeScript client sends it on every gateway call. Written to the gateway's logs so a change can be sized against the callers it reaches. The caller chooses it and nothing signs it, so it is a hint for operations only: it is never required, never trusted, and never changes how the request is processed. A value that is not a short release version is accepted and logged as invalid.
      * @returns PaymentResponse `wait=true`: the synchronous window ended. `status` is the payment's state at that
      * moment, `pending` when the window ran out before the payout reached the destination
      * chain. A re-sent award also answers `200`, at once and in either wait mode, with the
@@ -563,6 +570,9 @@ delay.
         return this.httpRequest.request({
             method: 'POST',
             url: '/v1/payments/awards',
+            headers: {
+                'X-Atum-Sdk-Version': data.xAtumSdkVersion
+            },
             query: {
                 wait: data.wait
             },

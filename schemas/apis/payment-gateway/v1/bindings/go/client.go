@@ -513,6 +513,17 @@ func NewSubmitPaymentRequestWithBody(server string, params *SubmitPaymentParams,
 			req.Header.Set("X-Atum-Deposit-Request-Hash-V2", headerParam1)
 		}
 
+		if params.XAtumSdkVersion != nil {
+			var headerParam2 string
+
+			headerParam2, err = runtime.StyleParamWithLocation("simple", false, "X-Atum-Sdk-Version", runtime.ParamLocationHeader, *params.XAtumSdkVersion)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Atum-Sdk-Version", headerParam2)
+		}
+
 	}
 
 	return req, nil
@@ -617,6 +628,21 @@ func NewAwardQuoteRequestWithBody(server string, params *AwardQuoteParams, conte
 
 	req.Header.Add("Content-Type", contentType)
 
+	if params != nil {
+
+		if params.XAtumSdkVersion != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Atum-Sdk-Version", runtime.ParamLocationHeader, *params.XAtumSdkVersion)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Atum-Sdk-Version", headerParam0)
+		}
+
+	}
+
 	return req, nil
 }
 
@@ -718,6 +744,21 @@ func NewCreateQuoteRequestRequestWithBody(server string, params *CreateQuoteRequ
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XAtumSdkVersion != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Atum-Sdk-Version", runtime.ParamLocationHeader, *params.XAtumSdkVersion)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Atum-Sdk-Version", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }

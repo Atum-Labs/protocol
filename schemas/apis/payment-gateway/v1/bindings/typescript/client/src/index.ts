@@ -13,6 +13,7 @@ import type { AxiosRequestConfig } from 'axios';
 import type { BaseHttpRequest } from './generated/core/BaseHttpRequest';
 import { $PreparePaymentRequest } from './generated/schemas.gen';
 import { type RequestTimeouts } from './request-timeout';
+import { withSdkVersionHeader } from './sdk-version-header';
 import { timeoutHttpRequest, withRequestTimeout } from './timeout-http-request';
 import { ShadowingPaymentsService } from './payment-shadow';
 import { PaymentsService, QuoteRequestsService } from './generated/services.gen';
@@ -1041,9 +1042,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
 
     const { session, ...requestConfig } = config ?? {};
     const withSession = session ? withSessionHeaders(requestConfig, session) : requestConfig;
+    // Last before the timeout interceptor, so it sees the headers the caller and the session set.
+    const withVersion = withSdkVersionHeader(withSession);
 
     super(
-      { ...requestConfig, BASE: base, ...withRequestTimeout(withSession, timeouts) },
+      { ...requestConfig, BASE: base, ...withRequestTimeout(withVersion, timeouts) },
       HttpRequest ?? timeoutHttpRequest(timeouts),
     );
     this.payments = new ShadowingPaymentsService(this.request);
