@@ -319,6 +319,21 @@ export class QuoteRequestsService {
      * originator later picks one quote and commits in a separate POST /v1/payments/awards call.
      * No spend authorization is supplied here; `sender_auth` is deferred to award time.
      *
+     * **Direct deposit.** A payer that cannot sign a Permit2 authorization, such as a contract
+     * account without ERC-1271, can fund the escrow itself with `directDeposit`. The source must
+     * be an ERC-20 on an EVM chain. Declare it here, then fund only after you have chosen a quote:
+     * 1. Open the quote request with `executor` `{deposit: originator, reserve: settler,
+     * fulfill: settler}`, a `deposit_nonce` you have not used before, and `max_source_amount`.
+     * 2. Choose a quote.
+     * 3. From `source.account`, approve the escrow and call `directDeposit` with that nonce,
+     * exactly `max_source_amount`, and a witness that commits this request at the
+     * `direct_deposit_request_hash_version` GET /v1/defaults publishes. Keep the body you sent.
+     * 4. Award the quote with `reserve_auth` and no `sender_auth`, before its `award_deadline`.
+     *
+     * The payment is charged the chosen quote's `source_amount`, and the rest of the deposit
+     * goes back to the payer when the settler reserves it. A direct deposit is not available on
+     * every gateway; where it is not, this returns `501` and nothing is created.
+     *
      * Wait modes (the `wait` query parameter):
      * - `wait=false` (default): return 202 immediately with status `collecting`; poll
      * GET /v1/payments/quote-requests/{quoteRequestId}. Quotes are listed as they arrive, and
@@ -345,6 +360,10 @@ export class QuoteRequestsService {
      * exists rather than used to open one. There is no `sender_auth` to re-sign here: this
      * endpoint rejects it, because the spend authorization belongs to the award call.
      *
+     * A direct deposit is the exception: the deposit commits the request, its deadlines too, so
+     * re-send the same body unchanged. A changed body names a deposit other than the one this
+     * quote request is awarded against.
+     *
      * The collection window belongs to the BATCH, not to the request. Asking again with a
      * later `quote_deadline` does not extend a window already open; `quote_deadline` in the
      * response is the batch's own. On a replay, `status` is the batch's state now, the same
@@ -352,7 +371,8 @@ export class QuoteRequestsService {
      * earlier may already be `ready`, `awarded` or `expired`.
      *
      * What must NOT differ is the corridor's economics — source account and asset,
-     * destination accounts and assets, `fulfillment_amount`, and `max_source_amount`.
+     * destination accounts and assets, `fulfillment_amount`, `max_source_amount`, and a direct
+     * deposit's `deposit_nonce`.
      * Re-using one `request_id` for a genuinely different corridor is a client bug that
      * would otherwise be silently collapsed onto the first batch, returning quotes for a
      * corridor that was never requested. It is rejected with `409` and
@@ -396,6 +416,9 @@ retry is made safe, so it must identify one batch; use a distinct \`request_id\`
 per quote-request.
 `,
                 500: 'Internal server error',
+                501: `The request declares a direct deposit, which is not available on this gateway. Nothing
+was created.
+`,
                 503: 'The request was not accepted: a dependency is temporarily unavailable, or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
             }
         });
@@ -501,7 +524,7 @@ delay.
     /**
      * Award a quote
      * Commits to a payment by awarding one quote from a quote request. Name the quote request
-     * and the chosen quote, and send two signatures:
+     * and the chosen quote, and send two signatures, or only `reserve_auth` for a direct deposit:
      *
      * - `sender_auth`, signed by the owner of the quote request's `source.account`: the
      * deposit of exactly the chosen quote's `source_amount`. It names the quote request's
@@ -514,11 +537,20 @@ delay.
      * payment service provider paying for a customer names its own address as
      * `quote_selector`, so the customer signs only `sender_auth`.
      *
+     * **Direct deposit.** When the quote request declares one (`executor.deposit` is
+     * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
+     * `sender_auth`. The `payment_id` is the id of that deposit. The deposit does not name a
+     * quote, so if the chosen quote expires it can still pay another open quote of the same quote
+     * request. If you award none, or the payment fails before the deposit is reserved, the payer
+     * takes the deposit back with the escrow's `refundUnreserved`. Once an award is accepted, do
+     * that only after its payment has failed. A new quote request needs a new `deposit_nonce` and
+     * a new deposit.
+     *
      * **Award deadline.** Each quote carries an `award_deadline`, the time until which its
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
      * spent waiting for more quotes comes out of the time left to award. A quote can be awarded
-     * as soon as it is listed. Reading the quotes, signing and posting the award all have to
-     * happen before its `award_deadline`, and an award that arrives too close to it is refused
+     * as soon as it is listed. Reading the quotes, funding a direct deposit, signing and posting
+     * the award all have to happen before its `award_deadline`, and an award that arrives too close to it is refused
      * with `422` `QUOTES_EXPIRED`.
      *
      * **Idempotency.** `request_id` is the idempotency key of the award call, scoped to the
@@ -572,6 +604,8 @@ delay.
                 400: `Invalid award. Nothing was created, so the same \`request_id\` may be sent again once
 the body is fixed. The award-specific codes:
 - \`MISSING_SENDER_AUTH\` or \`MISSING_RESERVE_AUTH\`: a signature is missing.
+- \`SENDER_AUTH_NOT_ALLOWED\`: the quote request declares a direct deposit, so its award
+  must not carry \`sender_auth\`.
 - \`RESERVER_MISMATCH\`: \`sender_auth\` names a \`reserver\` other than the quote
   request's \`quote_selector\`.
 - \`PERMIT_AMOUNT_MISMATCH\`: \`sender_auth\` authorizes an amount other than the chosen
@@ -604,7 +638,8 @@ award or payment.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
-request.
+request. A direct deposit you already funded stays in the escrow until you award another
+quote of this quote request or the payer takes it back with \`refundUnreserved\`.
 
 With \`wait=true\`, \`INSUFFICIENT_FUNDS\` or \`MISSING_TOKEN_APPROVAL\`: the paying account
 could not fund the deposit: its source token balance, or its Permit2 approval, is below
