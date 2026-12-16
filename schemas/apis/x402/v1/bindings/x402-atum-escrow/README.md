@@ -163,36 +163,20 @@ app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 ### More source chains
 
 `reserver` and `releaser` belong to the source chain, and one config holds one of each. Use one config
-per source chain, with the addresses `GET /v1/defaults` returns for that chain. This example adds Tron
-and Solana, and replaces `server` and `accepts` above:
+per source chain, with the addresses `GET /v1/defaults` returns for that chain. This example adds
+Arbitrum, and replaces `server` and `accepts` above:
 
 ```ts
-const tronConfig: AtumEscrowServerConfig = {
+const arbitrumConfig: AtumEscrowServerConfig = {
   ...config,
-  reserver: 'T…reserver',
-  releaser: 'T…releaser',
+  reserver: '0x…arbReserver',
+  releaser: '0x…arbReleaser',
   sources: {
-    'tron:mainnet': { asset: 'T…usdt', escrow: 'T…tronEscrow', symbol: 'USDT', decimals: 6 },
+    'eip155:42161': { asset: '0x…arbUSDC', escrow: '0x…arbEscrow', symbol: 'USDC', decimals: 6 },
   },
 };
 
-const solanaConfig: AtumEscrowServerConfig = {
-  ...config,
-  reserver: '…solReserver',
-  releaser: '…solReleaser',
-  sources: {
-    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': {
-      asset: '…mint',
-      escrow: '…solEscrow',
-      symbol: 'USDC',
-      decimals: 6,
-      svmSignatureClusterId: 'mainnet',
-      svmSignatureDomainVersion: 5,
-    },
-  },
-};
-
-const configs = [config, tronConfig, solanaConfig];
+const configs = [config, arbitrumConfig];
 
 const server = new x402ResourceServer(facilitatorClient);
 for (const c of configs) {
@@ -210,10 +194,14 @@ const accepts = configs.flatMap((c) =>
 );
 ```
 
-Pass the network as the third argument for every config. The default, `eip155:*`, covers EVM networks
-only: a Tron or Solana source without its own registration makes the server exit at startup. Two
-configs registered under the same network, the default included, overwrite each other. With another
-chain's `reserver` or `releaser`, payers refuse to pay.
+Pass the network as the third argument for every config. Two configs registered under the same
+network, the default `eip155:*` included, overwrite each other. With another chain's `reserver` or
+`releaser`, payers refuse to pay.
+
+Offer only networks your facilitator lists at `GET /supported`. A route with any other network stops
+the server at startup. The default registration covers EVM networks only, so a Tron or Solana source
+always needs the third argument. A Solana source also needs `svmSignatureClusterId` and
+`svmSignatureDomainVersion`, from the same `/v1/defaults` answer.
 
 ### Facilitator timeout
 
@@ -423,7 +411,7 @@ the Atum payment request, signs the source-side escrow-deposit authorization, an
 chain-specific: EVM and Tron sign a Permit2/TIP-712 typed-data deposit with an `ethers`
 signer; Solana signs an Ed25519 deposit with a `SolanaSigner`. It registers under
 `eip155:*` by default; pass `networks` to fund from Solana/Tron or to restrict the
-source chains.
+source chains. A payment works only from a network the merchant's facilitator supports.
 
 For a Solana source, pass a `SolanaSigner` — a `{ publicKey, sign }` capability (a local
 `tweetnacl` keypair or a remote signer), so key material never reaches the mechanism:
