@@ -9,12 +9,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ethers } from 'ethers';
 import { x402Client } from '@x402/core/client';
-import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentRequired } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
 import {
-  httpRequest,
-  pricedRequirement,
+  paymentRequiredFor,
   rejectionOf,
   x402AtLeast,
   type SpendControlledClient,
@@ -65,20 +63,14 @@ const serverConfig: AtumEscrowServerConfig = {
 const AMOUNT = 10_300_000n;
 
 async function offer(): Promise<PaymentRequired> {
-  const scheme = new AtumEscrowServerScheme(serverConfig);
-  const server = new x402ResourceServer();
-  server.register(SOURCE_NETWORK, scheme);
-  const accept = await pricedRequirement(scheme, atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-  expect(accept.amount).toBe(AMOUNT.toString());
-  const url = 'https://api.example.com/report';
-  const response = await server.createPaymentRequiredResponse(
-    [accept],
-    { url },
-    undefined,
-    undefined,
-    httpRequest(url),
+  const { paymentRequired } = await paymentRequiredFor(
+    new AtumEscrowServerScheme(serverConfig),
+    SOURCE_NETWORK,
+    atumEscrowPrice(serverConfig),
+    'https://api.example.com/report',
   );
-  return withPaymentIdentifier(response, 'order-4711');
+  expect(paymentRequired.accepts[0]!.amount).toBe(AMOUNT.toString());
+  return withPaymentIdentifier(paymentRequired, 'order-4711');
 }
 
 type AllowedAssets = Parameters<SpendControlledClient['setSpendControls']>[0]['allowedAssets'];
@@ -155,6 +147,44 @@ describe.runIf(x402AtLeast(23))("the payer's spend controls", () => {
 
   it("pays at exactly the payer's cap", async () => {
     const { client, sign } = payer(allow(SOURCE_ASSET, AMOUNT));
+    const payment = await client.createPaymentPayload(await offer());
+    expect(payment.accepted.amount).toBe(AMOUNT.toString());
+    expect(sign).toHaveBeenCalled();
+  });
+});
+
+describe("the payer's own limits in a policy", () => {
+  /** The policy the README gives payers on releases that have no spend controls. */
+  function limited(limits: { network: string; asset: string; max: bigint }[]) {
+    const { client, sign } = payer(x402AtLeast(23) ? true : undefined);
+    client.registerPolicy((_version, options) =>
+      options.filter((option) =>
+        limits.some(
+          (limit) =>
+            limit.network === option.network &&
+            limit.asset.toLowerCase() === option.asset.toLowerCase() &&
+            BigInt(option.amount) <= limit.max,
+        ),
+      ),
+    );
+    return { client, sign };
+  }
+
+  it.each([
+    ['above the limit', { network: SOURCE_NETWORK, asset: SOURCE_ASSET, max: AMOUNT - 1n }],
+    ['in a token not listed', { network: SOURCE_NETWORK, asset: OTHER_ASSET, max: AMOUNT }],
+    ['on a network not listed', { network: DEST_NETWORK, asset: SOURCE_ASSET, max: AMOUNT }],
+  ])('sign nothing for a payment %s', async (_label, limit) => {
+    const { client, sign } = limited([limit]);
+    const err = await rejectionOf(client.createPaymentPayload(await offer()));
+    expect(String(err)).toContain('filtered out by policies');
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('pay at exactly the limit', async () => {
+    const { client, sign } = limited([
+      { network: SOURCE_NETWORK, asset: SOURCE_ASSET.toLowerCase(), max: AMOUNT },
+    ]);
     const payment = await client.createPaymentPayload(await offer());
     expect(payment.accepted.amount).toBe(AMOUNT.toString());
     expect(sign).toHaveBeenCalled();

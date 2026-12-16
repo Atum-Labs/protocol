@@ -380,9 +380,8 @@ jobs:
       - name: Test x402-atum-escrow on the lowest supported @x402
         working-directory: schemas/apis/x402/v1/bindings/x402-atum-escrow
         run: |
-          min=$(node -p "require('./package.json').dependencies['@x402/core'].match(/^>=\s*(\S+)/)[1]")
-          pnpm add -E "@x402/core@$min" "@x402/fetch@$min"
-          pnpm add -D -E "@x402/express@$min" "@x402/extensions@$min"
+          min=$(node -p "require('./package.json').peerDependencies['@x402/core'].match(/^>=\s*(\S+)/)[1]")
+          pnpm add -D -E "@x402/core@$min" "@x402/fetch@$min" "@x402/express@$min" "@x402/extensions@$min"
           for pkg in core fetch express extensions; do
             test "$(node -p "require('./node_modules/@x402/$pkg/package.json').version")" = "$min"
           done

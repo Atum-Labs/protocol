@@ -12,7 +12,6 @@ import { Socket } from 'node:net';
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
 import { ExpressAdapter, paymentMiddleware } from '@x402/express';
-import { x402Client } from '@x402/core/client';
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from '@x402/core/http';
 import { x402HTTPResourceServer, x402ResourceServer } from '@x402/core/server';
 import type {
@@ -25,7 +24,7 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements } from '@x402
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import { withPaymentIdentifier } from '../payment-identifier';
-import { allowAnyAsset, rejectionOf, x402AtLeast } from './test-support';
+import { payerClient, rejectionOf, x402AtLeast } from './test-support';
 
 const SOURCE_NETWORK = 'eip155:8453';
 const SOURCE_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -223,16 +222,14 @@ async function servePaid(
 }
 
 async function pay(offer: PaymentRequired): Promise<PaymentPayload> {
-  const client = allowAnyAsset(new x402Client());
-  client.register(
-    SOURCE_NETWORK,
-    new AtumEscrowClientScheme({
-      signer: wallet,
-      trust,
-      now: () => Date.parse('2026-07-08T12:00:00Z'),
-    }),
+  const scheme = new AtumEscrowClientScheme({
+    signer: wallet,
+    trust,
+    now: () => Date.parse('2026-07-08T12:00:00Z'),
+  });
+  return payerClient(scheme, SOURCE_NETWORK).createPaymentPayload(
+    withPaymentIdentifier(offer, 'order-4711'),
   );
-  return client.createPaymentPayload(withPaymentIdentifier(offer, 'order-4711'));
 }
 
 describe('atum-escrow through @x402/core and @x402/express', () => {

@@ -15,13 +15,11 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
-import { x402Client } from '@x402/core/client';
-import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentPayload, PaymentRequired } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './server';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from './client';
 import { atumEscrowRequestId } from './request-id';
-import { allowAnyAsset, httpRequest, pricedRequirement } from './server/test-support';
+import { payerClient, paymentRequiredFor } from './server/test-support';
 import {
   PAYMENT_IDENTIFIER,
   declarePaymentIdentifier,
@@ -105,34 +103,24 @@ const OTHER_ID = 'pay_order_4712_a1b2c3d4';
  * Build a 402 the way the real resource server does: the scheme shapes each accept first
  * (`enhancePaymentRequirements`, as x402's middleware would), then core assembles the response.
  */
-async function build402(
-  declaredExtensions?: Record<string, unknown>,
-): Promise<{ server: x402ResourceServer; paymentRequired: PaymentRequired }> {
-  const scheme = new AtumEscrowServerScheme(config);
-  const server = new x402ResourceServer();
-  server.register(SOURCE_NETWORK, scheme);
-  const paymentRequired = await server.createPaymentRequiredResponse(
-    [await pricedRequirement(scheme, atumEscrowPrice(config), SOURCE_NETWORK)],
-    { url: 'https://api.example.com/report', method: 'GET' } as never,
-    undefined,
+function build402(declaredExtensions?: Record<string, unknown>) {
+  return paymentRequiredFor(
+    new AtumEscrowServerScheme(config),
+    SOURCE_NETWORK,
+    atumEscrowPrice(config),
+    'https://api.example.com/report',
     declaredExtensions,
-    httpRequest('https://api.example.com/report'),
   );
-  return { server, paymentRequired };
 }
 
 /** Pay a 402 through the real client, returning the payload it produced. */
 async function pay(paymentRequired: PaymentRequired): Promise<PaymentPayload> {
-  const client = allowAnyAsset(new x402Client());
-  client.register(
-    SOURCE_NETWORK,
-    new AtumEscrowClientScheme({
-      signer: wallet,
-      now: () => Date.parse('2026-07-08T12:00:00Z'),
-      trust,
-    }),
-  );
-  return client.createPaymentPayload(paymentRequired);
+  const scheme = new AtumEscrowClientScheme({
+    signer: wallet,
+    now: () => Date.parse('2026-07-08T12:00:00Z'),
+    trust,
+  });
+  return payerClient(scheme, SOURCE_NETWORK).createPaymentPayload(paymentRequired);
 }
 
 /** The identifier a payload ended up carrying on the wire. */

@@ -39,8 +39,8 @@ export interface AtumEscrowServerRegistrar {
  * @param server - the resource server to register onto (returned for chaining)
  * @param config - the corridor config (receive-side, markup, contracts, sources)
  * @param networks - networks to register under; defaults to the `eip155:*` wildcard, which covers EVM
- *   only. `reserver` and `releaser` belong to the source chain, so call this once per source chain
- *   with its own config and network; a later call for the same network replaces the earlier one
+ *   only, so pass `Object.keys(config.sources) as Network[]` when a source is on another chain
+ *   family. A later call for the same network replaces the earlier one
  * @returns the same `server`, for chaining
  * @throws {@link AtumEscrowConfigError} if `config` cannot serve payers: `INVALID_CONFIG`
  *   (malformed), `ASSETS_NOT_COMPARABLE` (a source token is not the destination's money) or

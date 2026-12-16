@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
 import bs58 from 'bs58';
+import { x402Facilitator } from '@x402/core/facilitator';
 import type { PaymentPayload, PaymentRequirements } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
 import { buildRequirement, pricedBase } from '../server/test-support';
@@ -27,6 +28,7 @@ import {
   SETTLEMENT_FAILED,
   SETTLEMENT_NOT_ACCEPTED,
   SETTLEMENT_PENDING,
+  registerAtumEscrowScheme,
   type AtumEscrowFacilitatorConfig,
   type PaymentSubmitter,
   type SettleAt,
@@ -329,6 +331,22 @@ function tamperedPayload(mutate: (pr: Record<string, unknown>) => void): Payment
   mutate(clone.payload.paymentRequest);
   return clone as PaymentPayload;
 }
+
+describe('registerAtumEscrowScheme (facilitator)', () => {
+  it.each([
+    ['every network listed', ['eip155:8453', 'tron:mainnet'], ['eip155:8453', 'tron:mainnet']],
+    ['the eip155 wildcard when none is listed', undefined, ['eip155:*']],
+  ] as const)('advertises %s', (_label, networks, advertised) => {
+    const facilitator = new x402Facilitator();
+    const returned = registerAtumEscrowScheme(
+      facilitator,
+      { submitter: okSubmitter },
+      networks === undefined ? undefined : [...networks],
+    );
+    expect(returned).toBe(facilitator);
+    expect(facilitator.getSupported().kinds.map((kind) => kind.network)).toEqual(advertised);
+  });
+});
 
 describe('AtumEscrowFacilitatorScheme', () => {
   it('advertises no signers (keyless gateway) and the all-families wildcard', () => {

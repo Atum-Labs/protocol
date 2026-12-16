@@ -22,8 +22,9 @@ built (server) and how the `PAYMENT-SIGNATURE` payload is constructed and signed
 
 ## Install
 
-The commands below need a version of this package later than 0.7.0. Versions up to and including 0.7.0 work
-only with `@x402` 2.17.0: install every `@x402/*` package at exactly `2.17.0` with them.
+The commands below need a version of this package later than 0.7.0. Versions up to and including 0.7.0
+work only with every `@x402/*` package at exactly `2.17.0`. A merchant on those versions must write each
+paid route as an exact path with no method, such as `'/paid'`, and serve it on exactly that path.
 
 ```bash
 # Merchant (Express)
@@ -33,29 +34,23 @@ pnpm add @atumlabs/x402-atum-escrow @x402/core@2.34.0 @x402/express@2.34.0
 pnpm add @atumlabs/x402-atum-escrow @x402/core@2.34.0 @x402/fetch@2.34.0 ethers
 ```
 
-EVM and Tron signing uses `ethers` v6, and Solana signing uses `tweetnacl`/`bs58`. All are installed
-with the package; list `ethers` yourself when your own code imports it.
+EVM and Tron signing uses `ethers` v6, and Solana signing uses `tweetnacl`/`bs58`. They are installed
+with the package; list `ethers` yourself when your own code imports it. `@x402/core` and `@x402/fetch`
+are peer dependencies: you install them, as above. `@x402/fetch` is optional, and only the `/fetch`
+subpath needs it.
 
 ### Supported `@x402` versions
 
 After version 0.7.0, this package works with `@x402/core` 2.17 to 2.34. Keep every `@x402/*` package
-in your project on one version in that range, so that your code and this package share a single copy
-of `@x402/core`.
-A payer should list `@x402/fetch` too: this package uses it, and a package manager left to choose can
-install a different version. That shows up as a type error on `wrapFetchWithAtumPayment`. Do not cast
-it away: an `x402HTTPClient` passed to it then throws at runtime, for some `402`s only after the payment
-was sent.
+in your project on one version.
 
-To stay on 2.17, list the exact version, `2.17.0`, of `@x402/core` and `@x402/fetch` (payer) or
-`@x402/core` and `@x402/express` (merchant). With a range such as `^2.17.0`, or with the packages left
-out, an install without a lockfile picks a newer release. Yarn gives this package its own
-newer copies even then, so with Yarn also set these `resolutions`, as a payer or a merchant:
+- **Merchants:** use 2.29 or later. It includes upstream security fixes for how `@x402/express` protects
+  paid routes.
+- **Payers:** any version in the range works. To stay on 2.17, list `@x402/core` and `@x402/fetch` at
+  exactly `2.17.0`: with a range such as `^2.17.0`, an install without a lockfile picks a newer release.
 
-```json
-"resolutions": { "@x402/core": "2.17.0", "@x402/fetch": "2.17.0" }
-```
-
-Prefer 2.29 or later, which uses the same major version of `zod` (4) as this package.
+`wrapFetchWithAtumPayment` refuses an `x402HTTPClient` built with another copy of `@x402/core` than the
+one `@x402/fetch` uses.
 
 Three things need your attention when you move up from an older release:
 
@@ -140,7 +135,7 @@ const config: AtumEscrowServerConfig = {
   // comes out of this budget, and only you can widen it.
   quoteDeadlineSeconds: 3,
   fulfillmentDeadlineSeconds: 300,
-  // The source chain you accept, keyed by CAIP-2 network. For more, see "More source chains".
+  // The source chains you accept, keyed by CAIP-2 network. For another, see "More source chains".
   sources: {
     'eip155:8453': { asset: '0x…baseUSDC', escrow: '0x…baseEscrow', symbol: 'USDC', decimals: 6 },
   },
@@ -162,52 +157,41 @@ app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 
 ### More source chains
 
-`reserver` and `releaser` belong to the source chain, and one config holds one of each. Use one config
-per source chain, with the addresses `GET /v1/defaults` returns for that chain. This example adds
-Arbitrum, and replaces `server` and `accepts` above:
+`reserver`, `releaser` and `fulfillmentVerifierEndpoint` belong to the source chain. A source uses the
+config's values unless it sets its own, so give each further chain the values `GET /v1/defaults` returns
+for it. This example adds Arbitrum:
 
 ```ts
-const arbitrumConfig: AtumEscrowServerConfig = {
-  ...config,
-  reserver: '0x…arbReserver',
-  releaser: '0x…arbReleaser',
-  sources: {
-    'eip155:42161': { asset: '0x…arbUSDC', escrow: '0x…arbEscrow', symbol: 'USDC', decimals: 6 },
+sources: {
+  'eip155:8453': { asset: '0x…baseUSDC', escrow: '0x…baseEscrow', symbol: 'USDC', decimals: 6 },
+  'eip155:42161': {
+    asset: '0x…arbUSDC',
+    escrow: '0x…arbEscrow',
+    symbol: 'USDC',
+    decimals: 6,
+    reserver: '0x…arbReserver',
+    releaser: '0x…arbReleaser',
+    fulfillmentVerifierEndpoint: 'https://…arbVerifier',
   },
-};
-
-const configs = [config, arbitrumConfig];
-
-const server = new x402ResourceServer(facilitatorClient);
-for (const c of configs) {
-  registerAtumEscrowScheme(server, c, Object.keys(c.sources) as Network[]);
-}
-
-const accepts = configs.flatMap((c) =>
-  Object.entries(c.sources).map(([network, source]) => ({
-    scheme: 'atum-escrow',
-    network: network as Network,
-    payTo: source.escrow,
-    price: atumEscrowPrice(c),
-    maxTimeoutSeconds: 60,
-  })),
-);
+},
 ```
 
-Pass the network as the third argument for every config. Two configs registered under the same
-network, the default `eip155:*` included, overwrite each other. With another chain's `reserver` or
-`releaser`, payers refuse to pay.
+With another chain's `reserver` or `releaser`, payers refuse to pay.
 
-Offer only networks your facilitator lists at `GET /supported`. A route with any other network stops
-the server at startup. The default registration covers EVM networks only, so a Tron or Solana source
-always needs the third argument. A Solana source also needs `svmSignatureClusterId` and
-`svmSignatureDomainVersion`, from the same `/v1/defaults` answer.
+Offer only networks your facilitator lists at `GET /supported`. A route with any other network stops the
+server at startup; on `@x402/express` 2.21 to 2.24 the server starts and answers that route with `500`.
+
+The default registration covers EVM networks only. For a Tron or Solana source, pass every network as
+the third argument: `registerAtumEscrowScheme(server, config, Object.keys(config.sources) as Network[])`.
+A Solana source also needs `svmSignatureClusterId` and `svmSignatureDomainVersion`, from the same
+`/v1/defaults` answer.
 
 ### Facilitator timeout
 
 From `@x402/core` 2.21, `HTTPFacilitatorClient` gives up on a request after `timeoutMs`: 30 seconds
 by default in 2.21 to 2.25, and 90 seconds from 2.26. A facilitator may use up to the route's
-`maxTimeoutSeconds` to settle, so set `timeoutMs` above the largest one you use:
+`maxTimeoutSeconds` to settle, so set `timeoutMs` above the largest one you use. Versions before 2.21
+have no `timeoutMs`; leave it out there.
 
 ```ts
 import { HTTPFacilitatorClient } from '@x402/core/server';
@@ -386,7 +370,7 @@ import { wrapFetchWithAtumPayment } from '@atumlabs/x402-atum-escrow/fetch';
 const client = new x402Client();
 registerAtumEscrowScheme(client, { signer: new ethers.Wallet(PRIVATE_KEY) });
 
-// @x402/core 2.23 and later: the tokens you pay with. See Spend controls below.
+// @x402/core 2.23 and later. On an earlier version, use a policy: see Spend controls below.
 client.setSpendControls({
   allowedAssets: [
     {
@@ -437,8 +421,7 @@ registerAtumEscrowScheme(client, {
 
 From `@x402/core` 2.23, an `x402Client` pays only in tokens its spend controls allow. `atum-escrow`
 names no default tokens, so until you call `setSpendControls` every payment is refused before
-anything is signed, with an error that names `spendControls`. Earlier versions have no
-`setSpendControls`; leave the call out there.
+anything is signed, with an error that names `spendControls`.
 
 - List each token you pay with in `allowedAssets`, once per source chain.
 - `maxAmountPerPayment` is the most one payment may take, in the source token's atomic units. It is
@@ -448,6 +431,30 @@ anything is signed, with an error that names `spendControls`. Earlier versions h
 
 Set a limit even though this package checks the 402 itself: `maxMarkupBps`, below, bounds the markup
 over the merchant's price, not the price.
+
+Versions before 2.23 have no `setSpendControls` and no limit of their own. Set one with a policy instead,
+which refuses a payment before anything is signed:
+
+```ts
+// The most one payment may take, in the source token's atomic units. List every token you pay with.
+const limits = [
+  {
+    network: 'eip155:8453',
+    asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', // USDC on Base
+    max: 25_000_000n, // 25 USDC
+  },
+];
+client.registerPolicy((_version, options) =>
+  options.filter((option) =>
+    limits.some(
+      (limit) =>
+        limit.network === option.network &&
+        limit.asset.toLowerCase() === option.asset.toLowerCase() &&
+        BigInt(option.amount) <= limit.max,
+    ),
+  ),
+);
+```
 
 ### Trusted corridors and the spend cap
 

@@ -13,7 +13,6 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
-import { x402Client } from '@x402/core/client';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type { Network, PaymentPayload, PaymentRequirements, Price } from '@x402/core/types';
@@ -25,9 +24,9 @@ import {
   type AtumEscrowSourceAsset,
 } from './index';
 import {
-  allowAnyAsset,
   expectConfigError,
   httpRequest,
+  payerClient,
   pricedBase,
   pricedRequirement,
   rejectionOf,
@@ -524,9 +523,9 @@ for (const [label, serverConfig, second] of VARIANTS) {
       expect(advertised.accepts[0]!.asset).toBe(second.asset);
       expect(advertised.accepts[0]!.amount).toBe(capOf(X, second));
 
-      const client = allowAnyAsset(new x402Client()).register(
-        SOURCE_NETWORK,
+      const client = payerClient(
         new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
+        SOURCE_NETWORK,
       );
       const payload = JSON.parse(
         JSON.stringify(await client.createPaymentPayload(advertised)),
@@ -613,11 +612,10 @@ for (const [label, serverConfig, second] of VARIANTS) {
         const advertised = await advertiseBoth(server);
         expect(advertised.accepts[index]!.asset).toBe(token.asset);
 
-        const client = allowAnyAsset(
-          new x402Client((_version, requirements) => requirements[index]!),
-        ).register(
-          SOURCE_NETWORK,
+        const client = payerClient(
           new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
+          SOURCE_NETWORK,
+          (_version, requirements) => requirements[index]!,
         );
         const payload = JSON.parse(
           JSON.stringify(await client.createPaymentPayload(advertised)),

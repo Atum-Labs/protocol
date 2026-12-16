@@ -10,8 +10,8 @@
  * accept to its page (`extra.atumResource`), `GET /paid` unless another URL is given. These helpers run both, in
  * x402's order, so tests exercise the same shape a real payer receives.
  *
- * Also what differs between the supported `@x402/core` releases: {@link x402AtLeast} and
- * {@link allowAnyAsset}.
+ * {@link paymentRequiredFor} and {@link payerClient} build the two ends of a payment on the real
+ * `@x402/core` classes, and {@link x402AtLeast} tells the supported releases apart.
  *
  * Also the shared ways to capture a thrown or rejected error, and to assert one is the
  * config error a merchant would catch.
@@ -24,8 +24,15 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { expect } from 'vitest';
-import type { x402Client } from '@x402/core/client';
-import type { Network, PaymentRequirements, Price } from '@x402/core/types';
+import { x402Client } from '@x402/core/client';
+import { x402ResourceServer } from '@x402/core/server';
+import type {
+  Network,
+  PaymentRequired,
+  PaymentRequirements,
+  Price,
+  SchemeNetworkClient,
+} from '@x402/core/types';
 import {
   AtumEscrowConfigError,
   type AtumEscrowConfigErrorCode,
@@ -67,12 +74,22 @@ export interface SpendControlledClient {
   }): unknown;
 }
 
-/** Lets `client` pay in any token, for tests that are not about the payer's spend controls. */
-export function allowAnyAsset(client: x402Client): x402Client {
+/**
+ * A payer that pays on `network` through `scheme`, in any token: from 2.23 on, `x402Client` refuses
+ * every token until it is allowed. A test about the payer's spend controls builds its own client.
+ *
+ * @param select - which of a 402's options to pay; the first by default
+ */
+export function payerClient(
+  scheme: SchemeNetworkClient,
+  network: Network,
+  select?: ConstructorParameters<typeof x402Client>[0],
+): x402Client {
+  const client = new x402Client(select);
   if (x402AtLeast(23)) {
     (client as unknown as SpendControlledClient).setSpendControls({ allowedAssets: true });
   }
-  return client;
+  return client.register(network, scheme);
 }
 
 /** The route-level fields a merchant declares beside the price. */
@@ -163,6 +180,30 @@ export async function buildRequirement(
     requirement: accepts[0]!,
     extensions: (paymentRequiredResponse.extensions ?? {}) as Record<string, unknown>,
   };
+}
+
+/**
+ * The 402 the real resource server answers a GET for `url` with, offering one option.
+ *
+ * @param declaredExtensions - extensions the route declares itself
+ * @returns the 402, and the server that built it
+ */
+export async function paymentRequiredFor(
+  scheme: AtumEscrowServerScheme,
+  network: Network,
+  price: Price,
+  url: string,
+  declaredExtensions?: Record<string, unknown>,
+): Promise<{ server: x402ResourceServer; paymentRequired: PaymentRequired }> {
+  const server = new x402ResourceServer().register(network, scheme);
+  const paymentRequired = await server.createPaymentRequiredResponse(
+    [await pricedRequirement(scheme, price, network)],
+    { url },
+    undefined,
+    declaredExtensions,
+    httpRequest(url),
+  );
+  return { server, paymentRequired };
 }
 
 /** The request fields an Express handler exposes, as `@x402/express` reads them. */
