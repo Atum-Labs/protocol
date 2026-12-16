@@ -22,6 +22,9 @@ built (server) and how the `PAYMENT-SIGNATURE` payload is constructed and signed
 
 ## Install
 
+The commands below need a version of this package later than 0.7.0. Versions up to and including 0.7.0 work
+only with `@x402` 2.17.0: install every `@x402/*` package at exactly `2.17.0` with them.
+
 ```bash
 # Merchant (Express)
 pnpm add @atumlabs/x402-atum-escrow @x402/core@2.34.0 @x402/express@2.34.0
@@ -35,8 +38,9 @@ with the package; list `ethers` yourself when your own code imports it.
 
 ### Supported `@x402` versions
 
-This package works with `@x402/core` 2.17 to 2.34. Keep every `@x402/*` package in your project on
-one version in that range, so that your code and this package share a single copy of `@x402/core`.
+After version 0.7.0, this package works with `@x402/core` 2.17 to 2.34. Keep every `@x402/*` package
+in your project on one version in that range, so that your code and this package share a single copy
+of `@x402/core`.
 A payer should list `@x402/fetch` too: this package uses it, and a package manager left to choose can
 install a different version. That shows up as a type error on `wrapFetchWithAtumPayment`. Do not cast
 it away: an `x402HTTPClient` passed to it then throws at runtime, for some `402`s only after the payment
@@ -136,31 +140,13 @@ const config: AtumEscrowServerConfig = {
   // comes out of this budget, and only you can widen it.
   quoteDeadlineSeconds: 3,
   fulfillmentDeadlineSeconds: 300,
-  // The source chains you accept, keyed by CAIP-2 network. A single instance can serve
-  // EVM, Tron, and Solana sources at once; each signs its native deposit authorization.
+  // The source chain you accept, keyed by CAIP-2 network. For more, see "More source chains".
   sources: {
-    // EVM (Permit2 / EIP-712 deposit).
     'eip155:8453': { asset: '0x…baseUSDC', escrow: '0x…baseEscrow', symbol: 'USDC', decimals: 6 },
-    // Tron (TIP-712 deposit; base58 addresses).
-    'tron:mainnet': { asset: 'T…usdt', escrow: 'T…tronEscrow', symbol: 'USDT', decimals: 6 },
-    // Solana (Ed25519 deposit; base58 addresses + the escrow signature-domain).
-    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': {
-      asset: '…mint',
-      escrow: '…solEscrow',
-      symbol: 'USDC',
-      decimals: 6,
-      svmSignatureClusterId: 'mainnet',
-      svmSignatureDomainVersion: 5,
-    },
   },
 };
 
-// Register every source network: the default covers EVM networks only.
-const server = registerAtumEscrowScheme(
-  new x402ResourceServer(facilitatorClient),
-  config,
-  Object.keys(config.sources) as Network[],
-);
+const server = registerAtumEscrowScheme(new x402ResourceServer(facilitatorClient), config);
 
 // One accepts[] entry per source option, from the same config.
 const accepts = Object.entries(config.sources).map(([network, source]) => ({
@@ -174,9 +160,60 @@ const accepts = Object.entries(config.sources).map(([network, source]) => ({
 app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 ```
 
-Without the third argument, `registerAtumEscrowScheme` registers under the `eip155:*` wildcard, which
-covers EVM networks only. A route that offers a Tron or Solana source then has no scheme for that
-network, and the server exits at startup.
+### More source chains
+
+`reserver` and `releaser` belong to the source chain, and one config holds one of each. Use one config
+per source chain, with the addresses `GET /v1/defaults` returns for that chain. This example adds Tron
+and Solana, and replaces `server` and `accepts` above:
+
+```ts
+const tronConfig: AtumEscrowServerConfig = {
+  ...config,
+  reserver: 'T…reserver',
+  releaser: 'T…releaser',
+  sources: {
+    'tron:mainnet': { asset: 'T…usdt', escrow: 'T…tronEscrow', symbol: 'USDT', decimals: 6 },
+  },
+};
+
+const solanaConfig: AtumEscrowServerConfig = {
+  ...config,
+  reserver: '…solReserver',
+  releaser: '…solReleaser',
+  sources: {
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': {
+      asset: '…mint',
+      escrow: '…solEscrow',
+      symbol: 'USDC',
+      decimals: 6,
+      svmSignatureClusterId: 'mainnet',
+      svmSignatureDomainVersion: 5,
+    },
+  },
+};
+
+const configs = [config, tronConfig, solanaConfig];
+
+const server = new x402ResourceServer(facilitatorClient);
+for (const c of configs) {
+  registerAtumEscrowScheme(server, c, Object.keys(c.sources) as Network[]);
+}
+
+const accepts = configs.flatMap((c) =>
+  Object.entries(c.sources).map(([network, source]) => ({
+    scheme: 'atum-escrow',
+    network: network as Network,
+    payTo: source.escrow,
+    price: atumEscrowPrice(c),
+    maxTimeoutSeconds: 60,
+  })),
+);
+```
+
+Pass the network as the third argument for every config. The default, `eip155:*`, covers EVM networks
+only: a Tron or Solana source without its own registration makes the server exit at startup. Two
+configs registered under the same network, the default included, overwrite each other. With another
+chain's `reserver` or `releaser`, payers refuse to pay.
 
 ### Facilitator timeout
 
