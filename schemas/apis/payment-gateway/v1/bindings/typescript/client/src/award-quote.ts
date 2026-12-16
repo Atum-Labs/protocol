@@ -36,6 +36,7 @@ import type { ChainDefaults } from './chain-adapters';
 import {
   assertQuoteDepositHashVersion,
   directDepositSourceChainId,
+  IF_FUNDED,
 } from './direct-deposit-request';
 import type {
   AwardedQuote,
@@ -131,17 +132,7 @@ export function readQuoteInputs(params: {
       "payment-gateway-client: the quote's source.account is not the quote request's",
     );
   }
-  const awardDeadline =
-    typeof fq.award_deadline === 'string' ? Date.parse(fq.award_deadline) : Number.NaN;
-  if (Number.isNaN(awardDeadline)) {
-    throw new Error("payment-gateway-client: the quote's award_deadline is not a timestamp");
-  }
-  // The gateway replays a re-sent award even after the deadline.
-  if (!isAwarded(quote) && awardDeadline <= params.now) {
-    throw new Error(
-      `payment-gateway-client: the quote's award_deadline ${String(fq.award_deadline)} has passed`,
-    );
-  }
+  assertAwardOpen(quote, params.now);
   if (typeof fq.source_amount !== 'string' || !POSITIVE_DECIMAL_UINT.test(fq.source_amount)) {
     throw new Error(
       "payment-gateway-client: the quote's source_amount is not a decimal integer above zero",
@@ -179,6 +170,20 @@ export function readQuoteInputs(params: {
   };
 }
 
+function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
+  const deadline: unknown = quote.fulfillment_quote.award_deadline;
+  const awardDeadline = typeof deadline === 'string' ? Date.parse(deadline) : Number.NaN;
+  if (Number.isNaN(awardDeadline)) {
+    throw new Error("payment-gateway-client: the quote's award_deadline is not a timestamp");
+  }
+  // The gateway replays a re-sent award even after the deadline.
+  if (!isAwarded(quote) && awardDeadline <= now) {
+    throw new Error(
+      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed`,
+    );
+  }
+}
+
 function isAwarded(quote: Quote | AwardedQuote): boolean {
   return 'awarded_payment_id' in quote && Boolean(quote.awarded_payment_id);
 }
@@ -198,6 +203,7 @@ export function assertFundable(params: {
         'deriveDirectDeposit gives back the deposit its award names',
     );
   }
+  assertAwardOpen(params.quote, params.now);
   const deadline = params.quoteRequest.fulfillment_deadline;
   if (!(Date.parse(deadline) > params.now)) {
     throw new Error(
@@ -253,11 +259,12 @@ export function assertNotGatewaySelector(
   selector: string,
   gatewaySelector: string,
   named: string = selector,
+  mayBeFunded = false,
 ): void {
   if (sameAccount(namespace, selector, gatewaySelector)) {
     throw new Error(
       `payment-gateway-client: quote_selector ${named} is the gateway's own selector, which ` +
-        'signs no award; name the depositor or your own account',
+        `signs no award${mayBeFunded ? `. ${IF_FUNDED}` : '; name the depositor or your own account'}`,
     );
   }
 }
@@ -287,6 +294,8 @@ export function checkDirectDeposit(params: {
   quote: Quote | AwardedQuote;
   inputs: AwardInputs;
   chainDefaults: ChainDefaults;
+  /** The caller may have funded the deposit, so a refusal must not lead it to fund another. */
+  mayBeFunded: boolean;
 }): DirectDeposit {
   const { inputs, chainDefaults } = params;
   if (inputs.directDeposit === undefined) {
@@ -295,8 +304,21 @@ export function checkDirectDeposit(params: {
         'to fund: awardQuote signs its deposit',
     );
   }
-  assertNotGatewaySelector(inputs.namespace, inputs.selector, chainDefaults.quoteSelector);
-  assertQuoteDepositHashVersion(chainDefaults.directDepositRequestHashVersion, inputs.chainId);
+  // An accepted award is replayed as the gateway stored it, whatever its defaults say now.
+  if (!isAwarded(params.quote)) {
+    assertNotGatewaySelector(
+      inputs.namespace,
+      inputs.selector,
+      chainDefaults.quoteSelector,
+      inputs.selector,
+      params.mayBeFunded,
+    );
+    assertQuoteDepositHashVersion(
+      chainDefaults.directDepositRequestHashVersion,
+      inputs.chainId,
+      params.mayBeFunded,
+    );
+  }
   buildReserveMessage(directReserveInput(params, inputs.directDeposit));
   return inputs.directDeposit;
 }
@@ -317,7 +339,7 @@ export async function signDirectDepositAward(params: {
   selectorSigner?: SenderSigner;
   chainDefaults: ChainDefaults;
 }): Promise<{ request: AwardRequest; paymentId: string }> {
-  const deposit = checkDirectDeposit(params);
+  const deposit = checkDirectDeposit({ ...params, mayBeFunded: true });
   const signer = params.selectorSigner ?? params.depositorSigner;
   if (!signer) throw selectorSignerMissing(params.inputs.selector);
   return {

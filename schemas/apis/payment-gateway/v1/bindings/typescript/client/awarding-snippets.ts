@@ -131,14 +131,19 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 
-  const { paymentId, response } = await client.awardQuote({
+  const { response } = await client.awardQuote({
     requestId: 'award-order-1234',
     quoteRequestId: opened.quote_request_id,
     quoteRequest,
     quote: chosen,
     selectorSigner: createSenderSigner('eip155:42431', { privateKey: process.env.SELECTOR_KEY! }),
   });
-  console.log(paymentId === deposit.depositId, response.status);
+  if (response.payment_id !== deposit.depositId) {
+    throw new Error(
+      'the gateway named another deposit: refund yours, and do not fund again before',
+    );
+  }
+  console.log(response.status);
   return storedQuoteRequest;
 }
 

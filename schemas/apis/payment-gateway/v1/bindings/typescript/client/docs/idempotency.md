@@ -289,7 +289,15 @@ names the deposit (see [Funding the deposit yourself](awarding.md#funding-the-de
 - A repeated `directDeposit` reverts, because the escrow accepts each `deposit_nonce` once per
   account. Before you retry a funding call you lost track of, check whether the first one landed.
 - To retry an award, call `awardQuote` again with the same `requestId`. It names the same deposit
-  every time.
+  every time, so `response.payment_id` is always `deposit.depositId`. If it is not, the payment does
+  not hold your deposit: take it back with `refundUnreserved`.
+- If you sent an award and got no answer, read `getQuoteRequestStatus` before you refund or award
+  another quote. If a quote carries `awarded_payment_id`, the award was accepted: retry with that
+  quote, or follow that payment. Do not refund while that payment can still settle.
+- If the payment of an accepted award failed, take the deposit back with `refundUnreserved`. It
+  cannot pay another quote of this quote request, which stays awarded.
+- If `refundUnreserved` reverts because a settler reserved the deposit, do not fund again: contact
+  support with the award's `request_id` and `deposit.depositId`.
 - A deposit you did not award stays in the escrow. Award another open quote of the same quote
   request, or take it back with `refundUnreserved`. For a new quote request, use a new
   `request_id`, a new `deposit_nonce` and a new deposit.

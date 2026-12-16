@@ -2987,7 +2987,9 @@ export type $OpenApiTs = {
                  * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
                  * before making any deposit because it could no longer pay the chosen quote out. The quote
                  * request stays awarded, so open a new quote request; re-sending the same award answers
-                 * `200` with `status` `failed` and `idempotent_replay` `true`.
+                 * `200` with `status` `failed` and `idempotent_replay` `true`. A direct deposit you funded
+                 * cannot pay another quote of this quote request: the payer takes it back with
+                 * `refundUnreserved`.
                  *
                  */
                 422: ErrorResponse;

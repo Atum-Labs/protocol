@@ -123,6 +123,9 @@ It refuses these before it signs anything:
   its `source.account` must be this body's;
 - a quote whose `award_deadline` has passed, unless it carries `awarded_payment_id` (see
   [Retries](#retries));
+- for a direct deposit, a `quote_selector` that is the gateway's own, or a gateway that does not
+  publish depositRequestHash version 2 for direct deposits, unless the quote carries
+  `awarded_payment_id`;
 - a quote whose `source_amount` is above the request's `max_source_amount`;
 - a quote request that names no `quote_selector`, or a blank one;
 - a quote request that names another account as `quote_selector`, when no `selectorSigner` is
@@ -145,7 +148,8 @@ use a value you do not use there, such as an `award-` prefix.
 
 The gateway answers a re-sent award even after the quote's `award_deadline`. To retry then, pass the
 quote as `getQuoteRequestStatus` lists it: the awarded quote carries `awarded_payment_id`, and
-`awardQuote` skips its deadline check.
+`awardQuote` skips its deadline check, and for a direct deposit the checks against
+`GET /v1/defaults`.
 
 `paymentId` is the id the escrow gives the deposit this call signed, or the direct deposit the payer
 funded. It equals `response.payment_id`, except on a retry whose first attempt signed a different
@@ -225,14 +229,17 @@ while (!(await isFunded())) {
 }
 
 // 4. Award it before its award_deadline. No depositorSigner: the deposit is already made.
-const { paymentId, response } = await client.awardQuote({
+const { response } = await client.awardQuote({
   requestId: 'award-order-1234',
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
   selectorSigner: createSenderSigner('eip155:42431', { privateKey: process.env.SELECTOR_KEY! }),
 });
-console.log(paymentId === deposit.depositId, response.status);
+if (response.payment_id !== deposit.depositId) {
+  throw new Error('the gateway named another deposit: refund yours, and do not fund again before');
+}
+console.log(response.status);
 ```
 
 - **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
@@ -246,7 +253,12 @@ console.log(paymentId === deposit.depositId, response.status);
   `deposit.unreservedHash` once the deposit exists, and zero before.
 - **Award as soon as the deposit is mined, before the quote's `award_deadline`**, for example a
   minute after the settler's bid. Do not wait for finality: the settler decides how long it waits
-  before it pays out. If you miss the deadline, award another open quote or refund the deposit.
+  before it pays out. If the deadline passes before you send an award, award another open quote or
+  refund the deposit.
+- **Check that `response.payment_id` is `deposit.depositId`.** Signing again does not change the
+  deposit, so the two are always equal. If they differ, the payment does not hold your deposit: take
+  it back with `refundUnreserved`. If that reverts because a settler reserved it, do not fund again:
+  contact support with the award's `request_id` and `deposit.depositId`.
 - **The deposit is exactly `maxSourceAmount`.** The payment is charged the quote's `source_amount`,
   and the rest goes back to the payer when the settler reserves the deposit.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
@@ -265,11 +277,21 @@ source chain's defaults (`fetchChainDefaults`) with that `escrowContract` in
 `resolvedDefaults.source`. The deposit and the award take the escrow from the quote request. Leave
 `resolvedDefaults` out of `prepareQuoteDeposit`, so it checks that escrow against `GET /v1/defaults`.
 
-**If the quote expires after you funded**, award another open quote of the same quote request: the
+**If you sent an award and got no answer**, do not refund and do not award another quote yet. Read
+`getQuoteRequestStatus` first. If a quote carries `awarded_payment_id`, the award was accepted:
+retry it with that quote and the same `requestId`, or follow that payment. If none does, send the
+same award again, or, once its `award_deadline` has passed, continue as below.
+
+**If the quote expires before you award it**, award another open quote of the same quote request: the
 deposit does not name a quote, so it pays any of them. If none is left, take the deposit back from
 the payer's account with the escrow's `refundUnreserved`, as
 [Getting the deposit back](../README.md#funding-the-deposit-yourself) shows. Nothing returns it on
-its own. Once an award was accepted, refund only after its payment has failed. See
+its own. A refund races a settler's reservation, and whichever lands first wins.
+
+**Once an award was accepted**, refund only after its payment has failed. The quote request stays
+awarded, so the deposit cannot pay another of its quotes: take it back, then open a new quote request
+with a new `depositNonce`. If `refundUnreserved` reverts because a settler reserved the deposit, do
+not fund again: contact support with the `payment_id`. See
 [Direct deposits for a quote](idempotency.md#direct-deposits-for-a-quote) for retries.
 
 ### Presenting your identity

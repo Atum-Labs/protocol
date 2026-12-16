@@ -437,6 +437,28 @@ describe('prepareQuoteDeposit', () => {
     ).rejects.toThrow(/award_deadline .* has passed/);
   });
 
+  it.each<[string, number]>([
+    ['award_deadline', 60],
+    ['fulfillment_deadline', 86_400],
+  ])(
+    'returns no deposit when the %s passes while the defaults load',
+    async (name, awardWithinSeconds) => {
+      const quoteRequest = await client.prepareQuoteRequest(terms());
+      const chosen = quote(quoteRequest, { awardWithinSeconds });
+      const deadline = Date.parse(
+        name === 'award_deadline'
+          ? (chosen.fulfillment_quote.award_deadline as string)
+          : quoteRequest.fulfillment_deadline,
+      );
+      const sent = gateway.requests.length;
+      const now = () => (gateway.requests.length > sent ? deadline : deadline - 1);
+      await expect(
+        client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: chosen, now })),
+      ).rejects.toThrow(new RegExp(`${name} .* has passed`));
+      expect(gateway.requests).toHaveLength(sent + 1);
+    },
+  );
+
   it('checks against resolvedDefaults with no network call', async () => {
     const quoteRequest = await client.prepareQuoteRequest(terms());
     const sent = gateway.requests.length;
@@ -587,6 +609,50 @@ describe('awardQuote for a direct deposit', () => {
     expect(awards()).toHaveLength(1);
   });
 
+  it.each([1, undefined, 3])(
+    'replays an awarded quote when the gateway publishes version %s by then',
+    async (version) => {
+      const quoteRequest = await client.prepareQuoteRequest(terms());
+      const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+      published = version;
+      const { paymentId } = await client.awardQuote(
+        awardParams(quoteRequest, {
+          quote: { ...quote(quoteRequest), awarded_payment_id: deposit.depositId },
+        }),
+      );
+      expect(paymentId).toBe(deposit.depositId);
+      expect(awards()).toHaveLength(1);
+    },
+  );
+
+  it("replays an awarded quote when the gateway's selector is the quote's by then", async () => {
+    const quoteRequest = await client.prepareQuoteRequest(terms());
+    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    await client.awardQuote(
+      awardParams(quoteRequest, {
+        quote: { ...quote(quoteRequest), awarded_payment_id: deposit.depositId },
+        resolvedDefaults: resolved({ quoteSelector: depositorWallet.address }),
+      }),
+    );
+    expect(awards()).toHaveLength(1);
+  });
+
+  it.each([1, undefined, 3])(
+    'tells a payer that may have funded not to fund again when the gateway publishes version %s',
+    async (version) => {
+      const quoteRequest = await client.prepareQuoteRequest(terms());
+      published = version;
+      // As getQuoteRequestStatus lists a quote that is not awarded.
+      const unawarded = { ...quote(quoteRequest), awarded_payment_id: null };
+      const award = client.awardQuote(awardParams(quoteRequest, { quote: unawarded }));
+      await expect(award).rejects.toThrow('do not fund again: read getQuoteRequestStatus');
+      await expect(award).rejects.not.toThrow('prepareDirectDepositRequest');
+      await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.not.toThrow(
+        'do not fund again',
+      );
+    },
+  );
+
   it('uses the escrow named in resolvedDefaults for the body, the deposit and the reserve', async () => {
     listedEscrows = [PUBLISHED_ESCROW, NAMED_ESCROW];
     const source = resolved({ escrowContract: NAMED_ESCROW });
@@ -628,6 +694,12 @@ describe('refusals shared by prepareQuoteDeposit and awardQuote', () => {
       quote_selector: GATEWAY_SELECTOR,
     };
     await expectBothRefuse(quoteRequest, {}, "is the gateway's own selector");
+    await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.toThrow(
+      'name the depositor or your own account',
+    );
+    await expect(client.awardQuote(awardParams(quoteRequest))).rejects.toThrow(
+      'do not fund again: read getQuoteRequestStatus',
+    );
   });
 
   it('refuse a quote above max_source_amount, and accept one at it', async () => {

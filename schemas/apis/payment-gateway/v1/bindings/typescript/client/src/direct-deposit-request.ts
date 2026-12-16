@@ -71,13 +71,16 @@ export function directDepositSourceChainId(sourceAsset: string): bigint {
  *
  * - `gateway_version`: you passed a version and the gateway publishes another. Leave
  *   `depositRequestHashVersion` unset to follow the gateway. For a quote, the gateway publishes
- *   version 1: pay without a quote request, with `prepareDirectDepositRequest`.
+ *   version 1: before you fund, pay without a quote request, with `prepareDirectDepositRequest`.
  * - `version_unpublished`: the gateway publishes no version and you passed none. Pass the version
  *   the gateway's operator gives you. For a quote, there is none to pass: pay with
  *   `prepareDirectDepositRequest`, or, when you pass `resolvedDefaults`, include
  *   `directDepositRequestHashVersion`.
  * - `version_unknown`: the gateway publishes a version this build cannot commit. Upgrade the
  *   client.
+ *
+ * When `awardQuote` reports one of the last three, you may have funded the deposit already: do not
+ * fund another. `detail` says how to find out whether the quote was awarded.
  */
 export type DirectDepositClientReason =
   DirectDepositReason | 'gateway_version' | 'version_unpublished' | 'version_unknown';
@@ -168,36 +171,53 @@ export function resolveDirectDepositHashVersion(
   return published;
 }
 
+/** What to do with a deposit that may be funded when its award is refused before it is sent. */
+export const IF_FUNDED =
+  'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a quote ' +
+  'carries awarded_payment_id, retry the award with that quote and the same requestId; if none ' +
+  'does, take the deposit back with refundUnreserved';
+
 /**
  * Refuses a direct deposit for a quote unless the gateway derives direct deposits at
- * depositRequestHash version 2, the one that commits the quoted terms.
+ * depositRequestHash version 2, the one that commits the quoted terms. With `mayBeFunded`, the
+ * refusal says what to do with the deposit instead of naming another way to pay.
  */
-export function assertQuoteDepositHashVersion(published: unknown, sourceChainId: string): void {
+export function assertQuoteDepositHashVersion(
+  published: unknown,
+  sourceChainId: string,
+  mayBeFunded = false,
+): void {
   if (published === 2) return;
+  const ifFunded = mayBeFunded ? `. ${IF_FUNDED}` : '';
   if (published === undefined || published === null) {
     throw new DirectDepositError(
       'version_unpublished',
       `a direct deposit for a quote commits depositRequestHash version 2, and the defaults of ` +
         `${sourceChainId} name no version: if you pass resolvedDefaults, include ` +
-        'directDepositRequestHashVersion as the gateway publishes it',
+        `directDepositRequestHashVersion as the gateway publishes it${ifFunded}`,
     );
   }
   if (published === 1) {
     throw new DirectDepositError(
       'gateway_version',
       `a direct deposit for a quote commits depositRequestHash version 2, but the gateway derives ` +
-        `direct deposits from ${sourceChainId} at version 1: use prepareDirectDepositRequest`,
+        `direct deposits from ${sourceChainId} at version 1` +
+        (mayBeFunded ? ifFunded : ': use prepareDirectDepositRequest'),
     );
   }
-  throw unknownGatewayVersion(published, sourceChainId);
+  throw unknownGatewayVersion(published, sourceChainId, ifFunded);
 }
 
-function unknownGatewayVersion(published: unknown, sourceChainId: string): DirectDepositError {
+function unknownGatewayVersion(
+  published: unknown,
+  sourceChainId: string,
+  ifFunded = '',
+): DirectDepositError {
   return new DirectDepositError(
     'version_unknown',
     `the gateway derives direct deposits from ${sourceChainId} at version ` +
       `${describeValue(published)}, which this build cannot commit: upgrade ` +
-      '@atumlabs/payment-gateway-client',
+      `@atumlabs/payment-gateway-client${ifFunded}`,
   );
 }
 

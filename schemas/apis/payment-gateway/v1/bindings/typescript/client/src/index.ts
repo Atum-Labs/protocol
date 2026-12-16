@@ -1847,24 +1847,26 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * (`encodeDirectDepositCalldata`). Once the deposit is mined, award the quote with
    * {@link awardQuote}, before its `award_deadline`. Do not wait for finality: the settler decides
    * how long it waits before it pays out. The deposit does not name the quote: every quote of the
-   * quote request gives the same deposit, so if the chosen one expires, award another without
-   * funding again.
+   * quote request gives the same deposit, so if the chosen one expires before you award it, award
+   * another without funding again.
    *
    * @throws `DirectDepositError` when the gateway does not derive direct deposits at
    *   depositRequestHash version 2, the only version a quote's deposit commits.
    */
   async prepareQuoteDeposit(params: PrepareQuoteDepositParams): Promise<PreparedQuoteDeposit> {
-    const now = (params.now ?? Date.now)();
-    const inputs = readQuoteInputs({ ...params, now });
-    assertFundable({ ...params, now });
+    const now = params.now ?? Date.now;
+    const inputs = readQuoteInputs({ ...params, now: now() });
+    assertFundable({ ...params, now: now() });
     const chainDefaults =
       params.resolvedDefaults ?? (await this.fetchChainDefaults(inputs.chainId));
-    const deposit = checkDirectDeposit({ ...params, inputs, chainDefaults });
+    const deposit = checkDirectDeposit({ ...params, inputs, chainDefaults, mayBeFunded: false });
     assertListedEscrow(
       inputs.namespace,
       params.quoteRequest.escrow_contract_address,
       chainDefaults,
     );
+    // Again after the fetch, which can outlast the quote.
+    assertFundable({ ...params, now: now() });
     return { deposit, depositRequestHashVersion: 2 };
   }
 
@@ -1987,7 +1989,8 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    *
    * Reuse the same `requestId` to retry an award: the gateway answers with the original payment.
    * After the `award_deadline`, retry with the quote as `getQuoteRequestStatus` lists it: a quote
-   * that carries `awarded_payment_id` skips the deadline check.
+   * that carries `awarded_payment_id` skips the deadline check, and for a direct deposit the checks
+   * against the chain's defaults.
    *
    * @example
    * ```ts
@@ -2253,6 +2256,11 @@ export interface AwardQuoteResult {
    * escrow knows it by. It equals
    * `response.payment_id`, except on an idempotent replay of an award first signed with a
    * different signature: then track `response.payment_id`, the original award's payment.
+   *
+   * For a direct deposit the two are always equal, because signing again does not change the
+   * deposit. If they differ, the payment does not hold the deposit the payer funded: take it back
+   * with `refundUnreserved`. If that reverts because a settler reserved the deposit, do not fund
+   * again: contact support with the award's `request_id` and the deposit id.
    */
   paymentId: string;
   response: PaymentResponse;
