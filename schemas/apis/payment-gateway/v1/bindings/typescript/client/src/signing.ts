@@ -91,11 +91,13 @@ export {
   DEFAULT_RETRY_AFTER_MS,
   DEFAULT_MAX_WAIT_MS,
 } from './session-token';
+export { createTurnkeySessionSigner } from './signers';
 export type {
   SessionNonce,
   SignedSessionPresentation,
   SignSessionPresentationOptions,
   SessionSigner,
+  SessionTypedDataSigner,
   RequestSessionTokenOptions,
   SessionToken,
   SessionFetch,

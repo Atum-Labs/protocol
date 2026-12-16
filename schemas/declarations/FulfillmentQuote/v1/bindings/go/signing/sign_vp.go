@@ -157,6 +157,33 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 	})
 }
 
+// SignSessionPresentationTyped signs a session presentation, the undeclared VerifiablePresentation
+// an authorization service exchanges for a session token, in the typed form a key behind a
+// typed-data policy signs: the signature is over the EIP-712 digest of
+// AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}
+// (lddataintegrity.SessionPresentationTypedDigest), domain, challenge and holder being opts.Domain,
+// opts.Challenge and opts.Holder. The proof options and the wire shape are the raw form's.
+// VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
+//
+// The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
+// accepts signatures from (VerifyVPOptions.ContractHolderSignature); this function does not compare
+// the two. A session presentation declares no type, so opts.DeclarationType must be empty.
+func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
+	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	return SignSessionPresentationTypedWithCreatedString(vcs, signer, opts, createdStr)
+}
+
+// SignSessionPresentationTypedWithCreatedString is SignSessionPresentationTyped with proof.created
+// forwarded verbatim (the conformance generator pins it). opts.Created is ignored.
+func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string) ([]byte, error) {
+	if opts.DeclarationType != "" {
+		return nil, fmt.Errorf("SignVP: a session presentation declares no type; DeclarationType is %q", opts.DeclarationType)
+	}
+	return signVP(vcs, signer, opts, createdStr, func(hash HashResult) ([]byte, error) {
+		return lddataintegrity.SessionPresentationTypedProofDigest(opts.Domain, opts.Challenge, opts.Holder)(hash.ProofHash, hash.DocHash)
+	})
+}
+
 // signVP is the core both forms share; digestOf picks the 32-byte digest the signer signs from
 // the envelope's hashes.
 func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string, digestOf func(HashResult) ([]byte, error)) ([]byte, error) {

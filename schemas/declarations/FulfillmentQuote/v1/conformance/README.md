@@ -322,6 +322,37 @@ Each language verifies the other's. The EIP-712 encoding is hand-written in Go a
 `TypedDataEncoder` in TS, and both pin the same digest vectors (`payment_request_proof_test.go`,
 `payment-request-proof.test.ts`).
 
+## Typed session presentation fixtures
+
+The session presentation is the undeclared VerifiablePresentation an authorization service
+exchanges for a session token. Its typed form is the same `EcdsaSecp256k1RecoverySignature2020`
+proof, signed over the EIP-712 digest of `AtumSessionPresentation{domain, challenge, holder,
+proofHash, docHash}` under the chainless "Atum Session" domain (verifying contract
+`0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA`, the last 20 bytes of keccak256("atum.session.v1")).
+proofHash and docHash are the hashes the raw form signs; domain, challenge and holder repeat, in
+plaintext, values those hashes already bind, so a key's signing policy can pin the environment and
+the holder. A verifier rebuilds them from the presentation it verifies.
+
+The form is accepted only where the verifier opts in (`AcceptSessionPresentationTypedProof` /
+`acceptSessionPresentationTypedProof`), and only for an undeclared presentation: never for a
+PaymentRequestEnvelope or a FulfillmentQuoteEnvelope.
+
+A contract wallet can be the holder. When no form's signer is the holder, a verifier that supplies
+`ContractHolderSignature` / `contractHolderSignature` asks whether the contract the holder names
+accepts the signature (EIP-1271), offering it the session typed digest and nothing else. The
+contract-holder fixtures name `did:pkh:eip155:1:0x000000000000000000000000000000000000c0de`, which
+no key derives to; the tests stand in for it with a verifier that accepts a signature by Hardhat #0.
+
+| File | Holder | Signed by |
+|---|---|---|
+| `secp256k1-typed-go-session-vp.json` | Hardhat #0 | Go (`SignSessionPresentationTypedWithCreatedString`) |
+| `secp256k1-typed-ts-session-vp.json` | Hardhat #0 | TS (`signSessionPresentationWithTypedDataSigner`, ethers `Wallet.signTypedData`) |
+| `secp256k1-typed-go-session-vp-contract-holder.json` | contract wallet | Go, Hardhat #0 signing for it |
+| `secp256k1-typed-ts-session-vp-contract-holder.json` | contract wallet | TS, Hardhat #0 signing for it |
+
+Each language verifies the other's, and both pin the same digest vectors
+(`session_presentation_proof_test.go`, `session-presentation-proof.test.ts`).
+
 ## Known-to-atum v2 credential fixtures
 
 Credentials issued under `https://schemas.atum.xyz/credentials/known-to-atum/v2`,

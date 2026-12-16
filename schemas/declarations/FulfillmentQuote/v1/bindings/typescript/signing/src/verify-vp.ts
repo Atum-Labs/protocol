@@ -58,7 +58,10 @@ import type { Options } from "jsonld";
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedDigest,
-  recoverSecp256k1ProofSignerFrom,
+  recoverSecp256k1ProofSignerForm,
+  recoverSecp256k1Signer,
+  sessionPresentationTypedDigest,
+  sessionPresentationTypedProofDigest,
   settlerProofTypedDigest,
   type TypedProofDigest,
   verifyEd25519Proof,
@@ -223,7 +226,45 @@ export interface VerifyVPOptions {
   // form or `SettlerProof`, as before. A verifier of originator envelopes sets it; nothing else
   // should. Mirror of Go VerifyVPOptions.AcceptPaymentRequestEnvelopeTypedProof.
   acceptPaymentRequestEnvelopeTypedProof?: boolean;
+  // Also accept a secp256k1 holder proof in the typed form a key behind a typed-data policy signs to
+  // sign in: a signature over the EIP-712 digest of AtumSessionPresentation{domain, challenge,
+  // holder, proofHash, docHash}, with domain, challenge and holder rebuilt from the presentation
+  // being verified. Taken only for an undeclared presentation (its signed `type` is
+  // VerifiablePresentation alone), as a session presentation is. Mirror of Go
+  // VerifyVPOptions.AcceptSessionPresentationTypedProof.
+  acceptSessionPresentationTypedProof?: boolean;
+  // Lets a contract wallet be the holder: when the holder is a did:pkh:eip155 account that no
+  // accepted form's signer matches, it is asked whether that contract accepts the signature over
+  // the session typed digest (EIP-1271). Consulted only with acceptSessionPresentationTypedProof and
+  // an undeclared presentation, and only ever offered the session typed digest. Without it a
+  // contract holder is refused. Mirror of Go VerifyVPOptions.ContractHolderSignature.
+  contractHolderSignature?: ContractSignatureVerifier;
 }
+
+/**
+ * Answers whether a contract wallet accepts a signature over a digest, as EIP-1271's
+ * isValidSignature(digest, signature) does on the chain the holder names. chain is the holder's
+ * CAIP-2 network ("eip155:<chain id>"), contract its 0x address as the holder DID writes it, sig the
+ * 65-byte r || s || v the proof carries. Throwing leaves the presentation unverified
+ * (ContractSignatureUnavailableError). Mirror of Go ContractSignatureVerifier.
+ */
+export type ContractSignatureVerifier = (
+  chain: string,
+  contract: string,
+  digest: Uint8Array,
+  sig: Uint8Array
+) => Promise<boolean> | boolean;
+
+/** The contract holder's verifier could not answer: the presentation is unverified, not invalid. */
+export class ContractSignatureUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "ContractSignatureUnavailableError";
+  }
+}
+
+/** The form of the holder proof that verified. Mirror of Go VPResult.ProofForm. */
+export type ProofForm = "raw" | "settler_typed" | "payment_request_typed" | "session_typed";
 
 export interface VPResult {
   // Bare did:pkh URI parsed from envelope.holder (no #fragment).
@@ -263,6 +304,12 @@ export interface VPResult {
   // positive signal: crypto verification was exercised. Mirrors
   // the Go canonical's `VCProofsVerifiedCount` field.
   vcProofsVerifiedCount: number;
+  // The form of the holder proof that verified: "raw" for every ed25519 proof and a secp256k1 proof
+  // over keccak256(proofHash || docHash), else the typed form. Mirror of Go VPResult.ProofForm.
+  proofForm: ProofForm;
+  // True when the holder is a contract wallet whose acceptance contractHolderSignature confirmed;
+  // signerAddress is then the key that signed for it. Mirror of Go VPResult.ContractHolder.
+  contractHolder: boolean;
 }
 
 // verifyVP cryptographically verifies a FulfillmentQuoteEnvelope's holder
@@ -508,21 +555,53 @@ async function verifyVPSecp256k1(
   // envelope may be signed in the settler identity form. An originator's, one declaring
   // PaymentRequestEnvelope, never is: it takes only the payer's PaymentRequestEnvelopeProof form,
   // and only where the caller accepts it. Mirror of the Go verifyVPSecp256k1.
+  // A session presentation (undeclared) may also be signed in the session form, where the caller
+  // accepts it.
   const declared = Array.isArray(doc.type) && (doc.type as unknown[]).includes(PAYMENT_REQUEST_ENVELOPE_TYPE);
-  const typed: TypedProofDigest[] = !declared
-    ? [settlerProofTypedDigest]
-    : options.acceptPaymentRequestEnvelopeTypedProof === true
-      ? [paymentRequestEnvelopeProofTypedDigest]
-      : [];
-  const recovered = recoverSecp256k1ProofSignerFrom(hashes, signature, (a) =>
-    matchesSecp256k1DID(a, holder), typed
-  ).toLowerCase();
+  const domain = stringField(proof, "domain");
+  const challenge = stringField(proof, "challenge");
+  const session = options.acceptSessionPresentationTypedProof === true && undeclaredPresentation(doc.type);
+  const forms: ProofForm[] = [];
+  const typed: TypedProofDigest[] = [];
+  if (!declared) {
+    forms.push("settler_typed");
+    typed.push(settlerProofTypedDigest);
+    if (session) {
+      forms.push("session_typed");
+      typed.push(sessionPresentationTypedProofDigest(domain, challenge, holder));
+    }
+  } else if (options.acceptPaymentRequestEnvelopeTypedProof === true) {
+    forms.push("payment_request_typed");
+    typed.push(paymentRequestEnvelopeProofTypedDigest);
+  }
+  const got = recoverSecp256k1ProofSignerForm(hashes, signature, (a) => matchesSecp256k1DID(a, holder), typed);
+  let recovered = got.signer.toLowerCase();
+  let proofForm: ProofForm = got.form >= 0 ? forms[got.form] : "raw";
+  let contractHolder = false;
 
   // Bind the recovered
   // signer to envelope.Holder. Without this, the only identity check
   // is two caller-supplied labels (envelope.Holder vs ExpectedHolder),
   // which an attacker controls both sides of.
-  signerMatchesHolderSecp256k1(recovered, holder);
+  //
+  // When no form's signer is the holder, a session presentation's holder may still be a contract
+  // wallet that accepts the session-form signature (EIP-1271). Only the session typed digest is
+  // offered to it.
+  if (!matchesSecp256k1DID(recovered, holder)) {
+    if (!session || options.contractHolderSignature === undefined) {
+      signerMatchesHolderSecp256k1(recovered, holder);
+    }
+    recovered = await verifyContractHolder(
+      hashes,
+      signature,
+      domain,
+      challenge,
+      holder,
+      options.contractHolderSignature as ContractSignatureVerifier
+    );
+    proofForm = "session_typed";
+    contractHolder = true;
+  }
 
   const { accepted, passThrough, vcProofsVerifiedCount } = await applyVCPolicies(doc, options, holder);
 
@@ -536,7 +615,54 @@ async function verifyVPSecp256k1(
     attestedClaims: accepted,
     passThroughClaims: passThrough,
     vcProofsVerifiedCount,
+    proofForm,
+    contractHolder,
   };
+}
+
+// undeclaredPresentation reports whether a presentation's signed `type` is VerifiablePresentation
+// alone: a session presentation's shape. Mirror of the Go undeclaredPresentation.
+function undeclaredPresentation(type: unknown): boolean {
+  return Array.isArray(type) && type.length === 1 && type[0] === "VerifiablePresentation";
+}
+
+// verifyContractHolder asks the contract the holder names whether it accepts the signature over the
+// session typed digest, and returns the key that signed it (lowercase), or "" when it doesn't
+// recover. Mirror of the Go verifyContractHolder.
+async function verifyContractHolder(
+  hashes: { proofHash: Uint8Array; docHash: Uint8Array },
+  signature: Uint8Array,
+  domain: string,
+  challenge: string,
+  holder: string,
+  contractHolderSignature: ContractSignatureVerifier
+): Promise<string> {
+  const seg = splitDIDPKH(holder);
+  if (!seg || seg[2].toLowerCase() !== "eip155") {
+    throw new Error(`verifyVP: holder ${JSON.stringify(holder)} is not an eip155 account, so it can't be a contract wallet`);
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(seg[4])) {
+    throw new Error(`verifyVP: holder ${JSON.stringify(holder)} does not name a 0x address`);
+  }
+  const digest = sessionPresentationTypedDigest(domain, challenge, holder, hashes.proofHash, hashes.docHash);
+  const chain = `${seg[2].toLowerCase()}:${seg[3].toLowerCase()}`;
+  let accepted: boolean;
+  try {
+    accepted = await contractHolderSignature(chain, seg[4], digest, Uint8Array.from(signature));
+  } catch (err) {
+    throw new ContractSignatureUnavailableError(
+      `verifyVP: contract holder ${seg[4]} on ${chain}: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
+    );
+  }
+  if (accepted !== true) {
+    throw new Error(`verifyVP: contract holder ${seg[4]} on ${chain} does not accept the session signature`);
+  }
+  try {
+    return recoverSecp256k1Signer(digest, signature).toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 async function verifyVPEd25519(
@@ -602,6 +728,8 @@ async function verifyVPEd25519(
     attestedClaims: accepted,
     passThroughClaims: passThrough,
     vcProofsVerifiedCount,
+    proofForm: "raw",
+    contractHolder: false,
   };
 }
 

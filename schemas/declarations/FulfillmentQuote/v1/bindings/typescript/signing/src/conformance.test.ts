@@ -16,6 +16,7 @@ import { describe, it, expect } from "vitest";
 import {
   KNOWN_TO_ATUM_V1_CONTEXT_URL,
   W3C_VC_V1_CONTEXT_URL,
+  recoverSecp256k1Signer,
 } from "@atum-labs/ld-data-integrity";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -472,6 +473,43 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
     expect(res.attestedClaims).toHaveLength(1);
     await expect(verifyVP(signed, vpHappyOptsPRE(holder))).rejects.toThrow();
+  });
+
+  // The typed session presentation, by the Go signer: an EIP-712 signature by Hardhat #0 over
+  // AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. Accepted where the
+  // verifier accepts that form, refused where it doesn't.
+  it("secp256k1 typed session: recovers Hardhat account #0 where the session form is accepted", async () => {
+    const signed = readFixture("secp256k1-typed-go-session-vp.json").toString("utf-8");
+    const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+    const res = await verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true });
+    expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
+    expect(res.proofForm).toBe("session_typed");
+    expect(res.contractHolder).toBe(false);
+    await expect(verifyVP(signed, vpHappyOpts(holder))).rejects.toThrow();
+  });
+
+  // The same, held by a contract wallet that accepts Hardhat #0's signatures (EIP-1271). The stand-in
+  // contract recovers the digest it is offered, so it accepts only a signature over the session
+  // typed digest.
+  it("secp256k1 typed session, contract holder: accepted where the contract accepts the signature", async () => {
+    const signed = readFixture("secp256k1-typed-go-session-vp-contract-holder.json").toString("utf-8");
+    const contract = "0x000000000000000000000000000000000000c0de";
+    const holder = `did:pkh:eip155:1:${contract}`;
+    const asked: string[] = [];
+    const contractHolderSignature = (chain: string, address: string, digest: Uint8Array, sig: Uint8Array) => {
+      asked.push(`${chain}:${address}`);
+      return recoverSecp256k1Signer(digest, sig).toLowerCase() === HARDHAT_ACCOUNT_0;
+    };
+    const res = await verifyVP(signed, {
+      ...vpHappyOpts(holder),
+      acceptSessionPresentationTypedProof: true,
+      contractHolderSignature,
+    });
+    expect(res.contractHolder).toBe(true);
+    expect(res.holder).toBe(holder);
+    expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
+    expect(asked).toEqual([`eip155:1:${contract}`]);
+    await expect(verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true })).rejects.toThrow();
   });
 
   it("ed25519: recovers the RFC 8032 zero-seed pubkey from the Go-signed PRE fixture", async () => {

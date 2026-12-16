@@ -4,6 +4,7 @@ import { STELLAR_TURNKEY_UNSUPPORTED } from './stellar-turnkey';
 import { RawSenderSigner } from './raw';
 import { TurnkeySenderSigner } from './turnkey';
 import type { SenderSigner, SenderSignerOptions, TurnkeyConfig } from './types';
+import type { SessionTypedDataSigner } from '../session-token';
 
 export type {
   SenderSignInput,
@@ -51,6 +52,47 @@ export function createSenderSigner(sourceChainId: string, opts: SenderSignerOpti
   // Actual signing runs through the shared SDK's localKeySigner (wrapped by
   // RawSenderSigner), the single canonical signing path.
   return new RawSenderSigner(sourceChainId, opts.privateKey);
+}
+
+/**
+ * A session signer over a Turnkey wallet's EVM account, for `requestSessionToken` and
+ * `createSessionTokenSource`. It signs the session presentation's typed form as typed data, so the
+ * wallet's Turnkey policy can allow exactly that struct for one holder and one environment (see
+ * `buildAllowSessionPresentationTypedDataPolicy` in the Turnkey key-management package). Where the
+ * holder is a contract wallet whose authorised key this account is, pass the contract's DID as
+ * `contractHolder`. Set `pinnedAddress` to the account you expect; the wallet is checked against it
+ * before anything is signed. The Turnkey implementation is loaded on first use.
+ */
+export function createTurnkeySessionSigner(cfg: TurnkeyConfig): SessionTypedDataSigner {
+  let ready:
+    | Promise<{ address: string; signTypedData: SessionTypedDataSigner['signTypedData'] }>
+    | undefined;
+  const load = () =>
+    (ready ??= import('./turnkey-impl').then(async (impl) => {
+      const s = await impl.turnkeySessionSigner({
+        organizationId: cfg.organizationId,
+        walletId: cfg.walletId,
+        apiPublicKey: cfg.apiPublicKey,
+        apiPrivateKey: cfg.apiPrivateKey,
+        ...(cfg.pinnedAddress ? { pinnedAddress: cfg.pinnedAddress } : {}),
+        ...(cfg.logger ? { logger: cfg.logger } : {}),
+        ...(cfg.meter ? { meter: cfg.meter } : {}),
+      });
+      return {
+        address: s.address,
+        signTypedData: (domain, types, message) =>
+          s.signTypedData(
+            domain as Record<string, unknown>,
+            types as Record<string, { name: string; type: string }[]>,
+            message,
+          ),
+      };
+    }));
+  return {
+    getAddress: async () => (await load()).address,
+    signTypedData: async (domain, types, message) =>
+      (await load()).signTypedData(domain, types, message),
+  };
 }
 
 /**
