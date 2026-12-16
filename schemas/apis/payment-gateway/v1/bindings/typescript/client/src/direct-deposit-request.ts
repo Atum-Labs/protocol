@@ -64,14 +64,18 @@ export function directDepositSourceChainId(sourceAsset: string): bigint {
 
 /**
  * The reasons a {@link DirectDepositError} reports: a bounded set, for metric tags. Every reason
- * `deriveDirectDeposit` reports, plus three that only `prepareDirectDepositRequest` reports, each
- * about the depositRequestHash version the gateway publishes for direct deposits from the source
- * chain:
+ * `deriveDirectDeposit` reports, plus three about the depositRequestHash version the gateway
+ * publishes for direct deposits from the source chain. `prepareDirectDepositRequest` reports them,
+ * and so do `prepareQuoteRequest`, `prepareQuoteDeposit` and `awardQuote` for a direct deposit,
+ * which commit version 2 only:
  *
  * - `gateway_version`: you passed a version and the gateway publishes another. Leave
- *   `depositRequestHashVersion` unset to follow the gateway.
+ *   `depositRequestHashVersion` unset to follow the gateway. For a quote, the gateway publishes
+ *   version 1: pay without a quote request, with `prepareDirectDepositRequest`.
  * - `version_unpublished`: the gateway publishes no version and you passed none. Pass the version
- *   the gateway's operator gives you.
+ *   the gateway's operator gives you. For a quote, there is none to pass: pay with
+ *   `prepareDirectDepositRequest`, or, when you pass `resolvedDefaults`, include
+ *   `directDepositRequestHashVersion`.
  * - `version_unknown`: the gateway publishes a version this build cannot commit. Upgrade the
  *   client.
  */
@@ -79,8 +83,8 @@ export type DirectDepositClientReason =
   DirectDepositReason | 'gateway_version' | 'version_unpublished' | 'version_unknown';
 
 /**
- * A direct deposit `deriveDirectDeposit` cannot name, or `prepareDirectDepositRequest` refuses to
- * build. `reason` is one of {@link DirectDepositClientReason}; `detail` says what to change.
+ * A direct deposit `deriveDirectDeposit` cannot name, or a client method refuses to build.
+ * `reason` is one of {@link DirectDepositClientReason}; `detail` says what to change.
  */
 export interface DirectDepositError extends Error {
   readonly reason: DirectDepositClientReason;
@@ -151,12 +155,7 @@ export function resolveDirectDepositHashVersion(
     // Refused even with a version passed: the gateway names the payment at the version it
     // publishes, so a deposit at 1 or 2 would name no payment, as the Permit2 path refuses a
     // version list it cannot sign.
-    throw new DirectDepositError(
-      'version_unknown',
-      `the gateway derives direct deposits from ${sourceChainId} at version ` +
-        `${describeValue(published)}, which this build cannot commit: upgrade ` +
-        '@atumlabs/payment-gateway-client',
-    );
+    throw unknownGatewayVersion(published, sourceChainId);
   }
   if (passed !== undefined && passed !== published) {
     throw new DirectDepositError(
@@ -167,6 +166,39 @@ export function resolveDirectDepositHashVersion(
     );
   }
   return published;
+}
+
+/**
+ * Refuses a direct deposit for a quote unless the gateway derives direct deposits at
+ * depositRequestHash version 2, the one that commits the quoted terms.
+ */
+export function assertQuoteDepositHashVersion(published: unknown, sourceChainId: string): void {
+  if (published === 2) return;
+  if (published === undefined || published === null) {
+    throw new DirectDepositError(
+      'version_unpublished',
+      `a direct deposit for a quote commits depositRequestHash version 2, and the defaults of ` +
+        `${sourceChainId} name no version: if you pass resolvedDefaults, include ` +
+        'directDepositRequestHashVersion as the gateway publishes it',
+    );
+  }
+  if (published === 1) {
+    throw new DirectDepositError(
+      'gateway_version',
+      `a direct deposit for a quote commits depositRequestHash version 2, but the gateway derives ` +
+        `direct deposits from ${sourceChainId} at version 1: use prepareDirectDepositRequest`,
+    );
+  }
+  throw unknownGatewayVersion(published, sourceChainId);
+}
+
+function unknownGatewayVersion(published: unknown, sourceChainId: string): DirectDepositError {
+  return new DirectDepositError(
+    'version_unknown',
+    `the gateway derives direct deposits from ${sourceChainId} at version ` +
+      `${describeValue(published)}, which this build cannot commit: upgrade ` +
+      '@atumlabs/payment-gateway-client',
+  );
 }
 
 /** The notice a direct deposit that commits depositRequestHash version 1 carries. */
@@ -419,7 +451,7 @@ const MAX_UINT256 = (1n << 256n) - 1n;
  * bounded to the uint256 directDeposit takes.
  */
 export function directDepositAmount(
-  maxSourceAmount: string,
+  maxSourceAmount: string | undefined,
   corridor: { sourceAsset: string; destinationAsset: string },
 ): string {
   const amount = resolveMaxSourceAmount(maxSourceAmount, 'required', corridor);

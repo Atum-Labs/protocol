@@ -810,7 +810,9 @@ transaction paying your recipient is on chain but not yet final. Acting on it be
 anything. `awardQuote` awards the quote you choose: it checks the quote against your quote request,
 signs the deposit for exactly its `source_amount` and the reserve naming its settler, and sends the
 award. `verifyFulfillmentQuote` in `/signing` checks a quote's settler signature before you choose
-it. See [docs/awarding.md](docs/awarding.md).
+it. A payer that cannot sign the deposit funds it itself: `prepareQuoteDeposit` gives the deposit
+for the quote you chose, and the award then carries only the reserve. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Having the gateway prepare a payment
 
@@ -1103,7 +1105,9 @@ Permit2 contract addresses, if you would rather approve by hand:
 `prepareDirectDepositRequest` builds one that your wallet funds itself: it approves the escrow
 and calls `directDeposit`, then submits a request with no `sender_auth`. Use it when the paying
 account cannot sign a Permit2 permit, for example an access key allowed only plain token
-approvals. The source must be an ERC-20 on an EVM chain.
+approvals. The source must be an ERC-20 on an EVM chain. You can also choose a quote before
+you fund, with a quote request: see
+[Funding the deposit yourself](docs/awarding.md#funding-the-deposit-yourself) in the awarding guide.
 
 The method signs nothing and sends nothing. It returns the request and the deposit that request
 names, after checking the request against the rules the gateway applies, so a malformed request

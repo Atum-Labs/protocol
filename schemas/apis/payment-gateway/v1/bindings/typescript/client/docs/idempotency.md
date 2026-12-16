@@ -276,6 +276,24 @@ version never changes what you send. Persist it with `depositNonce` and the retu
 `depositRequestHashVersion` before funding, and reuse them for this deposit. Version 1 is
 deprecated for direct deposits and will be retired.
 
+### Direct deposits for a quote
+
+When a quote request declares a direct deposit, you fund after you choose a quote, and the award
+names the deposit (see [Funding the deposit yourself](awarding.md#funding-the-deposit-yourself)):
+
+- Store the quote request body as you sent it, before you fund. The deposit commits its terms and
+  deadlines, so a body built again names another deposit, one you did not fund. To retry
+  `createQuoteRequest`, re-send the stored body.
+- `deriveDirectDeposit` gives the deposit back from the stored body at version 2, also once the
+  quote has expired or been awarded, when `prepareQuoteDeposit` no longer returns one.
+- A repeated `directDeposit` reverts, because the escrow accepts each `deposit_nonce` once per
+  account. Before you retry a funding call you lost track of, check whether the first one landed.
+- To retry an award, call `awardQuote` again with the same `requestId`. It names the same deposit
+  every time.
+- A deposit you did not award stays in the escrow. Award another open quote of the same quote
+  request, or take it back with `refundUnreserved`. For a new quote request, use a new
+  `request_id`, a new `deposit_nonce` and a new deposit.
+
 ## A note on addresses
 
 EVM `0x` addresses are case-insensitive, so casing never affects your payment.

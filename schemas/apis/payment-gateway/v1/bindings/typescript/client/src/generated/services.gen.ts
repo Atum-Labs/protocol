@@ -328,7 +328,11 @@ export class QuoteRequestsService {
      * 3. From `source.account`, approve the escrow and call `directDeposit` with that nonce,
      * exactly `max_source_amount`, and a witness that commits this request at the
      * `direct_deposit_request_hash_version` GET /v1/defaults publishes. Keep the body you sent.
-     * 4. Award the quote with `reserve_auth` and no `sender_auth`, before its `award_deadline`.
+     * 4. Once the deposit is mined, award the quote with `reserve_auth` and no `sender_auth`,
+     * before its `award_deadline`.
+     *
+     * You do not wait for the source chain to finalize the deposit. The settler decides how long
+     * it waits before it pays out, so set a `fulfillment_deadline` that leaves room for that wait.
      *
      * The payment is charged the chosen quote's `source_amount`, and the rest of the deposit
      * goes back to the payer when the settler reserves it. A direct deposit is not available on
@@ -539,10 +543,12 @@ delay.
      *
      * **Direct deposit.** When the quote request declares one (`executor.deposit` is
      * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
-     * `sender_auth`. The `payment_id` is the id of that deposit. The deposit does not name a
-     * quote, so if the chosen quote expires it can still pay another open quote of the same quote
-     * request. If you award none, or the payment fails before the deposit is reserved, the payer
-     * takes the deposit back with the escrow's `refundUnreserved`. Once an award is accepted, do
+     * `sender_auth`. Call it once the deposit is mined: a settler refuses an award whose deposit
+     * it cannot find, and the payment fails. You do not wait for finality; the settler decides how
+     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit
+     * does not name a quote, so if the chosen quote expires it can still pay another open quote of
+     * the same quote request. If you award none, or the payment fails before the deposit is
+     * reserved, the payer takes the deposit back with the escrow's `refundUnreserved`. Once an award is accepted, do
      * that only after its payment has failed. A new quote request needs a new `deposit_nonce` and
      * a new deposit.
      *
@@ -550,8 +556,8 @@ delay.
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
      * spent waiting for more quotes comes out of the time left to award. A quote can be awarded
      * as soon as it is listed. Reading the quotes, funding a direct deposit, signing and posting
-     * the award all have to happen before its `award_deadline`, and an award that arrives too close to it is refused
-     * with `422` `QUOTES_EXPIRED`.
+     * the award all have to happen before its `award_deadline`, and an award that arrives too
+     * close to it is refused with `422` `QUOTES_EXPIRED`.
      *
      * **Idempotency.** `request_id` is the idempotency key of the award call, scoped to the
      * source account and originator. It shares one namespace with the `request_id` of

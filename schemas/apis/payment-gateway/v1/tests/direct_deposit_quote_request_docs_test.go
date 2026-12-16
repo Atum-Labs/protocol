@@ -59,6 +59,11 @@ func TestDirectDepositAwardDocs(t *testing.T) {
 	if !strings.Contains(op.Description, "`refundUnreserved`") {
 		t.Error("the award description does not say how a payer takes back a deposit it did not award")
 	}
+	for _, path := range []string{"/v1/payments/quote-requests", "/v1/payments/awards"} {
+		if !strings.Contains(strings.Join(strings.Fields(doc.Paths[path]["post"].Description), " "), "nce the deposit is mined") {
+			t.Errorf("%s does not say the deposit has to be mined before the award", path)
+		}
+	}
 	if _, ok := doc.Paths["/v1/payments/quote-requests"]["post"].Responses["501"]; !ok {
 		t.Error("the quote-request endpoint documents no 501 for a gateway without direct deposits")
 	}
