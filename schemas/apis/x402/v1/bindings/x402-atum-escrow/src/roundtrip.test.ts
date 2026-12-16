@@ -55,7 +55,7 @@ const serverConfig: SingleTokenConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -334,7 +334,7 @@ describe('atum-escrow server→client round-trip (Solana source)', () => {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq',
       releaser: 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY',
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
       now: () => Date.parse('2026-07-08T12:00:00Z'),

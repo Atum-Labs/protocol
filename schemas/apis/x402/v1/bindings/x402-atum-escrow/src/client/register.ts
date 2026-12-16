@@ -56,6 +56,10 @@ export interface AtumEscrowClientRegistration extends AtumEscrowClientConfig {
  *
  * const client = new x402Client();
  * registerAtumEscrowScheme(client, { signer: new ethers.Wallet(PRIVATE_KEY) });
+ * // @x402/core 2.23 and later: the tokens you pay with.
+ * client.setSpendControls({
+ *   allowedAssets: [{ network: "eip155:8453", asset: "0x…baseUSDC", maxAmountPerPayment: "25000000" }],
+ * });
  * ```
  *
  * @public

@@ -49,7 +49,7 @@ const serverConfig: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -192,7 +192,7 @@ const rejectingSubmitter: PaymentSubmitter = {
 // A gateway that is simply broken. Must NOT be dressed up as a payment outcome.
 const brokenSubmitter: PaymentSubmitter = {
   submit: async () => {
-    throw new Error('payment-gw POST /v1/payments failed: 503 Service Unavailable');
+    throw new Error('payment gateway POST /v1/payments failed: 503 Service Unavailable');
   },
 };
 // A gateway spy that records whether it was asked to submit — used to prove that
@@ -1013,7 +1013,7 @@ const solanaRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq',
       releaser: 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY',
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
       svmSignatureClusterId: 'localnet',
@@ -1254,7 +1254,7 @@ const tronRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: TRON_RESERVER,
       releaser: TRON_RELEASER,
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
     },

@@ -204,7 +204,7 @@ export interface AtumEscrowServerConfig {
   reserver: string;
   /** Atum releaser role address (an escrow-deposit witness; equals the source `fulfillment_verifier` account). */
   releaser: string;
-  /** Source-chain fulfillment-verifier (veri-fill) endpoint the client carries into the request. */
+  /** Source-chain fulfillment-verifier endpoint the client carries into the request. */
   fulfillmentVerifierEndpoint: string;
   /**
    * Recommended quote-deadline budget in seconds, counted from when the payer builds the payment.

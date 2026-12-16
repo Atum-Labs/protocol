@@ -38,16 +38,28 @@ with the package; list `ethers` yourself when your own code imports it.
 This package works with `@x402/core` 2.17 to 2.34. Keep every `@x402/*` package in your project on
 one version in that range, so that your code and this package share a single copy of `@x402/core`.
 A payer should list `@x402/fetch` too: this package uses it, and a package manager left to choose can
-install a different version, which shows up as a type error on `wrapFetchWithAtumPayment`.
+install a different version. That shows up as a type error on `wrapFetchWithAtumPayment`. Do not cast
+it away: an `x402HTTPClient` passed to it then throws at runtime, for some `402`s only after the payment
+was sent.
+
+To stay on 2.17, list the exact version, `2.17.0`, of `@x402/core` and `@x402/fetch` (payer) or
+`@x402/core` and `@x402/express` (merchant). With a range such as `^2.17.0`, or with the packages left
+out, an install without a lockfile picks a newer release. Yarn gives this package its own
+newer copies even then, so with Yarn also set these `resolutions`, as a payer or a merchant:
+
+```json
+"resolutions": { "@x402/core": "2.17.0", "@x402/fetch": "2.17.0" }
+```
 
 Prefer 2.29 or later, which uses the same major version of `zod` (4) as this package.
 
-Two things need your attention when you move up from an older release:
+Three things need your attention when you move up from an older release:
 
 | From `@x402/core` | Who      | What to do                                                                     |
 | ----------------- | -------- | ------------------------------------------------------------------------------ |
 | 2.21              | merchant | Set the [facilitator timeout](#facilitator-timeout) above `maxTimeoutSeconds`  |
 | 2.23              | payer    | [Allow the tokens you pay with](#spend-controls), or every payment is refused  |
+| 2.29              | merchant | Use Express 4.22.3 or later, or 5.3 or later, which `@x402/express` requires   |
 
 ## Roles
 
@@ -132,7 +144,7 @@ const config: AtumEscrowServerConfig = {
     // Tron (TIP-712 deposit; base58 addresses).
     'tron:mainnet': { asset: 'T…usdt', escrow: 'T…tronEscrow', symbol: 'USDT', decimals: 6 },
     // Solana (Ed25519 deposit; base58 addresses + the escrow signature-domain).
-    'solana:mainnet': {
+    'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': {
       asset: '…mint',
       escrow: '…solEscrow',
       symbol: 'USDC',
@@ -143,7 +155,12 @@ const config: AtumEscrowServerConfig = {
   },
 };
 
-const server = registerAtumEscrowScheme(new x402ResourceServer(facilitatorClient), config);
+// Register every source network: the default covers EVM networks only.
+const server = registerAtumEscrowScheme(
+  new x402ResourceServer(facilitatorClient),
+  config,
+  Object.keys(config.sources) as Network[],
+);
 
 // One accepts[] entry per source option, from the same config.
 const accepts = Object.entries(config.sources).map(([network, source]) => ({
@@ -157,8 +174,9 @@ const accepts = Object.entries(config.sources).map(([network, source]) => ({
 app.use(paymentMiddleware({ 'GET /paid': { accepts } }, server));
 ```
 
-`registerAtumEscrowScheme` registers under the `eip155:*` wildcard by default; pass an
-explicit network list as the third argument to pin it.
+Without the third argument, `registerAtumEscrowScheme` registers under the `eip155:*` wildcard, which
+covers EVM networks only. A route that offers a Tron or Solana source then has no scheme for that
+network, and the server exits at startup.
 
 ### Facilitator timeout
 

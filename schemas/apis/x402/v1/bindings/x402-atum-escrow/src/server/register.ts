@@ -8,7 +8,8 @@
  * `parsePrice`/`enhancePaymentRequirements` reject any network absent from
  * `config.sources`, so the wildcard never widens what the merchant actually offers
  * (that menu is the `accepts[]` the resource server advertises). Pass explicit
- * `networks` to pin the registration to specific chains instead.
+ * `networks` to pin the registration to specific chains instead, and always when
+ * `config.sources` holds a non-EVM chain, which the wildcard does not cover.
  */
 
 import type { Network, SchemeNetworkServer } from '@x402/core/types';
@@ -37,7 +38,8 @@ export interface AtumEscrowServerRegistrar {
  *
  * @param server - the resource server to register onto (returned for chaining)
  * @param config - the corridor config (receive-side, markup, contracts, sources)
- * @param networks - networks to register under; defaults to the `eip155:*` wildcard
+ * @param networks - networks to register under; defaults to the `eip155:*` wildcard, which covers EVM
+ *   only, so pass `Object.keys(config.sources) as Network[]` when a source is on Tron, Solana or Stellar
  * @returns the same `server`, for chaining
  * @throws {@link AtumEscrowConfigError} if `config` cannot serve payers: `INVALID_CONFIG`
  *   (malformed), `ASSETS_NOT_COMPARABLE` (a source token is not the destination's money) or

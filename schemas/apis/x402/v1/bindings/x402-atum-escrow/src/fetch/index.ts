@@ -13,6 +13,8 @@
  * ```ts
  * // built once; every payment goes through this same client
  * const client = new x402Client().register(network, new AtumEscrowClientScheme({ signer }));
+ * // @x402/core 2.23 and later: the tokens you pay with.
+ * client.setSpendControls({ allowedAssets: [{ network, asset, maxAmountPerPayment }] });
  * const pay = wrapFetchWithAtumPayment(fetch, client);
  *
  * await pay("/report", {}, { paymentIdentifier: "order-4711" });   // one purchase
