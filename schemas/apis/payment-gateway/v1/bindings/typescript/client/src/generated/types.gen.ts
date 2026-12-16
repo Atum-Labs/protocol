@@ -2987,9 +2987,7 @@ export type $OpenApiTs = {
                  * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
                  * before making any deposit because it could no longer pay the chosen quote out. The quote
                  * request stays awarded, so open a new quote request; re-sending the same award answers
-                 * `200` with `status` `failed` and `idempotent_replay` `true`. A direct deposit you funded
-                 * cannot pay another quote of this quote request: the payer takes it back with
-                 * `refundUnreserved`.
+                 * `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;
@@ -3008,6 +3006,11 @@ export type $OpenApiTs = {
                  * `failed` and `idempotent_replay` `true`, and the quote request stays awarded, so a
                  * genuine re-attempt needs a new quote request. A `502` with any other `code`, or none,
                  * is not a settlement failure.
+                 *
+                 * If the payment failed, a direct deposit you funded cannot pay another quote of this
+                 * quote request: the payer takes it back with `refundUnreserved`. If that reverts because
+                 * a settler reserved the deposit, do not fund again: contact support with the
+                 * `payment_id`.
                  *
                  */
                 502: ErrorResponse;

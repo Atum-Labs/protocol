@@ -59,8 +59,8 @@ func TestDirectDepositAwardDocs(t *testing.T) {
 	if !strings.Contains(op.Description, "`refundUnreserved`") {
 		t.Error("the award description does not say how a payer takes back a deposit it did not award")
 	}
-	if desc := strings.Join(strings.Fields(op.Responses["422"].Description), " "); !strings.Contains(desc, "A direct deposit you funded cannot pay another quote of this quote request") {
-		t.Error("the award 422 response does not say what to do with the deposit of a declined award")
+	if desc := strings.Join(strings.Fields(op.Responses["502"].Description), " "); !strings.Contains(desc, "a direct deposit you funded cannot pay another quote of this quote request: the payer takes it back with `refundUnreserved`") {
+		t.Error("the award 502 response does not say what to do with the deposit of a failed payment")
 	}
 	for _, path := range []string{"/v1/payments/quote-requests", "/v1/payments/awards"} {
 		if !strings.Contains(strings.Join(strings.Fields(doc.Paths[path]["post"].Description), " "), "nce the deposit is mined") {
