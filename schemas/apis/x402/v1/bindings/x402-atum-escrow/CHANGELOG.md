@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The workspace declarations package gains conformance vectors for awarding a quote funded by a direct deposit. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
 - The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
 - The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.
