@@ -32,6 +32,8 @@ const GATEWAY_SELECTOR = evmAccount('3a');
 const PUBLISHED_ESCROW = evmAccount('11');
 const NAMED_ESCROW = evmAccount('12');
 const SETTLER = evmAccount('55');
+const SOURCE_PROXY = evmAccount('22');
+const DESTINATION_PROXY = evmAccount('23');
 const QUOTE_ID = '0x' + 'cd'.repeat(32);
 const CAP = '100000';
 const QUOTE_AMOUNT = '99000';
@@ -41,7 +43,7 @@ const DEFAULTS = {
   escrow_contract: PUBLISHED_ESCROW,
   quote_selector: GATEWAY_SELECTOR,
   fulfillment_verifier: { account: evmAccount('44'), endpoint: 'https://verifier.example' },
-  fulfillment_proxy: evmAccount('22'),
+  fulfillment_proxy: SOURCE_PROXY,
   deposit_request_hash_versions: [1, 2],
 };
 
@@ -52,7 +54,7 @@ function resolved(overrides: Partial<ChainDefaults> = {}): ChainDefaults {
     quoteSelector: GATEWAY_SELECTOR,
     fulfillmentVerifierAccount: evmAccount('44'),
     fulfillmentVerifierEndpoint: 'https://verifier.example',
-    fulfillmentProxy: evmAccount('22'),
+    fulfillmentProxy: SOURCE_PROXY,
     directDepositRequestHashVersion: 2,
     ...overrides,
   };
@@ -60,8 +62,8 @@ function resolved(overrides: Partial<ChainDefaults> = {}): ChainDefaults {
 
 let gateway: FakeGateway;
 let client: PaymentGatewayClient;
-/** What /v1/defaults publishes for direct deposits; `undefined` publishes nothing. */
-let published: number | undefined;
+/** What /v1/defaults publishes for direct deposits; `undefined` leaves the field out. */
+let published: number | null | undefined;
 /** The `escrows` /v1/defaults publishes; `undefined` publishes none, as an older gateway does. */
 let listedEscrows: string[] | undefined;
 
@@ -72,6 +74,7 @@ beforeEach(async () => {
     body: {
       chain_id: req.query.chain_id,
       ...DEFAULTS,
+      ...(req.query.chain_id === CHAIN ? {} : { fulfillment_proxy: DESTINATION_PROXY }),
       ...(published !== undefined ? { direct_deposit_request_hash_version: published } : {}),
       ...(listedEscrows ? { escrows: listedEscrows.map((e) => ({ escrow_contract: e })) } : {}),
     },
@@ -98,6 +101,7 @@ function terms(overrides: Partial<QuoteRequestParams> = {}): QuoteRequestParams 
     destinationAccount: evmAccount('77'),
     destinationAsset: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
     maxSourceAmount: CAP,
+    quoteSelector: depositorWallet.address,
     requestId: 'qr-direct',
     directDeposit: { depositNonce: NONCE, fulfill: 'settler' },
     ...overrides,
@@ -163,6 +167,7 @@ describe('prepareQuoteRequest with directDeposit', () => {
       max_source_amount: CAP,
       quote_selector: depositorWallet.address,
       escrow_contract_address: PUBLISHED_ESCROW,
+      fulfillment_proxy: DESTINATION_PROXY,
     });
     expect('sender_auth' in quoteRequest).toBe(false);
     await client.quoteRequests.createQuoteRequest({ requestBody: quoteRequest });
@@ -208,6 +213,16 @@ describe('prepareQuoteRequest with directDeposit', () => {
   });
 
   it.each<[string, Partial<QuoteRequestParams>, string | RegExp]>([
+    [
+      'no quoteSelector',
+      { quoteSelector: undefined },
+      'quoteSelector is required with directDeposit',
+    ],
+    [
+      'an empty quoteSelector',
+      { quoteSelector: '' },
+      'quoteSelector is required with directDeposit',
+    ],
     ['no maxSourceAmount', { maxSourceAmount: undefined }, 'maxSourceAmount is required'],
     [
       'a maxSourceAmount above uint256',
@@ -300,15 +315,41 @@ describe('prepareQuoteRequest with directDeposit', () => {
   });
 
   it('builds with no network call when both sides are resolved', async () => {
-    await client.prepareQuoteRequest(
+    const quoteRequest = await client.prepareQuoteRequest(
       terms({
         resolvedDefaults: {
           source: resolved(),
-          destination: { fulfillmentProxy: evmAccount('23') },
+          destination: { fulfillmentProxy: evmAccount('24') },
         },
       }),
     );
+    expect(quoteRequest.fulfillment_proxy).toBe(evmAccount('24'));
     expect(gateway.requests).toHaveLength(0);
+  });
+
+  it.each<[string, QuoteRequestParams['resolvedDefaults'], string, string]>([
+    ['source', { source: resolved() }, 'eip155:8453', DESTINATION_PROXY],
+    [
+      'destination',
+      { destination: { fulfillmentProxy: evmAccount('24') } },
+      CHAIN,
+      evmAccount('24'),
+    ],
+  ])(
+    'fetches only the other side when just the %s is resolved',
+    async (_label, resolvedDefaults, fetched, proxy) => {
+      const quoteRequest = await client.prepareQuoteRequest(terms({ resolvedDefaults }));
+      expect(quoteRequest.fulfillment_proxy).toBe(proxy);
+      expect(quoteRequest.escrow_contract_address).toBe(PUBLISHED_ESCROW);
+      expect(gateway.requests.map((r) => r.query.chain_id)).toEqual([fetched]);
+    },
+  );
+
+  it('still defaults quote_selector to the depositor for a Permit2 quote request', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(
+      terms({ directDeposit: undefined, quoteSelector: undefined }),
+    );
+    expect(quoteRequest.quote_selector).toBe(depositorWallet.address);
   });
 });
 
@@ -508,13 +549,27 @@ describe('awardQuote for a direct deposit', () => {
   });
 
   it.each([
-    ['the depositor is the selector', undefined],
+    ['the depositor is the selector', depositorWallet.address],
     ['another account is the selector', selectorWallet.address],
   ])('refuses without a signer for the reserve when %s', async (_label, quoteSelector) => {
     const quoteRequest = await client.prepareQuoteRequest(terms({ quoteSelector }));
     await expect(
       client.awardQuote(awardParams(quoteRequest, { selectorSigner: undefined })),
     ).rejects.toThrow('pass its signer as selectorSigner');
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('refuses to let depositorSigner sign the reserve of another selector', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(
+      terms({ quoteSelector: selectorWallet.address }),
+    );
+    const sign = jest.fn();
+    await expect(
+      client.awardQuote(
+        awardParams(quoteRequest, { selectorSigner: undefined, depositorSigner: { sign } }),
+      ),
+    ).rejects.toThrow(`names quote_selector ${selectorWallet.address}`);
+    expect(sign).not.toHaveBeenCalled();
     expect(awards()).toHaveLength(0);
   });
 
@@ -629,9 +684,10 @@ describe('refusals shared by prepareQuoteDeposit and awardQuote', () => {
     expect(awards()).toHaveLength(0);
   });
 
-  it.each<[string, number | undefined, string]>([
+  it.each<[string, number | null | undefined, string]>([
     ['version 1', 1, 'gateway_version'],
     ['no version', undefined, 'version_unpublished'],
+    ['a null version', null, 'version_unpublished'],
     ['a version this build does not know', 3, 'version_unknown'],
   ])('refuse a gateway that publishes %s, at every step', async (_label, version, reason) => {
     const quoteRequest = await client.prepareQuoteRequest(terms());

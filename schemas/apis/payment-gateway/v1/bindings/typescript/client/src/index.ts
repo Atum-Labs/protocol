@@ -630,6 +630,7 @@ function quoteRequestDirectDeposit(
     depositor: string;
     fulfillmentAmount: string;
     maxSourceAmount?: string;
+    quoteSelector?: string;
     settlerRequirements?: SettlerRequirements;
   },
   directDeposit: QuoteRequestDirectDeposit,
@@ -639,6 +640,13 @@ function quoteRequestDirectDeposit(
   const depositNonce = directDepositNonce(directDeposit.depositNonce);
   assertDirectDepositFulfillmentAmount(params.fulfillmentAmount);
   directDepositAmount(params.maxSourceAmount, params);
+  // No default: a payer that funds the escrow itself often cannot sign the award.
+  if (!params.quoteSelector) {
+    throw new Error(
+      'payment-gateway-client: quoteSelector is required with directDeposit: name the account ' +
+        'that will sign the award, and the depositor only if it can sign',
+    );
+  }
   assertSettlerRequirements(params.settlerRequirements);
   return {
     executor: { deposit: 'originator', reserve: 'settler', fulfill: directDeposit.fulfill },
@@ -1745,17 +1753,17 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     fulfillmentDeadlineSeconds?: number;
     /**
      * The account that picks the quote at award and signs its `reserve_auth`. Defaults to
-     * `depositor`. A payment service provider paying for a customer names its own address here,
-     * so the customer signs only the deposit. It cannot be the gateway's own selector from
-     * `/v1/defaults`. For a direct deposit from a contract account that cannot sign under ERC-1271,
-     * name an account that can sign.
+     * `depositor`, except with `directDeposit`, where it is required: name an account that can
+     * sign, which a contract account without ERC-1271 cannot. A payment service provider paying for
+     * a customer names its own address here, so the customer signs only the deposit. It cannot be
+     * the gateway's own selector from `/v1/defaults`.
      */
     quoteSelector?: string;
     /**
      * Declares that the payer funds the escrow itself, with `approve` and `directDeposit`. The
-     * source must be an ERC-20 on an EVM chain. `maxSourceAmount` is required: it is the exact
-     * amount deposited. `fulfillmentDeadlineSeconds` has to cover funding, the settler's wait for
-     * the source chain, and the payout.
+     * source must be an ERC-20 on an EVM chain. `quoteSelector` is required, and so is
+     * `maxSourceAmount`: it is the exact amount deposited. `fulfillmentDeadlineSeconds` has to
+     * cover funding, the settler's wait for the source chain, and the payout.
      */
     directDeposit?: QuoteRequestDirectDeposit;
     /**
@@ -2144,7 +2152,8 @@ export interface PrepareQuoteDepositParams {
   /**
    * The source chain's defaults, with the `directDepositRequestHashVersion` the gateway publishes.
    * Omit to fetch them from `/v1/defaults`. The escrow is always the quote request's, and these
-   * must list it as `escrowContract` or in `escrows`.
+   * must list it as `escrowContract` or in `escrows`. Pass them as the gateway publishes
+   * them, also when you named another escrow in `prepareQuoteRequest`.
    */
   resolvedDefaults?: ChainDefaults;
   /**

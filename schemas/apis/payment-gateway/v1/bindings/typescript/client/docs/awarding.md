@@ -51,7 +51,8 @@ An award carries two signatures, or only `reserve_auth` when the payer funded th
 signature can reserve the deposit for a settler. There are two ways to set it:
 
 - **You choose for your own deposit.** Leave `quoteSelector` unset. `prepareQuoteRequest` names
-  the depositor, and one signer signs both messages.
+  the depositor, and one signer signs both messages. A quote request with `directDeposit` has no
+  default: name the account yourself.
 - **Someone else chooses for the depositor**, for example a payment provider that awards quotes for
   its customer's wallet. Pass that account as `quoteSelector` when you build the quote request,
   and pass its signer as `selectorSigner` when you award.
@@ -146,9 +147,9 @@ The gateway answers a re-sent award even after the quote's `award_deadline`. To 
 quote as `getQuoteRequestStatus` lists it: the awarded quote carries `awarded_payment_id`, and
 `awardQuote` skips its deadline check.
 
-`paymentId` is the id the escrow gives the deposit this call signed. It equals
-`response.payment_id`, except on a retry whose first attempt signed a different deposit. On Solana
-and Stellar a retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then
+`paymentId` is the id the escrow gives the deposit this call signed, or the direct deposit the payer
+funded. It equals `response.payment_id`, except on a retry whose first attempt signed a different
+deposit. On Solana and Stellar a retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then
 answers with the first payment, and `response.payment_id` is the one to track.
 
 One quote request is awarded once. After a successful award, awarding another of its quotes is
@@ -248,8 +249,8 @@ console.log(paymentId === deposit.depositId, response.status);
   before it pays out. If you miss the deadline, award another open quote or refund the deposit.
 - **The deposit is exactly `maxSourceAmount`.** The payment is charged the quote's `source_amount`,
   and the rest goes back to the payer when the settler reserves the deposit.
-- **`quoteSelector` must be able to sign.** It defaults to the depositor. For a contract account
-  without ERC-1271, name a key account of yours.
+- **`quoteSelector` is required and must be able to sign.** For a contract account without
+  ERC-1271, name a key account of yours. A depositor that can sign can name itself.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
   request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
 - **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
@@ -261,7 +262,8 @@ console.log(paymentId === deposit.depositId, response.status);
 
 To use an escrow other than the one `GET /v1/defaults` lists first, pass `prepareQuoteRequest` the
 source chain's defaults (`fetchChainDefaults`) with that `escrowContract` in
-`resolvedDefaults.source`. The deposit and the award take the escrow from the quote request.
+`resolvedDefaults.source`. The deposit and the award take the escrow from the quote request. Leave
+`resolvedDefaults` out of `prepareQuoteDeposit`, so it checks that escrow against `GET /v1/defaults`.
 
 **If the quote expires after you funded**, award another open quote of the same quote request: the
 deposit does not name a quote, so it pays any of them. If none is left, take the deposit back from
@@ -276,7 +278,8 @@ An award can carry the originator's identity: a presentation of its issuer-signe
 signed by the holder it names, in the
 [AwardRequestEnvelope](https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json)
 form. `awardQuote` binds it to the award it signs: its `proof.challenge`
-is the award hash of `paymentId` (the deposit this call signed), the `quote_id` and the quote's
+is the award hash of `paymentId` (the deposit this call signed, or the direct deposit the payer
+funded), the `quote_id` and the quote's
 `settler_address`, so it cannot be presented on another award. On a retry that signs a new deposit,
 it binds the new deposit's id, not the `response.payment_id` of the payment the gateway replays. Make the originator with `createAwardOriginator` from
 `/signing`, and pass it as `originator`:
