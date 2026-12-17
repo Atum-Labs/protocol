@@ -2728,11 +2728,11 @@ export type $OpenApiTs = {
                  */
                 500: ErrorResponse;
                 /**
-                 * With `code` `PREPARE_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare requests for
-                 * the source chain. Nothing was prepared: build and sign the `PaymentRequest` client-side
-                 * and submit it to `POST /v1/payments`. A gateway may answer the same `501` with
-                 * `NOT_IMPLEMENTED` instead; on this route, either code means build the request
-                 * client-side.
+                 * With `code` `PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare
+                 * requests for the source chain. Nothing was prepared: build and sign the
+                 * `PaymentRequest` client-side and submit it to `POST /v1/payments`. A gateway may
+                 * answer the same `501` with `NOT_IMPLEMENTED` instead; on this route, either code
+                 * means build the request client-side.
                  *
                  */
                 501: ErrorResponse;

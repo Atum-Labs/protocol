@@ -56,7 +56,7 @@ describe('501 from a prepare endpoint', () => {
   const endpoints: Endpoint[] = [
     [
       'POST /v1/payments/prepare',
-      'PREPARE_UNAVAILABLE_FOR_CHAIN',
+      'PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN',
       'PaymentRequest',
       (client) => client.payments.preparePayment({ requestBody: {} as never }),
     ],

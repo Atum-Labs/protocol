@@ -65,7 +65,7 @@ func TestPrepareRefusalEntries(t *testing.T) {
 		// preparation only: the quote request preparation endpoint answers
 		// PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN, whose fallback is a different endpoint.
 		{
-			key: "PREPARE_UNAVAILABLE_FOR_CHAIN", code: "PREPARE_UNAVAILABLE_FOR_CHAIN", status: 501,
+			key: "PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN", code: "PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN", status: 501,
 			class: NotRetryableFixRequest, reusable: &reusable,
 			message: "This gateway does not prepare requests for this source chain. Build and sign the PaymentRequest yourself and submit it to POST /v1/payments. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
 		},
@@ -126,7 +126,7 @@ func TestPrepareRefusalEntries(t *testing.T) {
 			message: "The source asset is not a valid asset identifier. Use a CAIP-19 asset ID from the Supported assets page in the docs.",
 		},
 		// Shared: a source chain the deployment does not serve (payments, prepare). A chain
-		// prepare does not build for gets PREPARE_UNAVAILABLE_FOR_CHAIN instead.
+		// prepare does not build for gets PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN instead.
 		{
 			key: "UNSUPPORTED_SOURCE_CHAIN", code: "UNSUPPORTED_SOURCE_CHAIN", status: 400,
 			class: NotRetryableFixRequest, reusable: &reusable,

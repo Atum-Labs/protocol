@@ -233,11 +233,11 @@ const catalogJSON = `{
       "retry_classification": "CONTACT_SUPPORT",
       "request_id_reusable": true
     },
-    "PREPARE_UNAVAILABLE_FOR_CHAIN": {
-      "public_code": "PREPARE_UNAVAILABLE_FOR_CHAIN",
+    "PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN": {
+      "public_code": "PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN",
       "public_message": "This gateway does not prepare requests for this source chain. Build and sign the PaymentRequest yourself and submit it to POST /v1/payments. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
       "http_status": 501,
-      "docs_slug": "prepare-unavailable-for-chain",
+      "docs_slug": "prepare-payment-unavailable-for-chain",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
