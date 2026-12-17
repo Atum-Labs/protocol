@@ -215,12 +215,14 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
      * This endpoint allows clients to:
      * 1. Use friendly asset identifiers (e.g., "ethereum/usdc" instead of full CAIP-19)
      * 2. Specify amounts in decimal format
-     * 3. Get back a complete PaymentRequest with typed data (eg EIP-712 for EVM-compatible chains) ready for signing
+     * 3. Get back a complete PaymentRequest, with the message to sign and the EIP-712 typed data it is the hash of
      *
      * The response includes everything needed to sign and submit a payment, except the signature itself.
      *
      * Not available on every gateway or every source chain; where it is not, this
-     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`.
+     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`. How to
+     * check what you sign, sign it and submit it is described on the response,
+     * `PreparePaymentResponse`.
      *
      * @param data The data for the request.
      * @param data.requestBody

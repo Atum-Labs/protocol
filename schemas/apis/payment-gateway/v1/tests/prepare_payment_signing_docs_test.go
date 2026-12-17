@@ -1,0 +1,104 @@
+package paymentgateway
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The typed data in message_prehash lists, in types.EIP712Domain, the domain members its hash
+// covers; the domain object may carry other members as empty strings. Signing libraries read
+// that shape differently: one refuses EIP712Domain in types and the empty members, another
+// derives a different domain type when EIP712Domain is missing. So the description gives one
+// rule that holds for any library (hash a copy that keeps the declared members, check that hash
+// is `message`, and only then sign), and must not tell every reader to drop EIP712Domain.
+func TestPreparePaymentResponse_SaysHowToCheckAndSignTheTypedData(t *testing.T) {
+	desc := mustSchema(t, loadSpecSchemas(t), "PreparePaymentResponse").Description
+	text := strings.Join(strings.Fields(desc), " ")
+	checkSigningRule(t, "PreparePaymentResponse", text)
+}
+
+// The operation and next_steps send the reader to text the reference shows: the response
+// description, not the hidden text beside payment_request's $ref.
+func TestPreparePayment_PointsAtTheSigningRule(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Description string `yaml:"description"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	op := strings.Join(strings.Fields(doc.Paths["/v1/payments/prepare"]["post"].Description), " ")
+	if !strings.Contains(op, "`PreparePaymentResponse`") {
+		t.Errorf("the prepare operation does not point at PreparePaymentResponse for how to check and sign: %q", op)
+	}
+	if strings.Contains(op, "ready for signing") {
+		t.Errorf("the prepare operation still calls the typed data ready for signing: %q", op)
+	}
+	steps := mustSchema(t, loadSpecSchemas(t), "PreparePaymentResponse").Properties["next_steps"].Description
+	if strings.Contains(steps, "as `payment_request` describes") {
+		t.Errorf("next_steps defers to text beside payment_request's $ref: %q", steps)
+	}
+}
+
+func checkSigningRule(t *testing.T, where, text string) {
+	t.Helper()
+	for _, part := range []string{
+		"`types.EIP712Domain`",
+		"`message` is its EIP-712 hash",
+		"if one is not, do not sign",
+		"`message_prehash` exactly as returned",
+	} {
+		if !strings.Contains(text, part) {
+			t.Errorf("%s does not say %q", where, part)
+		}
+	}
+	// The copy the hash is computed over is what the digest check needs too, so it is described
+	// before either way of signing, not only under signing the typed data.
+	keep, sign := strings.Index(text, "keeps only the `domain` members"), strings.Index(text, "Then sign `message`")
+	if keep < 0 || sign < 0 || keep > sign {
+		t.Errorf("%s does not describe the copy to hash (at %d) before saying to sign (at %d)", where, keep, sign)
+	}
+	// Leaving EIP712Domain out is right only for a library that refuses it.
+	for _, sentence := range splitSentences(text) {
+		if strings.Contains(sentence, "`EIP712Domain` left out") && !strings.Contains(sentence, "refuses `EIP712Domain`") {
+			t.Errorf("%s tells readers to leave EIP712Domain out without scoping it to a library that refuses it: %q", where, sentence)
+		}
+	}
+	// A wallet's eth_signTypedData_v4 hashes the domain from types.EIP712Domain, so given the copy
+	// without it, it signs a different digest. Its own typed-data recovery still returns the
+	// signer, so only recovering from `message` catches that.
+	var namesWalletForm bool
+	for _, sentence := range splitSentences(text) {
+		if strings.Contains(sentence, "`eth_signTypedData_v4`") && strings.Contains(sentence, "`EIP712Domain` kept") {
+			namesWalletForm = true
+		}
+	}
+	if !namesWalletForm {
+		t.Errorf("%s does not say a wallet's eth_signTypedData_v4 needs the copy with EIP712Domain kept in types", where)
+	}
+	if !strings.Contains(text, "recover from `message`, not from the typed data") {
+		t.Errorf("%s does not say to recover the signer from `message` rather than from the typed data", where)
+	}
+}
+
+// How to check and sign a prepared request has to be where readers of the API reference see it.
+// OpenAPI 3.0.3 ignores a description written beside a $ref, and the reference UI shows only the
+// referenced schema's own text there, so the instructions live on PreparePaymentResponse itself.
+func TestPreparePaymentResponse_PaymentRequestHasNoTextBesideItsRef(t *testing.T) {
+	pr := mustSchema(t, loadSpecSchemas(t), "PreparePaymentResponse").Properties["payment_request"]
+	if pr.Ref != "#/components/schemas/PaymentRequest" {
+		t.Fatalf("PreparePaymentResponse.payment_request is %q, want a $ref to PaymentRequest", pr.Ref)
+	}
+	if pr.Description != "" {
+		t.Errorf("PreparePaymentResponse.payment_request has text beside its $ref, which OpenAPI 3.0.3 ignores: %q", pr.Description)
+	}
+}

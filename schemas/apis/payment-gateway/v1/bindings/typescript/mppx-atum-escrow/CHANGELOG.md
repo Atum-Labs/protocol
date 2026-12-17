@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The bundled payment gateway client supports direct deposits for quote requests: `directDeposit` and `resolvedDefaults` on `prepareQuoteRequest`, the new `prepareQuoteDeposit`, and an `awardQuote` that signs only the reserve for such a quote. This package makes no quote requests, so its payments are unchanged.
+- The bundled payment-gateway client's `preparePayment` and `PreparePaymentResponse` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
 - The bundled payment-gateway client's `ErrorResponse` example and its `PreparePaymentRequest` deadline descriptions changed. Only descriptions and examples changed, so payments made through this package are unchanged.
 - The bundled payment gateway client gains `prepareUnsignedQuoteRequest` (`POST /v1/payments/quote-requests/prepare`) and the checked `prepareQuoteRequestOnServer` and the error code `INVALID_QUOTE_SELECTOR`. This package makes no quote requests, so its payments are unchanged.
 - The bundled payment-gateway client's `403` description of `submitPayment` names `SESSION_SIGNER_MISMATCH`, for a request whose session belongs to a different key than the one that signed it. This package sends no session, so its payments are unchanged; an answer with that code is still a rejection with its own code, never retried with the same signed request.
