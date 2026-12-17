@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `501` from `PaymentsService.preparePayment` (`POST /v1/payments/prepare`) is described as "Not available on this gateway for the source chain", as the quote-request prepare route's `501` is, instead of "Endpoint not yet implemented". The generated client uses that description as the `ApiError` message, so `error.message` for this `501` changes; `error.body` and its `code` do not.
 - The `ErrorResponse` schema's example `message` is the current text for its example `code`, `INVALID_SOURCE_ASSET`, and the descriptions of `quote_deadline_seconds` and `fulfillment_deadline_seconds` on `PreparePaymentRequest` state the range the gateway accepts: whole seconds from 1 to 2592000 (30 days), with `fulfillment_deadline_seconds` greater than `quote_deadline_seconds`. Only descriptions and examples changed, so the client's requests and types are unchanged.
 - **Breaking for Go callers: the generated server interface (`paymentgateway.ServerInterface`) gains `PrepareUnsignedQuoteRequest`**, so a type that implements it no longer compiles until it adds the method. Clients are unaffected.
 - `PrepareNextStep`, `PrepareSubmitEndpoint` and `PrepareSubmitMethod` describe a prepared request as signed only when a `sign_sender_auth` step came first, since a prepared quote request has none. Their values are unchanged.

@@ -316,7 +316,7 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
             statusText: 'Not Implemented',
             body: { code: 'NOT_IMPLEMENTED', message: 'prepare is not enabled' },
           },
-          'Endpoint not yet implemented',
+          'Not available on this gateway for the source chain',
         ),
     ],
     [

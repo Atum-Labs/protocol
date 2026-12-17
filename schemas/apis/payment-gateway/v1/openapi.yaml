@@ -422,7 +422,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '501':
-          description: Endpoint not yet implemented
+          description: Not available on this gateway for the source chain
           content:
             application/json:
               schema:
