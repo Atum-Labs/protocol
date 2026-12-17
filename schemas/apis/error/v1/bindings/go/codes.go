@@ -78,6 +78,7 @@ const (
 	CodePaymentIdDerivationFailed               Code = "PAYMENT_ID_DERIVATION_FAILED"
 	CodePermitAmountMismatch                    Code = "PERMIT_AMOUNT_MISMATCH"
 	CodePermitTokenMismatch                     Code = "PERMIT_TOKEN_MISMATCH"
+	CodePrepareQuoteRequestUnavailableForChain  Code = "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN"
 	CodePrepareUnavailableForChain              Code = "PREPARE_UNAVAILABLE_FOR_CHAIN"
 	CodePublicKeyDerivationFailed               Code = "PUBLIC_KEY_DERIVATION_FAILED"
 	CodeQuoteDeadlineExpired                    Code = "QUOTE_DEADLINE_EXPIRED"

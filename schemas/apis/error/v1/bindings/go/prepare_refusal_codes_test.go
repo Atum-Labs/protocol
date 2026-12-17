@@ -4,7 +4,7 @@ import "testing"
 
 // A refusal answers with its catalog entry's public message and nothing else, so for a
 // request the caller has to fix, the message is the only place that says what to change.
-// These entries are the refusals a payment preparation request can get. Each row pins
+// These entries are the refusals a payment or quote request preparation request can get. Each row pins
 // the whole answer: a change to any of it changes what a caller reads.
 //
 // Several codes are shared with other endpoints and services. A row for a shared code
@@ -61,11 +61,21 @@ func TestPrepareRefusalEntries(t *testing.T) {
 			message: "max_source_amount is too large: converted to the source token's smallest unit, it must be at most 2^256 - 1.",
 		},
 		// 501, the status the endpoint already answers for a chain it does not prepare for:
-		// clients branch on it to fall back to building the request themselves.
+		// clients branch on it to fall back to building the request themselves. Payment
+		// preparation only: the quote request preparation endpoint answers
+		// PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN, whose fallback is a different endpoint.
 		{
 			key: "PREPARE_UNAVAILABLE_FOR_CHAIN", code: "PREPARE_UNAVAILABLE_FOR_CHAIN", status: 501,
 			class: NotRetryableFixRequest, reusable: &reusable,
 			message: "This gateway does not prepare requests for this source chain. Build and sign the PaymentRequest yourself and submit it to POST /v1/payments. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
+		},
+		// 501, the status the quote request preparation endpoint already answers for a chain it
+		// does not prepare for: the caller builds the quote request itself and posts it to
+		// POST /v1/payments/quote-requests, not to POST /v1/payments.
+		{
+			key: "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN", code: "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN", status: 501,
+			class: NotRetryableFixRequest, reusable: &reusable,
+			message: "This gateway does not prepare quote requests for this source chain. Build the quote request yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
 		},
 		// Prepare refusals whose entries this change keeps as they are.
 		{

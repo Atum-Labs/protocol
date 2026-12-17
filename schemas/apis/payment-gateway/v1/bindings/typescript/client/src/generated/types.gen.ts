@@ -2698,7 +2698,10 @@ export type $OpenApiTs = {
                  */
                 500: ErrorResponse;
                 /**
-                 * Endpoint not yet implemented
+                 * With `code` `PREPARE_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare requests for
+                 * the source chain. Nothing was prepared: build and sign the request client-side and submit
+                 * it to `POST /v1/payments`.
+                 *
                  */
                 501: ErrorResponse;
                 /**
@@ -2844,7 +2847,10 @@ export type $OpenApiTs = {
                  */
                 500: ErrorResponse;
                 /**
-                 * Not available on this gateway for the source chain
+                 * With `code` `PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare
+                 * quote requests for the source chain. Nothing was prepared: build the quote request
+                 * client-side and post it to `POST /v1/payments/quote-requests`.
+                 *
                  */
                 501: ErrorResponse;
                 /**

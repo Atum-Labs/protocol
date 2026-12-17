@@ -238,6 +238,14 @@
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
+    "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN": {
+      "public_code": "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN",
+      "public_message": "This gateway does not prepare quote requests for this source chain. Build the quote request yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
+      "http_status": 501,
+      "docs_slug": "prepare-quote-request-unavailable-for-chain",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "MALFORMED_REQUEST_BODY": {
       "public_code": "MALFORMED_REQUEST_BODY",
       "public_message": "The request body could not be read or does not match this endpoint's schema. Check its format, member names (including case), required members, and value types and rules.",

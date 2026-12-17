@@ -240,7 +240,10 @@ prepared.
 `,
                 500: `Internal server error. Nothing was prepared and there is nothing to sign.
 `,
-                501: 'Endpoint not yet implemented',
+                501: `With \`code\` \`PREPARE_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare requests for
+the source chain. Nothing was prepared: build and sign the request client-side and submit
+it to \`POST /v1/payments\`.
+`,
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
 `
@@ -460,7 +463,10 @@ prepared.
 `,
                 500: `Internal server error. Nothing was prepared.
 `,
-                501: 'Not available on this gateway for the source chain',
+                501: `With \`code\` \`PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare
+quote requests for the source chain. Nothing was prepared: build the quote request
+client-side and post it to \`POST /v1/payments/quote-requests\`.
+`,
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
 `
