@@ -9,8 +9,9 @@
 //     EIP-712 or TIP-712 under the `Atum Verdict` domain, a name no witness or Permit2 shares so it
 //     cannot pass for either. Tron's domain chain id is the cluster's TIP-712 chain id.
 //   - The Solana account signs raw ed25519 payloads: the release or refund hash, and veri-fill's
-//     fulfillment verdict preimages, which begin with an `atum-verdict/fulfillment/1` line. The Go
-//     signer refuses the Solana deposit verdict preimage the spec defines.
+//     fulfillment verdict preimages. The Go signer takes only a preimage in the spec's closed
+//     ten-line grammar under the `atum-verdict/fulfillment/1` tag, and refuses the Solana deposit
+//     verdict preimage the spec defines.
 //   - The Stellar account signs raw ed25519 payloads: the release or refund witness digest.
 //   - No SIGN_TRANSACTION activity is allowed. The verifier never broadcasts. A Solana or Stellar
 //     transaction can still be signed as a raw payload, see below.

@@ -156,10 +156,46 @@ func (b *KeyBackend) key(keyID, chainID string) (backendKey, error) {
 // by schemas/apis/veri-fill/v1/bindings/go/verdict.go. The spec also defines a Solana deposit
 // verdict preimage (`atum-verdict/deposit/1`), which this signer refuses: it needs its own
 // allowance here before anyone produces one.
-const verdictPreimageTag = "atum-verdict/fulfillment/1\n"
+const verdictPreimageTag = "atum-verdict/fulfillment/1"
 
+// verdictPreimageKeys is the fixed member order after the tag line, as in the spec.
+var verdictPreimageKeys = [...]string{
+	"domain", "payment_id", "chain_id", "outcome", "block_number",
+	"block_hash", "finality_policy", "transaction_hash", "fulfiller",
+}
+
+// isVerdictPreimage reports whether message is exactly a fulfillment verdict preimage: the tag
+// line, then one `key=<n>:value` line per member in order, each value printable ASCII without
+// `=` and exactly n bytes long, n in base 10 without leading zeros, every line ending in LF and
+// no other line.
 func isVerdictPreimage(message []byte) bool {
-	return strings.HasPrefix(string(message), verdictPreimageTag)
+	rest, ok := strings.CutPrefix(string(message), verdictPreimageTag+"\n")
+	if !ok {
+		return false
+	}
+	for _, key := range verdictPreimageKeys {
+		line, tail, ok := strings.Cut(rest, "\n")
+		if !ok {
+			return false
+		}
+		rest = tail
+		framed, ok := strings.CutPrefix(line, key+"=")
+		if !ok {
+			return false
+		}
+		// Itoa's output is the only spelling of n the spec allows, so comparing to it also
+		// refuses a sign, a leading zero and a missing prefix.
+		n, value, ok := strings.Cut(framed, ":")
+		if !ok || n != strconv.Itoa(len(value)) {
+			return false
+		}
+		for i := 0; i < len(value); i++ {
+			if c := value[i]; c < 0x20 || c > 0x7e || c == '=' {
+				return false
+			}
+		}
+	}
+	return rest == ""
 }
 
 // escrowTextPattern matches a Solana escrow text: label then the base64url (no padding) hash.

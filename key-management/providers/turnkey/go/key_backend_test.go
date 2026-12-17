@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -672,6 +673,7 @@ func TestKeyBackend_SolanaRefusesNon32ByteMessage(t *testing.T) {
 		"tag not at the start":    []byte("x" + "atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
 		"unknown verdict version": []byte("atum-verdict/fulfillment/2\n" + strings.Repeat("x", 40)),
 		"deposit verdict":         []byte("atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
+		"tag then junk lines":     []byte("atum-verdict/fulfillment/1\n" + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := b.Sign(context.Background(), msg, solanaKeyID, "solana:x")
@@ -681,19 +683,79 @@ func TestKeyBackend_SolanaRefusesNon32ByteMessage(t *testing.T) {
 	assert.Empty(t, f.recorded())
 }
 
-// A verdict preimage is longer than 32 bytes and is signed as it is, with no hashing step.
-func TestKeyBackend_SolanaSignsAVerdictPreimage(t *testing.T) {
-	f := newFakeRawPayloadTurnkey(t)
-	b := newTestKeyBackend(t, f)
-
-	preimage := []byte("atum-verdict/fulfillment/1\n" + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45))
-	require.Greater(t, len(preimage), 300)
-	sig, err := b.Sign(context.Background(), preimage, solanaKeyID, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")
+// verdictPreimageVectors loads the frozen veri-fill preimages every implementation must produce.
+func verdictPreimageVectors(t *testing.T) map[string][]byte {
+	t.Helper()
+	raw, err := os.ReadFile("../../../../schemas/apis/veri-fill/v1/conformance/verdict-preimage-vectors.json")
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(f.edKey.Public().(ed25519.PublicKey), preimage, sig))
-	reqs := f.recorded()
-	require.Len(t, reqs, 1)
-	assert.Equal(t, "HASH_FUNCTION_NOT_APPLICABLE", reqs[0].Parameters.HashFunction)
+	var file struct {
+		Accept []struct {
+			Name        string `json:"name"`
+			PreimageHex string `json:"preimageHex"`
+		} `json:"accept"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &file))
+	require.NotEmpty(t, file.Accept)
+	out := make(map[string][]byte, len(file.Accept))
+	for _, v := range file.Accept {
+		b, err := hex.DecodeString(v.PreimageHex)
+		require.NoError(t, err, v.Name)
+		out[v.Name] = b
+	}
+	return out
+}
+
+// A verdict preimage is longer than 32 bytes and is signed as it is, with no hashing step.
+func TestKeyBackend_SolanaSignsEveryConformancePreimage(t *testing.T) {
+	for name, preimage := range verdictPreimageVectors(t) {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeRawPayloadTurnkey(t)
+			b := newTestKeyBackend(t, f)
+			sig, err := b.Sign(context.Background(), preimage, solanaKeyID, "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp")
+			require.NoError(t, err)
+			assert.True(t, ed25519.Verify(f.edKey.Public().(ed25519.PublicKey), preimage, sig))
+			reqs := f.recorded()
+			require.Len(t, reqs, 1)
+			assert.Equal(t, "HASH_FUNCTION_NOT_APPLICABLE", reqs[0].Parameters.HashFunction)
+		})
+	}
+}
+
+// Every byte after the tag line is held to the spec's closed grammar, so a message that only
+// starts like a verdict is refused before it reaches Turnkey.
+func TestKeyBackend_SolanaRefusesAMalformedVerdictPreimage(t *testing.T) {
+	valid := string(verdictPreimageVectors(t)["solana/delivered"])
+	require.NotEmpty(t, valid)
+	const outcome = "outcome=9:delivered\n"
+	require.Contains(t, valid, outcome)
+
+	for name, msg := range map[string]string{
+		"extra trailing line":    valid + "k=1:v\n",
+		"missing trailing LF":    strings.TrimSuffix(valid, "\n"),
+		"member missing":         strings.Replace(valid, outcome, "", 1),
+		"member repeated":        strings.Replace(valid, outcome, outcome+outcome, 1),
+		"members out of order":   strings.Replace(strings.Replace(valid, outcome, "", 1), "chain_id=", outcome+"chain_id=", 1),
+		"unknown key":            strings.Replace(valid, "outcome=", "result=", 1),
+		"length too short":       strings.Replace(valid, outcome, "outcome=8:delivered\n", 1),
+		"length too long":        strings.Replace(valid, outcome, "outcome=10:delivered\n", 1),
+		"leading zero in length": strings.Replace(valid, outcome, "outcome=09:delivered\n", 1),
+		"signed length":          strings.Replace(valid, outcome, "outcome=+9:delivered\n", 1),
+		"no length prefix":       strings.Replace(valid, outcome, "outcome=delivered\n", 1),
+		"CRLF line end":          strings.Replace(valid, outcome, "outcome=9:delivered\r\n", 1),
+		"equals in a value":      strings.Replace(valid, outcome, "outcome=9:deliv=red\n", 1),
+		"non-ASCII in a value":   strings.Replace(valid, outcome, "outcome=10:deliver\u00e9\n", 1),
+		"tab in a value":         strings.Replace(valid, outcome, "outcome=9:deliv\tred\n", 1),
+		"tag line only":          verdictPreimageTag + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NotEqual(t, 32, len(msg))
+			f := newFakeRawPayloadTurnkey(t)
+			b := newTestKeyBackend(t, f)
+			_, err := b.Sign(context.Background(), []byte(msg), solanaKeyID, "solana:x")
+			assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage")
+			assert.Empty(t, f.recorded())
+		})
+	}
 }
 
 func TestKeyBackend_RefusesADomainMemberItCannotCarry(t *testing.T) {
