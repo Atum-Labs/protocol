@@ -332,6 +332,46 @@ func TestContractHolder_UnavailableIsNotInvalid(t *testing.T) {
 	}
 }
 
+// The contract is the last thing asked: a presentation whose credentials fail issuer trust or their
+// own proof is refused without a single ask, so a caller with no trusted credential for a contract
+// can't make the verifier spend a network call and a chain read on it.
+func TestContractHolder_NeverAskedBeforeTheCredentialsPass(t *testing.T) {
+	for name, tc := range map[string]struct {
+		weaken func(*VerifyVPOptions)
+		want   error
+	}{
+		"untrusted issuer": {
+			weaken: func(o *VerifyVPOptions) {
+				o.IsIssuerTrusted = func(string) (bool, bool) { return false, true }
+			},
+			want: ErrVPIssuerNotTrusted,
+		},
+		"credential proof unverifiable": {
+			weaken: func(o *VerifyVPOptions) { o.VerifyVCProofs = unresolvableIssuer{} },
+			want:   ErrMalformedProof,
+		},
+	} {
+		holder, contract, opts := contractHolderCase(t)
+		tc.weaken(&opts)
+		signed := signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder))
+		_, err := VerifyVP(signed, opts)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		if len(contract.asked) != 0 {
+			t.Errorf("%s: contract asked %d times before the credentials passed, want 0", name, len(contract.asked))
+		}
+	}
+}
+
+// unresolvableIssuer stands in for a DID resolver that can't find the issuer's keys, so no credential
+// proof verifies.
+type unresolvableIssuer struct{}
+
+func (unresolvableIssuer) Resolve(context.Context, string) (VerificationMethodSet, error) {
+	return VerificationMethodSet{}, errors.New("issuer did document not found")
+}
+
 // A declared envelope never reaches the hook, whatever its holder.
 func TestContractHolder_NeverForADeclaredEnvelope(t *testing.T) {
 	_, contract, _ := contractHolderCase(t)

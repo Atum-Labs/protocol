@@ -741,17 +741,11 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	//
 	// When no form's signer is the holder, a session presentation's holder
 	// may still be a contract wallet that accepts the session-form signature
-	// (EIP-1271). Only the session typed digest is offered to it.
-	contractHolder := false
-	if mismatch := signerMatchesHolderSecp256k1(addr, envelope.Holder); mismatch != nil {
-		if !session || opts.ContractHolderSignature == nil {
-			return VPResult{}, mismatch
-		}
-		signer, err := verifyContractHolder(hash, signature, envelope, opts)
-		if err != nil {
-			return VPResult{}, err
-		}
-		addr, proofForm, contractHolder = signer, ProofFormSessionTyped, true
+	// (EIP-1271). Only the session typed digest is offered to it, and only
+	// after every local check below has passed.
+	mismatch := signerMatchesHolderSecp256k1(addr, envelope.Holder)
+	if mismatch != nil && (!session || opts.ContractHolderSignature == nil) {
+		return VPResult{}, mismatch
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
@@ -760,6 +754,19 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, reader, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
+	}
+
+	// The contract is asked last. Asking it costs the verifier a network call
+	// and a chain read, so a presentation reaches it only once its credentials
+	// have passed issuer trust and their own proofs: a caller with no trusted
+	// credential for the holder can't make the verifier ask anything.
+	contractHolder := false
+	if mismatch != nil {
+		signer, err := verifyContractHolder(hash, signature, envelope, opts)
+		if err != nil {
+			return VPResult{}, err
+		}
+		addr, proofForm, contractHolder = signer, ProofFormSessionTyped, true
 	}
 
 	return VPResult{

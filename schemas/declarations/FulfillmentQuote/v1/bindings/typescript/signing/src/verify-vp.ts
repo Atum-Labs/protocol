@@ -586,11 +586,18 @@ async function verifyVPSecp256k1(
   //
   // When no form's signer is the holder, a session presentation's holder may still be a contract
   // wallet that accepts the session-form signature (EIP-1271). Only the session typed digest is
-  // offered to it.
-  if (!matchesSecp256k1DID(recovered, holder)) {
-    if (!session || options.contractHolderSignature === undefined) {
-      signerMatchesHolderSecp256k1(recovered, holder);
-    }
+  // offered to it, and only after every local check below has passed.
+  const signerIsHolder = matchesSecp256k1DID(recovered, holder);
+  if (!signerIsHolder && (!session || options.contractHolderSignature === undefined)) {
+    signerMatchesHolderSecp256k1(recovered, holder);
+  }
+
+  const { accepted, passThrough, vcProofsVerifiedCount } = await applyVCPolicies(doc, options, holder);
+
+  // The contract is asked last. Asking it costs the verifier a network call and a chain read, so a
+  // presentation reaches it only once its credentials have passed issuer trust and their own proofs:
+  // a caller with no trusted credential for the holder can't make the verifier ask anything.
+  if (!signerIsHolder) {
     recovered = await verifyContractHolder(
       hashes,
       signature,
@@ -602,8 +609,6 @@ async function verifyVPSecp256k1(
     proofForm = "session_typed";
     contractHolder = true;
   }
-
-  const { accepted, passThrough, vcProofsVerifiedCount } = await applyVCPolicies(doc, options, holder);
 
   return {
     holder: stripDIDFragment(holder),

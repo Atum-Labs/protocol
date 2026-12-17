@@ -512,6 +512,29 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     await expect(verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true })).rejects.toThrow();
   });
 
+  // The contract is the last thing asked: a presentation whose credentials fail issuer trust is
+  // refused without a single ask, so a caller with no trusted credential for a contract can't make
+  // the verifier spend a network call and a chain read on it.
+  it("secp256k1 typed session, contract holder: the contract is never asked before the credentials pass", async () => {
+    const signed = readFixture("secp256k1-typed-go-session-vp-contract-holder.json").toString("utf-8");
+    const contract = "0x000000000000000000000000000000000000c0de";
+    const holder = `did:pkh:eip155:1:${contract}`;
+    const asked: string[] = [];
+    const contractHolderSignature = (chain: string, address: string, digest: Uint8Array, sig: Uint8Array) => {
+      asked.push(`${chain}:${address}`);
+      return recoverSecp256k1Signer(digest, sig).toLowerCase() === HARDHAT_ACCOUNT_0;
+    };
+    await expect(
+      verifyVP(signed, {
+        ...vpHappyOpts(holder),
+        acceptSessionPresentationTypedProof: true,
+        contractHolderSignature,
+        isIssuerTrusted: () => ({ allowed: false, enforced: true }),
+      })
+    ).rejects.toThrow();
+    expect(asked).toEqual([]);
+  });
+
   it("ed25519: recovers the RFC 8032 zero-seed pubkey from the Go-signed PRE fixture", async () => {
     const signed = readFixture("ed25519-go-pre-vp.json");
     const holder =
