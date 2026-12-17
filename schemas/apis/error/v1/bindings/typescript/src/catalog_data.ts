@@ -241,7 +241,7 @@ export const catalog = {
     },
     "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN": {
       "public_code": "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN",
-      "public_message": "This gateway does not prepare quote requests for this source chain. Build the quote request yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
+      "public_message": "This gateway does not prepare quote requests for this source chain. Build the CreateQuoteRequest yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
       "http_status": 501,
       "docs_slug": "prepare-quote-request-unavailable-for-chain",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",

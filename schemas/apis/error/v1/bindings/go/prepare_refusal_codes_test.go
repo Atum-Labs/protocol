@@ -75,7 +75,7 @@ func TestPrepareRefusalEntries(t *testing.T) {
 		{
 			key: "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN", code: "PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN", status: 501,
 			class: NotRetryableFixRequest, reusable: &reusable,
-			message: "This gateway does not prepare quote requests for this source chain. Build the quote request yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
+			message: "This gateway does not prepare quote requests for this source chain. Build the CreateQuoteRequest yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
 		},
 		// Prepare refusals whose entries this change keeps as they are.
 		{
