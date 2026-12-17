@@ -240,7 +240,7 @@ prepared.
 `,
                 500: `Internal server error. Nothing was prepared and there is nothing to sign.
 `,
-                501: 'Endpoint not yet implemented',
+                501: 'Not available on this gateway for the source chain',
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
 `

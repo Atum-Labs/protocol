@@ -2698,7 +2698,7 @@ export type $OpenApiTs = {
                  */
                 500: ErrorResponse;
                 /**
-                 * Endpoint not yet implemented
+                 * Not available on this gateway for the source chain
                  */
                 501: ErrorResponse;
                 /**
