@@ -50,10 +50,12 @@ const (
 	DirectDepositReasonQuoteSelector       = "quote_selector"
 	DirectDepositReasonFulfillmentVerifier = "fulfillment_verifier"
 	DirectDepositReasonMaxSourceAmount     = "max_source_amount"
+	DirectDepositReasonSourceAmount        = "source_amount"
 )
 
-// DirectDepositError is a request DeriveDirectDeposit cannot name a deposit from. Reason is one of
-// the DirectDepositReason constants; Detail says what is wrong, for logs.
+// DirectDepositError is a request DeriveDirectDeposit or DeriveQuoteDirectDeposit cannot name a
+// deposit from. Reason is one of the DirectDepositReason constants; Detail says what is wrong, for
+// logs.
 type DirectDepositError struct {
 	Reason string
 	Detail string
@@ -74,9 +76,47 @@ var (
 
 // DeriveDirectDeposit derives the deposit an originator-executed PaymentRequest names, from the
 // request exactly as received, the source chain id and escrow the deposit was made on, and the
-// depositRequestHash version its witness commits. The payer, payment-gw, the settler and
-// veri-fill all derive it here, so none of them re-implements the preimage.
+// depositRequestHash version its witness commits. Every reader of the deposit derives it here, so none
+// of them re-implements the preimage.
+//
+// The amount is the request's max_source_amount: the payer funds a payment before any quote exists.
+// For a quote request, funded once a quote is chosen, use DeriveQuoteDirectDeposit.
 func DeriveDirectDeposit(request []byte, chainID *big.Int, escrow common.Address, version DirectDepositHashVersion) (DirectDeposit, error) {
+	return deriveDirectDeposit(request, chainID, escrow, version, func(maxSourceAmount *string) (string, *DirectDepositError) {
+		if maxSourceAmount == nil || *maxSourceAmount == "0" {
+			return "", &DirectDepositError{Reason: DirectDepositReasonMaxSourceAmount, Detail: "max_source_amount is missing or zero"}
+		}
+		return *maxSourceAmount, nil
+	})
+}
+
+// DeriveQuoteDirectDeposit derives the deposit that pays a chosen quote of an originator-executed
+// quote request: exactly the quote's source_amount, at depositRequestHash version 2.
+// max_source_amount is optional, and a sourceAmount above it is refused. Otherwise as
+// DeriveDirectDeposit.
+func DeriveQuoteDirectDeposit(request []byte, chainID *big.Int, escrow common.Address, sourceAmount string) (DirectDeposit, error) {
+	return deriveDirectDeposit(request, chainID, escrow, DirectDepositHashV2, func(maxSourceAmount *string) (string, *DirectDepositError) {
+		amount, problem := readAmount(sourceAmount, "source_amount")
+		if problem != "" {
+			return "", &DirectDepositError{Reason: DirectDepositReasonSourceAmount, Detail: problem}
+		}
+		if amount == "0" {
+			return "", &DirectDepositError{Reason: DirectDepositReasonSourceAmount, Detail: "source_amount is zero"}
+		}
+		if maxSourceAmount != nil {
+			quoted, _ := new(big.Int).SetString(amount, 10)
+			limit, _ := new(big.Int).SetString(*maxSourceAmount, 10)
+			if quoted.Cmp(limit) > 0 {
+				return "", &DirectDepositError{Reason: DirectDepositReasonSourceAmount, Detail: fmt.Sprintf("source_amount %s is above the request's max_source_amount %s", amount, *maxSourceAmount)}
+			}
+		}
+		return amount, nil
+	})
+}
+
+// deriveDirectDeposit is the derivation both entry points share. amountOf picks the deposited
+// amount, given the request's max_source_amount as the reader bounded it, without leading zeros.
+func deriveDirectDeposit(request []byte, chainID *big.Int, escrow common.Address, version DirectDepositHashVersion, amountOf func(maxSourceAmount *string) (string, *DirectDepositError)) (DirectDeposit, error) {
 	if version != DirectDepositHashV1 && version != DirectDepositHashV2 {
 		return refuseDirectDeposit(DirectDepositReasonVersion, fmt.Sprintf("unknown depositRequestHash version %d", version))
 	}
@@ -139,11 +179,11 @@ func DeriveDirectDeposit(request []byte, chainID *big.Int, escrow common.Address
 	if common.HexToAddress(terms.FulfillmentVerifierAccount) == (common.Address{}) {
 		return refuseDirectDeposit(DirectDepositReasonFulfillmentVerifier, "fulfillment_verifier.account is the zero address")
 	}
-	// The reader has already bounded max_source_amount to uint256 and stripped its leading zeros.
-	if terms.MaxSourceAmount == nil || *terms.MaxSourceAmount == "0" {
-		return refuseDirectDeposit(DirectDepositReasonMaxSourceAmount, "max_source_amount is missing or zero")
+	amountText, refusal := amountOf(terms.MaxSourceAmount)
+	if refusal != nil {
+		return DirectDeposit{}, refusal
 	}
-	amount, _ := new(big.Int).SetString(*terms.MaxSourceAmount, 10)
+	amount, _ := new(big.Int).SetString(amountText, 10)
 	token := common.HexToAddress(source[2])
 	hash := read.DepositRequestHashV2
 	if version == DirectDepositHashV1 {

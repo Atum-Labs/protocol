@@ -111,6 +111,7 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     quote: chosen,
     now: () => Date.now() + 30_000,
   });
+  const storedQuote = JSON.stringify(chosen);
 
   const escrow = quoteRequest.escrow_contract_address;
   await sendFromContractAccount({
@@ -144,7 +145,7 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     );
   }
   console.log(response.status);
-  return storedQuoteRequest;
+  return { storedQuoteRequest, storedQuote };
 }
 
 // --- Presenting your identity ------------------------------------------------------

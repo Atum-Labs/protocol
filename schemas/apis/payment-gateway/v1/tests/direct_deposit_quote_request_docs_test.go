@@ -30,7 +30,7 @@ func TestQuoteRequestDirectDepositFieldsMatchPaymentRequest(t *testing.T) {
 		}
 	}
 	if slices.Contains(quote.Required, "max_source_amount") {
-		t.Error("CreateQuoteRequest requires max_source_amount, which only a direct deposit needs")
+		t.Error("CreateQuoteRequest requires max_source_amount, which is an optional cap")
 	}
 }
 
@@ -65,6 +65,19 @@ func TestDirectDepositAwardDocs(t *testing.T) {
 	for _, path := range []string{"/v1/payments/quote-requests", "/v1/payments/awards"} {
 		if !strings.Contains(strings.Join(strings.Fields(doc.Paths[path]["post"].Description), " "), "nce the deposit is mined") {
 			t.Errorf("%s does not say the deposit has to be mined before the award", path)
+		}
+	}
+	// Whoever funds another amount names a deposit no award of this quote can pay with.
+	if desc := strings.Join(strings.Fields(doc.Paths["/v1/payments/quote-requests"]["post"].Description), " "); !strings.Contains(desc, "exactly the quote's `source_amount`") {
+		t.Error("the quote-request description does not say the deposit is exactly the quote's source_amount")
+	}
+	if desc := strings.Join(strings.Fields(op.Description), " "); !strings.Contains(desc, "award only a quote with that `source_amount`") {
+		t.Error("the award description does not say which quotes a deposit can pay")
+	}
+	quote := doc.schema(t, "CreateQuoteRequest")
+	for _, field := range []string{"max_source_amount", "executor"} {
+		if desc := description(quote.Properties[field]); strings.Contains(desc, "Required for a direct deposit") || strings.Contains(desc, "`max_source_amount`") {
+			t.Errorf("CreateQuoteRequest.%s makes max_source_amount part of a direct deposit: %q", field, desc)
 		}
 	}
 	if _, ok := doc.Paths["/v1/payments/quote-requests"]["post"].Responses["501"]; !ok {

@@ -54,8 +54,8 @@ func readDirectDepositAwardVectors(t *testing.T) []directDepositAwardVector {
 	return file.Vectors
 }
 
-// The deposit the SDK has the payer fund is the one this derivation names for the same quote
-// request, on the escrow that quote request names.
+// The deposit the SDK has the payer fund is the one this derivation names for the same quote request
+// and the quote's source_amount, on the escrow that quote request names.
 func TestDirectDepositAwardVectors_DepositIsTheDerivedOne(t *testing.T) {
 	for _, v := range readDirectDepositAwardVectors(t) {
 		t.Run(v.Name, func(t *testing.T) {
@@ -68,10 +68,11 @@ func TestDirectDepositAwardVectors_DepositIsTheDerivedOne(t *testing.T) {
 			chainID, ok := new(big.Int).SetString(reference, 10)
 			require.True(t, ok)
 
-			got, err := DeriveDirectDeposit(v.QuoteRequest, chainID, common.HexToAddress(quoteRequest.EscrowContractAddress), DirectDepositHashV2)
+			got, err := DeriveQuoteDirectDeposit(v.QuoteRequest, chainID, common.HexToAddress(quoteRequest.EscrowContractAddress), v.ReserveExpected.SourceAmount)
 			require.NoError(t, err)
 			assert.Equal(t, v.PaymentID, got.ID.Hex())
 			assert.Equal(t, v.Deposit.Token, got.Input.Token.Hex())
+			assert.Equal(t, v.ReserveExpected.SourceAmount, v.Deposit.Amount)
 			assert.Equal(t, v.Deposit.Amount, got.Input.Amount.String())
 			assert.Equal(t, v.Deposit.Nonce, got.Input.Nonce.String())
 			witness := got.Input.DepositWitness

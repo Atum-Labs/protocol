@@ -323,20 +323,20 @@ export class QuoteRequestsService {
      * account without ERC-1271, can fund the escrow itself with `directDeposit`. The source must
      * be an ERC-20 on an EVM chain. Declare it here, then fund only after you have chosen a quote:
      * 1. Open the quote request with `executor` `{deposit: originator, reserve: settler,
-     * fulfill: settler}`, a `deposit_nonce` you have not used before, and `max_source_amount`.
+     * fulfill: settler}` and a `deposit_nonce` you have not used before.
      * 2. Choose a quote.
      * 3. From `source.account`, approve the escrow and call `directDeposit` with that nonce,
-     * exactly `max_source_amount`, and a witness that commits this request at the
-     * `direct_deposit_request_hash_version` GET /v1/defaults publishes. Keep the body you sent.
+     * exactly the quote's `source_amount`, and a witness that commits this request at the
+     * `direct_deposit_request_hash_version` GET /v1/defaults publishes. Keep the body you sent
+     * and the quote.
      * 4. Once the deposit is mined, award the quote with `reserve_auth` and no `sender_auth`,
      * before its `award_deadline`.
      *
      * You do not wait for the source chain to finalize the deposit. The settler decides how long
      * it waits before it pays out, so set a `fulfillment_deadline` that leaves room for that wait.
      *
-     * The payment is charged the chosen quote's `source_amount`, and the rest of the deposit
-     * goes back to the payer when the settler reserves it. A direct deposit is not available on
-     * every gateway; where it is not, this returns `501` and nothing is created.
+     * A direct deposit is not available on every gateway; where it is not, this returns `501` and
+     * nothing is created.
      *
      * Wait modes (the `wait` query parameter):
      * - `wait=false` (default): return 202 immediately with status `collecting`; poll
@@ -545,12 +545,12 @@ delay.
      * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
      * `sender_auth`. Call it once the deposit is mined: a settler refuses an award whose deposit
      * it cannot find, and the payment fails. You do not wait for finality; the settler decides how
-     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit
-     * does not name a quote, so if the chosen quote expires it can still pay another open quote of
-     * the same quote request. If you award none, or the payment fails before the deposit is
-     * reserved, the payer takes the deposit back with the escrow's `refundUnreserved`. Once an award is accepted, do
-     * that only after its payment has failed. A new quote request needs a new `deposit_nonce` and
-     * a new deposit.
+     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit is
+     * exactly the chosen quote's `source_amount`, so award only a quote with that `source_amount`.
+     * If the chosen quote expires and no other open quote of the same quote request has it, or the
+     * payment fails before the deposit is reserved, the payer takes the deposit back with the
+     * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
+     * failed. A new quote request needs a new `deposit_nonce` and a new deposit.
      *
      * **Award deadline.** Each quote carries an `award_deadline`, the time until which its
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
@@ -645,7 +645,8 @@ award or payment.
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
 request. A direct deposit you already funded stays in the escrow until you award another
-quote of this quote request or the payer takes it back with \`refundUnreserved\`.
+quote of this quote request with the same \`source_amount\`, or the payer takes it back
+with \`refundUnreserved\`.
 
 With \`wait=true\`, \`INSUFFICIENT_FUNDS\` or \`MISSING_TOKEN_APPROVAL\`: the paying account
 could not fund the deposit: its source token balance, or its Permit2 approval, is below

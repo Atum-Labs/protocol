@@ -398,8 +398,8 @@ type CreateQuoteRequest struct {
 
 	// Executor Who performs each leg of the payment. Omitted means settler for every leg. For a direct
 	// deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
-	// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` and
-	// `max_source_amount` are then required.
+	// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+	// required.
 	Executor *CreateQuoteRequest_Executor `json:"executor,omitempty"`
 
 	// FulfillmentAmount The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
@@ -433,8 +433,7 @@ type CreateQuoteRequest struct {
 
 	// MaxSourceAmount Optional cap on what the originator is willing to spend from source (smallest unit).
 	// Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-	// string is refused. Required for a direct deposit, where it is the exact amount the payer
-	// deposits.
+	// string is refused.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -551,8 +550,8 @@ type CreateQuoteRequestExecutor1Reserve string
 
 // CreateQuoteRequest_Executor Who performs each leg of the payment. Omitted means settler for every leg. For a direct
 // deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
-// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` and
-// `max_source_amount` are then required.
+// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+// required.
 type CreateQuoteRequest_Executor struct {
 	union json.RawMessage
 }

@@ -9,14 +9,14 @@ import {
   deterministicPermitNonce,
   deterministicSolanaNonce,
   deterministicStellarNonce,
-  deriveDirectDeposit,
+  deriveQuoteDirectDeposit,
   getChainAdapter as getSenderAuthAdapter,
   POSITIVE_DECIMAL_UINT,
   verifyQuoteRequestBinding,
 } from '@atum-labs/payment-request-sender-auth';
 import type { DirectDeposit, ReserveMessageInput } from '@atum-labs/payment-request-sender-auth';
 import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
-import { validatePaymentRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+import { validateQuoteRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
 import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
 import {
   computePaymentId as computeTronPaymentId,
@@ -200,7 +200,7 @@ export function assertFundable(params: {
   if (isAwarded(params.quote)) {
     throw new Error(
       'payment-gateway-client: the quote is already awarded, so a new deposit would pay nothing: ' +
-        'deriveDirectDeposit gives back the deposit its award names',
+        'deriveQuoteDirectDeposit gives back the deposit its award names',
     );
   }
   assertAwardOpen(params.quote, params.now);
@@ -231,26 +231,18 @@ export function assertListedEscrow(
 }
 
 /**
- * The deposit a direct-deposit quote request names, refusing one the gateway would refuse and a
- * quote the deposit does not cover.
+ * The deposit that pays the quote: exactly its `source_amount`. Refuses a quote request the gateway
+ * would refuse, and a quote above its `max_source_amount`.
  */
 function readDirectDeposit(quoteRequest: CreateQuoteRequest, sourceAmount: string): DirectDeposit {
   const requestJson = JSON.stringify(quoteRequest);
-  validatePaymentRequestJSON(requestJson);
-  const deposit = deriveDirectDeposit(
+  validateQuoteRequestJSON(requestJson);
+  return deriveQuoteDirectDeposit(
     requestJson,
     directDepositSourceChainId(quoteRequest.source.asset_identifier),
     quoteRequest.escrow_contract_address,
-    2,
+    sourceAmount,
   );
-  // The escrow charges the quote's amount out of the deposit, which is exactly max_source_amount.
-  if (BigInt(sourceAmount) > deposit.input.amount) {
-    throw new Error(
-      `payment-gateway-client: the quote's source_amount ${sourceAmount} is above the quote ` +
-        `request's max_source_amount ${deposit.input.amount}, the amount deposited`,
-    );
-  }
-  return deposit;
 }
 
 /** Refuses the gateway's own selector, which signs no award. */

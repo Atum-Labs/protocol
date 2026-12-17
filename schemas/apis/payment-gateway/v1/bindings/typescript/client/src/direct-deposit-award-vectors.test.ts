@@ -62,13 +62,20 @@ const COMMENT =
   'Awards of a direct deposit built by payment-gateway-client: the quote request, the ' +
   "settler's signed quote, the deposit prepareQuoteDeposit returns, the award body, which carries " +
   'no sender_auth, the payment id and the reserve witness a verifier expects. The depositor row ' +
-  'selects its own quote; the contract-depositor row names another account as quote_selector and ' +
-  'an escrow of its own. Read by the sender-auth Go suite. Regenerate: REGEN_VECTORS=1 pnpm ' +
+  'selects its own quote, below its max_source_amount; the contract-depositor row names another ' +
+  'account as quote_selector and an escrow of its own, and no max_source_amount. Read by the sender-auth Go suite. Regenerate: REGEN_VECTORS=1 pnpm ' +
   '--filter @atum-labs/payment-gateway-client exec jest src/direct-deposit-award-vectors.test.ts';
 
 async function buildVector(
   client: PaymentGatewayClient,
-  row: { name: string; account: string; reserver: ethers.Wallet; escrow: string; nonce: string },
+  row: {
+    name: string;
+    account: string;
+    reserver: ethers.Wallet;
+    escrow: string;
+    nonce: string;
+    maxSourceAmount?: string;
+  },
 ): Promise<DirectDepositAwardVector> {
   const source = { ...DEFAULTS, escrowContract: row.escrow };
   const quoteRequest = await client.prepareQuoteRequest({
@@ -77,7 +84,7 @@ async function buildVector(
     sourceAsset: `${CHAIN}/erc20:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`,
     destinationAccount: evmAccount('77'),
     destinationAsset: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-    maxSourceAmount: '100000000',
+    maxSourceAmount: row.maxSourceAmount,
     requestId: `qr-direct-${row.name}`,
     quoteSelector: row.reserver.address,
     fulfillmentDeadlineSeconds: 3600,
@@ -143,6 +150,7 @@ async function buildVectors(): Promise<DirectDepositAwardVectors> {
         reserver: depositor,
         escrow: DEFAULTS.escrowContract,
         nonce: '1780272000001',
+        maxSourceAmount: '100000000',
       }),
       await buildVector(client, {
         name: 'contract-depositor',
@@ -198,6 +206,7 @@ describe('direct-deposit award vectors', () => {
     for (const v of built.vectors) {
       expect('sender_auth' in v.award).toBe(false);
       expect(v.paymentId).toBe(v.reserveExpected.depositId);
+      expect(v.deposit.amount).toBe(v.reserveExpected.sourceAmount);
     }
   });
 });

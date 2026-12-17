@@ -2058,8 +2058,7 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
             type: 'string',
             description: `Optional cap on what the originator is willing to spend from source (smallest unit).
 Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-string is refused. Required for a direct deposit, where it is the exact amount the payer
-deposits.
+string is refused.
 `,
             minLength: 1,
             pattern: '^[0-9]+$',
@@ -2110,8 +2109,8 @@ chain to judge it final, since the payout comes after that.
         executor: {
             description: `Who performs each leg of the payment. Omitted means settler for every leg. For a direct
 deposit, which the payer funds itself with the escrow's \`directDeposit\`, send the split
-object with \`deposit\` \`originator\` and \`reserve\` \`settler\`; \`deposit_nonce\` and
-\`max_source_amount\` are then required.
+object with \`deposit\` \`originator\` and \`reserve\` \`settler\`; \`deposit_nonce\` is then
+required.
 `,
             oneOf: [
                 {

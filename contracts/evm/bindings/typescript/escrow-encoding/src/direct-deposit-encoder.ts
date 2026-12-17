@@ -229,7 +229,10 @@ export interface DepositWitness {
   releaser: string;
 }
 
-/** IEscrow.DirectDepositInput. `amount` is the request's max_source_amount, fees included. */
+/**
+ * IEscrow.DirectDepositInput. `amount` is what the payer deposits, fees included: a payment's
+ * max_source_amount, or the source_amount of the quote a quote request's deposit pays.
+ */
 export interface DirectDepositInput {
   token: string;
   amount: bigint | string;
@@ -352,7 +355,7 @@ export interface DirectDepositIdParams {
   token: string;
   nonce: bigint | string;
   depositWitness: DepositWitness;
-  /** The deposited maximum (the request's max_source_amount). */
+  /** The deposited amount, as in `DirectDepositInput`. */
   amount: bigint | string;
 }
 
@@ -392,7 +395,7 @@ function witnessTuple(witness: DepositWitness) {
   };
 }
 
-/** The calldata of escrow.directDeposit(input). `input.amount` is the request's max_source_amount. */
+/** The calldata of escrow.directDeposit(input). */
 export function encodeDirectDepositCalldata(input: DirectDepositInput): string {
   const witness = validatedWitness(input.depositWitness);
   return escrowInterface().encodeFunctionData('directDeposit', [

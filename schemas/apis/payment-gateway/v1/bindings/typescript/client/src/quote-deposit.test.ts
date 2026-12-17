@@ -5,7 +5,7 @@ import { ethers } from 'ethers';
 
 import { verifyReserveAuth } from '@atum-labs/payment-request-sender-auth';
 import {
-  deriveDirectDeposit,
+  deriveQuoteDirectDeposit,
   DirectDepositError,
   DirectDepositRuleError,
   InvalidAccountError,
@@ -190,7 +190,11 @@ describe('prepareQuoteRequest with directDeposit', () => {
     });
 
     expect(quoteRequest).toEqual(payment.request);
-    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    // The payment deposits its cap, so a quote at the cap is the one that names the same deposit.
+    const atCap = quote(quoteRequest, { sourceAmount: CAP });
+    const { deposit } = await client.prepareQuoteDeposit(
+      depositParams(quoteRequest, { quote: atCap }),
+    );
     expect(deposit).toEqual(payment.deposit);
   });
 
@@ -223,7 +227,6 @@ describe('prepareQuoteRequest with directDeposit', () => {
       { quoteSelector: '' },
       'quoteSelector is required with directDeposit',
     ],
-    ['no maxSourceAmount', { maxSourceAmount: undefined }, 'maxSourceAmount is required'],
     [
       'a maxSourceAmount above uint256',
       { maxSourceAmount: (1n << 256n).toString() },
@@ -354,7 +357,7 @@ describe('prepareQuoteRequest with directDeposit', () => {
 });
 
 describe('prepareQuoteDeposit', () => {
-  it('returns what to fund: the cap, the nonce and the selector as reserver', async () => {
+  it("returns what to fund: the quote's source_amount, the nonce and the selector as reserver", async () => {
     const quoteRequest = await client.prepareQuoteRequest(
       terms({ depositor: CONTRACT_DEPOSITOR, quoteSelector: selectorWallet.address }),
     );
@@ -363,7 +366,7 @@ describe('prepareQuoteDeposit', () => {
     expect(prepared.depositRequestHashVersion).toBe(2);
     expect(prepared.deposit.input).toMatchObject({
       token: ethers.getAddress('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'),
-      amount: BigInt(CAP),
+      amount: BigInt(QUOTE_AMOUNT),
       nonce: BigInt(NONCE),
       depositWitness: {
         reserver: selectorWallet.address,
@@ -373,16 +376,24 @@ describe('prepareQuoteDeposit', () => {
     expect(awards()).toHaveLength(0);
   });
 
-  it('gives every quote of the quote request the same deposit', async () => {
+  it('gives another quote the same deposit only when its source_amount is the same', async () => {
     const quoteRequest = await client.prepareQuoteRequest(terms());
-    const other = quote(quoteRequest, {
-      quoteId: '0x' + 'ab'.repeat(32),
-      sourceAmount: '98500',
-      settlerAddress: evmAccount('56'),
-    });
+    const other = (sourceAmount: string) =>
+      quote(quoteRequest, {
+        quoteId: '0x' + 'ab'.repeat(32),
+        sourceAmount,
+        settlerAddress: evmAccount('56'),
+      });
     const first = await client.prepareQuoteDeposit(depositParams(quoteRequest));
-    const second = await client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: other }));
-    expect(second).toEqual(first);
+    const samePrice = await client.prepareQuoteDeposit(
+      depositParams(quoteRequest, { quote: other(QUOTE_AMOUNT) }),
+    );
+    expect(samePrice).toEqual(first);
+    const cheaper = await client.prepareQuoteDeposit(
+      depositParams(quoteRequest, { quote: other('98500') }),
+    );
+    expect(cheaper.deposit.input.amount).toBe(98500n);
+    expect(cheaper.deposit.depositId).not.toBe(first.deposit.depositId);
   });
 
   it('returns no deposit once the award_deadline has passed', async () => {
@@ -663,7 +674,8 @@ describe('awardQuote for a direct deposit', () => {
     const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
     const { paymentId, request } = await client.awardQuote(awardParams(quoteRequest));
     expect(deposit.depositId).toBe(
-      deriveDirectDeposit(JSON.stringify(quoteRequest), 42161n, NAMED_ESCROW, 2).depositId,
+      deriveQuoteDirectDeposit(JSON.stringify(quoteRequest), 42161n, NAMED_ESCROW, QUOTE_AMOUNT)
+        .depositId,
     );
     expect(paymentId).toBe(deposit.depositId);
     const { domain } = JSON.parse(request.reserve_auth!.message_prehash!) as {
@@ -681,6 +693,39 @@ describe('awardQuote for a direct deposit', () => {
     ).rejects.toThrow('depositorSigner is required');
     expect(sign).not.toHaveBeenCalled();
     expect(gateway.requests).toHaveLength(sent);
+  });
+});
+
+describe('a direct deposit with no maxSourceAmount', () => {
+  it("opens, funds and awards at the quote's source_amount", async () => {
+    const quoteRequest = await client.prepareQuoteRequest(
+      terms({
+        depositor: CONTRACT_DEPOSITOR,
+        quoteSelector: selectorWallet.address,
+        maxSourceAmount: undefined,
+      }),
+    );
+    expect('max_source_amount' in quoteRequest).toBe(false);
+    await client.quoteRequests.createQuoteRequest({ requestBody: quoteRequest });
+    expect(gateway.received('POST', '/v1/payments/quote-requests')[0].violation).toBeUndefined();
+
+    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    expect(deposit.input.amount).toBe(BigInt(QUOTE_AMOUNT));
+    const { paymentId } = await client.awardQuote(
+      awardParams(quoteRequest, {
+        selectorSigner: createSenderSigner(CHAIN, { privateKey: selectorWallet.privateKey }),
+      }),
+    );
+    expect(paymentId).toBe(deposit.depositId);
+  });
+
+  it('refuses a quote above uint256, which directDeposit cannot take', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(terms({ maxSourceAmount: undefined }));
+    await expectBothRefuse(
+      quoteRequest,
+      { quote: quote(quoteRequest, { sourceAmount: (1n << 256n).toString() }) },
+      'source_amount is not a decimal amount up to 2^256-1',
+    );
   });
 });
 
@@ -707,7 +752,7 @@ describe('refusals shared by prepareQuoteDeposit and awardQuote', () => {
     await expectBothRefuse(
       quoteRequest,
       { quote: quote(quoteRequest, { sourceAmount: '100001' }) },
-      "source_amount 100001 is above the quote request's max_source_amount 100000",
+      "source_amount 100001 is above the request's max_source_amount 100000",
     );
     const atCap = quote(quoteRequest, { sourceAmount: CAP });
     await client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: atCap }));
@@ -743,7 +788,7 @@ describe('refusals shared by prepareQuoteDeposit and awardQuote', () => {
       { executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' } },
     ],
     ['no deposit_nonce', { deposit_nonce: undefined }],
-    ['no max_source_amount', { max_source_amount: undefined }],
+    ['a zero max_source_amount', { max_source_amount: '0' }],
   ])('refuse a quote request with %s, which no gateway takes', async (_label, change) => {
     const quoteRequest = JSON.parse(
       JSON.stringify({ ...(await client.prepareQuoteRequest(terms())), ...change }),

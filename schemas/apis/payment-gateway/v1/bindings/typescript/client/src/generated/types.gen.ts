@@ -1587,8 +1587,7 @@ export type CreateQuoteRequest = {
     /**
      * Optional cap on what the originator is willing to spend from source (smallest unit).
      * Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-     * string is refused. Required for a direct deposit, where it is the exact amount the payer
-     * deposits.
+     * string is refused.
      *
      */
     max_source_amount?: string;
@@ -1633,8 +1632,8 @@ export type CreateQuoteRequest = {
     /**
      * Who performs each leg of the payment. Omitted means settler for every leg. For a direct
      * deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
-     * object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` and
-     * `max_source_amount` are then required.
+     * object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+     * required.
      *
      */
     executor?: 'settler' | 'originator' | {
@@ -2976,7 +2975,8 @@ export type $OpenApiTs = {
                  * `QUOTES_EXPIRED`: the chosen quote's `award_deadline` has passed, or is too close to
                  * award the quote before it does. Award a quote that is still open, or open a new quote
                  * request. A direct deposit you already funded stays in the escrow until you award another
-                 * quote of this quote request or the payer takes it back with `refundUnreserved`.
+                 * quote of this quote request with the same `source_amount`, or the payer takes it back
+                 * with `refundUnreserved`.
                  *
                  * With `wait=true`, `INSUFFICIENT_FUNDS` or `MISSING_TOKEN_APPROVAL`: the paying account
                  * could not fund the deposit: its source token balance, or its Permit2 approval, is below

@@ -1,5 +1,5 @@
 {
-  "_comment": "Awards of a direct deposit built by payment-gateway-client: the quote request, the settler's signed quote, the deposit prepareQuoteDeposit returns, the award body, which carries no sender_auth, the payment id and the reserve witness a verifier expects. The depositor row selects its own quote; the contract-depositor row names another account as quote_selector and an escrow of its own. Read by the sender-auth Go suite. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/direct-deposit-award-vectors.test.ts",
+  "_comment": "Awards of a direct deposit built by payment-gateway-client: the quote request, the settler's signed quote, the deposit prepareQuoteDeposit returns, the award body, which carries no sender_auth, the payment id and the reserve witness a verifier expects. The depositor row selects its own quote, below its max_source_amount; the contract-depositor row names another account as quote_selector and an escrow of its own, and no max_source_amount. Read by the sender-auth Go suite. Regenerate: REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/direct-deposit-award-vectors.test.ts",
   "vectors": [
     {
       "name": "depositor",
@@ -67,7 +67,7 @@
       },
       "deposit": {
         "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-        "amount": "100000000",
+        "amount": "99000000",
         "nonce": "1780272000001",
         "depositRequestHash": "0x4d7de9510183ad64b9732f7d1b255265ff83fb438dc4edb366294450167bf9e2",
         "destination": "eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0x7777777777777777777777777777777777777777",
@@ -79,16 +79,16 @@
         "quote_request_id": "qr_direct_depositor",
         "quote_id": "0x222f89f5b16860fd7f24e2ad8cfe6b773127cf2430fffe3aefd6b0e5e55a7c27",
         "reserve_auth": {
-          "message": "0x987424ac8798325ff6fbeb414a4dce8cb60c19075fc60c2a29f41db177f156c2",
-          "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x1\",\"verifyingContract\":\"0xE5e5E5E5e5e5E5E5E5E5e5E5e5e5e5E5e5e5e5e5\"},\"message\":{\"depositId\":\"0x9c1c58465bc8e3a9ed3614cd78435adb0fc2daf1e8c12efdcee908aafd81a9c6\",\"quoteHash\":\"0x222f89f5b16860fd7f24e2ad8cfe6b773127cf2430fffe3aefd6b0e5e55a7c27\",\"settler\":\"0x838Bb764befE99c94443f1726934dFfC1bD2355e\",\"sourceAmount\":\"99000000\"}}",
-          "signature": "0xbe0e6c6656bd0a43c231a08d48fb4e39fadf777c73a64e177f572ace9bc095d335a64cd45639de8925559a19bd24f0a9234721bcc64bb506075e8ffe76380f8c1c"
+          "message": "0x163ec8118b2f134ba8a1a91204c961e819096007a0a9c40214b60a2760c36507",
+          "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x1\",\"verifyingContract\":\"0xE5e5E5E5e5e5E5E5E5E5e5E5e5e5e5E5e5e5e5e5\"},\"message\":{\"depositId\":\"0x2fcab08060bd26915e7330a575a53469c687b772c9863e23101b33854e4a7e05\",\"quoteHash\":\"0x222f89f5b16860fd7f24e2ad8cfe6b773127cf2430fffe3aefd6b0e5e55a7c27\",\"settler\":\"0x838Bb764befE99c94443f1726934dFfC1bD2355e\",\"sourceAmount\":\"99000000\"}}",
+          "signature": "0xa57845da1a5be428dcc295e62646a7879c20af11cc2609087eb0390d5d07804303eec1d8f446b1a92c01b44056d351ea9f7c15080ba7d7d03ad6e954f89ba6fa1b"
         }
       },
-      "paymentId": "0x9c1c58465bc8e3a9ed3614cd78435adb0fc2daf1e8c12efdcee908aafd81a9c6",
+      "paymentId": "0x2fcab08060bd26915e7330a575a53469c687b772c9863e23101b33854e4a7e05",
       "reserveExpected": {
         "network": "eip155:1",
         "escrowContract": "0xe5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
-        "depositId": "0x9c1c58465bc8e3a9ed3614cd78435adb0fc2daf1e8c12efdcee908aafd81a9c6",
+        "depositId": "0x2fcab08060bd26915e7330a575a53469c687b772c9863e23101b33854e4a7e05",
         "quoteHash": "0x222f89f5b16860fd7f24e2ad8cfe6b773127cf2430fffe3aefd6b0e5e55a7c27",
         "settler": "0x838Bb764befE99c94443f1726934dFfC1bD2355e",
         "sourceAmount": "99000000",
@@ -111,7 +111,6 @@
           }
         ],
         "fulfillment_amount": "98000000",
-        "max_source_amount": "100000000",
         "quote_deadline": "2026-06-01T00:00:03.000Z",
         "fulfillment_deadline": "2026-06-01T01:00:00.000Z",
         "escrow_contract_address": "0xe6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6",
@@ -129,7 +128,7 @@
         "deposit_nonce": "115792089237316195423570985008687907853269984665640564039457584007913129639935"
       },
       "quote": {
-        "quote_id": "0x073fd1fa0e32960e50167ad11dc31218bec80109fdf3c878196a4ccda8cfc848",
+        "quote_id": "0x699cb0b949863a38d32b83f46eeef16ff42f428de3bf54e85dea5f89f465adc1",
         "awarded_payment_id": null,
         "fulfillment_quote": {
           "@context": [
@@ -148,22 +147,22 @@
             "account": "0x7777777777777777777777777777777777777777"
           },
           "settler_address": "0x838Bb764befE99c94443f1726934dFfC1bD2355e",
-          "payment_request_json": "{\"version\":\"1.3\",\"request_id\":\"qr-direct-contract-depositor\",\"source\":{\"asset_identifier\":\"eip155:1/erc20:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48\",\"account\":\"0x5afe00000000000000000000000000000000c0de\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0x7777777777777777777777777777777777777777\"}],\"fulfillment_amount\":\"98000000\",\"max_source_amount\":\"100000000\",\"quote_deadline\":\"2026-06-01T00:00:03.000Z\",\"fulfillment_deadline\":\"2026-06-01T01:00:00.000Z\",\"escrow_contract_address\":\"0xe6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6\",\"quote_selector\":\"0x4AefeAC5ED7994a1F9a57ec5D9E8Fb007f49A249\",\"fulfillment_verifier\":{\"account\":\"0x4444444444444444444444444444444444444444\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x2222222222222222222222222222222222222222\",\"executor\":{\"deposit\":\"originator\",\"reserve\":\"settler\",\"fulfill\":\"settler\"},\"deposit_nonce\":\"115792089237316195423570985008687907853269984665640564039457584007913129639935\"}",
+          "payment_request_json": "{\"version\":\"1.3\",\"request_id\":\"qr-direct-contract-depositor\",\"source\":{\"asset_identifier\":\"eip155:1/erc20:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48\",\"account\":\"0x5afe00000000000000000000000000000000c0de\"},\"destination\":[{\"asset_identifier\":\"eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"account\":\"0x7777777777777777777777777777777777777777\"}],\"fulfillment_amount\":\"98000000\",\"quote_deadline\":\"2026-06-01T00:00:03.000Z\",\"fulfillment_deadline\":\"2026-06-01T01:00:00.000Z\",\"escrow_contract_address\":\"0xe6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6\",\"quote_selector\":\"0x4AefeAC5ED7994a1F9a57ec5D9E8Fb007f49A249\",\"fulfillment_verifier\":{\"account\":\"0x4444444444444444444444444444444444444444\",\"endpoint\":\"https://verifier.example\"},\"fulfillment_proxy\":\"0x2222222222222222222222222222222222222222\",\"executor\":{\"deposit\":\"originator\",\"reserve\":\"settler\",\"fulfill\":\"settler\"},\"deposit_nonce\":\"115792089237316195423570985008687907853269984665640564039457584007913129639935\"}",
           "verifiableCredential": [],
           "proof": {
             "type": "EcdsaSecp256k1RecoverySignature2020",
             "created": "2026-06-01T00:00:00.000Z",
             "verificationMethod": "did:pkh:eip155:1:0x838bb764befe99c94443f1726934dffc1bd2355e#blockchainAccountId",
             "proofPurpose": "assertionMethod",
-            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..kNUxGu7lvAG_To_4Pg0DpEDZe59_kYa_0fBjB3CGFOxvKsPAP1EJs_VzDQmJ6lCB2qror1w3zO2Aj7elAsognhw"
+            "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..E11arlqiQeVd6IDZlbtHuHX4829Nlw4x_jHSS5sD9A9HvLIv_cWivXsXyc4ZpjFOMOGe58ew2eUXejWTm8T6OBw"
           }
         }
       },
       "deposit": {
         "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-        "amount": "100000000",
+        "amount": "99000000",
         "nonce": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
-        "depositRequestHash": "0x618613ae6096acb705cf57961fa661f641b6a389ce2fd3c4ea462268e2711f22",
+        "depositRequestHash": "0x5bcf1dc7bd2b0bce87b02256e0ebdc54aeeae53039d0cfd08dd95fa3929a7090",
         "destination": "eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0x7777777777777777777777777777777777777777",
         "reserver": "0x4AefeAC5ED7994a1F9a57ec5D9E8Fb007f49A249",
         "releaser": "0x4444444444444444444444444444444444444444"
@@ -171,19 +170,19 @@
       "award": {
         "request_id": "award-direct-contract-depositor",
         "quote_request_id": "qr_direct_contract_depositor",
-        "quote_id": "0x073fd1fa0e32960e50167ad11dc31218bec80109fdf3c878196a4ccda8cfc848",
+        "quote_id": "0x699cb0b949863a38d32b83f46eeef16ff42f428de3bf54e85dea5f89f465adc1",
         "reserve_auth": {
-          "message": "0x947090e6f3af807eb14f51a4194fce2bffec8e8fd8be22c3661e5d189ab1d5a0",
-          "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x1\",\"verifyingContract\":\"0xE6E6e6e6E6E6E6e6E6e6e6E6e6e6E6E6e6E6e6e6\"},\"message\":{\"depositId\":\"0xce5f30bbb0c2debb58e972a8ed26caadf6f951f0e49018c744cedf4cfe93cfb4\",\"quoteHash\":\"0x073fd1fa0e32960e50167ad11dc31218bec80109fdf3c878196a4ccda8cfc848\",\"settler\":\"0x838Bb764befE99c94443f1726934dFfC1bD2355e\",\"sourceAmount\":\"99000000\"}}",
-          "signature": "0xc97ca2b03a9c9e2db7c349beedce5f9f95ec33e85e6f3e41c73e61376283b2ec7d03e90d82f053530d4f0f231190fcd2dec62a2f7a680cbf5ff6b839897e17921b"
+          "message": "0x089104ce0e04079bd26e1ce9f404e51e1b98324443d41248a60a306e7bc630c7",
+          "message_prehash": "{\"types\":{\"ReserveWitness\":[{\"name\":\"depositId\",\"type\":\"bytes32\"},{\"name\":\"quoteHash\",\"type\":\"bytes32\"},{\"name\":\"settler\",\"type\":\"address\"},{\"name\":\"sourceAmount\",\"type\":\"uint256\"}]},\"primaryType\":\"ReserveWitness\",\"domain\":{\"name\":\"Escrow\",\"version\":\"3\",\"chainId\":\"0x1\",\"verifyingContract\":\"0xE6E6e6e6E6E6E6e6E6e6e6E6e6e6E6E6e6E6e6e6\"},\"message\":{\"depositId\":\"0x441f3eee4d42a5700ab6c3dd57f9eb03288c8a8111ac81cfee2f5cfb0d350aef\",\"quoteHash\":\"0x699cb0b949863a38d32b83f46eeef16ff42f428de3bf54e85dea5f89f465adc1\",\"settler\":\"0x838Bb764befE99c94443f1726934dFfC1bD2355e\",\"sourceAmount\":\"99000000\"}}",
+          "signature": "0x0620d44c4049689f32fd02a677f0bb81ef6192938ed92ddf5253f3306571066e6517233c003dd35b9d2c62435440bb235013743025f41c2ec2e25ce80e80b2271c"
         }
       },
-      "paymentId": "0xce5f30bbb0c2debb58e972a8ed26caadf6f951f0e49018c744cedf4cfe93cfb4",
+      "paymentId": "0x441f3eee4d42a5700ab6c3dd57f9eb03288c8a8111ac81cfee2f5cfb0d350aef",
       "reserveExpected": {
         "network": "eip155:1",
         "escrowContract": "0xe6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6",
-        "depositId": "0xce5f30bbb0c2debb58e972a8ed26caadf6f951f0e49018c744cedf4cfe93cfb4",
-        "quoteHash": "0x073fd1fa0e32960e50167ad11dc31218bec80109fdf3c878196a4ccda8cfc848",
+        "depositId": "0x441f3eee4d42a5700ab6c3dd57f9eb03288c8a8111ac81cfee2f5cfb0d350aef",
+        "quoteHash": "0x699cb0b949863a38d32b83f46eeef16ff42f428de3bf54e85dea5f89f465adc1",
         "settler": "0x838Bb764befE99c94443f1726934dFfC1bD2355e",
         "sourceAmount": "99000000",
         "reserver": "0x4AefeAC5ED7994a1F9a57ec5D9E8Fb007f49A249"

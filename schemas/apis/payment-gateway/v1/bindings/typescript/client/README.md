@@ -1276,6 +1276,10 @@ const stored: DirectDepositPaymentRequest = JSON.parse(storedRequestJson);
 const restored = deriveDirectDeposit(storedRequestJson, 11142220n, stored.escrow_contract_address, depositRequestHashVersion);
 ```
 
+For a quote request, use `deriveQuoteDirectDeposit` with the `source_amount` of the quote you funded
+instead: `deriveDirectDeposit` derives another deposit from it, one you did not fund. See
+[Direct deposits for a quote](docs/idempotency.md#direct-deposits-for-a-quote).
+
 **Retrying.** Re-submit the stored request, byte for byte. A request built again has new
 deadlines, and under version 2 it names a different deposit, one you did not fund. If the first
 request was stored, the gateway answers the rebuilt one with that stored payment, so check that

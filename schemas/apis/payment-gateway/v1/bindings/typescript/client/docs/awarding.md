@@ -187,7 +187,7 @@ const quoteRequest = await client.prepareQuoteRequest({
   sourceAsset: `eip155:42431/erc20:${sourceToken}`,
   destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
   destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
-  maxSourceAmount: '101000', // the exact amount you deposit
+  maxSourceAmount: '101000', // recommended: refuses any quote above it
   requestId: 'quote-order-1234',
   quoteSelector: selectorAddress, // the account that signs the award
   fulfillmentDeadlineSeconds: 3600, // example; funding, the settler's wait and the payout
@@ -199,13 +199,15 @@ const opened = await client.quoteRequests.createQuoteRequest({
   wait: true,
 });
 
-// 2. Choose a quote as above, then check it and get the deposit. Nothing has moved yet.
+// 2. Choose a quote as above, then check it and get the deposit, exactly its source_amount.
+//    Store the quote as well. Nothing has moved yet.
 const { deposit } = await client.prepareQuoteDeposit({
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
   now: () => Date.now() + 30_000, // example; the time you need to fund and award
 });
+const storedQuote = JSON.stringify(chosen);
 
 // 3. Fund it from the payer's account, and check that the escrow holds it.
 //    sendFromContractAccount is your wallet's own call; it resolves once the call is mined.
@@ -242,6 +244,9 @@ if (response.payment_id !== deposit.depositId) {
 console.log(response.status);
 ```
 
+- **Check the quote's signature before you fund.** `prepareQuoteDeposit` does not check who signed the
+  quote: run `verifyFulfillmentQuote` first, as above. Set `maxSourceAmount` to bound what you can be
+  asked to deposit.
 - **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
   the quote and the deposit, and returns no deposit when one fails. It also refuses a quote already
   awarded, a passed `fulfillment_deadline` and an escrow `GET /v1/defaults` does not list. It does
@@ -253,14 +258,14 @@ console.log(response.status);
   `deposit.unreservedHash` once the deposit exists, and zero before.
 - **Award as soon as the deposit is mined, before the quote's `award_deadline`**, for example a
   minute after the settler's bid. Do not wait for finality: the settler decides how long it waits
-  before it pays out. If the deadline passes before you send an award, award another open quote or
-  refund the deposit.
+  before it pays out. If the deadline passes before you send an award, see
+  [below](#if-the-quote-expires-after-you-fund).
 - **Check that `response.payment_id` is `deposit.depositId`.** Signing again does not change the
   deposit, so the two are always equal. If they differ, the payment does not hold your deposit: take
   it back with `refundUnreserved`. If that reverts because a settler reserved it, do not fund again:
   contact support with the award's `request_id` and `deposit.depositId`.
-- **The deposit is exactly `maxSourceAmount`.** The payment is charged the quote's `source_amount`,
-  and the rest goes back to the payer when the settler reserves the deposit.
+- **The deposit is exactly the quote's `source_amount`.** Award only a quote with the
+  `source_amount` you deposited: another amount names another deposit, which you did not fund.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
   ERC-1271, name a key account of yours. A depositor that can sign can name itself.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
@@ -282,9 +287,11 @@ source chain's defaults (`fetchChainDefaults`) with that `escrowContract` in
 retry it with that quote and the same `requestId`, or follow that payment. If none does, send the
 same award again, or, once its `award_deadline` has passed, continue as below.
 
-**If the quote expires before you award it**, award another open quote of the same quote request: the
-deposit does not name a quote, so it pays any of them. If none is left, take the deposit back from
-the payer's account with the escrow's `refundUnreserved`, as
+#### If the quote expires after you fund
+
+If you have not awarded it, the deposit can pay another open quote of the same quote request only if
+its `source_amount` is the same. Otherwise take the deposit back from the payer's account with the
+escrow's `refundUnreserved`, then open a new quote request with a new `depositNonce`, as
 [Getting the deposit back](../README.md#funding-the-deposit-yourself) shows. Nothing returns it on
 its own. A refund races a settler's reservation, and whichever lands first wins.
 
