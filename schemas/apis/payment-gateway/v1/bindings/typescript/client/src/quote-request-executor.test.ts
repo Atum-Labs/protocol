@@ -92,7 +92,21 @@ describe('prepareQuoteRequest executor', () => {
     const ordinary = await prepare();
     const { executor, ...rest } = await prepare({ executor: ORIGINATOR_FULFILL });
 
-    expect(ordinary).not.toHaveProperty('executor');
+    // The keys a quote request carried before executor existed, in order: none added.
+    expect(Object.keys(ordinary)).toEqual([
+      'version',
+      'request_id',
+      'source',
+      'destination',
+      'fulfillment_amount',
+      'max_source_amount',
+      'quote_deadline',
+      'fulfillment_deadline',
+      'escrow_contract_address',
+      'quote_selector',
+      'fulfillment_verifier',
+      'fulfillment_proxy',
+    ]);
     expect(executor).toEqual(ORIGINATOR_FULFILL);
     expect(JSON.stringify(rest)).toBe(JSON.stringify(ordinary));
   });
