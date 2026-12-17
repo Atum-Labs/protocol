@@ -13,10 +13,11 @@
 //
 // NOTE: comments are NOT mirrored and are NOT covered by the guard.
 
-import { Wallet } from 'ethers';
+import { Contract, Interface, JsonRpcProvider, Wallet } from 'ethers';
 import {
   PaymentGatewayClient,
   createSenderSigner,
+  encodeDirectDepositCalldata,
   type CreateQuoteRequest,
   type Quote,
 } from '@atumlabs/payment-gateway-client';
@@ -31,6 +32,13 @@ import {
 declare const wallet: Wallet;
 declare const knownToAtumCredential: unknown;
 declare const envelopeDomainForYourEnvironment: string;
+declare const contractAccount: string;
+declare const selectorAddress: string;
+declare const erc20: Interface;
+declare const provider: JsonRpcProvider;
+declare const sourceToken: string;
+declare const directDepositEscrow: string;
+declare function sendFromContractAccount(call: { to: string; data: string }): Promise<void>;
 
 // --- Awarding from the SDK -------------------------------------------------------
 export async function awardCheapestQuote() {
@@ -76,6 +84,76 @@ export async function awardCheapestQuote() {
     depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
   });
   console.log(paymentId, response.status);
+}
+
+// --- Funding the deposit yourself --------------------------------------------------
+export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Quote) {
+  const sourceDefaults = await client.fetchChainDefaults('eip155:4217');
+  const quoteRequest = await client.prepareQuoteRequest({
+    depositor: contractAccount,
+    fulfillmentAmount: '100000',
+    sourceAsset: `eip155:4217/erc20:${sourceToken}`,
+    destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+    destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+    maxSourceAmount: '101000',
+    requestId: 'quote-order-1234',
+    quoteSelector: selectorAddress,
+    fulfillmentDeadlineSeconds: 3600,
+    directDeposit: { depositNonce: 4711n, fulfill: 'settler' },
+    // An escrow with directDeposit, which GET /v1/defaults may not list first.
+    resolvedDefaults: { source: { ...sourceDefaults, escrowContract: directDepositEscrow } },
+  });
+  const storedQuoteRequest = JSON.stringify(quoteRequest);
+  const opened = await client.quoteRequests.createQuoteRequest({
+    requestBody: quoteRequest,
+    wait: true,
+  });
+
+  const { deposit } = await client.prepareQuoteDeposit({
+    quoteRequestId: opened.quote_request_id,
+    quoteRequest,
+    quote: chosen,
+    now: () => Date.now() + 30_000,
+  });
+  const storedQuote = JSON.stringify(chosen);
+
+  const escrow = quoteRequest.escrow_contract_address;
+  await sendFromContractAccount({
+    to: deposit.input.token,
+    data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+  });
+  await sendFromContractAccount({ to: escrow, data: encodeDirectDepositCalldata(deposit.input) });
+  const escrowContract = new Contract(
+    escrow,
+    ['function getDepositHash(bytes32 depositId) view returns (bytes32)'],
+    provider,
+  );
+  const isFunded = async () =>
+    (await escrowContract.getDepositHash(deposit.depositId)) === deposit.unreservedHash;
+  const awardBy = Date.parse(chosen.fulfillment_quote.award_deadline as string);
+  while (!(await isFunded()) && Date.now() < awardBy) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  // Again after the last read, which can return after the deadline.
+  if (Date.now() >= awardBy) {
+    throw new Error('the quote expired: see "If the quote expires after you fund"');
+  }
+
+  const { response } = await client.awardQuote({
+    requestId: 'award-order-1234',
+    quoteRequestId: opened.quote_request_id,
+    quoteRequest,
+    quote: chosen,
+    depositId: deposit.depositId, // refuses a quote that names another deposit
+    selectorSigner: createSenderSigner('eip155:4217', { privateKey: process.env.SELECTOR_KEY! }),
+  });
+  if (response.payment_id !== deposit.depositId) {
+    throw new Error(
+      'the gateway named another deposit: refund yours, and do not fund again until the refund lands',
+    );
+  }
+  console.log(response.status);
+  return { storedQuoteRequest, storedQuote };
 }
 
 // --- Presenting your identity ------------------------------------------------------
