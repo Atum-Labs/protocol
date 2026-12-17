@@ -1008,6 +1008,7 @@ export type PaymentFailure = {
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
      * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
+     * - `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not find the payer's direct deposit in the escrow with the quoted amount and terms
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
      * On a payment, an auction that closes without a usable quote fails it here, under
@@ -1633,7 +1634,11 @@ export type CreateQuoteRequest = {
      * Who performs each leg of the payment. Omitted means settler for every leg. For a direct
      * deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
      * object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
-     * required.
+     * required. For an originator fulfill, send `fulfill` `originator` with `deposit` and
+     * `reserve` `settler`: every destination token must implement EIP-3009
+     * `transferWithAuthorization`. The settler's signed transfer is returned as
+     * `fulfillment_authorization` on the payment status; submit it on the destination chain
+     * before `fulfillment_deadline`, or the deposit is refunded.
      *
      */
     executor?: 'settler' | 'originator' | {
@@ -2615,6 +2620,12 @@ export type $OpenApiTs = {
                  * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
                  * and `idempotent_replay` `true`.
                  *
+                 * With `code` `DIRECT_DEPOSIT_NOT_PROVEN`, the settler reported that it could not find
+                 * your direct deposit in the escrow with the quoted amount and terms, and moved no funds.
+                 * Take the deposit back with `refundUnreserved`, then pay again with a new `request_id`;
+                 * re-submitting the same `request_id` answers `200` with `status` `failed` and
+                 * `idempotent_replay` `true`.
+                 *
                  */
                 422: ErrorResponse;
                 /**
@@ -2990,6 +3001,12 @@ export type $OpenApiTs = {
                  * before making any deposit because it could no longer pay the chosen quote out. The quote
                  * request stays awarded, so open a new quote request; re-sending the same award answers
                  * `200` with `status` `failed` and `idempotent_replay` `true`.
+                 *
+                 * With `wait=true`, `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not
+                 * find the direct deposit in the escrow with the chosen quote's `source_amount` and terms,
+                 * and moved no funds. The quote request stays awarded, so the payer takes the deposit
+                 * back with `refundUnreserved` and you open a new quote request; re-sending the same award
+                 * answers `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;

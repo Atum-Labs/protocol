@@ -6,9 +6,11 @@
 import {
   DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
   PaymentGatewayClient,
+  PaymentRequestError,
   PAYMENT_REQUEST_VERSION,
   DEFAULT_FULFILLMENT_DEADLINE_SECONDS,
   REPLAY_HORIZON_SECS,
+  UnsupportedDestinationAssetError,
 } from './index';
 import type { ChainDefaults } from './chain-adapters';
 import type { PaymentRequest } from './index';
@@ -33,6 +35,8 @@ const SOLANA_SOURCE_DEFAULTS: ChainDefaults = {
 };
 
 const NOW_MS = Date.parse('2035-01-01T00:00:00.000Z');
+/** USDC on Base, which implements EIP-3009. */
+const BASE_USDC = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const QUOTE_S = 20;
 const FULFILL_S = 3600;
 
@@ -708,15 +712,36 @@ describe('preparePaymentRequest refuses an originator-executed deposit', () => {
     },
   );
 
+  const originatorFulfill = {
+    deposit: 'settler' as const,
+    reserve: 'settler' as const,
+    fulfill: 'originator' as const,
+  };
+
   it('still accepts an originator fulfill leg on a settler deposit', async () => {
-    const executor = {
-      deposit: 'settler' as const,
-      reserve: 'settler' as const,
-      fulfill: 'originator' as const,
-    };
+    const pr = await new NoFetchClient().preparePaymentRequest({
+      ...offlineParams(),
+      destinationAsset: BASE_USDC,
+      executor: originatorFulfill,
+    });
 
-    const pr = await new NoFetchClient().preparePaymentRequest({ ...offlineParams(), executor });
+    expect(pr.executor).toEqual(originatorFulfill);
+  });
 
-    expect(pr.executor).toEqual(executor);
+  it('refuses an originator fulfill to a destination without EIP-3009', async () => {
+    const attempt = new NoFetchClient().preparePaymentRequest({
+      ...offlineParams(),
+      executor: originatorFulfill,
+    });
+
+    await expect(attempt).rejects.toBeInstanceOf(UnsupportedDestinationAssetError);
+    await expect(attempt).rejects.toBeInstanceOf(PaymentRequestError);
+  });
+
+  it('builds a request without executor to that destination as before', async () => {
+    const pr = await new NoFetchClient().preparePaymentRequest(offlineParams());
+
+    expect(pr).not.toHaveProperty('executor');
+    expect(pr.destination[0]?.asset_identifier).toBe(offlineParams().destinationAsset);
   });
 });

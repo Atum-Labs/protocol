@@ -132,6 +132,14 @@ pay it out. The payment is spent: a quote award starts again from a new quote
 request, and a payment from a new `request_id`. If a deposit for the payment ever
 appears, contact support with the `payment_id`.
 
+### A direct deposit the settlement provider could not find
+
+`DIRECT_DEPOSIT_NOT_PROVEN` means the settlement provider chosen for a payment the
+payer funded itself reported that it could not find that deposit in the escrow
+with the quoted amount and terms, and moved no funds. The payment is spent: the
+payer takes the deposit back with the escrow's `refundUnreserved`, then pays again
+from a new quote request, or for a payment a new `request_id`.
+
 ### Limit refusals
 
 A payment refused for a dollar limit names the limit, so a caller can tell it from any

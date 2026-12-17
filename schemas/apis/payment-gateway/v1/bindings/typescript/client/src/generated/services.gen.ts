@@ -116,6 +116,12 @@ With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the p
 before making any deposit because it could no longer pay it out. Submit with a new
 \`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 and \`idempotent_replay\` \`true\`.
+
+With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
+your direct deposit in the escrow with the quoted amount and terms, and moved no funds.
+Take the deposit back with \`refundUnreserved\`, then pay again with a new \`request_id\`;
+re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\` and
+\`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists and
 may still settle (with \`code\` \`SETTLEMENT_OUTCOME_UNKNOWN\`, settlement may already have
@@ -657,6 +663,12 @@ With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined
 before making any deposit because it could no longer pay the chosen quote out. The quote
 request stays awarded, so open a new quote request; re-sending the same award answers
 \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+
+With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
+find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,
+and moved no funds. The quote request stays awarded, so the payer takes the deposit
+back with \`refundUnreserved\` and you open a new quote request; re-sending the same award
+answers \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists
 and may still settle, so read GET /v1/payments/{paymentId}/status before acting.
