@@ -417,7 +417,7 @@ importers:
         version: 20.19.43
       mppx:
         specifier: 0.21.2
-        version: 0.21.2(@x402/core@2.17.0)(@x402/express@2.17.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8)
+        version: 0.21.2(@x402/core@2.34.0)(@x402/express@2.34.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8)
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(jiti@1.21.7)(postcss@8.5.32)(tsx@4.23.1)(typescript@5.9.3)(yaml@2.9.0)
@@ -502,12 +502,6 @@ importers:
 
   schemas/apis/x402/v1/bindings/x402-atum-escrow:
     dependencies:
-      '@x402/core':
-        specifier: 2.17.0
-        version: 2.17.0
-      '@x402/fetch':
-        specifier: 2.17.0
-        version: 2.17.0
       ajv:
         specifier: ^8.17.1
         version: 8.20.0
@@ -557,12 +551,18 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.1
+      '@x402/core':
+        specifier: 2.34.0
+        version: 2.34.0
       '@x402/express':
-        specifier: 2.17.0
-        version: 2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+        specifier: 2.34.0
+        version: 2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
       '@x402/extensions':
-        specifier: 2.17.0
-        version: 2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+        specifier: 2.34.0
+        version: 2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/fetch':
+        specifier: 2.34.0
+        version: 2.34.0
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(jiti@1.21.7)(postcss@8.5.32)(tsx@4.23.1)(typescript@5.9.3)(yaml@2.9.0)
@@ -2271,23 +2271,23 @@ packages:
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
 
-  '@x402/core@2.17.0':
-    resolution: {integrity: sha512-BBooe9Kewl5KLaKadElFwhZzZ+n/X/m2djzGtc7OY51D8fk2vHTVvDZtBFEJYdJxtQoUZMKX73hew0ss81FENQ==}
+  '@x402/core@2.34.0':
+    resolution: {integrity: sha512-4cOv3NfmNOpiLVMY5H8EYPFOI6OXKds0DMZNlJX5jKkkO+352EoZjyUhsxMqTE0zXa5AQsFhby/a37o5gFJbtg==}
 
-  '@x402/express@2.17.0':
-    resolution: {integrity: sha512-7BFULgYKXsatbUMwv2I7ORTrl48CtzYIaLQxUnNGGWUAEuzp05aB4CHKt8IKRkp4tJJR5S5F3JgSP46KSOT5Wg==}
+  '@x402/express@2.34.0':
+    resolution: {integrity: sha512-vC836pyplX1FFGkb3jNeNHx3eboy5Sh1bw055TGEB3TwvOjDrf9aiKCAhUXAHYPMhUZNDWPViLmy9FAzjgfIgw==}
     peerDependencies:
-      '@x402/paywall': ^2.17.0
-      express: ^4.0.0 || ^5.0.0
+      '@x402/paywall': ^2.34.0
+      express: ^4.22.3 || ^5.3.0
     peerDependenciesMeta:
       '@x402/paywall':
         optional: true
 
-  '@x402/extensions@2.17.0':
-    resolution: {integrity: sha512-oYQPLJkRWiSutEVAsyNxwKh4EyviG//s8Ms7Jwkx4J8csm1gd7TfCQTsLwDmieYA5B2Qp8ajebdTkL+bT9/sQA==}
+  '@x402/extensions@2.34.0':
+    resolution: {integrity: sha512-pNRYp9BYZtYblXpFKPRdk3K4zV3joNT/4wI2XVSvJsa+eVv9TXtMw7+WwK6Pk1IeqYx10QqxHn41B3xfu72Czg==}
 
-  '@x402/fetch@2.17.0':
-    resolution: {integrity: sha512-iy6ar1JTgs4gzdlc2q2Z7nuL5keBkQhoD4v5niVlTwLoivVvHnAA0p/wK5WTWRrJ1b+el8pthkjFS0Jc3nMIIg==}
+  '@x402/fetch@2.34.0':
+    resolution: {integrity: sha512-K1aChKjKssj8Zhv3LqH7sER2BiYScHecd3qrSROEO5bXBWPO1566vGc585n6Q+G/nvXhuqI2GgVkAuA3onhUkQ==}
 
   abitype@1.2.3:
     resolution: {integrity: sha512-Ofer5QUnuUdTFsBRwARMoWKOH1ND5ehwYhJ3OJ/BQO+StkwQjHw0XyVh4vDttzHB7QOFhPHa/o413PJ82gU/Tg==}
@@ -4811,9 +4811,6 @@ packages:
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
 
-  zod@3.25.76:
-    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
-
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -6346,14 +6343,14 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.1
 
-  '@x402/core@2.17.0':
+  '@x402/core@2.34.0':
     dependencies:
-      zod: 3.25.76
+      zod: 4.6.7
 
-  '@x402/express@2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@x402/express@2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
-      '@x402/core': 2.17.0
-      '@x402/extensions': 2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/core': 2.34.0
+      '@x402/extensions': 2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
       express: 5.3.0
     transitivePeerDependencies:
       - bufferutil
@@ -6362,17 +6359,17 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/extensions@2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
+  '@x402/extensions@2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@noble/curves': 1.9.7
       '@scure/base': 1.2.6
       '@signinwithethereum/siwe': 4.2.0(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(viem@2.58.8)
-      '@x402/core': 2.17.0
+      '@x402/core': 2.34.0
       ajv: 8.20.0
       jose: 5.10.0
       tweetnacl: 1.0.3
-      viem: 2.58.8(bufferutil@4.1.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76)
-      zod: 3.25.76
+      viem: 2.58.8(bufferutil@4.1.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
+      zod: 4.6.7
     transitivePeerDependencies:
       - bufferutil
       - ethers
@@ -6380,24 +6377,14 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/fetch@2.17.0':
+  '@x402/fetch@2.34.0':
     dependencies:
-      '@x402/core': 2.17.0
-
-  abitype@1.2.3(typescript@5.9.3)(zod@3.25.76):
-    optionalDependencies:
-      typescript: 5.9.3
-      zod: 3.25.76
+      '@x402/core': 2.34.0
 
   abitype@1.2.3(typescript@5.9.3)(zod@4.6.7):
     optionalDependencies:
       typescript: 5.9.3
       zod: 4.6.7
-
-  abitype@1.3.0(typescript@5.9.3)(zod@3.25.76):
-    optionalDependencies:
-      typescript: 5.9.3
-      zod: 3.25.76
 
   abitype@1.3.0(typescript@5.9.3)(zod@4.6.7):
     optionalDependencies:
@@ -8152,15 +8139,15 @@ snapshots:
       pkg-types: 1.3.1
       ufo: 1.6.4
 
-  mppx@0.21.2(@x402/core@2.17.0)(@x402/express@2.17.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8):
+  mppx@0.21.2(@x402/core@2.34.0)(@x402/express@2.34.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8):
     dependencies:
       ox: 0.14.65(typescript@5.9.3)(zod@4.6.7)
       structured-headers: 2.1.0
       viem: 2.58.8(bufferutil@4.1.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
-      '@x402/core': 2.17.0
-      '@x402/express': 2.17.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@x402/core': 2.34.0
+      '@x402/express': 2.34.0(bufferutil@4.1.0)(ethers@6.17.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))(express@5.3.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)
       express: 5.3.0
     transitivePeerDependencies:
       - typescript
@@ -8280,21 +8267,6 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.3.0(typescript@5.9.3)(zod@4.6.7)
-      eventemitter3: 5.0.1
-    optionalDependencies:
-      typescript: 5.9.3
-    transitivePeerDependencies:
-      - zod
-
-  ox@0.14.67(typescript@5.9.3)(zod@3.25.76):
-    dependencies:
-      '@adraffy/ens-normalize': 1.11.1
-      '@noble/ciphers': 1.3.0
-      '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
-      '@scure/bip32': 1.7.0
-      '@scure/bip39': 1.6.0
-      abitype: 1.3.0(typescript@5.9.3)(zod@3.25.76)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -8974,24 +8946,6 @@ snapshots:
 
   vary@1.1.2: {}
 
-  viem@2.58.8(bufferutil@4.1.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@3.25.76):
-    dependencies:
-      '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
-      '@scure/bip32': 1.7.0
-      '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@3.25.76)
-      isows: 1.0.7(ws@8.21.0(bufferutil@4.1.0)(utf-8-validate@6.0.6))
-      ox: 0.14.67(typescript@5.9.3)(zod@3.25.76)
-      ws: 8.21.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
-    optionalDependencies:
-      mppx: 0.21.2(@x402/core@2.17.0)(@x402/express@2.17.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8)
-      typescript: 5.9.3
-    transitivePeerDependencies:
-      - bufferutil
-      - utf-8-validate
-      - zod
-
   viem@2.58.8(bufferutil@4.1.0)(mppx@0.21.2)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7):
     dependencies:
       '@noble/curves': 1.9.1
@@ -9003,7 +8957,7 @@ snapshots:
       ox: 0.14.67(typescript@5.9.3)(zod@4.6.7)
       ws: 8.21.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     optionalDependencies:
-      mppx: 0.21.2(@x402/core@2.17.0)(@x402/express@2.17.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8)
+      mppx: 0.21.2(@x402/core@2.34.0)(@x402/express@2.34.0)(express@5.3.0)(typescript@5.9.3)(viem@2.58.8)
       typescript: 5.9.3
     transitivePeerDependencies:
       - bufferutil
@@ -9172,7 +9126,5 @@ snapshots:
   zod-validation-error@5.0.0(zod@4.6.7):
     dependencies:
       zod: 4.6.7
-
-  zod@3.25.76: {}
 
   zod@4.6.7: {}

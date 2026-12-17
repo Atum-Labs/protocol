@@ -40,7 +40,7 @@ const baseDefaults = {
   fulfillment_proxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   fulfillment_verifier: {
     account: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-    endpoint: 'https://veri-fill.production-mainnet.atum.xyz',
+    endpoint: 'https://verifier.example',
   },
   tokens: [
     { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
@@ -67,7 +67,7 @@ const arbitrumDefaults = {
   fulfillment_proxy: '0x976EA74026E726554dB657fA54763abd0C3a0aa9',
   fulfillment_verifier: {
     account: '0x14dC79964da2C08b23698B3D3cc7Ca32193d9955',
-    endpoint: 'https://veri-fill.production-mainnet.atum.xyz',
+    endpoint: 'https://verifier.example',
   },
   tokens: [],
 };
