@@ -50,25 +50,39 @@ describe('501 from a prepare endpoint', () => {
     return error as ApiError;
   }
 
-  const endpoints: [string, string, (client: PaymentGatewayClient) => Promise<unknown>][] = [
+  // Route, the catalog code it answers, the schema of the body to build instead, and the call.
+  type Endpoint = [string, string, string, (client: PaymentGatewayClient) => Promise<unknown>];
+
+  const endpoints: Endpoint[] = [
     [
       'POST /v1/payments/prepare',
       'PREPARE_UNAVAILABLE_FOR_CHAIN',
+      'PaymentRequest',
       (client) => client.payments.preparePayment({ requestBody: {} as never }),
     ],
     [
       'POST /v1/payments/quote-requests/prepare',
       'PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN',
+      'CreateQuoteRequest',
       (client) => client.quoteRequests.prepareUnsignedQuoteRequest({ requestBody: {} as never }),
     ],
   ];
 
-  describe.each(endpoints)('%s', (_endpoint, code, call) => {
+  describe.each(endpoints)('%s', (_endpoint, code, schema, call) => {
     it('names its catalog code when the body is not a gateway error', async () => {
       const error = await caught(call(respondWith('Not Implemented', 'text/plain')));
 
       expect(error.status).toBe(501);
       expect(error.message).toContain(`\`${code}\``);
+    });
+
+    // A gateway may answer the same 501 with NOT_IMPLEMENTED, whose own message says to contact
+    // support, so the text names that code too and the schema of the body to build instead.
+    it('names the NOT_IMPLEMENTED fallback and the schema to build', async () => {
+      const error = await caught(call(respondWith('Not Implemented', 'text/plain')));
+
+      expect(error.message).toContain('`NOT_IMPLEMENTED`');
+      expect(error.message).toContain(`\`${schema}\``);
     });
 
     it('names a catalog code whose status is 501', () => {

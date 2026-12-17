@@ -2729,8 +2729,10 @@ export type $OpenApiTs = {
                 500: ErrorResponse;
                 /**
                  * With `code` `PREPARE_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare requests for
-                 * the source chain. Nothing was prepared: build and sign the request client-side and submit
-                 * it to `POST /v1/payments`.
+                 * the source chain. Nothing was prepared: build and sign the `PaymentRequest` client-side
+                 * and submit it to `POST /v1/payments`. A gateway may answer the same `501` with
+                 * `NOT_IMPLEMENTED` instead; on this route, either code means build the request
+                 * client-side.
                  *
                  */
                 501: ErrorResponse;
@@ -2884,8 +2886,10 @@ export type $OpenApiTs = {
                 500: ErrorResponse;
                 /**
                  * With `code` `PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN`, this gateway does not prepare
-                 * quote requests for the source chain. Nothing was prepared: build the quote request
-                 * client-side and post it to `POST /v1/payments/quote-requests`.
+                 * quote requests for the source chain. Nothing was prepared: build the
+                 * `CreateQuoteRequest` client-side and post it to `POST /v1/payments/quote-requests`. A
+                 * gateway may answer the same `501` with `NOT_IMPLEMENTED` instead; on this route, either
+                 * code means build the quote request client-side.
                  *
                  */
                 501: ErrorResponse;
