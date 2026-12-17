@@ -1556,8 +1556,8 @@ export type ErrorResponse = {
 
 /**
  * Request body for opening a quote-request batch. Structurally the existing PaymentRequest
- * with `sender_auth` omitted (the spend authorization is deferred to the award call); see
- * schemas/declarations/PaymentRequest/v1/schema.json.
+ * with `sender_auth` omitted (the spend authorization is deferred to the award call, or is
+ * the payer's own direct deposit); see schemas/declarations/PaymentRequest/v1/schema.json.
  *
  */
 export type CreateQuoteRequest = {
@@ -1612,6 +1612,9 @@ export type CreateQuoteRequest = {
      * settler's side, not in your request. Both bounds are counted from when a settler
      * receives the request.
      *
+     * A direct deposit is funded after you have chosen a quote, so this window does not need
+     * to leave time for it.
+     *
      */
     quote_deadline: string;
     /**
@@ -1621,10 +1624,31 @@ export type CreateQuoteRequest = {
      * follows once the destination chain judges it final. The gateway injects no default and
      * never mutates the originator-supplied body, so the value is carried through verbatim to
      * the award call. It must be supplied and must be in the future. Must be strictly later
-     * than quote_deadline.
+     * than quote_deadline. For a direct deposit, leave room to fund it and for the source
+     * chain to judge it final, since the payout comes after that.
      *
      */
     fulfillment_deadline: string;
+    /**
+     * Who performs each leg of the payment. Omitted means settler for every leg. For a direct
+     * deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
+     * object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+     * required.
+     *
+     */
+    executor?: 'settler' | 'originator' | {
+    deposit: 'settler' | 'originator';
+    reserve: 'settler' | 'originator';
+    fulfill: 'settler' | 'originator';
+};
+    /**
+     * The nonce the payer will pass to the escrow's `directDeposit`, as a decimal uint256.
+     * Only for a direct deposit (`executor.deposit` is `originator`), where it is required:
+     * with the source account, chain and escrow it names the deposit the payer funds. Each
+     * nonce funds one deposit per account, forever, so use a new one for each quote request.
+     *
+     */
+    deposit_nonce?: string;
     /**
      * Policy requirements for settler authentication. Keys are policy names, values indicate if required.
      */
@@ -1638,13 +1662,14 @@ export type CreateQuoteRequest = {
      * the `reserver`, and it signs the award's `reserve_auth`. Name it on every quote
      * request: `source.account` to have its owner pick, the usual case. A payment service
      * provider paying for a customer names its own address, so the customer signs only
-     * `sender_auth`.
+     * `sender_auth`. For a direct deposit, the deposit itself names it as the `reserver`.
      *
      * It must be able to sign `reserve_auth`: on Solana a key account, not a program-owned
      * address such as a multisig vault; on EVM and Tron a key account or a contract that
      * supports ERC-1271. Any such address may be named except the gateway's own selector
      * (`quote_selector` in GET /v1/defaults), which signs no award and is refused with
-     * `400` `QUOTE_SELECTOR_NOT_ALLOWED`.
+     * `400` `QUOTE_SELECTOR_NOT_ALLOWED`. That holds for a direct deposit too, unlike on
+     * POST /v1/payments, where a direct deposit names the gateway's own selector.
      *
      */
     quote_selector?: string;
@@ -1670,7 +1695,8 @@ export type CreateQuoteRequest = {
     /**
      * Escrow contract on the source chain that holds the source funds until proof of
      * fulfillment has been verified. Required on every chain: the gateway's `/v1/defaults`
-     * response supplies it for each chain (`escrow_contract`).
+     * response supplies it for each chain (`escrow_contract`). For a direct deposit, name the
+     * escrow the payer will fund, which must support `directDeposit`.
      *
      */
     escrow_contract_address: string;
@@ -1804,9 +1830,9 @@ export type AwardedPayment = {
 
 /**
  * Synchronous response to POST /v1/payments/quote-requests. The corridor fields are echoed
- * at the response root. Keep the request body you sent: the award's `sender_auth` signs
- * values from it that are not echoed here, such as its `request_id`, `quote_selector`,
- * `escrow_contract_address` and `fulfillment_verifier`.
+ * at the response root. Keep the request body you sent: the award's `sender_auth`, or a
+ * direct deposit, commits values from it that are not echoed here, such as its `request_id`,
+ * `quote_selector`, `escrow_contract_address` and `fulfillment_verifier`.
  *
  * The corridor echoed here describes the batch you actually receive. On an idempotent
  * replay that is the ORIGINAL batch's corridor and window, which may differ from what you
@@ -2098,7 +2124,7 @@ export type DeclineReason = string;
 
 /**
  * Request body for POST /v1/payments/awards: the quote request, the chosen quote and the
- * two signatures that authorize the payment.
+ * signatures that authorize the payment.
  *
  */
 export type AwardRequest = {
@@ -2122,9 +2148,12 @@ export type AwardRequest = {
      */
     quote_id: string;
     /**
-     * Required. Signed by the owner of the quote request's `source.account`, as on
-     * POST /v1/payments, for exactly the chosen quote's `source_amount`. It names the
-     * quote request's `quote_selector` as the `reserver`.
+     * Required, except for a direct deposit (the quote request's `executor.deposit` is
+     * `originator`), where it must be omitted: the payment is then the deposit the payer
+     * funded, of exactly the chosen quote's `source_amount`, with a witness that commits the
+     * quote request at depositRequestHash version 2. Signed by the owner of the quote request's
+     * `source.account`, as on POST /v1/payments, for exactly the chosen quote's
+     * `source_amount`. It names the quote request's `quote_selector` as the `reserver`.
      *
      */
     sender_auth?: SenderAuth;
@@ -2140,9 +2169,9 @@ export type AwardRequest = {
      * AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
      * `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
      * string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
-     * `payment_id` is the id of the deposit this request's `sender_auth` signs, as `0x` and
-     * 64 lowercase hex digits, and `quote_id` (this body's) and `settler_address` (the
-     * quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+     * `payment_id` is the id of the deposit this request's `sender_auth` signs, or of the
+     * direct deposit the payer funded, as `0x` and 64 lowercase hex digits, and `quote_id`
+     * (this body's) and `settler_address` (the quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
      * Stellar retry does, binds the new deposit's id, which differs from the `payment_id` of
      * the payment it replays.
      * `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
@@ -2159,13 +2188,14 @@ export type AwardRequest = {
 /**
  * The reserve message naming the chosen quote's settler, signed by the quote request's
  * `quote_selector`. The escrow verifies it on chain against the `reserver` that
- * `sender_auth` names. It binds the deposit, the chosen quote's `quote_id`, the quote's
- * `settler_address` and its `source_amount`.
+ * `sender_auth` names, or that a direct deposit names. It binds the deposit, the chosen
+ * quote's `quote_id`, the quote's `settler_address` and its `source_amount`.
  *
  * - EVM and Tron: the message is the escrow's reserve witness, `{depositId, quoteHash,
  * settler, sourceAmount}`. The deposit id is derived from the signed `sender_auth`,
  * `keccak256(abi.encode(depositor, signature, nonce))` over the Permit2 signature and
- * nonce, so sign `reserve_auth` after `sender_auth`. `message_prehash` is the witness as
+ * nonce, so sign `reserve_auth` after `sender_auth`. For a direct deposit it is the id
+ * that `directDeposit` returned. `message_prehash` is the witness as
  * typed data (EIP-712, TIP-712 on Tron), a JSON string `{domain, types, primaryType,
  * message}` with `primaryType` `ReserveWitness`. The domain is `name` `Escrow`, `version`
  * `3`, `chainId` as 0x-prefixed hex without leading zeros (its lower 32 bits on Tron) and
@@ -2808,6 +2838,12 @@ export type $OpenApiTs = {
                  */
                 500: ErrorResponse;
                 /**
+                 * The request declares a direct deposit, which is not available on this gateway. Nothing
+                 * was created.
+                 *
+                 */
+                501: ErrorResponse;
+                /**
                  * The request was not accepted: a dependency is temporarily unavailable, or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.
                  */
                 503: ErrorResponse;
@@ -2891,6 +2927,8 @@ export type $OpenApiTs = {
                  * Invalid award. Nothing was created, so the same `request_id` may be sent again once
                  * the body is fixed. The award-specific codes:
                  * - `MISSING_SENDER_AUTH` or `MISSING_RESERVE_AUTH`: a signature is missing.
+                 * - `SENDER_AUTH_NOT_ALLOWED`: the quote request declares a direct deposit, so its award
+                 * must not carry `sender_auth`.
                  * - `RESERVER_MISMATCH`: `sender_auth` names a `reserver` other than the quote
                  * request's `quote_selector`.
                  * - `PERMIT_AMOUNT_MISMATCH`: `sender_auth` authorizes an amount other than the chosen
@@ -2938,7 +2976,9 @@ export type $OpenApiTs = {
                 /**
                  * `QUOTES_EXPIRED`: the chosen quote's `award_deadline` has passed, or is too close to
                  * award the quote before it does. Award a quote that is still open, or open a new quote
-                 * request.
+                 * request. A direct deposit you already funded stays in the escrow until you award another
+                 * quote of this quote request with the same `source_amount`, or the payer takes it back
+                 * with `refundUnreserved`.
                  *
                  * With `wait=true`, `INSUFFICIENT_FUNDS` or `MISSING_TOKEN_APPROVAL`: the paying account
                  * could not fund the deposit: its source token balance, or its Permit2 approval, is below
@@ -2968,6 +3008,11 @@ export type $OpenApiTs = {
                  * `failed` and `idempotent_replay` `true`, and the quote request stays awarded, so a
                  * genuine re-attempt needs a new quote request. A `502` with any other `code`, or none,
                  * is not a settlement failure.
+                 *
+                 * If the payment failed, a direct deposit you funded cannot pay another quote of this
+                 * quote request: the payer takes it back with `refundUnreserved`. If that reverts because
+                 * a settler reserved the deposit, do not fund again: contact support with the
+                 * `payment_id`.
                  *
                  */
                 502: ErrorResponse;
