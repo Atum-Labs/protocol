@@ -37,6 +37,7 @@ declare const selectorAddress: string;
 declare const erc20: Interface;
 declare const provider: JsonRpcProvider;
 declare const sourceToken: string;
+declare const directDepositEscrow: string;
 declare function sendFromContractAccount(call: { to: string; data: string }): Promise<void>;
 
 // --- Awarding from the SDK -------------------------------------------------------
@@ -87,10 +88,11 @@ export async function awardCheapestQuote() {
 
 // --- Funding the deposit yourself --------------------------------------------------
 export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Quote) {
+  const sourceDefaults = await client.fetchChainDefaults('eip155:4217');
   const quoteRequest = await client.prepareQuoteRequest({
     depositor: contractAccount,
     fulfillmentAmount: '100000',
-    sourceAsset: `eip155:42431/erc20:${sourceToken}`,
+    sourceAsset: `eip155:4217/erc20:${sourceToken}`,
     destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
     destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
     maxSourceAmount: '101000',
@@ -98,6 +100,8 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     quoteSelector: selectorAddress,
     fulfillmentDeadlineSeconds: 3600,
     directDeposit: { depositNonce: 4711n, fulfill: 'settler' },
+    // An escrow with directDeposit, which GET /v1/defaults may not list first.
+    resolvedDefaults: { source: { ...sourceDefaults, escrowContract: directDepositEscrow } },
   });
   const storedQuoteRequest = JSON.stringify(quoteRequest);
   const opened = await client.quoteRequests.createQuoteRequest({
@@ -127,9 +131,12 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
   const isFunded = async () =>
     (await escrowContract.getDepositHash(deposit.depositId)) === deposit.unreservedHash;
   const awardBy = Date.parse(chosen.fulfillment_quote.award_deadline as string);
-  while (!(await isFunded())) {
-    if (Date.now() >= awardBy) throw new Error('not funded in time: do not award this quote');
+  while (!(await isFunded()) && Date.now() < awardBy) {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  // Again after the last read, which can return after the deadline.
+  if (Date.now() >= awardBy) {
+    throw new Error('the quote expired: see "If the quote expires after you fund"');
   }
 
   const { response } = await client.awardQuote({
@@ -137,11 +144,12 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     quoteRequestId: opened.quote_request_id,
     quoteRequest,
     quote: chosen,
-    selectorSigner: createSenderSigner('eip155:42431', { privateKey: process.env.SELECTOR_KEY! }),
+    depositId: deposit.depositId, // refuses a quote that names another deposit
+    selectorSigner: createSenderSigner('eip155:4217', { privateKey: process.env.SELECTOR_KEY! }),
   });
   if (response.payment_id !== deposit.depositId) {
     throw new Error(
-      'the gateway named another deposit: refund yours, and do not fund again before',
+      'the gateway named another deposit: refund yours, and do not fund again until the refund lands',
     );
   }
   console.log(response.status);

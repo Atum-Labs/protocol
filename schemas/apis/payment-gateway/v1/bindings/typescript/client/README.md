@@ -811,7 +811,8 @@ anything. `awardQuote` awards the quote you choose: it checks the quote against 
 signs the deposit for exactly its `source_amount` and the reserve naming its settler, and sends the
 award. `verifyFulfillmentQuote` in `/signing` checks a quote's settler signature before you choose
 it. A payer that cannot sign the deposit funds it itself: `prepareQuoteDeposit` gives the deposit
-for the quote you chose, and the award then carries only the reserve. See
+for the quote you chose, and the award then carries only the reserve. Pass that deposit's
+`depositId` to `awardQuote`, so it refuses a quote that names another deposit. See
 [docs/awarding.md](docs/awarding.md).
 
 ### Having the gateway prepare a payment

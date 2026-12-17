@@ -212,29 +212,14 @@ export function assertFundable(params: {
   }
 }
 
-/** Refuses an escrow the gateway does not list, before the payer sends it money. */
-export function assertListedEscrow(
-  namespace: string,
-  escrow: string,
-  chainDefaults: ChainDefaults,
-): void {
-  const listed = [
-    chainDefaults.escrowContract,
-    ...(chainDefaults.escrows ?? []).map((e) => e.escrowContract),
-  ];
-  if (!listed.some((address) => sameAccount(namespace, address, escrow))) {
-    throw new Error(
-      `payment-gateway-client: the quote request's escrow_contract_address ${escrow} is not an ` +
-        "escrow the source chain's defaults list, so the gateway accepts no payment into it",
-    );
-  }
-}
-
 /**
  * The deposit that pays the quote: exactly its `source_amount`. Refuses a quote request the gateway
  * would refuse, and a quote above its `max_source_amount`.
  */
-function readDirectDeposit(quoteRequest: CreateQuoteRequest, sourceAmount: string): DirectDeposit {
+export function readDirectDeposit(
+  quoteRequest: CreateQuoteRequest,
+  sourceAmount: string,
+): DirectDeposit {
   const requestJson = JSON.stringify(quoteRequest);
   validateQuoteRequestJSON(requestJson);
   return deriveQuoteDirectDeposit(
@@ -243,6 +228,35 @@ function readDirectDeposit(quoteRequest: CreateQuoteRequest, sourceAmount: strin
     quoteRequest.escrow_contract_address,
     sourceAmount,
   );
+}
+
+/** For a quote request whose deposit `awardQuote` signs: there is nothing for the payer to fund. */
+export function noDirectDeposit(): Error {
+  return new Error(
+    'payment-gateway-client: the quote request declares no direct deposit, so there is nothing ' +
+      'to fund: awardQuote signs its deposit',
+  );
+}
+
+/**
+ * Refuses an award whose quote names another deposit than the one the payer funded, before anything
+ * is signed: a quote with another `source_amount` names another deposit.
+ */
+export function assertFundedDeposit(inputs: AwardInputs, fundedDepositId: string): void {
+  if (inputs.directDeposit === undefined) {
+    throw new Error(
+      'payment-gateway-client: depositId is for a direct deposit, and the quote request declares ' +
+        'none',
+    );
+  }
+  const named = inputs.directDeposit.depositId;
+  if (named.toLowerCase() !== fundedDepositId.toLowerCase()) {
+    throw new Error(
+      `payment-gateway-client: the quote's source_amount ${inputs.sourceAmount} names deposit ` +
+        `${named}, not ${fundedDepositId}, the deposit you funded: award only a quote with the ` +
+        `source_amount you deposited. ${IF_FUNDED}`,
+    );
+  }
 }
 
 /** Refuses the gateway's own selector, which signs no award. */
@@ -290,12 +304,7 @@ export function checkDirectDeposit(params: {
   mayBeFunded: boolean;
 }): DirectDeposit {
   const { inputs, chainDefaults } = params;
-  if (inputs.directDeposit === undefined) {
-    throw new Error(
-      'payment-gateway-client: the quote request declares no direct deposit, so there is nothing ' +
-        'to fund: awardQuote signs its deposit',
-    );
-  }
+  if (inputs.directDeposit === undefined) throw noDirectDeposit();
   // An accepted award is replayed as the gateway stored it, whatever its defaults say now.
   if (!isAwarded(params.quote)) {
     assertNotGatewaySelector(

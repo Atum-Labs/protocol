@@ -71,6 +71,14 @@ func TestDirectDepositAwardDocs(t *testing.T) {
 	if desc := strings.Join(strings.Fields(doc.Paths["/v1/payments/quote-requests"]["post"].Description), " "); !strings.Contains(desc, "exactly the quote's `source_amount`") {
 		t.Error("the quote-request description does not say the deposit is exactly the quote's source_amount")
 	}
+	// A quote's deposit is derived at version 2 only, whatever the defaults publish for /v1/payments.
+	if desc := strings.Join(strings.Fields(doc.Paths["/v1/payments/quote-requests"]["post"].Description), " "); !strings.Contains(desc, "commits this request at depositRequestHash version 2") ||
+		strings.Contains(desc, "`direct_deposit_request_hash_version`") {
+		t.Error("the quote-request description does not say the deposit commits depositRequestHash version 2")
+	}
+	if desc := strings.Join(strings.Fields(description(award.Properties["sender_auth"])), " "); !strings.Contains(desc, "commits the quote request at depositRequestHash version 2") {
+		t.Error("AwardRequest.sender_auth does not say a direct deposit commits depositRequestHash version 2")
+	}
 	if desc := strings.Join(strings.Fields(op.Description), " "); !strings.Contains(desc, "award only a quote with that `source_amount`") {
 		t.Error("the award description does not say which quotes a deposit can pay")
 	}

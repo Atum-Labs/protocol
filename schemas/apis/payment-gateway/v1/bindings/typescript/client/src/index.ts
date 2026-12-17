@@ -49,10 +49,12 @@ import type {
 } from './generated/types.gen';
 import {
   assertFundable,
-  assertListedEscrow,
+  assertFundedDeposit,
   assertNotGatewaySelector,
   checkDirectDeposit,
+  noDirectDeposit,
   readAwardInputs,
+  readDirectDeposit,
   readQuoteInputs,
   signAward,
   signDirectDepositAward,
@@ -115,7 +117,6 @@ import {
   deterministicSolanaNonce,
   depositRequestHashVersionsOf,
   deriveDirectDeposit,
-  deriveQuoteDirectDeposit,
   deterministicStellarNonce,
   assertStellarSignable,
   REQUEST_ID_PATTERN,
@@ -130,10 +131,7 @@ export { PAYMENT_REQUEST_VERSION };
 // The shared PaymentRequest rules, the same ones the gateway and the settlers apply. A direct
 // deposit is checked against them before it is returned, because the gateway would otherwise
 // refuse it only after the payer funded.
-import {
-  validatePaymentRequestJSON,
-  validateQuoteRequestJSON,
-} from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+import { validatePaymentRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
 export {
   PaymentRequestError,
   UnsupportedDestinationAssetError,
@@ -676,16 +674,9 @@ function assertDirectDepositQuoteRequest(
   });
   assertVerifierEndpoint(quoteRequest.fulfillment_verifier.endpoint);
   assertOrderedDeadlines(quoteRequest);
-  const requestJson = JSON.stringify(quoteRequest);
-  validateQuoteRequestJSON(requestJson);
-  assertQuoteDepositHashVersion(sourceDefaults.directDepositRequestHashVersion, chainId);
   // No quote exists yet, so the smallest amount stands in for its price: only the refusals matter.
-  deriveQuoteDirectDeposit(
-    requestJson,
-    directDepositSourceChainId(quoteRequest.source.asset_identifier),
-    escrow,
-    '1',
-  );
+  readDirectDeposit(quoteRequest, '1');
+  assertQuoteDepositHashVersion(sourceDefaults.directDepositRequestHashVersion, chainId);
 }
 
 /**
@@ -1846,10 +1837,9 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   /**
    * The deposit to fund for a chosen quote, when the quote request declares a direct deposit:
    * exactly the quote's `source_amount`. Call it after you choose a quote and before any money
-   * moves: it runs every check {@link awardQuote} makes on the quote and the deposit, and returns
-   * nothing to fund when one fails. It also refuses a quote already awarded, a quote request whose
-   * `fulfillment_deadline` has passed, and an escrow the source chain's defaults do not list. It
-   * signs nothing and sends nothing.
+   * moves: it runs every check {@link awardQuote} makes on the quote and the deposit, except the
+   * `depositId` comparison, and returns nothing to fund when one fails. It also refuses a quote already awarded and a quote request
+   * whose `fulfillment_deadline` has passed. It signs nothing and sends nothing.
    *
    * It does not check who signed the quote: check it first with `verifyFulfillmentQuote` from the
    * `/signing` entry. Open the quote request with `maxSourceAmount` to bound the deposit.
@@ -1870,15 +1860,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   async prepareQuoteDeposit(params: PrepareQuoteDepositParams): Promise<PreparedQuoteDeposit> {
     const now = params.now ?? Date.now;
     const inputs = readQuoteInputs({ ...params, now: now() });
+    if (inputs.directDeposit === undefined) throw noDirectDeposit();
     assertFundable({ ...params, now: now() });
     const chainDefaults =
       params.resolvedDefaults ?? (await this.fetchChainDefaults(inputs.chainId));
     const deposit = checkDirectDeposit({ ...params, inputs, chainDefaults, mayBeFunded: false });
-    assertListedEscrow(
-      inputs.namespace,
-      params.quoteRequest.escrow_contract_address,
-      chainDefaults,
-    );
     // Again after the fetch, which can outlast the quote.
     assertFundable({ ...params, now: now() });
     return { deposit, depositRequestHashVersion: 2 };
@@ -1996,7 +1982,8 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    *
    * When the quote request declares a direct deposit, call this once that deposit is mined
    * (see {@link prepareQuoteDeposit}). The payer has funded the escrow, so only the reserve is
-   * signed and the award carries no `sender_auth`. `paymentId` is the id of that deposit.
+   * signed and the award carries no `sender_auth`. `paymentId` is the id of that deposit. Pass its
+   * `depositId` to refuse, before anything is signed, a quote that names another deposit.
    *
    * With `originator`, the award also carries the originator's identity: a presentation of its
    * credentials, signed once the deposit and the reserve are signed and bound to this award.
@@ -2049,6 +2036,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       );
     }
     const inputs = readAwardInputs({ ...params, now: (params.now ?? Date.now)() });
+    if (params.depositId !== undefined) assertFundedDeposit(inputs, params.depositId);
     const { depositorSigner } = params;
     if (inputs.directDeposit === undefined && !depositorSigner) {
       throw new Error(
@@ -2168,9 +2156,8 @@ export interface PrepareQuoteDepositParams {
   quote: Quote | AwardedQuote;
   /**
    * The source chain's defaults, with the `directDepositRequestHashVersion` the gateway publishes.
-   * Omit to fetch them from `/v1/defaults`. The escrow is always the quote request's, and these
-   * must list it as `escrowContract` or in `escrows`. Pass them as the gateway publishes
-   * them, also when you named another escrow in `prepareQuoteRequest`.
+   * Omit to fetch them from `/v1/defaults`. The escrow is always the quote request's. Pass them as
+   * the gateway publishes them, also when you named another escrow in `prepareQuoteRequest`.
    */
   resolvedDefaults?: ChainDefaults;
   /**
@@ -2211,6 +2198,12 @@ export interface AwardQuoteParams {
    * direct deposit, which carries no `sender_auth`.
    */
   depositorSigner?: SenderSigner;
+  /**
+   * Direct deposit only: the `depositId` of the deposit you funded, as `prepareQuoteDeposit`
+   * returned it. The award is refused before anything is signed when the quote names another
+   * deposit, such as a quote with another `source_amount`. Omitted, nothing is compared.
+   */
+  depositId?: string;
   /**
    * Signs `reserve_auth`: the quote request's `quote_selector`. Required when it names an account
    * other than `source.account`, or when you pass no `depositorSigner`; otherwise `depositorSigner`

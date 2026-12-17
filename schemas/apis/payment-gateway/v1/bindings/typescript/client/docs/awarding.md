@@ -181,10 +181,11 @@ import { Contract } from 'ethers';
 import { encodeDirectDepositCalldata } from '@atumlabs/payment-gateway-client';
 
 // 1. Declare the direct deposit, and store the body before you fund anything.
+const sourceDefaults = await client.fetchChainDefaults('eip155:4217');
 const quoteRequest = await client.prepareQuoteRequest({
   depositor: contractAccount,
   fulfillmentAmount: '100000',
-  sourceAsset: `eip155:42431/erc20:${sourceToken}`,
+  sourceAsset: `eip155:4217/erc20:${sourceToken}`,
   destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
   destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
   maxSourceAmount: '101000', // recommended: refuses any quote above it
@@ -192,6 +193,8 @@ const quoteRequest = await client.prepareQuoteRequest({
   quoteSelector: selectorAddress, // the account that signs the award
   fulfillmentDeadlineSeconds: 3600, // example; funding, the settler's wait and the payout
   directDeposit: { depositNonce: 4711n, fulfill: 'settler' },
+  // An escrow with directDeposit, which GET /v1/defaults may not list first.
+  resolvedDefaults: { source: { ...sourceDefaults, escrowContract: directDepositEscrow } },
 });
 const storedQuoteRequest = JSON.stringify(quoteRequest);
 const opened = await client.quoteRequests.createQuoteRequest({
@@ -225,9 +228,12 @@ const escrowContract = new Contract(
 const isFunded = async () =>
   (await escrowContract.getDepositHash(deposit.depositId)) === deposit.unreservedHash;
 const awardBy = Date.parse(chosen.fulfillment_quote.award_deadline as string);
-while (!(await isFunded())) {
-  if (Date.now() >= awardBy) throw new Error('not funded in time: do not award this quote');
+while (!(await isFunded()) && Date.now() < awardBy) {
   await new Promise((resolve) => setTimeout(resolve, 1_000));
+}
+// Again after the last read, which can return after the deadline.
+if (Date.now() >= awardBy) {
+  throw new Error('the quote expired: see "If the quote expires after you fund"');
 }
 
 // 4. Award it before its award_deadline. No depositorSigner: the deposit is already made.
@@ -236,10 +242,13 @@ const { response } = await client.awardQuote({
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
-  selectorSigner: createSenderSigner('eip155:42431', { privateKey: process.env.SELECTOR_KEY! }),
+  depositId: deposit.depositId, // refuses a quote that names another deposit
+  selectorSigner: createSenderSigner('eip155:4217', { privateKey: process.env.SELECTOR_KEY! }),
 });
 if (response.payment_id !== deposit.depositId) {
-  throw new Error('the gateway named another deposit: refund yours, and do not fund again before');
+  throw new Error(
+    'the gateway named another deposit: refund yours, and do not fund again until the refund lands',
+  );
 }
 console.log(response.status);
 ```
@@ -248,9 +257,9 @@ console.log(response.status);
   quote: run `verifyFulfillmentQuote` first, as above. Set `maxSourceAmount` to bound what you can be
   asked to deposit.
 - **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
-  the quote and the deposit, and returns no deposit when one fails. It also refuses a quote already
-  awarded, a passed `fulfillment_deadline` and an escrow `GET /v1/defaults` does not list. It does
-  not see the award's `requestId`, signer or `originator`, so have those ready before you fund.
+  the quote and the deposit, except the `depositId` comparison, and returns no deposit when one
+  fails. It also refuses a quote already awarded and a passed `fulfillment_deadline`. It does not
+  see the award's `requestId`, signer or `originator`, so have those ready before you fund.
 - **Leave time before you fund.** A quote can expire seconds after you choose it. Pass `now` as a
   later time, as above, to refuse a quote without enough time left to fund and award.
 - **Check that the escrow holds the deposit, not only that your transaction was mined.** A contract
@@ -265,7 +274,8 @@ console.log(response.status);
   it back with `refundUnreserved`. If that reverts because a settler reserved it, do not fund again:
   contact support with the award's `request_id` and `deposit.depositId`.
 - **The deposit is exactly the quote's `source_amount`.** Award only a quote with the
-  `source_amount` you deposited: another amount names another deposit, which you did not fund.
+  `source_amount` you deposited: another amount names another deposit, which you did not fund. Pass
+  `depositId` to `awardQuote`, as above, and it refuses such a quote before it signs anything.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
   ERC-1271, name a key account of yours. A depositor that can sign can name itself.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
@@ -277,10 +287,10 @@ console.log(response.status);
   a `DirectDepositError`. A gateway that does not offer direct deposits for quote requests answers
   `createQuoteRequest` with `501`, before you fund anything.
 
-To use an escrow other than the one `GET /v1/defaults` lists first, pass `prepareQuoteRequest` the
+Name an escrow that offers `directDeposit`, as the example does: pass `prepareQuoteRequest` the
 source chain's defaults (`fetchChainDefaults`) with that `escrowContract` in
-`resolvedDefaults.source`. The deposit and the award take the escrow from the quote request. Leave
-`resolvedDefaults` out of `prepareQuoteDeposit`, so it checks that escrow against `GET /v1/defaults`.
+`resolvedDefaults.source`. The escrow `GET /v1/defaults` lists first may not offer it. The deposit
+and the award take the escrow from the quote request.
 
 **If you sent an award and got no answer**, do not refund and do not award another quote yet. Read
 `getQuoteRequestStatus` first. If a quote carries `awarded_payment_id`, the award was accepted:

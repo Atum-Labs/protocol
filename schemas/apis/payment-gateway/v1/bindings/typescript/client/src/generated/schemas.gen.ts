@@ -2807,7 +2807,9 @@ one quote.
                 }
             ],
             description: `Required, except for a direct deposit (the quote request's \`executor.deposit\` is
-\`originator\`), where it must be omitted. Signed by the owner of the quote request's
+\`originator\`), where it must be omitted: the payment is then the deposit the payer
+funded, of exactly the chosen quote's \`source_amount\`, with a witness that commits the
+quote request at depositRequestHash version 2. Signed by the owner of the quote request's
 \`source.account\`, as on POST /v1/payments, for exactly the chosen quote's
 \`source_amount\`. It names the quote request's \`quote_selector\` as the \`reserver\`.
 `

@@ -427,15 +427,20 @@ describe('prepareQuoteDeposit', () => {
     await expect(at(deadline - 1)).resolves.toMatchObject({ depositRequestHashVersion: 2 });
   });
 
-  it('returns no deposit into an escrow the defaults do not list, even when the quote names it', async () => {
+  it('returns the deposit into the escrow the quote request names, listed in the defaults or not', async () => {
     const quoteRequest = await client.prepareQuoteRequest(
       terms({ resolvedDefaults: { source: resolved({ escrowContract: NAMED_ESCROW }) } }),
     );
+    const expected = deriveQuoteDirectDeposit(
+      JSON.stringify(quoteRequest),
+      42161n,
+      NAMED_ESCROW,
+      QUOTE_AMOUNT,
+    );
     for (const escrows of [undefined, [PUBLISHED_ESCROW]]) {
       listedEscrows = escrows;
-      await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.toThrow(
-        `escrow_contract_address ${NAMED_ESCROW} is not an escrow`,
-      );
+      const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+      expect(deposit.depositId).toBe(expected.depositId);
     }
   });
 
@@ -482,11 +487,16 @@ describe('prepareQuoteDeposit', () => {
     );
   });
 
-  it('refuses a quote request that declares no direct deposit', async () => {
+  it('refuses a quote request that declares no direct deposit, awarded or not, before any request', async () => {
     const quoteRequest = await client.prepareQuoteRequest(terms({ directDeposit: undefined }));
-    await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.toThrow(
-      'declares no direct deposit',
-    );
+    const sent = gateway.requests.length;
+    const awarded = { ...quote(quoteRequest), awarded_payment_id: '0x' + 'ef'.repeat(32) };
+    for (const chosen of [quote(quoteRequest), awarded]) {
+      await expect(
+        client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: chosen })),
+      ).rejects.toThrow('declares no direct deposit');
+    }
+    expect(gateway.requests).toHaveLength(sent);
   });
 
   it('a rebuilt quote request names another deposit, the stored body the same one', async () => {
@@ -665,7 +675,7 @@ describe('awardQuote for a direct deposit', () => {
   );
 
   it('uses the escrow named in resolvedDefaults for the body, the deposit and the reserve', async () => {
-    listedEscrows = [PUBLISHED_ESCROW, NAMED_ESCROW];
+    listedEscrows = [PUBLISHED_ESCROW];
     const source = resolved({ escrowContract: NAMED_ESCROW });
     const quoteRequest = await client.prepareQuoteRequest(terms({ resolvedDefaults: { source } }));
     expect(quoteRequest.escrow_contract_address).toBe(NAMED_ESCROW);
@@ -682,6 +692,53 @@ describe('awardQuote for a direct deposit', () => {
       domain: { verifyingContract: string };
     };
     expect(domain.verifyingContract.toLowerCase()).toBe(NAMED_ESCROW);
+  });
+
+  it('refuses, before any request or signature, a quote that names another deposit than depositId', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(terms());
+    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    const cheaper = quote(quoteRequest, { quoteId: '0x' + 'ab'.repeat(32), sourceAmount: '98500' });
+    const sent = gateway.requests.length;
+    const sign = jest.fn();
+    await expect(
+      client.awardQuote(
+        awardParams(quoteRequest, {
+          quote: cheaper,
+          depositId: deposit.depositId,
+          selectorSigner: { sign },
+        }),
+      ),
+    ).rejects.toThrow(
+      `the quote's source_amount 98500 names deposit ${
+        deriveQuoteDirectDeposit(JSON.stringify(quoteRequest), 42161n, PUBLISHED_ESCROW, '98500')
+          .depositId
+      }, not ${deposit.depositId}, the deposit you funded`,
+    );
+    expect(sign).not.toHaveBeenCalled();
+    expect(gateway.requests).toHaveLength(sent);
+  });
+
+  it('awards the quote that names the depositId, in any hex case', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(terms());
+    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    const { paymentId } = await client.awardQuote(
+      awardParams(quoteRequest, { depositId: deposit.depositId.toUpperCase().replace('0X', '0x') }),
+    );
+    expect(paymentId).toBe(deposit.depositId);
+    expect(awards()).toHaveLength(1);
+  });
+
+  it('refuses depositId for a quote request that declares no direct deposit', async () => {
+    const quoteRequest = await client.prepareQuoteRequest(terms({ directDeposit: undefined }));
+    await expect(
+      client.awardQuote(
+        awardParams(quoteRequest, {
+          depositId: '0x' + 'ef'.repeat(32),
+          depositorSigner: createSenderSigner(CHAIN, { privateKey: depositorWallet.privateKey }),
+        }),
+      ),
+    ).rejects.toThrow('depositId is for a direct deposit');
+    expect(awards()).toHaveLength(0);
   });
 
   it('requires depositorSigner for a Permit2 quote request, before any request', async () => {

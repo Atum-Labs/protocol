@@ -326,9 +326,8 @@ export class QuoteRequestsService {
      * fulfill: settler}` and a `deposit_nonce` you have not used before.
      * 2. Choose a quote.
      * 3. From `source.account`, approve the escrow and call `directDeposit` with that nonce,
-     * exactly the quote's `source_amount`, and a witness that commits this request at the
-     * `direct_deposit_request_hash_version` GET /v1/defaults publishes. Keep the body you sent
-     * and the quote.
+     * exactly the quote's `source_amount`, and a witness that commits this request at
+     * depositRequestHash version 2. Keep the body you sent and the quote.
      * 4. Once the deposit is mined, award the quote with `reserve_auth` and no `sender_auth`,
      * before its `award_deadline`.
      *
