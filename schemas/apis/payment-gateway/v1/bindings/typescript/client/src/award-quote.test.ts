@@ -594,11 +594,13 @@ describe('awardQuote', () => {
     await startGateway();
     const quoteRequest = await quoteRequestFor(chain);
     const sign = jest.fn();
-    const params = awardParams(chain, quoteRequest, { depositorSigner: { sign } });
+    const depositorSigner = { sign };
+    const params = awardParams(chain, quoteRequest, { depositorSigner });
 
     await expect(
       signAward({
         ...params,
+        depositorSigner,
         quoteRequest: change(quoteRequest),
         inputs: readAwardInputs({ ...params, now: Date.now() }),
         chainDefaults: {} as ChainDefaults,

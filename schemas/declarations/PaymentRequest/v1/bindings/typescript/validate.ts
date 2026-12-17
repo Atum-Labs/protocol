@@ -101,6 +101,21 @@ const RULE_MEMBERS = ['executor', 'destination', ...DIRECT_DEPOSIT_MEMBERS] as c
  * legitimately define terms differing only in case.
  */
 export function validatePaymentRequestJSON(documentJson: string): void {
+  validatePaymentRequest(parseUnambiguous(documentJson));
+}
+
+/**
+ * `validatePaymentRequestJSON` for a quote request: the same checks, except that a direct deposit
+ * may leave out `max_source_amount`, because the payer deposits the chosen quote's `source_amount`.
+ * When present, it must still be a positive uint256. The counterpart of the Go binding's
+ * `ValidateQuoteRequest`, without the schema.
+ */
+export function validateQuoteRequestJSON(documentJson: string): void {
+  validateRules(parseUnambiguous(documentJson), 'optional');
+}
+
+/** Parses the document, refusing one with two members that fold to the same name. */
+function parseUnambiguous(documentJson: string): unknown {
   // The scanner parses as it goes and rejects a document that is not exactly one valid JSON
   // value, so an unreadable document is reported from here rather than from JSON.parse below.
   let path: string | undefined;
@@ -115,13 +130,11 @@ export function validatePaymentRequestJSON(documentJson: string): void {
     );
   }
 
-  let document: unknown;
   try {
-    document = JSON.parse(documentJson);
+    return JSON.parse(documentJson);
   } catch (err) {
     throw new PaymentRequestError(`payment request is not valid JSON: ${(err as Error).message}`);
   }
-  validatePaymentRequest(document);
 }
 
 /**
@@ -138,10 +151,17 @@ export function validatePaymentRequestJSON(documentJson: string): void {
  * cannot run here.
  */
 export function validatePaymentRequest(document: unknown): void {
+  validateRules(document, 'required');
+}
+
+/** Whether a direct deposit must name `max_source_amount`: a payment does, a quote request may. */
+type DirectDepositCap = 'required' | 'optional';
+
+function validateRules(document: unknown, cap: DirectDepositCap): void {
   // The destination rule runs first, so a request it refuses is reported the same way whatever else
   // is wrong with it.
   validateOriginatorFulfillDestinations(document);
-  validateDirectDeposit(document);
+  validateDirectDeposit(document, cap);
 }
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -197,7 +217,7 @@ function isUint256(value: string, positive: boolean): boolean {
  * `deposit_nonce`. Mirrors the Go `validateDirectDeposit`, rule for rule and message for message;
  * both read conformance/direct-deposit-rule-vectors.json.
  */
-function validateDirectDeposit(document: unknown): void {
+function validateDirectDeposit(document: unknown, cap: DirectDepositCap): void {
   if (typeof document !== 'object' || document === null) return;
   const root = document as Record<string, unknown>;
   const executor = hasOwn(root, 'executor') ? root.executor : undefined;
@@ -243,7 +263,8 @@ function validateDirectDeposit(document: unknown): void {
       'fulfillment_verifier',
       'fulfillment_verifier.account must not be the zero address',
     );
-  if (!isUint256(stringMember(root, 'max_source_amount'), true))
+  const mayOmitCap = cap === 'optional' && !hasOwn(root, 'max_source_amount');
+  if (!mayOmitCap && !isUint256(stringMember(root, 'max_source_amount'), true))
     throw new DirectDepositRuleError(
       'max_source_amount',
       'max_source_amount must be a positive uint256',

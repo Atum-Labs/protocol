@@ -1176,6 +1176,7 @@ type CreateQuoteRequestHTTPResponse struct {
 	JSON400      *ErrorResponse
 	JSON409      *ErrorResponse
 	JSON500      *ErrorResponse
+	JSON501      *ErrorResponse
 	JSON503      *ErrorResponse
 }
 
@@ -1912,6 +1913,13 @@ func ParseCreateQuoteRequestHTTPResponse(rsp *http.Response) (*CreateQuoteReques
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON501 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ErrorResponse

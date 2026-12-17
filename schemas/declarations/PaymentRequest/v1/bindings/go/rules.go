@@ -52,6 +52,10 @@ func (e *UnsupportedDestinationAssetError) Unwrap() error { return ErrUnsupporte
 // time here would make the rules refuse documents for reasons that are not theirs — and would
 // diverge from the TypeScript binding, which reads the same members (ruleMembers) off the document.
 func ValidateRules(jsonData []byte) error {
+	return validateRules(jsonData, false)
+}
+
+func validateRules(jsonData []byte, capOptional bool) error {
 	// The scan comes before the decode, not after. encoding/json folds member names and keeps the
 	// last match, so `{"executor":"originator","Executor":"settler"}` decodes here as settler and
 	// the rule below never runs — while JSON.parse keeps both spellings and the TypeScript binding
@@ -85,7 +89,7 @@ func ValidateRules(jsonData []byte) error {
 	if err := validateOriginatorFulfillDestinations(&doc); err != nil {
 		return err
 	}
-	return validateDirectDeposit(doc.Executor, root)
+	return validateDirectDeposit(doc.Executor, root, capOptional)
 }
 
 // ruleMembers are the root members the rules below read, and so the ones whose values the
