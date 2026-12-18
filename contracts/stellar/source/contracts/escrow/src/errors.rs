@@ -57,6 +57,7 @@ pub enum Error {
     InvalidWitnessValues = 62,
     NonExactTransfer = 63,
     UnsupportedAddress = 64,
+    RescueTooEarly = 65,
     // Delegate
     DelegateNotFound = 70,
     DelegateAlreadyExists = 71,
