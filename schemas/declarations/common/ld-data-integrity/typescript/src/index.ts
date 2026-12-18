@@ -67,13 +67,26 @@ export {
   paymentRequestProofTypedDigest,
   paymentRequestEnvelopeProofTypedDigest,
   recoverSecp256k1ProofSignerFrom,
+  recoverSecp256k1ProofSignerForm,
   signTypedProof,
 } from "./payment-request-proof.js";
 export type {
+  TypedDataRequest,
   TypedDataSigner,
   TypedProofDigest,
   TypedProofRequest,
 } from "./payment-request-proof.js";
+
+export {
+  SESSION_PRESENTATION_DOMAIN,
+  SESSION_PRESENTATION_PRIMARY_TYPE,
+  SESSION_PRESENTATION_TYPES,
+  sessionPresentationDomainSeparator,
+  sessionPresentationTypedData,
+  sessionPresentationTypedDigest,
+  sessionPresentationTypedProofDigest,
+} from "./session-presentation-proof.js";
+export type { SessionPresentationTypedData } from "./session-presentation-proof.js";
 
 export {
   encodeEd25519ProofValue,

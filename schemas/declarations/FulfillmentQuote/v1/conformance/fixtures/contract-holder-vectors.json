@@ -1,0 +1,77 @@
+{
+  "$comment": "Holders of a session presentation and whether a verifier with a contract-wallet verifier (ContractHolderSignature / contractHolderSignature) asks the contract about them. Each suite signs an undeclared presentation for `holder` with Hardhat #0 in the session typed form and verifies it with AcceptSessionPresentationTypedProof and a contract verifier that accepts every signature. Where `asked` is true, the presentation verifies as a contract holder and the verifier is asked once, with `chain` and the holder's address as written. Where it is false, the verifier is never asked and the presentation is refused with exactly the error it gets with no contract verifier: `refused` is `signer_holder_mismatch` (Go ErrVPSignerHolderMismatch) or `unsupported_namespace` (Go ErrUnsupportedProofType). A contract holder is did:pkh:eip155:<chain id>:0x<40 hex digits>, the chain id a decimal with no leading zero. Read by the Go and TypeScript conformance suites.",
+  "rows": [
+    {
+      "name": "eip155 contract",
+      "holder": "did:pkh:eip155:1:0x000000000000000000000000000000000000c0de",
+      "asked": true,
+      "chain": "eip155:1"
+    },
+    {
+      "name": "eip155 contract, mixed-case address, multi-digit chain id",
+      "holder": "did:pkh:eip155:8453:0x000000000000000000000000000000000000C0dE",
+      "asked": true,
+      "chain": "eip155:8453"
+    },
+    {
+      "name": "chain id with a leading zero",
+      "holder": "did:pkh:eip155:01:0x000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "chain id zero",
+      "holder": "did:pkh:eip155:0:0x000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "hex chain id",
+      "holder": "did:pkh:eip155:0x10b9:0x000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "chain id with a leading zero, address without 0x",
+      "holder": "did:pkh:eip155:01:000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "address without 0x",
+      "holder": "did:pkh:eip155:1:000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "address with an uppercase 0X",
+      "holder": "did:pkh:eip155:1:0X000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "address of 39 hex digits",
+      "holder": "did:pkh:eip155:1:0x00000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "tron account",
+      "holder": "did:pkh:tron:mainnet:T9yD14Nj9j7xAB4dbGeiX9h8upQMjE2aUt",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "tron account written like an eip155 one",
+      "holder": "did:pkh:tron:1:0x000000000000000000000000000000000000c0de",
+      "asked": false,
+      "refused": "signer_holder_mismatch"
+    },
+    {
+      "name": "solana account",
+      "holder": "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS",
+      "asked": false,
+      "refused": "unsupported_namespace"
+    }
+  ]
+}

@@ -4,7 +4,12 @@ export { signQuote } from "./sign.js";
 export type { SignedFulfillmentQuote, SignOptions } from "./sign.js";
 export { signQuoteEd25519 } from "./sign-ed25519.js";
 export type { SignedFulfillmentQuoteEd25519, SignEd25519Options } from "./sign-ed25519.js";
-export { signVP, signVPWithSigner, signVPWithTypedDataSigner } from "./sign-vp.js";
+export {
+  signVP,
+  signVPWithSigner,
+  signVPWithTypedDataSigner,
+  signSessionPresentationWithTypedDataSigner,
+} from "./sign-vp.js";
 export type { TypedDataSigner } from "@atum-labs/ld-data-integrity";
 export type { VPDigestSigner } from "./sign-vp.js";
 export type { SignedFulfillmentQuoteEnvelope, SignVPOptions } from "./sign-vp.js";
@@ -32,12 +37,15 @@ export {
   matchesSecp256k1DID,
   sameAccountDID,
   undefinedMemberOf,
+  ContractSignatureUnavailableError,
 } from "./verify-vp.js";
 export type { UndefinedMember } from "./verify-vp.js";
 export type {
   VerifyVPOptions,
   VPResult,
   IsIssuerTrustedFunc,
+  ContractSignatureVerifier,
+  ProofForm,
 } from "./verify-vp.js";
 export { verifyVCProof, VPVCProofError } from "./verify-vc.js";
 export { checkCredentialContexts } from "./credential-contexts.js";

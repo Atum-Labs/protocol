@@ -84,18 +84,26 @@ func paymentRequestTypedDigest(typeHash []byte, primaryType string, proofHash, d
 // raw signer is returned, so the caller's mismatch handling is unchanged. An error from the raw
 // recovery is returned as it is, before any typed form is tried.
 func RecoverSecp256k1ProofSignerFrom(hash HashResult, signature []byte, matches func(common.Address) bool, typed ...TypedProofDigest) (common.Address, error) {
+	addr, _, err := RecoverSecp256k1ProofSignerForm(hash, signature, matches, typed...)
+	return addr, err
+}
+
+// RecoverSecp256k1ProofSignerForm is RecoverSecp256k1ProofSignerFrom that also says which form
+// recovered the signer: the index into typed of the typed form `matches` accepted, or -1 when the
+// raw form did, or when no form did (the raw signer is then returned, as there).
+func RecoverSecp256k1ProofSignerForm(hash HashResult, signature []byte, matches func(common.Address) bool, typed ...TypedProofDigest) (common.Address, int, error) {
 	addr, err := RecoverSecp256k1Signer(hash.SigningInput, signature)
 	if err != nil || matches(addr) {
-		return addr, err
+		return addr, -1, err
 	}
-	for _, digestOf := range typed {
+	for i, digestOf := range typed {
 		digest, digestErr := digestOf(hash.ProofHash, hash.DocHash)
 		if digestErr != nil {
 			continue
 		}
 		if typedAddr, recErr := RecoverSecp256k1Signer(digest, signature); recErr == nil && matches(typedAddr) {
-			return typedAddr, nil
+			return typedAddr, i, nil
 		}
 	}
-	return addr, nil
+	return addr, -1, nil
 }

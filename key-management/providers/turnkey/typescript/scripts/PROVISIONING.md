@@ -558,6 +558,17 @@ only live copy of that policy, and never run two applies against one sub-org at 
   `escrows`, and the chain's block in place, while it holds unreserved deposits from this wallet.
   Otherwise the agent key loses its refund path, and only the root user or re-adding the escrow
   gets it back.
+- optionally, with `senderExtras.sessionPresentation: { expectedDomain, holders }`,
+  `allowSessionPresentationTypedData`: the key signs in to the authorization service with the
+  typed session presentation (`AtumSessionPresentation` under `{name: "Atum Session", version:
+  "1", verifyingContract: 0x98cb538818a5cc04c5a14b66d3deb9d768221eda}`, the last 20 bytes of
+  `keccak256("atum.session.v1")`, no code, no chainId). It binds the struct, the domain, the
+  environment (`message.domain`, the authorization service's expected domain) and the holder
+  (`message.holder`, one of `holders`). A holder is the wallet's own `did:pkh:eip155` DID or a
+  contract wallet (EIP-1271) whose signing key this is; list it exactly as the credentials'
+  subject names it, since the policy compares the string. The challenge and the proof hashes are
+  not bound. `domain.version` and the message selectors are not live-verified: the session rows of
+  Step 4 must pass before the key is handed over.
 
 Notes on this set:
 

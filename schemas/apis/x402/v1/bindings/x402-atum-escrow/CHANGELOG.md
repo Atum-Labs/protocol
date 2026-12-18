@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Merchants, from 2.21: `HTTPFacilitatorClient` gives up after `timeoutMs` (30 seconds by default,
     90 from 2.26), so set it above your routes' `maxTimeoutSeconds`.
   - Merchants, from 2.29: `@x402/express` requires Express 4.22.3 or later, or 5.3 or later.
+- The workspace declarations package gains conformance vectors for the typed (EIP-712) session presentation and for contract-wallet (EIP-1271) holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The workspace declarations package gains conformance vectors for awarding a quote funded by a direct deposit. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
 - The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
