@@ -11,6 +11,7 @@ import {
   UnsupportedDestinationAssetError,
   validatePaymentRequest,
   validatePaymentRequestJSON,
+  validateQuoteRequestJSON,
 } from './validate.js';
 
 /**
@@ -224,6 +225,57 @@ describe('validatePaymentRequestJSON: originator-executed deposit rules', () => 
         break;
     }
     expect((thrown as Error).message).toBe(vector.wantMessage);
+  });
+});
+
+// Two differences: a direct deposit that names no max_source_amount, which a quote request may,
+// and one reserved by the originator, which a quote request may not. Present, max_source_amount
+// is held to the same rule.
+describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
+  const thrownBy = (validate: (json: string) => void, document: string): unknown => {
+    try {
+      validate(document);
+    } catch (err) {
+      return err;
+    }
+    return undefined;
+  };
+
+  it('admits a direct deposit with no max_source_amount, which a payment needs', () => {
+    const vector = directDepositVectors.find((v) => v.name === 'no max_source_amount')!;
+    expect(thrownBy(validatePaymentRequestJSON, vector.document)).toBeInstanceOf(
+      DirectDepositRuleError,
+    );
+    expect(thrownBy(validateQuoteRequestJSON, vector.document)).toBeUndefined();
+  });
+
+  it('refuses a direct deposit reserved by the originator, which a payment may be', () => {
+    const vector = directDepositVectors.find((v) => v.name === 'an originator-executed deposit reserved by the originator and fulfilled by the settler')!;
+    expect(thrownBy(validatePaymentRequestJSON, vector.document)).toBeUndefined();
+    const err = thrownBy(validateQuoteRequestJSON, vector.document);
+    expect(err).toBeInstanceOf(DirectDepositRuleError);
+    expect((err as DirectDepositRuleError).rule).toBe('executor');
+  });
+
+  it.each(
+    directDepositVectors
+      .filter((v) => v.name !== 'no max_source_amount' && v.name !== 'an originator-executed deposit reserved by the originator and fulfilled by the settler')
+      .map((v) => [v.name, v.document] as const),
+  )('answers as validatePaymentRequestJSON does: %s', (_name, document) => {
+    expect(thrownBy(validateQuoteRequestJSON, document)).toEqual(
+      thrownBy(validatePaymentRequestJSON, document),
+    );
+  });
+
+  it.each(['null', '101000', '""'])('refuses a max_source_amount of %s', (value) => {
+    const vector = directDepositVectors.find((v) => v.wantErrKind === '')!;
+    const document = JSON.stringify({
+      ...(JSON.parse(vector.document) as object),
+      max_source_amount: JSON.parse(value) as unknown,
+    });
+    expect(thrownBy(validateQuoteRequestJSON, document)).toMatchObject({
+      rule: 'max_source_amount',
+    });
   });
 });
 

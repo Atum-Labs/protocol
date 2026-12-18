@@ -23,13 +23,14 @@ shapes:
       description: |-
         The reserve message naming the chosen quote's settler, signed by the quote request's
         `quote_selector`. The escrow verifies it on chain against the `reserver` that
-        `sender_auth` names. It binds the deposit, the chosen quote's `quote_id`, the quote's
-        `settler_address` and its `source_amount`.
+        `sender_auth` names, or that a direct deposit names. It binds the deposit, the chosen
+        quote's `quote_id`, the quote's `settler_address` and its `source_amount`.
 
         - EVM and Tron: the message is the escrow's reserve witness, `{depositId, quoteHash,
           settler, sourceAmount}`. The deposit id is derived from the signed `sender_auth`,
           `keccak256(abi.encode(depositor, signature, nonce))` over the Permit2 signature and
-          nonce, so sign `reserve_auth` after `sender_auth`. `message_prehash` is the witness as
+          nonce, so sign `reserve_auth` after `sender_auth`. For a direct deposit it is the id
+          that `directDeposit` returned. `message_prehash` is the witness as
           typed data (EIP-712, TIP-712 on Tron), a JSON string `{domain, types, primaryType,
           message}` with `primaryType` `ReserveWitness`. The domain is `name` `Escrow`, `version`
           `3`, `chainId` as 0x-prefixed hex without leading zeros (its lower 32 bits on Tron) and

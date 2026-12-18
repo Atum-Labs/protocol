@@ -91,7 +91,7 @@ const requirementFor = (fulfillmentDeadlineSeconds: number): PaymentRequirements
       fulfillmentProxy: PROXY,
       reserver: RESERVER,
       releaser: RELEASER,
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds,
     },

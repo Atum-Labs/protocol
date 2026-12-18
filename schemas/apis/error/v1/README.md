@@ -62,8 +62,8 @@ Error codes should follow this pattern:
 
 Prefixes group by what was wrong with the request:
 
-- **`INVALID_*`** (11) - the value is malformed (e.g. `INVALID_REQUEST`, `INVALID_AMOUNT`). `INVALID_PRESENTATION` is the exception: it is a 401 for a presentation that did not verify, which can be well formed.
-- **`UNSUPPORTED_*`** (4) - the value is well formed but not served (e.g. `UNSUPPORTED_DESTINATION_CHAIN`)
+- **`INVALID_*`** (16) - the value is malformed (e.g. `INVALID_REQUEST`, `INVALID_AMOUNT`). `INVALID_PRESENTATION` is the exception: it is a 401 for a presentation that did not verify, which can be well formed.
+- **`UNSUPPORTED_*`** (5) - the value is well formed but not served (e.g. `UNSUPPORTED_DESTINATION_CHAIN`)
 - **`MISSING_*`** (6) - a required field or parameter is absent (e.g. `MISSING_DESTINATION`)
 
 Prefixes also group by the subsystem that failed:
@@ -81,7 +81,7 @@ Suffixes group by outcome, so read them as `*_SUFFIX` rather than `SUFFIX_*`:
 - **`*_EXPIRED`** (6) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
 - **`*_NOT_FOUND`** (6) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
 - **`*_TIMEOUT`** (2) - `COUNTERPARTY_TIMEOUT`, `VERIFICATION_TIMEOUT`
-- **`*_MISMATCH`** (7) - e.g. `IDEMPOTENCY_TERMS_MISMATCH`, `AMOUNT_MISMATCH`, `PERMIT_AMOUNT_MISMATCH`
+- **`*_MISMATCH`** (8) - e.g. `IDEMPOTENCY_TERMS_MISMATCH`, `AMOUNT_MISMATCH`, `PERMIT_AMOUNT_MISMATCH`, `SESSION_SIGNER_MISMATCH`
 - **`*_LIMIT_EXCEEDED`** (3) - a limit refused the request: `RATE_LIMIT_EXCEEDED`, `AMOUNT_LIMIT_EXCEEDED`, `VOLUME_LIMIT_EXCEEDED`
 
 `catalog.json` is the full list. Do not invent a code without adding it there.
@@ -144,6 +144,11 @@ other decline:
 
 Both are `403`, the status these refusals had before they had their own codes. Neither
 message states the limit's amount, what is left of it, or the caller's tier.
+
+Where the payer's session decides its dollar limits, a payment whose session belongs to a
+different key than the one that signed it is refused as `SESSION_SIGNER_MISMATCH` (`403`).
+It is the one decline the caller fixes on its own side: sign the request with the session's
+key, or send it without the session, under the same `request_id`, since nothing was written.
 
 Every other decline, including any sanctions or screening decline, stays
 `AUTHORIZATION_DECLINED` with no reason. A decline is reported as a limit only when the

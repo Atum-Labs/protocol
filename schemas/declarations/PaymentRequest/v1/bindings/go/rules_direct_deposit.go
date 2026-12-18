@@ -62,6 +62,10 @@ const directDepositMaxDestinationBytes = 256
 // deposit may have.
 const directDepositExecutorDetail = "an originator-executed deposit names each leg, with reserve by the settler, or reserve by the originator and fulfill by the settler"
 
+// directDepositQuoteExecutorDetail is the executor refusal for a quote request reserved by the
+// originator, which a payment may be.
+const directDepositQuoteExecutorDetail = "a quote request is reserved by the settler: the payer funds it only after a quote is chosen"
+
 // directDepositMembers are the root members these rules read, beyond executor and destination.
 var directDepositMembers = []string{"deposit_nonce", "quote_selector", "fulfillment_verifier", "max_source_amount", "request_id", "source"}
 
@@ -71,8 +75,9 @@ var directDepositMembers = []string{"deposit_nonce", "quote_selector", "fulfillm
 // request carries no deposit_nonce.
 //
 // root holds the request's root members by their exact names (see ValidateRules), and executor is
-// the value of the one named exactly "executor".
-func validateDirectDeposit(executor any, root map[string]json.RawMessage) error {
+// the value of the one named exactly "executor". capOptional lets the request leave out
+// max_source_amount (see ValidateQuoteRequest).
+func validateDirectDeposit(executor any, root map[string]json.RawMessage, capOptional bool) error {
 	_, hasNonce := root["deposit_nonce"]
 	if !DepositsAsOriginator(executor) {
 		if hasNonce {
@@ -87,6 +92,11 @@ func validateDirectDeposit(executor any, root map[string]json.RawMessage) error 
 	fulfill, _ := legs["fulfill"].(string)
 	if reserve != "settler" && (reserve != "originator" || fulfill != "settler") {
 		return directDepositRefusal(DirectDepositRuleExecutor, directDepositExecutorDetail)
+	}
+	// capOptional is set only for a quote request. No gateway takes one reserved by the originator:
+	// the payer deposits after a quote is chosen, and the gateway reserves it.
+	if capOptional && reserve == "originator" {
+		return directDepositRefusal(DirectDepositRuleExecutor, directDepositQuoteExecutorDetail)
 	}
 	if _, present := root["sender_auth"]; present {
 		return directDepositRefusal(DirectDepositRuleSenderAuth, "an originator-executed deposit carries no sender_auth")
@@ -114,7 +124,8 @@ func validateDirectDeposit(executor any, root map[string]json.RawMessage) error 
 	if isZeroAddress(verifierAccount) {
 		return directDepositRefusal(DirectDepositRuleFulfillmentVerifier, "fulfillment_verifier.account must not be the zero address")
 	}
-	if !isUint256(stringMember(root, "max_source_amount"), true) {
+	_, hasCap := root["max_source_amount"]
+	if (hasCap || !capOptional) && !isUint256(stringMember(root, "max_source_amount"), true) {
 		return directDepositRefusal(DirectDepositRuleMaxSourceAmount, "max_source_amount must be a positive uint256")
 	}
 	if !directDepositRequestID.MatchString(stringMember(root, "request_id")) {
