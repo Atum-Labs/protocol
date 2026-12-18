@@ -561,10 +561,12 @@ delay.
      *
      * **Direct deposit.** When the quote request declares one (`executor.deposit` is
      * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
-     * `sender_auth`. Call it once the deposit is mined: a settler refuses an award whose deposit
-     * it cannot find, and the payment fails. You do not wait for finality; the settler decides how
-     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit is
-     * exactly the chosen quote's `source_amount`, so award only a quote with that `source_amount`.
+     * `sender_auth`. Call it once the deposit is mined: while the escrow does not hold it yet, the
+     * award is refused with `409` `DIRECT_DEPOSIT_NOT_FOUND` and nothing is created, and a settler
+     * that later cannot find the deposit refuses the award, so the payment fails. You do not wait
+     * for finality; the settler decides how long it waits before it pays out. The `payment_id` is
+     * the id of that deposit. The deposit is exactly the chosen quote's `source_amount`, so award
+     * only a quote with that `source_amount`.
      * If the chosen quote expires and no other open quote of the same quote request has it, or the
      * payment fails before the deposit is reserved, the payer takes the deposit back with the
      * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
@@ -659,6 +661,10 @@ this originator. \`QUOTE_NOT_FOUND\`: the quote request holds no quote with this
 awarded, and its payment is listed on the quote request's status.
 \`IDEMPOTENCY_TERMS_MISMATCH\`: this \`request_id\` was already used for a different
 award or payment.
+\`DIRECT_DEPOSIT_NOT_FOUND\`: the quote request declares a direct deposit, and the escrow
+holds no deposit at the award's \`payment_id\` yet. Nothing was created. Fund the deposit
+of exactly the chosen quote's \`source_amount\`, wait until it is mined, and send the same
+award again.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote

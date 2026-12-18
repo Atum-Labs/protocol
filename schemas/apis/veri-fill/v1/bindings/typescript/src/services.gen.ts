@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, CheckSignatureValidityData, CheckSignatureValidityResponse, CheckReserveSignatureValidityData, CheckReserveSignatureValidityResponse, GetHealthResponse } from './types.gen';
+import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, CheckSignatureValidityData, CheckSignatureValidityResponse, CheckReserveSignatureValidityData, CheckReserveSignatureValidityResponse, CheckDepositValidityData, CheckDepositValidityResponse, GetHealthResponse } from './types.gen';
 
 export class FulfillmentService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -288,6 +288,62 @@ export class SignaturesService {
             mediaType: 'application/json',
             errors: {
                 400: 'Bad request: the body is not a JSON object carrying the five members as strings.',
+                401: 'No ID token was presented, or it did not verify.',
+                403: 'The ID token verified but does not identify the payment gateway.',
+                500: 'Internal server error'
+            }
+        });
+    }
+    
+}
+
+export class DepositsService {
+    constructor(public readonly httpRequest: BaseHttpRequest) { }
+    
+    /**
+     * Check that the escrow holds a payer's direct deposit
+     * Answers whether the escrow `escrow` on `chain_id` holds a deposit at `deposit_id` whose
+     * stored hash is `deposit_hash`. It reads the escrow's `getDepositHash(deposit_id)` at the
+     * latest block and compares the result with `deposit_hash`:
+     *
+     * 1. Equal: `verified`.
+     * 2. Zero: `deposit_missing`. No deposit was made at `deposit_id`, or it was already
+     * released or refunded. A deposit mined a moment ago may not be visible on every node
+     * yet, so the service may read again briefly before it gives this answer.
+     * 3. Any other hash: `deposit_mismatch`, for example because the deposit was reserved.
+     *
+     * A direct deposit's id commits the account that made it, the token, the amount and the
+     * payment terms, so a `verified` answer for the id and hash derived from a payment request
+     * shows that the request's source account itself funded that deposit and nobody has
+     * reserved it yet. The id and hash are what the sender-auth library's
+     * `DeriveQuoteDirectDeposit` (Go) returns as `ID` and `UnreservedHash`.
+     *
+     * `escrow` must be an escrow this service is configured with for `chain_id`; any other
+     * value is answered with `unsupported_chain` and the chain is not read.
+     *
+     * THE ANSWER IS ABOUT THE LATEST BLOCK, AND IS NEVER CACHED. The deposit can be reserved or
+     * refunded right after the read, so a `verified` answer is a prediction, not a guarantee.
+     * `deposit_unverifiable` means the read failed and says nothing about the deposit. It is a
+     * 200, not a 5xx, so a caller can tell an answer of "unknown" from no answer. The answer is
+     * unsigned: it is advice to one caller over an authenticated channel, not an attestation.
+     *
+     * RESTRICTED TO THE PAYMENT GATEWAY, with the same ID token as
+     * `POST /v1/signature-validity`: without one the request is refused with 401, and with any
+     * other identity with 403.
+     *
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns DepositValidityResponse The verdict, including `deposit_unverifiable` when the chain read failed and `unsupported_chain` when `escrow` is not one this service is configured with. A member that is present but cannot be read as its type is answered here with `malformed`.
+     * @throws ApiError
+     */
+    public checkDepositValidity(data: CheckDepositValidityData): CancelablePromise<CheckDepositValidityResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/deposit-validity',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: 'Bad request: the body is not a JSON object carrying the four members as strings.',
                 401: 'No ID token was presented, or it did not verify.',
                 403: 'The ID token verified but does not identify the payment gateway.',
                 500: 'Internal server error'

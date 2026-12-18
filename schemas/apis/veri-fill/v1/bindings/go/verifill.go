@@ -100,6 +100,8 @@ type (
 	SignatureValidityRequest = gen.SignatureValidityRequest
 	// ReserveSignatureValidityRequest re-exports [gen.ReserveSignatureValidityRequest].
 	ReserveSignatureValidityRequest = gen.ReserveSignatureValidityRequest
+	// DepositValidityRequest re-exports [gen.DepositValidityRequest].
+	DepositValidityRequest = gen.DepositValidityRequest
 
 	// Response types
 
@@ -127,6 +129,8 @@ type (
 	PublicKeysResponse = gen.PublicKeysResponse
 	// SignatureValidityResponse re-exports [gen.SignatureValidityResponse].
 	SignatureValidityResponse = gen.SignatureValidityResponse
+	// DepositValidityResponse re-exports [gen.DepositValidityResponse].
+	DepositValidityResponse = gen.DepositValidityResponse
 
 	// Generated client (re-exported so consumers can build their own client without importing the gen subpackage)
 
@@ -148,6 +152,8 @@ type (
 	SignatureValidityPath = gen.SignatureValidityPath
 	// SignatureValidityReason re-exports [gen.SignatureValidityReason].
 	SignatureValidityReason = gen.SignatureValidityReason
+	// DepositValidityReason re-exports [gen.DepositValidityReason].
+	DepositValidityReason = gen.DepositValidityReason
 
 	// Error enums
 
@@ -166,6 +172,8 @@ type (
 	CheckSignatureValidityHTTPResponse = gen.CheckSignatureValidityHTTPResponse
 	// CheckReserveSignatureValidityHTTPResponse re-exports [gen.CheckReserveSignatureValidityHTTPResponse].
 	CheckReserveSignatureValidityHTTPResponse = gen.CheckReserveSignatureValidityHTTPResponse
+	// CheckDepositValidityHTTPResponse re-exports [gen.CheckDepositValidityHTTPResponse].
+	CheckDepositValidityHTTPResponse = gen.CheckDepositValidityHTTPResponse
 	// GetHealthHTTPResponse re-exports [gen.GetHealthHTTPResponse].
 	GetHealthHTTPResponse = gen.GetHealthHTTPResponse
 
@@ -237,6 +245,15 @@ const (
 	SignatureValidityReasonSignatureUnverifiable     = gen.SignatureValidityReasonSignatureUnverifiable
 	SignatureValidityReasonUnsupportedChain          = gen.SignatureValidityReasonUnsupportedChain
 	SignatureValidityReasonMalformed                 = gen.SignatureValidityReasonMalformed
+
+	// DepositValidityReason values. Only Verified shows the deposit is there; every other value,
+	// listed or not, does not.
+	DepositValidityReasonVerified            = gen.DepositValidityReasonVerified
+	DepositValidityReasonDepositMissing      = gen.DepositValidityReasonDepositMissing
+	DepositValidityReasonDepositMismatch     = gen.DepositValidityReasonDepositMismatch
+	DepositValidityReasonDepositUnverifiable = gen.DepositValidityReasonDepositUnverifiable
+	DepositValidityReasonUnsupportedChain    = gen.DepositValidityReasonUnsupportedChain
+	DepositValidityReasonMalformed           = gen.DepositValidityReasonMalformed
 
 	// HealthResponseStatus values
 	HealthResponseStatusHealthy   = gen.HealthResponseStatusHealthy
