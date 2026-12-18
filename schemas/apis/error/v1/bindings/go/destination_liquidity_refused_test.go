@@ -102,6 +102,22 @@ func TestDestinationLiquidityRefused_MessageRelaysTheProviderReportAndNothingToR
 	}
 }
 
+// A settlement provider can decline an award for a payment the payer funded itself.
+// Nothing reserved that deposit, so only the payer can take it back, and the message
+// must say so.
+func TestDestinationLiquidityRefused_MessageTellsADirectDepositorToTakeTheDepositBack(t *testing.T) {
+	e, ok := catalog.Entries[destinationLiquidityRefused]
+	if !ok {
+		t.Fatalf("catalog has no entry for %s", destinationLiquidityRefused)
+	}
+	msg := strings.ToLower(e.PublicMessage)
+	for _, phrase := range []string{"funded the escrow", "yourself", "take that deposit back"} {
+		if !strings.Contains(msg, phrase) {
+			t.Errorf("public_message does not tell a payer that funded the escrow itself to take the deposit back (no %q): %q", phrase, e.PublicMessage)
+		}
+	}
+}
+
 // readmeSection returns the trimmed lines between the heading whose text is
 // exactly heading and the next heading of any level, and whether it was found.
 func readmeSection(t *testing.T, heading string) ([]string, bool) {

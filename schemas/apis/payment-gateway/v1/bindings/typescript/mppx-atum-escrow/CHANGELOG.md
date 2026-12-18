@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client gains `executor` on `prepareQuoteRequest`, refuses in `preparePaymentRequest` an `executor` whose originator fulfill names a destination token without EIP-3009 or whose reserve is not the settler's, and knows the `DIRECT_DEPOSIT_NOT_PROVEN` code. This package makes no quote requests, names no `executor` and makes no direct deposits, so its payments are unchanged.
 
 ## [0.8.0] - 2026-12-10
+- The bundled payment gateway client's `QUOTE_NOT_HONORED` message and descriptions also tell a payer that funded the escrow itself to take that deposit back. This package makes no direct deposits, so its payments are unchanged.
 
 ### Changed
 
