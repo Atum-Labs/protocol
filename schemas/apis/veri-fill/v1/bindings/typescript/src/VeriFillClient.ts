@@ -3,6 +3,7 @@ import type { OpenAPIConfig } from './core/OpenAPI';
 import { Interceptors } from './core/OpenAPI';
 import { AxiosHttpRequest } from './core/AxiosHttpRequest';
 
+import { DepositsService } from './services.gen';
 import { EscrowsService } from './services.gen';
 import { FinalityService } from './services.gen';
 import { FulfillmentService } from './services.gen';
@@ -15,6 +16,7 @@ type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
 
 export class VeriFillClient {
 
+	public readonly deposits: DepositsService;
 	public readonly escrows: EscrowsService;
 	public readonly finality: FinalityService;
 	public readonly fulfillment: FulfillmentService;
@@ -42,6 +44,7 @@ export class VeriFillClient {
       },
 		});
 
+		this.deposits = new DepositsService(this.request);
 		this.escrows = new EscrowsService(this.request);
 		this.finality = new FinalityService(this.request);
 		this.fulfillment = new FulfillmentService(this.request);

@@ -79,7 +79,7 @@ Suffixes group by outcome, so read them as `*_SUFFIX` rather than `SUFFIX_*`:
 
 - **`*_UNAVAILABLE`** (5) - a dependency is down (e.g. `SERVICE_UNAVAILABLE`)
 - **`*_EXPIRED`** (6) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
-- **`*_NOT_FOUND`** (6) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
+- **`*_NOT_FOUND`** (7) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
 - **`*_TIMEOUT`** (2) - `COUNTERPARTY_TIMEOUT`, `VERIFICATION_TIMEOUT`
 - **`*_MISMATCH`** (8) - e.g. `IDEMPOTENCY_TERMS_MISMATCH`, `AMOUNT_MISMATCH`, `PERMIT_AMOUNT_MISMATCH`, `SESSION_SIGNER_MISMATCH`
 - **`*_LIMIT_EXCEEDED`** (3) - a limit refused the request: `RATE_LIMIT_EXCEEDED`, `AMOUNT_LIMIT_EXCEEDED`, `VOLUME_LIMIT_EXCEEDED`
@@ -142,6 +142,16 @@ payment is spent: the payer takes the deposit back with the escrow's
 new `request_id`, in both cases with a new `deposit_nonce`, because a refund does
 not free the nonce. If `refundUnreserved` reverts because a settlement provider
 reserved the deposit, do not fund again: contact support with the `payment_id`.
+
+### An award whose direct deposit is not in the escrow yet
+
+`DIRECT_DEPOSIT_NOT_FOUND` answers an award of a quote request that declares a
+direct deposit when the escrow holds no deposit at the award's `payment_id` yet:
+the payer has not funded it, funded a different amount (which gives a different
+deposit id), or funded it a moment ago and the deposit is not visible yet. Nothing
+was awarded or charged, and the `request_id` can be used again. Fund the deposit of
+exactly the chosen quote's `source_amount`, wait until it is mined, and send the
+same award again.
 
 ### Limit refusals
 

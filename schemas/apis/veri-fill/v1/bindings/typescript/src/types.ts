@@ -271,6 +271,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/deposit-validity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check that the escrow holds a payer's direct deposit
+         * @description Answers whether the escrow `escrow` on `chain_id` holds a deposit at `deposit_id` whose
+         *     stored hash is `deposit_hash`. It reads the escrow's `getDepositHash(deposit_id)` at the
+         *     latest block and compares the result with `deposit_hash`:
+         *
+         *     1. Equal: `verified`.
+         *     2. Zero: `deposit_missing`. No deposit was made at `deposit_id`, or it was already
+         *        released or refunded. A deposit mined a moment ago may not be visible on every node
+         *        yet, so the service may read again briefly before it gives this answer.
+         *     3. Any other hash: `deposit_mismatch`, for example because the deposit was reserved.
+         *
+         *     A direct deposit's id commits the account that made it, the token, the amount and the
+         *     payment terms, so a `verified` answer for the id and hash derived from a payment request
+         *     shows that the request's source account itself funded that deposit and nobody has
+         *     reserved it yet. The id and hash are what the sender-auth library's
+         *     `DeriveQuoteDirectDeposit` (Go) returns as `ID` and `UnreservedHash`.
+         *
+         *     `escrow` must be an escrow this service is configured with for `chain_id`; any other
+         *     value is answered with `unsupported_chain` and the chain is not read.
+         *
+         *     THE ANSWER IS ABOUT THE LATEST BLOCK, AND IS NEVER CACHED. The deposit can be reserved or
+         *     refunded right after the read, so a `verified` answer is a prediction, not a guarantee.
+         *     `deposit_unverifiable` means the read failed and says nothing about the deposit. It is a
+         *     200, not a 5xx, so a caller can tell an answer of "unknown" from no answer. The answer is
+         *     unsigned: it is advice to one caller over an authenticated channel, not an attestation.
+         *
+         *     RESTRICTED TO THE PAYMENT GATEWAY, with the same ID token as
+         *     `POST /v1/signature-validity`: without one the request is refused with 401, and with any
+         *     other identity with 403.
+         *
+         */
+        post: operations["checkDepositValidity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2148,6 +2196,69 @@ export interface components {
          * @enum {string}
          */
         SignatureValidityReason: "verified" | "signer_mismatch" | "contract_signature_rejected" | "signature_unverifiable" | "unsupported_chain" | "malformed";
+        /** @description One direct deposit to check: the escrow and chain it was made on, its id, and the hash
+         *     the escrow stores for it until it is reserved.
+         *      */
+        DepositValidityRequest: {
+            /**
+             * @description The source chain, using CAIP-2 format: `eip155:<decimal chain id>`. Any other
+             *     namespace, or a chain this instance does not serve, is answered with
+             *     `unsupported_chain`.
+             *
+             * @example eip155:8453
+             */
+            chain_id: string;
+            /**
+             * @description The escrow the deposit was made on, in any address spelling the chain accepts. It
+             *     selects one of the escrows this service is configured with for `chain_id`: any other
+             *     address is answered with `unsupported_chain`, and a value that is not an address with
+             *     `malformed`.
+             *
+             * @example 0x8f3e6b2a1c0d9e7f5a4b3c2d1e0f9a8b7c6d5e4f
+             */
+            escrow: string;
+            /**
+             * @description The 32-byte deposit id, the escrow's key for the deposit.
+             * @example 0x4b1c9d2e3f405162738495a6b7c8d9eaf0b1c2d3e4f5061728394a5b6c7d8e9f
+             */
+            deposit_id: string;
+            /**
+             * @description The 32-byte hash `getDepositHash(deposit_id)` must return: for a deposit nobody has
+             *     reserved, the hash of the tuple the escrow stored when the deposit was made.
+             *
+             * @example 0x7a90e1f2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c
+             */
+            deposit_hash: string;
+        };
+        /** @description The verdict on one direct deposit (`POST /v1/deposit-validity`). */
+        DepositValidityResponse: {
+            /**
+             * @description True exactly when `reason` is `verified`.
+             * @example true
+             */
+            valid: boolean;
+            reason: components["schemas"]["DepositValidityReason"];
+        };
+        /**
+         * @description Why the deposit is, or is not, the one asked about. Only `verified` is valid.
+         *
+         *     `verified`: the escrow stores `deposit_hash` at `deposit_id`.
+         *     `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
+         *     or it was already released or refunded.
+         *     `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
+         *     the deposit was reserved.
+         *     `deposit_unverifiable`: the chain read failed. Nothing is known about the deposit.
+         *     `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
+         *     `escrow` is not one it is configured with.
+         *     `malformed`: a member cannot be read as its type.
+         *
+         *     A consumer that needs the deposit MUST treat every value but `verified`, including any
+         *     value this enum does not list, as "not shown to be there".
+         *
+         * @example verified
+         * @enum {string}
+         */
+        DepositValidityReason: "verified" | "deposit_missing" | "deposit_mismatch" | "deposit_unverifiable" | "unsupported_chain" | "malformed";
     };
     responses: never;
     parameters: never;
@@ -2482,6 +2593,66 @@ export interface operations {
                 };
             };
             /** @description Bad request: the body is not a JSON object carrying the five members as strings. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No ID token was presented, or it did not verify. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The ID token verified but does not identify the payment gateway. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    checkDepositValidity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepositValidityRequest"];
+            };
+        };
+        responses: {
+            /** @description The verdict, including `deposit_unverifiable` when the chain read failed and `unsupported_chain` when `escrow` is not one this service is configured with. A member that is present but cannot be read as its type is answered here with `malformed`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepositValidityResponse"];
+                };
+            };
+            /** @description Bad request: the body is not a JSON object carrying the four members as strings. */
             400: {
                 headers: {
                     [name: string]: unknown;
