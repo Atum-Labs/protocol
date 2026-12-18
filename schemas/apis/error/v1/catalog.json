@@ -56,6 +56,14 @@
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
       "request_id_reusable": false
     },
+    "DIRECT_DEPOSIT_NOT_PROVEN": {
+      "public_code": "DIRECT_DEPOSIT_NOT_PROVEN",
+      "public_message": "The settlement provider reported that it could not find the deposit for this payment in escrow with the amount and terms the payment names, and that it moved no funds. Take back any deposit you made for it.",
+      "http_status": 422,
+      "docs_slug": "direct-deposit-not-proven",
+      "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
+      "request_id_reusable": false
+    },
     "QUOTE_DEADLINE_EXPIRED": {
       "public_code": "NO_QUOTES_RECEIVED",
       "public_message": "No settlement quotes were received within the auction window. This request_id is spent, so a new attempt needs a new one.",

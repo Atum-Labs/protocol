@@ -129,9 +129,13 @@ import { VERSION as PAYMENT_REQUEST_VERSION } from '@atum-labs/schema-declaratio
 export { PAYMENT_REQUEST_VERSION };
 
 // The shared PaymentRequest rules, the same ones the gateway and the settlers apply. A direct
-// deposit is checked against them before it is returned, because the gateway would otherwise
-// refuse it only after the payer funded.
-import { validatePaymentRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+// deposit and a named executor are checked against them before the request is returned, because
+// the gateway would otherwise refuse it only after the payer funded or signed.
+import {
+  validatePaymentRequestJSON,
+  validateQuoteRequestJSON,
+} from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
 export {
   PaymentRequestError,
   UnsupportedDestinationAssetError,
@@ -431,6 +435,17 @@ export async function signPaymentRequest(
  */
 function assertPayableAccount(assetIdentifier: string, account: string): void {
   validateChainAccount(assetChainId(assetIdentifier), account);
+}
+
+// Settlers decline a request whose reserve leg is not theirs, so the payer would wait out the
+// quote window for no quote.
+function assertSettlerReserve(executor: PaymentRequest['executor'], method: string): void {
+  if (typeof executor === 'object' && executor !== null && executor.reserve !== 'settler') {
+    throw new Error(
+      `payment-gateway-client: ${method} with executor needs reserve 'settler'; pass ` +
+        "{ deposit: 'settler', reserve: 'settler', fulfill: 'settler' | 'originator' }",
+    );
+  }
 }
 
 type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
@@ -1426,7 +1441,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     stellarSigningKey?: string;
     /**
      * Who performs deposit, reserve, and fulfill. Omitted leaves the key off. Omitted on the
-     * wire means settler. Send-payment does not set this.
+     * wire means settler. Send-payment does not set this. The reserve leg must be the settler's,
+     * or the build throws. An originator fulfill needs every destination token to implement
+     * EIP-3009 `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`.
+     * The check uses the EIP-3009 token list bundled with this release, so a newly listed token
+     * needs a release that includes it.
      */
     executor?: PaymentRequest['executor'];
 
@@ -1443,16 +1462,13 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   }): Promise<PaymentRequest> {
     // An originator-executed deposit is funded by the payer and carries no sender_auth; this
     // builder would sign a Permit2 deposit for it that the gateway then refuses.
-    const executor = params.executor;
-    if (
-      executor === 'originator' ||
-      (typeof executor === 'object' && executor.deposit === 'originator')
-    ) {
+    if (depositsAsOriginator(params.executor)) {
       throw new Error(
         'payment-gateway-client: preparePaymentRequest builds a Permit2-funded request; for an ' +
           'originator-executed deposit use prepareDirectDepositRequest',
       );
     }
+    assertSettlerReserve(params.executor, 'preparePaymentRequest');
     assertPayableAccount(params.destinationAsset, params.destinationAccount);
     // Validated before any network call; stamped only after the network reads below.
     const windows = resolveDeadlineWindows(params, DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS);
@@ -1560,7 +1576,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       }
     }
 
-    return assemblePaymentRequest({
+    const request = await assemblePaymentRequest({
       depositor: params.depositor,
       fulfillmentAmount: params.fulfillmentAmount,
       sourceAsset: params.sourceAsset,
@@ -1580,6 +1596,10 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       settlerRequirements: params.settlerRequirements,
       executor: params.executor,
     });
+    // Refused before the payer signs: the gateway refuses it anyway, for example an originator
+    // fulfill to a destination token without EIP-3009.
+    if (params.executor !== undefined) validatePaymentRequestJSON(JSON.stringify(request));
+    return request;
   }
 
   /**
@@ -1719,6 +1739,8 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    *
    * With `directDeposit`, the payer funds the escrow itself instead of signing at award time: see
    * {@link QuoteRequestDirectDeposit}, and {@link prepareQuoteDeposit} for the deposit to fund.
+   * With `executor`, the payer still signs at award time, and the request names who performs each
+   * leg, as on `preparePaymentRequest`.
    *
    * @param params Quote-request parameters
    * @returns A complete `CreateQuoteRequest` body (no signature step needed)
@@ -1766,9 +1788,23 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
      */
     directDeposit?: QuoteRequestDirectDeposit;
     /**
+     * Who performs deposit, reserve and fulfill, as on `preparePaymentRequest`. Omitted leaves the
+     * key off, which means settler for every leg. For an originator fulfill pass
+     * `{ deposit: 'settler', reserve: 'settler', fulfill: 'originator' }` and a fulfillment proxy
+     * that supports it in `resolvedDefaults.destination`: the settler then signs an EIP-3009
+     * transfer, returned as `fulfillment_authorization` on the payment status, and the originator
+     * submits it before `fulfillment_deadline`. Every destination token must implement EIP-3009
+     * `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`; the
+     * check uses the EIP-3009 token list bundled with this release, so a newly listed token needs a
+     * release that includes it. The reserve leg must be the settler's, or the build throws. An
+     * originator deposit is declared with `directDeposit` instead, and the two cannot be combined.
+     */
+    executor?: PaymentRequest['executor'];
+    /**
      * Pre-resolved corridor addresses, for example to name an escrow other than the one
-     * `/v1/defaults` lists first. A side you omit is fetched. For a direct deposit the source side
-     * must carry `directDepositRequestHashVersion` as the gateway publishes it.
+     * `/v1/defaults` lists first, or a fulfillment proxy for an originator fulfill. A side you
+     * omit is fetched. For a direct deposit the source side must carry
+     * `directDepositRequestHashVersion` as the gateway publishes it.
      */
     resolvedDefaults?: {
       source?: ChainDefaults;
@@ -1786,6 +1822,21 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     // A quote authorizes nothing, and the gateway reads an absent cap as "no cap", so an omitted
     // cap is left off rather than derived.
     const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
+    const executor = params.executor;
+    if (executor !== undefined && params.directDeposit) {
+      throw new Error(
+        'payment-gateway-client: pass executor or directDeposit, not both: directDeposit sets ' +
+          'executor, and names the payout leg with directDeposit.fulfill',
+      );
+    }
+    // The award signs a Permit2 deposit for this request, which an originator deposit never has.
+    if (depositsAsOriginator(executor)) {
+      throw new Error(
+        'payment-gateway-client: prepareQuoteRequest with executor opens a quote request awarded ' +
+          'with a Permit2 deposit; for an originator-executed deposit use directDeposit',
+      );
+    }
+    assertSettlerReserve(executor, 'prepareQuoteRequest');
     const direct = params.directDeposit && quoteRequestDirectDeposit(params, params.directDeposit);
 
     const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);
@@ -1828,9 +1879,12 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       fulfillment_verifier: corridor.fulfillmentVerifier,
       fulfillment_proxy: corridor.fulfillmentProxy,
       ...direct,
+      ...(executor !== undefined ? { executor } : {}),
       ...(params.settlerRequirements ? { settler_requirements: params.settlerRequirements } : {}),
     };
     if (direct) assertDirectDepositQuoteRequest(quoteRequest, sourceDefaults);
+    // As with a direct deposit: refused here rather than by the gateway.
+    if (executor !== undefined) validateQuoteRequestJSON(JSON.stringify(quoteRequest));
     return quoteRequest;
   }
 
