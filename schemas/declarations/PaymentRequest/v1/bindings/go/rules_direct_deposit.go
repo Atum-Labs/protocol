@@ -58,6 +58,14 @@ var (
 // destination reverts DestinationTooLong. conformance/destination-vectors.json pins it.
 const directDepositMaxDestinationBytes = 256
 
+// directDepositExecutorDetail is the executor refusal: the leg combinations an originator-executed
+// deposit may have.
+const directDepositExecutorDetail = "an originator-executed deposit names each leg, with reserve by the settler, or reserve by the originator and fulfill by the settler"
+
+// directDepositQuoteExecutorDetail is the executor refusal for a quote request reserved by the
+// originator, which a payment may be.
+const directDepositQuoteExecutorDetail = "a quote request is reserved by the settler: the payer funds it only after a quote is chosen"
+
 // directDepositMembers are the root members these rules read, beyond executor and destination.
 var directDepositMembers = []string{"deposit_nonce", "quote_selector", "fulfillment_verifier", "max_source_amount", "request_id", "source"}
 
@@ -77,9 +85,18 @@ func validateDirectDeposit(executor any, root map[string]json.RawMessage, capOpt
 		}
 		return nil
 	}
+	// Either the settler reserves after the deposit lands, or the originator deposits and reserves
+	// in one transaction and the settler fulfills. Every leg to the originator stays refused.
 	legs, _ := executor.(map[string]any)
-	if reserve, _ := legs["reserve"].(string); reserve != "settler" {
-		return directDepositRefusal(DirectDepositRuleExecutor, "an originator-executed deposit names each leg, with reserve by the settler")
+	reserve, _ := legs["reserve"].(string)
+	fulfill, _ := legs["fulfill"].(string)
+	if reserve != "settler" && (reserve != "originator" || fulfill != "settler") {
+		return directDepositRefusal(DirectDepositRuleExecutor, directDepositExecutorDetail)
+	}
+	// capOptional is set only for a quote request. No gateway takes one reserved by the originator:
+	// the payer deposits after a quote is chosen, and the gateway reserves it.
+	if capOptional && reserve == "originator" {
+		return directDepositRefusal(DirectDepositRuleExecutor, directDepositQuoteExecutorDetail)
 	}
 	if _, present := root["sender_auth"]; present {
 		return directDepositRefusal(DirectDepositRuleSenderAuth, "an originator-executed deposit carries no sender_auth")

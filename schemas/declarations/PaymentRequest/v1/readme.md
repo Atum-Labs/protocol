@@ -585,9 +585,10 @@ Both implementations return identical results, pinned by `conformance/reserve-au
 
 When `executor` gives the fulfill leg to the originator (an object whose `fulfill` is
 `"originator"`), the delivery is authorized with an EIP-3009 `transferWithAuthorization` signed on
-the destination token. A destination without EIP-3009 cannot be fulfilled that way. The string
-`"originator"` gives every leg to the originator, deposit and reserve included, and an
-originator-executed deposit is reserved by the settler, so `Validate` refuses the string form, as
+the destination token. A destination without EIP-3009 cannot be fulfilled that way. Who fulfills
+is independent of who deposits: an originator-executed deposit can be fulfilled by either party.
+The string `"originator"` gives every leg to the originator, deposit, reserve and fulfill
+included, which no originator-executed deposit may do, so `Validate` refuses the string form, as
 it does the all-originator object (see [Originator-executed deposits](#originator-executed-deposits)).
 
 [`eip3009-tokens.json`](./eip3009-tokens.json) lists the tokens that qualify, by CAIP-2 chain.
@@ -609,14 +610,29 @@ When the deposit leg is the originator's, the payer funds the escrow itself with
 before it submits the request, typically from a Tempo account through a scoped access key:
 
 ```json
-"executor": { "deposit": "originator", "reserve": "settler", "fulfill": "originator" }
+"executor": { "deposit": "originator", "reserve": "settler", "fulfill": "settler" }
 ```
 
+The reserve and fulfill legs are chosen separately. An originator-executed deposit allows these
+combinations, and `Validate` refuses any other:
+
+| `reserve` | `fulfill` | Flow |
+| --- | --- | --- |
+| `"settler"` | `"settler"` | the settler reserves after the deposit lands, then fulfills |
+| `"settler"` | `"originator"` | the settler reserves; the originator fulfills with EIP-3009 (above) |
+| `"originator"` | `"settler"` | the originator deposits and reserves in one transaction; the settler fulfills |
+
+Every leg to the originator (the string `"originator"`, or reserve and fulfill both the
+originator's) is refused. A quote request is reserved by the settler only:
+its payer deposits after a quote is chosen, so `ValidateQuoteRequest` / `validateQuoteRequestJSON`
+refuses reserve by the originator, which a payment may have.
+
 Nothing is signed off chain: the deposit on chain is the authorization, so the request carries no
-`sender_auth`. A settler checks the deposit at the finalized block before it bids and submits
-`reserve()` before it fulfills. Every value the deposit committed has to be on the request, so
-every reader can derive the deposit from it alone. A quote request is the exception: it is funded
-once a quote is chosen, so the amount comes from that quote.
+`sender_auth`. A settler checks the deposit at the finalized block before it bids, and when the
+reserve leg is its own it submits `reserve()` before it fulfills. Every value the deposit committed
+has to be on the request, so payment-gw, the settler and veri-fill can derive the deposit from it
+alone. A quote request is the exception: it is funded once a quote is chosen, so the amount comes
+from that quote.
 
 | Deposit (`directDeposit` and its id) | Request member |
 | --- | --- |
@@ -645,10 +661,11 @@ same reason payment-gw admits a direct deposit with the derivation (or the reade
 The gateway does not authenticate the caller of a direct deposit. Under v1 the deposit id binds
 the owner, token, nonce, `max_source_amount`, the destination, the reserver (`quote_selector`) and
 the releaser (`fulfillment_verifier.account`), and the rest only through `keccak256(request_id)`:
-`fulfillment_amount`, both deadlines, `executor.fulfill`, `fulfillment_proxy` and the verifier
-endpoint are open. Keep the `request_id` unpredictable (random, not derived from the nonce or a
-purchase number) and undisclosed until you submit it, under either version. Under v1 someone who
-learns it first can submit your deposit with other terms, a lower `fulfillment_amount` for one.
+`fulfillment_amount`, both deadlines, `executor.reserve`, `executor.fulfill`, `fulfillment_proxy`
+and the verifier endpoint are open. Keep the `request_id` unpredictable (random, not derived from
+the nonce or a purchase number) and undisclosed until you submit it, under either version.
+Under v1 someone who learns it first can submit your deposit with other terms, a lower
+`fulfillment_amount` for one.
 Under v2, changing the terms listed above names another deposit, but a submission that takes
 your `request_id` first still blocks yours, and your deposit then comes back only through
 `refundUnreserved`.
@@ -684,21 +701,22 @@ the caller's, never the request's claim: a request naming another chain or escro
 escrow, is refused. Addresses are read case-insensitively, as the escrow does, so under v1 a wrong
 EIP-55 checksum does not change the deposit. Under v2 the hash commits the address strings as
 written, so another spelling of the same address is another deposit: v2 payers and readers use the
-request's exact bytes. The derivation also refuses a request whose reserve leg is
-not the settler's. A refusal is a `DirectDepositError` with a bounded `Reason`. Both are pinned to
+request's exact bytes. The derivation also refuses the executor combinations `Validate` refuses
+(see the table above). A refusal is a `DirectDepositError` with a bounded `Reason`.
+Both are pinned to
 [`conformance/direct-deposit-derivation-vectors.json`](./conformance/direct-deposit-derivation-vectors.json),
 whose known-answer row is the escrow's own vector.
 
 `Validate` / `validatePaymentRequestJSON` apply the request rules, after the EIP-3009 destination
-rule: an originator-executed deposit must have reserve by the settler, no `sender_auth` (not even
-`null`), a decimal uint256 `deposit_nonce`, `quote_selector` and `fulfillment_verifier.account` as
-nonzero EVM addresses (the escrow refuses a zero reserver or releaser, and so does the derivation),
-a positive uint256 `max_source_amount`, a `request_id` of 1 to 128 characters from
-`A-Z a-z 0-9 . _ -`, a source that is an ERC-20 on an EVM chain other than the zero address held by
-an EVM `source.account`, and exactly one destination whose composed form fits the escrow's 256
-bytes. Any other request carries no `deposit_nonce`. A refusal is a `DirectDepositRuleError` naming
-one of `executor`, `sender_auth`, `deposit_nonce`, `quote_selector`, `fulfillment_verifier`,
-`max_source_amount`, `request_id`, `source` or `destination`, and matches
+rule: an originator-executed deposit must have one of the executor combinations above, no
+`sender_auth` (not even `null`), a decimal uint256 `deposit_nonce`, `quote_selector` and
+`fulfillment_verifier.account` as nonzero EVM addresses (the escrow refuses a zero reserver or
+releaser, and so does the derivation), a positive uint256 `max_source_amount`, a `request_id` of 1
+to 128 characters from `A-Z a-z 0-9 . _ -`, a source that is an ERC-20 on an EVM chain other than
+the zero address held by an EVM `source.account`, and exactly one destination whose composed form
+fits the escrow's 256 bytes. Any other request carries no `deposit_nonce`. A refusal is a
+`DirectDepositRuleError` naming one of `executor`, `sender_auth`, `deposit_nonce`, `quote_selector`,
+`fulfillment_verifier`, `max_source_amount`, `request_id`, `source` or `destination`, and matches
 `ErrInvalidDirectDeposit`. Root members are read by their exact names in both languages. `Validate`
 runs the schema first, and the schema already refuses a `deposit_nonce` that is not a decimal
 string or is longer than 78 characters, and a `sender_auth` that is not a complete object, so those

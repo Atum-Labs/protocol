@@ -228,8 +228,9 @@ describe('validatePaymentRequestJSON: originator-executed deposit rules', () => 
   });
 });
 
-// The one difference is a direct deposit that names no max_source_amount. Present, the member is
-// held to the same rule.
+// Two differences: a direct deposit that names no max_source_amount, which a quote request may,
+// and one reserved by the originator, which a quote request may not. Present, max_source_amount
+// is held to the same rule.
 describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
   const thrownBy = (validate: (json: string) => void, document: string): unknown => {
     try {
@@ -248,9 +249,17 @@ describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
     expect(thrownBy(validateQuoteRequestJSON, vector.document)).toBeUndefined();
   });
 
+  it('refuses a direct deposit reserved by the originator, which a payment may be', () => {
+    const vector = directDepositVectors.find((v) => v.name === 'an originator-executed deposit reserved by the originator and fulfilled by the settler')!;
+    expect(thrownBy(validatePaymentRequestJSON, vector.document)).toBeUndefined();
+    const err = thrownBy(validateQuoteRequestJSON, vector.document);
+    expect(err).toBeInstanceOf(DirectDepositRuleError);
+    expect((err as DirectDepositRuleError).rule).toBe('executor');
+  });
+
   it.each(
     directDepositVectors
-      .filter((v) => v.name !== 'no max_source_amount')
+      .filter((v) => v.name !== 'no max_source_amount' && v.name !== 'an originator-executed deposit reserved by the originator and fulfilled by the settler')
       .map((v) => [v.name, v.document] as const),
   )('answers as validatePaymentRequestJSON does: %s', (_name, document) => {
     expect(thrownBy(validateQuoteRequestJSON, document)).toEqual(
