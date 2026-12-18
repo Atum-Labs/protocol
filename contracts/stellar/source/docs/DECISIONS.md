@@ -65,9 +65,12 @@ counter, no withdrawal function, one more transfer and one more required account
 - **Domain separation** is `sha256(passphrase)` and the contract id from the ledger, with a version byte;
   no configurable cluster id. Addresses enter digests as 33 bytes (type byte + 32). Amounts are 16-byte
   little-endian. The layout is in `witness-layouts.md`.
-- **Stored deposit = hash of the ten-member `ActiveDeposit`**, under `DataKey::ActiveDeposit(id)`, as EVM
+- **Stored deposit = the ten-member `ActiveDeposit` itself**, under `DataKey::ActiveDeposit(id)`, where EVM
   stores `keccak(abi.encode(ActiveDeposit))`. Release and refund rebuild the tuple from their witness,
-  compare, delete the entry first, then verify the signature and transfer.
+  compare, delete the entry first, then verify the signature and transfer. The record, not its hash, is
+  stored so that a reader can rebuild a release or refund witness from ledger state alone with
+  `get_deposit`, after Soroban RPC has dropped the deposit's events (about seven days).
+  `get_deposit_hash` still returns the hash of `witness-layouts.md`, computed from the record.
 - **Pause blocks deposit, release and refund**, as EVM. This means a paused escrow cannot refund; same
   trade-off as EVM, unpause is the escape.
 - **The escrow cannot be a deposit's settler.** `deposit` rejects `reserve_witness.settler` equal to the
@@ -105,7 +108,7 @@ counter, no withdrawal function, one more transfer and one more required account
 
 ### TTL policy
 
-- Every persistent entry the escrow relies on (deposit hash, token config, allowlist, roles, fee
+- Every persistent entry the escrow relies on (deposit record, token config, allowlist, roles, fee
   revenue) is extended to the network maximum TTL when written, and when read by a
   state-changing call, whenever less than `max - 7 days` remains. Instance storage (admin, delay, pause
   flag) is extended by every state-changing entrypoint.
