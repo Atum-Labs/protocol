@@ -248,7 +248,12 @@ prepared.
 `,
                 500: `Internal server error. Nothing was prepared and there is nothing to sign.
 `,
-                501: 'Endpoint not yet implemented',
+                501: `With \`code\` \`PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare
+requests for the source chain. Nothing was prepared: build and sign the
+\`PaymentRequest\` client-side and submit it to \`POST /v1/payments\`. A gateway may
+answer the same \`501\` with \`NOT_IMPLEMENTED\` instead; on this route, either code
+means build the request client-side.
+`,
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
 `
@@ -494,7 +499,12 @@ prepared.
 `,
                 500: `Internal server error. Nothing was prepared.
 `,
-                501: 'Not available on this gateway for the source chain',
+                501: `With \`code\` \`PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare
+quote requests for the source chain. Nothing was prepared: build the
+\`CreateQuoteRequest\` client-side and post it to \`POST /v1/payments/quote-requests\`. A
+gateway may answer the same \`501\` with \`NOT_IMPLEMENTED\` instead; on this route, either
+code means build the quote request client-side.
+`,
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
 `
