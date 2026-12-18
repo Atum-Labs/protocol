@@ -89,6 +89,10 @@ these same files rather than against fixtures of their own:
   The renderer lives in `../bindings/typescript/src/verdict.ts` and is imported by that subpath.
   It is deliberately NOT re-exported from `index.ts`, which the generator overwrites on every
   run, so an export added there is silently lost.
+* **Turnkey signer** — `../../../../../key-management/providers/turnkey/go/key_backend_test.go` signs every
+  accept vector in `verdict-preimage-vectors.json` through the Turnkey key backend, whose gate
+  refuses any ed25519 message that is not a well-formed fulfillment verdict preimage. A vector
+  that stops parsing under that grammar fails this test too.
 
 Any other implementation that signs or verifies a verdict MUST assert against these same files
 rather than against fixtures of its own. That is the whole point of them existing.
