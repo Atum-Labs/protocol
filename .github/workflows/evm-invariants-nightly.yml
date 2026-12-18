@@ -1,0 +1,94 @@
+# Deep run of the EVM escrow invariant suites (contracts/evm/source/test/invariants).
+#
+# Every PR already runs these invariants inside ci.yml's `forge test`, at the default profile's
+# small `[invariant] runs`, so the EVM job stays fast. This workflow runs only the invariant
+# suites, under `[profile.nightly.invariant]` in foundry.toml, with enough runs to fill roughly
+# half an hour to an hour of fuzzing. Kept out of ci.yml for the same reason as
+# standalone-modules.yml: too slow to put in front of PRs.
+#
+# Each night uses a fresh fuzz seed, so successive nights search different sequences. A failure
+# uploads the counterexample: forge's log, which prints the failing call sequence, and its
+# failure-persist directory, which replays that sequence when copied into a local
+# contracts/evm/source/cache/invariant and `forge test` is re-run with the same profile.
+name: EVM invariants (nightly)
+
+on:
+  schedule:
+    # 02:43 UTC. Off the hour to avoid the GitHub-wide contention at :00, and clear of
+    # standalone-modules.yml at 03:17.
+    - cron: "43 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evm-invariants-nightly-${{ github.ref }}
+  # A manual run while the scheduled one is still going waits rather than cutting it short.
+  cancel-in-progress: false
+
+jobs:
+  invariants:
+    name: EVM escrow invariants (nightly profile)
+    runs-on: ubuntu-latest
+    # The profile is sized for 30 to 60 minutes; twice the top of that before GitHub's 6 h default.
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: contracts/evm/source
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          submodules: recursive
+      # The same forge as ci.yml's evm-contracts job; see the comment there on why it is pinned.
+      - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a # v1.9.0
+        with:
+          version: v1.7.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          run_install: false
+      # --ignore-workspace: this vendored project is not a member of the root pnpm workspace.
+      - name: Install contract deps
+        run: pnpm install --ignore-workspace --frozen-lockfile
+      - name: Build
+        run: forge build
+      # Only the invariant suites, under the nightly profile. No RPC: the suites etch Permit2 at
+      # its canonical address (test/helpers/LocalPermit2.sol), which reads PERMIT2_ADDRESS.
+      - name: Run invariants (nightly profile)
+        env:
+          FOUNDRY_PROFILE: nightly
+          PERMIT2_ADDRESS: "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          # The exit code is captured, not propagated at once, so the summary is written on a
+          # failure too; the step still fails with forge's code at the end.
+          rc=0
+          forge test --match-path 'test/invariants/*' | tee cache/invariants-nightly.log || rc=$?
+          end=$(date +%s)
+          {
+            echo "### EVM invariants (nightly profile)"
+            echo
+            echo "Wall time: $(( (end - start) / 60 )) min $(( (end - start) % 60 )) s"
+            echo
+            echo '```'
+            grep -E 'runs:|^Ran |Suite result' cache/invariants-nightly.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      # forge prints the shrunk failing sequence in the log and persists it under
+      # cache/invariant/failures, which replays it on the next run with that directory in place.
+      # 7 days: long enough to pick a failure up after a weekend.
+      - name: Upload the counterexample
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evm-invariants-counterexample-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            contracts/evm/source/cache/invariants-nightly.log
+            contracts/evm/source/cache/invariant
+          retention-days: 7
+          if-no-files-found: warn

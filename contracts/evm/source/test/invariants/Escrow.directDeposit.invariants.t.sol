@@ -336,15 +336,15 @@ contract EscrowDirectDepositInvariantTest is Test {
         // few calls through this hook too, and these asserts would then mask its real reason.
         console.log("handler calls:", s_handler.s_calls());
         if (s_handler.s_calls() < INVARIANT_DEPTH) return;
-        // Deposits and reserves are reached by any full-depth run; releases, both refunds and fee
-        // withdrawals each need an earlier action first, so a run can legitimately miss them, and
-        // asserting on them was observed to fail on a rare seed. Their counts are logged above.
+        // Deposits are reached by any full-depth run. Reserves, releases, both refunds and fee
+        // withdrawals each need an earlier action first, so a run can legitimately miss them:
+        // asserting on them was observed to fail on a rare seed (a reserve-less run failed the
+        // reserve assert on 2026-11-15 at 64 runs), and the nightly profile's thousands of runs
+        // would hit such a seed every night. Their counts are logged above.
         assertGt(s_handler.s_directDeposits(), 0, "no direct deposit in this run");
         assertGt(s_handler.s_permit2Deposits(), 0, "no permit2 deposit in this run");
-        assertGt(s_handler.s_reserves(), 0, "no reserve in this run");
     }
 
-    /// forge-config: default.invariant.runs = 64
     function invariant_balanceEqualsActivePlusFeeRevenuePlusStray() public view {
         assertEq(
             s_token.balanceOf(address(s_escrow)),
@@ -353,7 +353,6 @@ contract EscrowDirectDepositInvariantTest is Test {
         );
     }
 
-    /// forge-config: default.invariant.runs = 64
     function invariant_everyTrackedDepositIsStored() public view {
         uint256 count = s_handler.activeCount();
         for (uint256 i; i < count; i++) {
