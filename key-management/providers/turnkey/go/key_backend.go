@@ -216,6 +216,9 @@ func (b *KeyBackend) Sign(ctx context.Context, message []byte, keyID string, cha
 	// Anything but an escrow hash, an escrow text or a fulfillment verdict preimage is a wiring bug, and
 	// refusing it keeps this path from signing arbitrary bytes.
 	if len(message) != 32 && !escrowTextPattern.Match(message) && !isVerdictPreimage(message) {
+		if strings.HasPrefix(string(message), verdictPreimageTag+"\n") {
+			return nil, fmt.Errorf("turnkey: ed25519 message carries the %s tag but is not a well-formed fulfillment verdict preimage", verdictPreimageTag)
+		}
 		return nil, fmt.Errorf("turnkey: ed25519 message is %d bytes, expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage", len(message))
 	}
 	res, err := b.signRawPayload(ctx, signRawPayloadParameters{

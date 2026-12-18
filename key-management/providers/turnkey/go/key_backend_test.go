@@ -673,7 +673,6 @@ func TestKeyBackend_SolanaRefusesNon32ByteMessage(t *testing.T) {
 		"tag not at the start":    []byte("x" + "atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
 		"unknown verdict version": []byte("atum-verdict/fulfillment/2\n" + strings.Repeat("x", 40)),
 		"deposit verdict":         []byte("atum-verdict/deposit/1\n" + strings.Repeat("x", 40)),
-		"tag then junk lines":     []byte("atum-verdict/fulfillment/1\n" + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := b.Sign(context.Background(), msg, solanaKeyID, "solana:x")
@@ -741,18 +740,20 @@ func TestKeyBackend_SolanaRefusesAMalformedVerdictPreimage(t *testing.T) {
 		"leading zero in length": strings.Replace(valid, outcome, "outcome=09:delivered\n", 1),
 		"signed length":          strings.Replace(valid, outcome, "outcome=+9:delivered\n", 1),
 		"no length prefix":       strings.Replace(valid, outcome, "outcome=delivered\n", 1),
-		"CRLF line end":          strings.Replace(valid, outcome, "outcome=9:delivered\r\n", 1),
+		"CRLF line end":          strings.Replace(valid, outcome, "outcome=10:delivered\r\n", 1),
 		"equals in a value":      strings.Replace(valid, outcome, "outcome=9:deliv=red\n", 1),
-		"non-ASCII in a value":   strings.Replace(valid, outcome, "outcome=10:deliver\u00e9\n", 1),
+		"non-ASCII in a value":   strings.Replace(valid, outcome, "outcome=9:deliver\u00e9\n", 1),
+		"DEL in a value":         strings.Replace(valid, outcome, "outcome=9:deliv\x7fred\n", 1),
 		"tab in a value":         strings.Replace(valid, outcome, "outcome=9:deliv\tred\n", 1),
 		"tag line only":          verdictPreimageTag + "\n",
+		"tag then junk lines":    verdictPreimageTag + "\n" + "domain=20:did:web:atum.network\n" + strings.Repeat("k=1:v\n", 45),
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NotEqual(t, 32, len(msg))
 			f := newFakeRawPayloadTurnkey(t)
 			b := newTestKeyBackend(t, f)
 			_, err := b.Sign(context.Background(), []byte(msg), solanaKeyID, "solana:x")
-			assert.ErrorContains(t, err, "expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage")
+			assert.ErrorContains(t, err, "carries the atum-verdict/fulfillment/1 tag but is not a well-formed fulfillment verdict preimage")
 			assert.Empty(t, f.recorded())
 		})
 	}
