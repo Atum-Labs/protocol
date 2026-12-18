@@ -129,7 +129,9 @@ the one mistake this code exists to prevent.
 `QUOTE_NOT_HONORED` means the settlement provider chosen for the payment reported
 that it declined the payment before making any deposit, because it could no longer
 pay it out. The payment is spent: a quote award starts again from a new quote
-request, and a payment from a new `request_id`. If a deposit for the payment ever
+request, and a payment from a new `request_id`. If the payer funded the escrow
+itself (a direct deposit), it takes that deposit back first, as for
+`DIRECT_DEPOSIT_NOT_PROVEN` below. Otherwise, if a deposit for the payment ever
 appears, contact support with the `payment_id`.
 
 ### A direct deposit the settlement provider could not find
