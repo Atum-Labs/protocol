@@ -110,10 +110,20 @@ func TestDestinationLiquidityRefused_MessageTellsADirectDepositorToTakeTheDeposi
 	if !ok {
 		t.Fatalf("catalog has no entry for %s", destinationLiquidityRefused)
 	}
-	msg := strings.ToLower(e.PublicMessage)
-	for _, phrase := range []string{"funded the escrow", "yourself", "take that deposit back"} {
-		if !strings.Contains(msg, phrase) {
-			t.Errorf("public_message does not tell a payer that funded the escrow itself to take the deposit back (no %q): %q", phrase, e.PublicMessage)
+	const takeBack = "If you funded the escrow for this payment yourself, take that deposit back."
+	if !strings.HasSuffix(e.PublicMessage, " "+takeBack) {
+		t.Errorf("public_message does not end with %q: %q", takeBack, e.PublicMessage)
+	}
+
+	const heading = "A settlement provider that declines an award"
+	lines, found := readmeSection(t, heading)
+	if !found {
+		t.Fatalf("README has no heading %q", heading)
+	}
+	section := strings.Join(lines, " ")
+	for _, want := range []string{"funded the escrow", "takes that deposit back", "`DIRECT_DEPOSIT_NOT_PROVEN`"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("README section %q does not say %q: %q", heading, want, section)
 		}
 	}
 }
