@@ -113,10 +113,10 @@ re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 \`idempotent_replay\` \`true\`.
 
 With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
-before making any deposit because it could no longer pay it out. Submit with a new
-\`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
-and \`idempotent_replay\` \`true\`. If you funded the escrow yourself (a direct deposit),
-take that deposit back first, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below.
+before making any deposit because it could no longer pay it out. If you funded the
+escrow yourself (a direct deposit), first take back the deposit you made, as for
+\`DIRECT_DEPOSIT_NOT_PROVEN\` below. Then submit with a new \`request_id\`; re-submitting
+the same \`request_id\` answers \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
 With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
 your direct deposit in the escrow with the request's \`max_source_amount\` and terms, and
@@ -673,11 +673,11 @@ account, then open a new quote request; re-sending the same award answers \`200\
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
 With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
-before making any deposit because it could no longer pay the chosen quote out. The quote
-request stays awarded, so open a new quote request; re-sending the same award answers
-\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`. If the payer funded the
-escrow itself (a direct deposit), it takes that deposit back first, as for
-\`DIRECT_DEPOSIT_NOT_PROVEN\` below.
+before making any deposit because it could no longer pay the chosen quote out. If the
+payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+made, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below. The quote request stays awarded, so open
+a new quote request; re-sending the same award answers \`200\` with \`status\` \`failed\` and
+\`idempotent_replay\` \`true\`.
 
 With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
 find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,
