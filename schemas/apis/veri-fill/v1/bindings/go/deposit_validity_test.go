@@ -81,3 +81,38 @@ func specBlock(t *testing.T, start, next string) string {
 	t.Fatalf("%q not found in openapi.yaml", start)
 	return ""
 }
+
+// The token's description names exactly the routes whose security block asks for it, so its "every
+// other route takes no credentials" stays true as routes are added.
+func TestPaymentGatewayIdTokenDescriptionNamesEveryGatedRoute(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gated []string
+	route := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "  /") && strings.HasSuffix(line, ":") {
+			route = strings.TrimSuffix(strings.TrimSpace(line), ":")
+		}
+		if route != "" && line == "        - paymentGatewayIdToken: []" {
+			gated = append(gated, route)
+		}
+		if line == "components:" {
+			break
+		}
+	}
+	if len(gated) == 0 {
+		t.Fatal("no route asks for paymentGatewayIdToken")
+	}
+	scheme := strings.Join(strings.Fields(specBlock(t, "    paymentGatewayIdToken:", "    ")), " ")
+	named := strings.Count(scheme, "`POST /v1/")
+	if named != len(gated) {
+		t.Errorf("the description names %d routes, %d ask for the token: %v", named, len(gated), gated)
+	}
+	for _, path := range gated {
+		if !strings.Contains(scheme, "`POST "+path+"`") {
+			t.Errorf("%s asks for paymentGatewayIdToken, but the scheme's description does not name it", path)
+		}
+	}
+}

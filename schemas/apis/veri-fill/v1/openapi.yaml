@@ -2777,9 +2777,9 @@ components:
       bearerFormat: JWT
       description: |
         An OpenID Connect ID token identifying the payment gateway's service account, whose
-        audience is this service. Only `POST /v1/signature-validity` and
-        `POST /v1/reserve-signature-validity` require it; every other route takes no
-        credentials.
+        audience is this service. Only `POST /v1/signature-validity`,
+        `POST /v1/reserve-signature-validity` and `POST /v1/deposit-validity` require it;
+        every other route takes no credentials.
 
 tags:
   - name: Fulfillment
