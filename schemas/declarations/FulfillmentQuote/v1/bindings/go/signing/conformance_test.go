@@ -434,6 +434,9 @@ func TestConformance_VerifyTSSignedPREVPSecp256k1(t *testing.T) {
 	if res.Cryptosuite != ProofTypeSecp256k1Recovery2020 {
 		t.Errorf("Cryptosuite = %q, want %q", res.Cryptosuite, ProofTypeSecp256k1Recovery2020)
 	}
+	if res.ProofForm != "raw" {
+		t.Errorf("ProofForm = %q, want raw", res.ProofForm)
+	}
 	const expectedAddr = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 	if !strings.EqualFold(res.SignerAddress.Hex(), expectedAddr) {
 		t.Fatalf("recovered SignerAddress = %s, want %s", res.SignerAddress.Hex(), expectedAddr)
@@ -456,6 +459,9 @@ func TestConformance_VerifyTSSignedTypedPREVPSecp256k1(t *testing.T) {
 	const expectedAddr = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 	if !strings.EqualFold(res.SignerAddress.Hex(), expectedAddr) {
 		t.Fatalf("recovered SignerAddress = %s, want %s", res.SignerAddress.Hex(), expectedAddr)
+	}
+	if res.ProofForm != "payment_request_typed" {
+		t.Fatalf("ProofForm = %q, want payment_request_typed", res.ProofForm)
 	}
 	if _, err := VerifyVP(signed, vpHappyOptsPRE(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
 		t.Fatalf("VerifyVP without the typed form = %v, want ErrVPSignerHolderMismatch", err)

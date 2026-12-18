@@ -356,9 +356,11 @@ func TestContractHolder_UnavailableIsNotInvalid(t *testing.T) {
 	}
 }
 
-// The contract is the last thing asked: a presentation whose credentials fail issuer trust or their
-// own proof is refused without a single ask, so a caller with no trusted credential for a contract
-// can't make the verifier spend a network call and a chain read on it.
+// The contract is the last thing asked: a presentation whose credentials fail issuer trust, their
+// own proof or the required types is refused without a single ask, so a caller with no trusted
+// credential for a contract can't make the verifier spend a network call and a chain read on it.
+// The contract verifier here fails when asked, so asking it first would also turn the credential
+// error into ErrVPContractSignatureUnavailable, which reads as retryable.
 func TestContractHolder_NeverAskedBeforeTheCredentialsPass(t *testing.T) {
 	for name, tc := range map[string]struct {
 		weaken func(*VerifyVPOptions)
@@ -374,13 +376,18 @@ func TestContractHolder_NeverAskedBeforeTheCredentialsPass(t *testing.T) {
 			weaken: func(o *VerifyVPOptions) { o.VerifyVCProofs = unresolvableIssuer{} },
 			want:   ErrMalformedProof,
 		},
+		"required credential type missing": {
+			weaken: func(o *VerifyVPOptions) { o.RequiredVCTypes = []string{"KYCCredential"} },
+			want:   ErrVPMissingRequiredVCType,
+		},
 	} {
 		holder, contract, opts := contractHolderCase(t)
+		contract.answerErr = errors.New("node timeout")
 		tc.weaken(&opts)
 		signed := signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder))
 		_, err := VerifyVP(signed, opts)
-		if !errors.Is(err, tc.want) {
-			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		if !errors.Is(err, tc.want) || errors.Is(err, ErrVPContractSignatureUnavailable) {
+			t.Errorf("%s: %v, want %v and not ErrVPContractSignatureUnavailable", name, err, tc.want)
 		}
 		if len(contract.asked) != 0 {
 			t.Errorf("%s: contract asked %d times before the credentials passed, want 0", name, len(contract.asked))
