@@ -67,6 +67,14 @@ const catalogJSON = `{
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
       "request_id_reusable": false
     },
+    "DIRECT_DEPOSIT_NOT_FOUND": {
+      "public_code": "DIRECT_DEPOSIT_NOT_FOUND",
+      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. Fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined.",
+      "http_status": 409,
+      "docs_slug": "direct-deposit-not-found",
+      "retry_classification": "RETRY_AFTER_DELAY",
+      "request_id_reusable": true
+    },
     "QUOTE_DEADLINE_EXPIRED": {
       "public_code": "NO_QUOTES_RECEIVED",
       "public_message": "No settlement quotes were received within the auction window. This request_id is spent, so a new attempt needs a new one.",

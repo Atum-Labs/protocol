@@ -2994,6 +2994,10 @@ export type $OpenApiTs = {
                  * awarded, and its payment is listed on the quote request's status.
                  * `IDEMPOTENCY_TERMS_MISMATCH`: this `request_id` was already used for a different
                  * award or payment.
+                 * `DIRECT_DEPOSIT_NOT_FOUND`: the quote request declares a direct deposit, and the escrow
+                 * holds no deposit at the award's `payment_id` yet. Nothing was created. Fund the deposit
+                 * of exactly the chosen quote's `source_amount`, wait until it is mined, and send the same
+                 * award again.
                  *
                  */
                 409: ErrorResponse;
