@@ -85,4 +85,21 @@ describe('composeSenderExtras', () => {
   it('leaves a config with no destinations alone rather than inventing an empty map entry', () => {
     expect(composeSenderExtras(cfg(undefined)).allowedDestinations).toEqual({});
   });
+
+  it('passes the originator-deposit block through untouched and adds none when it is absent', () => {
+    const withBlock = composeSenderExtras({
+      type: 'sender',
+      chains: { Base: { kind: 'evm', chainId: 'eip155:8453' } },
+      senderExtras: {
+        network: 'mainnet',
+        allowedTokens: {},
+        escrows: {},
+        originatorDeposit: { Base: { escrows: ['0x2db35C05D04F8bB21C602735C4FA9eEc932c2536'], maxAmount: '100000000' } },
+      },
+    });
+    expect(withBlock.originatorDeposit).toEqual({
+      Base: { escrows: ['0x2db35C05D04F8bB21C602735C4FA9eEc932c2536'], maxAmount: '100000000' },
+    });
+    expect('originatorDeposit' in composeSenderExtras(cfg({}))).toBe(false);
+  });
 });

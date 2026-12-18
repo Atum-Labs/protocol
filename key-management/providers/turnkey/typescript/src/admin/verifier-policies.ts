@@ -9,9 +9,12 @@
 //     EIP-712 or TIP-712 under the `Atum Verdict` domain, a name no witness or Permit2 shares so it
 //     cannot pass for either. Tron's domain chain id is the cluster's TIP-712 chain id.
 //   - The Solana account signs raw ed25519 payloads: the release or refund hash, and veri-fill's
-//     fulfillment verdict preimages, which begin with an `atum-verdict/fulfillment/1` line. The Go
-//     signer refuses the Solana deposit verdict preimage the spec defines.
-//   - Nothing on the sub-org signs a transaction. The verifier never broadcasts.
+//     fulfillment verdict preimages. The Go signer takes only a preimage in the spec's closed
+//     ten-line grammar under the `atum-verdict/fulfillment/1` tag, and refuses the Solana deposit
+//     verdict preimage the spec defines.
+//   - The Stellar account signs raw ed25519 payloads: the release or refund witness digest.
+//   - No SIGN_TRANSACTION activity is allowed. The verifier never broadcasts. A Solana or Stellar
+//     transaction can still be signed as a raw payload, see below.
 //
 // What it does NOT bind:
 //   - Release and refund witnesses are field identical under the same domain, so
@@ -25,6 +28,8 @@
 //   - The Solana digest is opaque. The policy language exposes no payload field, so a stolen
 //     credential can sign any bytes with the Solana key, a serialized transaction message
 //     included. Keeping the key in Turnkey stops it being copied out; it does not bound signing.
+//   - The Stellar digest is opaque in the same way. A stolen credential can sign any Stellar
+//     transaction for the verifier's Stellar account, since a transaction hash is 32 raw bytes.
 
 import { buildAllowStellarRawPayloadPolicy, type PolicyDefinition } from './policies';
 import type { ChainEntry } from './sender-policies';
@@ -208,7 +213,8 @@ export function buildVerifierPolicies(
   // The Stellar release and refund signatures are raw ed25519 over the witness digest, sent as
   // HEXADECIMAL like Solana's. Unlike Solana there is no unscoped fallback: the allow names the
   // verifier's Stellar account(s). Turnkey cannot parse Stellar transactions, so this binds the
-  // account and encoding only, and `denySignTransaction` below is what keeps a transaction off it.
+  // account and encoding only: a stolen credential can sign any Stellar transaction for the account.
+  // `denySignTransaction` below does not cover it, a Stellar transaction hash is a raw payload.
   const stellarChains = chains.filter((c) => c.kind === 'stellar');
   if (stellarChains.length > 0) {
     for (const c of stellarChains) {

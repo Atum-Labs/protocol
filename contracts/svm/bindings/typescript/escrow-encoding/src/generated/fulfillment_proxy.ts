@@ -441,6 +441,10 @@ export type FulfillmentProxy = {
         {
           "name": "defaultAdminDelaySeconds",
           "type": "u32"
+        },
+        {
+          "name": "predecessorProxy",
+          "type": "pubkey"
         }
       ]
     },
@@ -705,16 +709,21 @@ export type FulfillmentProxy = {
       ]
     },
     {
-      "name": "strictFulfill",
+      "name": "strictFulfillV2",
+      "docs": [
+        "Strict fulfillment without a replay bucket or a nonce argument. It replaces `strict_fulfill`,",
+        "which is gone, so a call built for the old argument and account layout fails instead of",
+        "being read as this one. A repeat is refused by the per-(quote_hash, settler) marker."
+      ],
       "discriminator": [
-        112,
-        14,
-        62,
-        129,
-        191,
-        171,
-        85,
-        237
+        236,
+        82,
+        93,
+        194,
+        163,
+        143,
+        42,
+        101
       ],
       "accounts": [
         {
@@ -752,10 +761,6 @@ export type FulfillmentProxy = {
           "name": "payer",
           "writable": true,
           "signer": true
-        },
-        {
-          "name": "replayBucket",
-          "writable": true
         },
         {
           "name": "strictFulfillment",
@@ -927,10 +932,6 @@ export type FulfillmentProxy = {
         },
         {
           "name": "legacyStrictFulfillment",
-          "docs": [
-            "`[b\"strict_fulfilled\", quote_hash]`. Read-only and only its emptiness is checked; the seeds",
-            "constraint pins the address. Drop it in a later upgrade once no old marker matters."
-          ],
           "pda": {
             "seeds": [
               {
@@ -958,7 +959,53 @@ export type FulfillmentProxy = {
                 "kind": "arg",
                 "path": "quoteHash"
               }
-            ]
+            ],
+            "program": {
+              "kind": "account",
+              "path": "protocol_config.predecessor_proxy",
+              "account": "protocolConfig"
+            }
+          }
+        },
+        {
+          "name": "predecessorStrictFulfillment",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  114,
+                  105,
+                  99,
+                  116,
+                  95,
+                  102,
+                  117,
+                  108,
+                  102,
+                  105,
+                  108,
+                  108,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "quoteHash"
+              },
+              {
+                "kind": "account",
+                "path": "settler"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "protocol_config.predecessor_proxy",
+              "account": "protocolConfig"
+            }
           }
         }
       ],
@@ -971,10 +1018,6 @@ export type FulfillmentProxy = {
               32
             ]
           }
-        },
-        {
-          "name": "nonce",
-          "type": "u64"
         },
         {
           "name": "issuedAt",
@@ -1051,19 +1094,6 @@ export type FulfillmentProxy = {
         179,
         215,
         209
-      ]
-    },
-    {
-      "name": "replayBucket",
-      "discriminator": [
-        131,
-        240,
-        205,
-        44,
-        126,
-        220,
-        195,
-        8
       ]
     },
     {
@@ -1333,6 +1363,11 @@ export type FulfillmentProxy = {
       "code": 6018,
       "name": "nonExactTransfer",
       "msg": "Recipient did not receive the exact fulfillment amount"
+    },
+    {
+      "code": 6019,
+      "name": "invalidPredecessorProxy",
+      "msg": "The predecessor proxy must be a different, nonzero program address"
     }
   ],
   "types": [
@@ -1486,8 +1521,8 @@ export type FulfillmentProxy = {
         "resizes an existing one, so an in-place program upgrade would leave the old config too small to",
         "deserialize (breaking every instruction that loads it). There is intentionally NO `realloc` and NO",
         "migration instruction: v3 ships as a fresh redeploy that re-runs `initialize_protocol` on a fresh",
-        "PDA (created at the full 636-byte size). See `docs/operations/deployment.md` for the redeploy",
-        "and re-initialization sequence."
+        "PDA. The successor also stores its predecessor address, bringing the size to 668 bytes.",
+        "See `docs/operations/deployment.md` for the redeploy and re-initialization sequence."
       ],
       "type": {
         "kind": "struct",
@@ -1541,7 +1576,7 @@ export type FulfillmentProxy = {
           {
             "name": "enforceSettlerAllowlist",
             "docs": [
-              "When true, `strict_fulfill` requires the settler to be in `authorized_settlers`.",
+              "When true, `strict_fulfill_v2` requires the settler to be in `authorized_settlers`.",
               "Ships false (dormant) so a fresh redeploy behaves exactly like the prior program; the admin",
               "flips it on after the allowlist is provisioned, and can flip it back off (instant rollback)."
             ],
@@ -1550,13 +1585,20 @@ export type FulfillmentProxy = {
           {
             "name": "authorizedSettlers",
             "docs": [
-              "Settlers authorized to call `strict_fulfill` when enforcement is on. Bounded by",
+              "Settlers authorized to call `strict_fulfill_v2` when enforcement is on. Bounded by",
               "MAX_AUTHORIZED_SETTLERS; the account is pre-sized for the maximum at init so no realloc is",
               "needed as entries are added/removed."
             ],
             "type": {
               "vec": "pubkey"
             }
+          },
+          {
+            "name": "predecessorProxy",
+            "docs": [
+              "The preceding proxy deployment, set once by the upgrade authority at initialization."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -1577,37 +1619,6 @@ export type FulfillmentProxy = {
           {
             "name": "defaultAdminDelaySeconds",
             "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "replayBucket",
-      "docs": [
-        "Replay protection bucket for a specific settler."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "bitmaps",
-            "docs": [
-              "Two parity bitmaps; each parity has 256 bits (4x u64 words).",
-              "Word 3 packs control metadata:",
-              "- bit 63: initialization sentinel",
-              "- bits 43..62: 20-bit epoch"
-            ],
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "u64",
-                    4
-                  ]
-                },
-                2
-              ]
-            }
           }
         ]
       }
@@ -1672,12 +1683,12 @@ export type FulfillmentProxy = {
       "name": "strictFulfillment",
       "docs": [
         "One-time marker that a given settler has strictly fulfilled a given `quote_hash`. Seeded by the",
-        "quote hash and the settler, so a strict fulfillment is unique per (quote, settler) across any",
-        "nonce. The quote hash is public before the destination fulfill, so a marker seeded by the quote",
+        "quote hash and the settler, so a strict fulfillment is unique per (quote, settler).",
+        "The quote hash is public before the destination fulfill, so a marker seeded by the quote",
         "hash alone could be set by any account to block the assigned settler; with the settler in the",
         "seeds, another account only marks its own slot. Never closed. Markers written before the",
-        "settler joined the seeds sit at [\"strict_fulfilled\", quote_hash]; `strict_fulfill` refuses a quote",
-        "whose address there is not empty.",
+        "settler joined the seeds sit at [\"strict_fulfilled\", quote_hash]. `strict_fulfill_v2` checks",
+        "both layouts under the predecessor program ID.",
         "Seeds: [\"strict_fulfilled\", quote_hash, settler]"
       ],
       "type": {

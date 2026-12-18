@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled payment gateway client supports direct deposits for quote requests: `directDeposit` and `resolvedDefaults` on `prepareQuoteRequest`, the new `prepareQuoteDeposit`, and an `awardQuote` that signs only the reserve for such a quote. This package makes no quote requests, so its payments are unchanged.
+- The bundled payment-gateway client's `ErrorResponse` example and its `PreparePaymentRequest` deadline descriptions changed. Only descriptions and examples changed, so payments made through this package are unchanged.
+- The bundled payment gateway client gains `prepareUnsignedQuoteRequest` (`POST /v1/payments/quote-requests/prepare`) and the checked `prepareQuoteRequestOnServer` and the error code `INVALID_QUOTE_SELECTOR`. This package makes no quote requests, so its payments are unchanged.
+- The bundled payment-gateway client's `403` description of `submitPayment` names `SESSION_SIGNER_MISMATCH`, for a request whose session belongs to a different key than the one that signed it. This package sends no session, so its payments are unchanged; an answer with that code is still a rejection with its own code, never retried with the same signed request.
+- The bundled payment-gateway client's `501` description of `preparePayment` names `PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN`, for a gateway that does not prepare requests for the source chain; a gateway that does not answer it yet answers the same `501` with `NOT_IMPLEMENTED`. This package assembles its requests offline and never calls `preparePayment`, so its payments are unchanged.
+- The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
+- The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.
+- The bundled payment gateway client gains `executor` on `prepareQuoteRequest`, refuses in `preparePaymentRequest` an `executor` whose originator fulfill names a destination token without EIP-3009 or whose reserve is not the settler's, and knows the `DIRECT_DEPOSIT_NOT_PROVEN` code. This package makes no quote requests, names no `executor` and makes no direct deposits, so its payments are unchanged.
+
 ## [0.9.0] - 2026-12-15
 
 ### Changed

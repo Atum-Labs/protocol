@@ -33,9 +33,10 @@ export type DirectDepositReason =
   | 'escrow'
   | 'quote_selector'
   | 'fulfillment_verifier'
-  | 'max_source_amount';
+  | 'max_source_amount'
+  | 'source_amount';
 
-/** A request `deriveDirectDeposit` cannot name a deposit from. Mirrors the Go `DirectDepositError`. */
+/** A request `deriveDirectDeposit` or `deriveQuoteDirectDeposit` cannot name a deposit from. Mirrors the Go `DirectDepositError`. */
 export class DirectDepositError extends Error {
   readonly reason: DirectDepositReason;
   readonly detail: string;
@@ -77,9 +78,12 @@ function refuse(reason: DirectDepositReason, detail: string): never {
 /**
  * Derives the deposit an originator-executed PaymentRequest names, from the request exactly as
  * received, the source chain id and escrow the deposit was made on, and the depositRequestHash
- * version its witness commits. The payer, payment-gw, the settler and veri-fill all derive it here,
- * so none of them re-implements the preimage. Mirrors the Go `DeriveDirectDeposit`, check for
- * check: both are pinned to conformance/direct-deposit-derivation-vectors.json.
+ * version its witness commits. Every reader of the deposit derives it here, so none of them
+ * re-implements the preimage. Mirrors the Go `DeriveDirectDeposit`, check for check: both are
+ * pinned to conformance/direct-deposit-derivation-vectors.json.
+ *
+ * The amount is the request's `max_source_amount`: the payer funds a payment before any quote
+ * exists. For a quote request, funded once a quote is chosen, use `deriveQuoteDirectDeposit`.
  *
  * Throws `DirectDepositError` for a request that cannot name a deposit.
  */
@@ -88,6 +92,52 @@ export function deriveDirectDeposit(
   chainId: bigint,
   escrow: string,
   version: DirectDepositHashVersion,
+): DirectDeposit {
+  return derive(requestJson, chainId, escrow, version, (maxSourceAmount) => {
+    if (maxSourceAmount === undefined || maxSourceAmount === '0')
+      refuse('max_source_amount', 'max_source_amount is missing or zero');
+    return maxSourceAmount;
+  });
+}
+
+/**
+ * Derives the deposit that pays a chosen quote of an originator-executed quote request: exactly the
+ * quote's `source_amount`, at depositRequestHash version 2. `max_source_amount` is optional, and a
+ * `source_amount` above it is refused. Otherwise as `deriveDirectDeposit`. Mirrors the Go
+ * `DeriveQuoteDirectDeposit`: both are pinned to conformance/direct-deposit-quote-vectors.json.
+ *
+ * Throws `DirectDepositError` for a request or amount that cannot name a deposit.
+ */
+export function deriveQuoteDirectDeposit(
+  requestJson: string,
+  chainId: bigint,
+  escrow: string,
+  sourceAmount: string,
+): DirectDeposit {
+  return derive(requestJson, chainId, escrow, 2, (maxSourceAmount) => {
+    if (typeof sourceAmount !== 'string') refuse('source_amount', 'source_amount is not a string');
+    const amount = readAmount(sourceAmount, 'source_amount');
+    if (typeof amount !== 'string') refuse('source_amount', amount.detail);
+    if (amount === '0') refuse('source_amount', 'source_amount is zero');
+    if (maxSourceAmount !== undefined && BigInt(amount) > BigInt(maxSourceAmount))
+      refuse(
+        'source_amount',
+        `source_amount ${amount} is above the request's max_source_amount ${maxSourceAmount}`,
+      );
+    return amount;
+  });
+}
+
+/**
+ * The derivation both entry points share. `amountOf` picks the deposited amount, given the
+ * request's `max_source_amount` as the reader bounded it, without leading zeros.
+ */
+function derive(
+  requestJson: string,
+  chainId: bigint,
+  escrow: string,
+  version: DirectDepositHashVersion,
+  amountOf: (maxSourceAmount: string | undefined) => string,
 ): DirectDeposit {
   if (version !== 1 && version !== 2)
     refuse('version', `unknown depositRequestHash version ${String(version)}`);
@@ -131,10 +181,7 @@ export function deriveDirectDeposit(
     refuse('fulfillment_verifier', 'fulfillment_verifier.account is not an address');
   if (BigInt(terms.fulfillmentVerifierAccount) === 0n)
     refuse('fulfillment_verifier', 'fulfillment_verifier.account is the zero address');
-  // The reader has already bounded max_source_amount to uint256 and stripped its leading zeros.
-  if (terms.maxSourceAmount === undefined || terms.maxSourceAmount === '0')
-    refuse('max_source_amount', 'max_source_amount is missing or zero');
-  const amount = BigInt(terms.maxSourceAmount);
+  const amount = BigInt(amountOf(terms.maxSourceAmount));
 
   // Addresses are read case-insensitively, as Go and the escrow do: lowercased first, so a wrong
   // EIP-55 checksum on a mixed-case address does not throw.

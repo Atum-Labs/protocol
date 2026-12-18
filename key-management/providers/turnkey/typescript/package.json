@@ -28,6 +28,7 @@
     "turnkey:approve-activity": "tsx scripts/approve-activity.ts",
     "turnkey:apply-policies": "tsx scripts/apply-policies.ts",
     "turnkey:list-policies": "tsx scripts/list-policies.ts",
+    "turnkey:create-stellar-wallet": "tsx scripts/create-stellar-wallet.ts",
     "turnkey:delete-policies": "tsx scripts/delete-policies.ts",
     "turnkey:test-policies": "tsx scripts/test-policies.ts"
   },

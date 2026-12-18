@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import {
   anchor,
   escrowProgram,
@@ -22,8 +23,7 @@ import {
   getAccount,
   getOrCreateAssociatedTokenAccount,
   createStrictFulfillArgs,
-  createStrictFulfillReplayArgs,
-  deriveFulfillmentReplayBucket,
+  createStrictFulfillTimingArgs,
   deriveStrictFulfillment,
   createMint,
   mintTo,
@@ -33,6 +33,8 @@ import {
   MOCK_TRANSFER_HOOK_PROGRAM_ID,
   MINT_DECIMALS,
   REPLAY_HORIZON_SECS,
+  TEST_PREDECESSOR_PROXY,
+  topUp,
 } from "./helpers";
 import {
   createTransferInstruction,
@@ -69,10 +71,10 @@ describe("6. Fulfillment Proxy", () => {
       provider
     );
 
-    [settler, to] = await Promise.all([
-      generateFundedKeypair(),
-      generateFundedKeypair(),
-    ]);
+    // The validator fixture for the settler-scoped predecessor marker uses this signer.
+    settler = Keypair.fromSeed(Buffer.alloc(32, 0x52));
+    await topUp(settler);
+    to = await generateFundedKeypair();
 
     // Mint enough tokens for the full suite.
     const mintSetup = await setupMintAndFund(6, BigInt(50_000_000_000)); // 50,000 tokens
@@ -128,7 +130,7 @@ describe("6. Fulfillment Proxy", () => {
   const runStrictFulfill = async ({
     paymentId = createPaymentId(),
     amount = DEPOSIT_AMOUNT,
-    replayArgs = createStrictFulfillReplayArgs(),
+    timingArgs = createStrictFulfillTimingArgs(),
     settlerSigner = settler,
     payerSigner = settlerSigner,
     fromAta = settlerAta,
@@ -138,7 +140,7 @@ describe("6. Fulfillment Proxy", () => {
   }: {
     paymentId?: Buffer;
     amount?: anchor.BN;
-    replayArgs?: ReturnType<typeof createStrictFulfillReplayArgs>;
+    timingArgs?: ReturnType<typeof createStrictFulfillTimingArgs>;
     settlerSigner?: Keypair;
     payerSigner?: Keypair;
     fromAta?: PublicKey;
@@ -146,22 +148,17 @@ describe("6. Fulfillment Proxy", () => {
     recipientAta?: PublicKey;
     mintKey?: PublicKey;
   } = {}) => {
-    const strictArgs = createStrictFulfillArgs(paymentId, amount, replayArgs);
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settlerSigner.publicKey
-    );
+    const strictArgs = createStrictFulfillArgs(paymentId, amount, timingArgs);
     const signers = payerSigner.publicKey.equals(settlerSigner.publicKey)
       ? [settlerSigner]
       : [settlerSigner, payerSigner];
 
     const txSig = await fulfillmentProgram.methods
-      .strictFulfill(...strictArgs)
+      .strictFulfillV2(...strictArgs)
       .accountsPartial({
         protocolConfig,
         settler: settlerSigner.publicKey,
         payer: payerSigner.publicKey,
-        replayBucket,
         fromAta,
         toAta: recipientAta,
         to: recipient.publicKey,
@@ -173,7 +170,7 @@ describe("6. Fulfillment Proxy", () => {
       .signers(signers)
       .rpc();
 
-    return { txSig, replayBucket, replayArgs, paymentId, amount };
+    return { txSig, timingArgs, paymentId, amount };
   };
 
   const runTransferHookFulfill = async ({
@@ -211,28 +208,23 @@ describe("6. Fulfillment Proxy", () => {
   const runTransferHookStrictFulfill = async ({
     withRemainingAccounts,
     paymentId = createPaymentId(),
-    replayArgs = createStrictFulfillReplayArgs(),
+    timingArgs = createStrictFulfillTimingArgs(),
   }: {
     withRemainingAccounts: boolean;
     paymentId?: Buffer;
-    replayArgs?: ReturnType<typeof createStrictFulfillReplayArgs>;
+    timingArgs?: ReturnType<typeof createStrictFulfillTimingArgs>;
   }) => {
     const strictArgs = createStrictFulfillArgs(
       paymentId,
       DEPOSIT_AMOUNT,
-      replayArgs
-    );
-    const [replayBucket] = deriveFulfillmentReplayBucket(
-      replayArgs.nonce,
-      settler.publicKey
+      timingArgs
     );
     const builder = fulfillmentProgram.methods
-      .strictFulfill(...strictArgs)
+      .strictFulfillV2(...strictArgs)
       .accountsPartial({
         protocolConfig,
         settler: settler.publicKey,
         payer: settler.publicKey,
-        replayBucket,
         fromAta: transferHookSettlerAta,
         toAta: transferHookToAta,
         to: to.publicKey,
@@ -370,11 +362,11 @@ describe("6. Fulfillment Proxy", () => {
 
   it("6.1. Should fulfill a payment with replay protection", async () => {
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
+    const timingArgs = createStrictFulfillTimingArgs();
     const settlerBefore = await getAccount(provider.connection, settlerAta);
     const toBefore = await getAccount(provider.connection, toAta);
 
-    await runStrictFulfill({ paymentId, replayArgs });
+    await runStrictFulfill({ paymentId, timingArgs });
 
     const settlerAfter = await getAccount(provider.connection, settlerAta);
     const toAfter = await getAccount(provider.connection, toAta);
@@ -396,14 +388,13 @@ describe("6. Fulfillment Proxy", () => {
       (await provider.connection.getBlockTime(slot)) ??
       Math.floor(Date.now() / 1000);
     const issuedAt = chainNow - Math.floor(REPLAY_HORIZON_SECS / 2);
-    const replayArgs = {
-      nonce: new anchor.BN("0000001000000001", 16),
+    const timingArgs = {
       issuedAt: new anchor.BN(issuedAt),
       deadline: new anchor.BN(issuedAt + 1),
     };
 
     try {
-      await runStrictFulfill({ paymentId, replayArgs });
+      await runStrictFulfill({ paymentId, timingArgs });
       expect.fail("Should have failed with DeadlineExpired");
     } catch (err: any) {
       expect(err.error.errorCode.code).to.equal("DeadlineExpired");
@@ -412,14 +403,14 @@ describe("6. Fulfillment Proxy", () => {
 
   it("6.3. Should fail fulfillment with invalid accounts", async () => {
     const paymentId = createPaymentId();
-    const replayArgs = createStrictFulfillReplayArgs();
+    const timingArgs = createStrictFulfillTimingArgs();
     const wrongSettler = await generateFundedKeypair();
 
     // Wrong from_ata owner
     try {
       await runStrictFulfill({
         paymentId,
-        replayArgs,
+        timingArgs,
         settlerSigner: wrongSettler,
         fromAta: settlerAta,
       });
@@ -440,7 +431,7 @@ describe("6. Fulfillment Proxy", () => {
   it("6.4. Should init recipient ATA when missing using distinct payer", async () => {
     const distinctPayer = await generateFundedKeypair();
     const freshRecipient = await generateFundedKeypair();
-    const replayArgs = createStrictFulfillReplayArgs();
+    const timingArgs = createStrictFulfillTimingArgs();
 
     // Ensure settler has tokens; reuse existing settlerAta
     const topUpTx = new Transaction().add(
@@ -469,7 +460,7 @@ describe("6. Fulfillment Proxy", () => {
 
     await runStrictFulfill({
       paymentId,
-      replayArgs,
+      timingArgs,
       payerSigner: distinctPayer,
       recipient: freshRecipient,
       recipientAta: freshRecipientAta,
@@ -504,13 +495,13 @@ describe("6. Fulfillment Proxy", () => {
   });
 
   describe("6.5. Replay Protection", () => {
-    it("6.5.1. Should fulfill strict path with nonce ABI", async () => {
+    it("6.5.1. Should fulfill strict path without a nonce argument", async () => {
       const paymentId = createPaymentId();
-      const replayArgs = createStrictFulfillReplayArgs();
+      const timingArgs = createStrictFulfillTimingArgs();
       const settlerBefore = await getAccount(provider.connection, settlerAta);
       const toBefore = await getAccount(provider.connection, toAta);
 
-      await runStrictFulfill({ paymentId, replayArgs });
+      await runStrictFulfill({ paymentId, timingArgs });
 
       const settlerAfter = await getAccount(provider.connection, settlerAta);
       const toAfter = await getAccount(provider.connection, toAta);
@@ -525,19 +516,19 @@ describe("6. Fulfillment Proxy", () => {
       );
     });
 
-    it("6.5.1a. Should reject a second strict fulfill of the same quote by the same settler across a different nonce", async () => {
+    it("6.5.1a. Should reject a second strict fulfill of the same quote by the same settler at any issued_at", async () => {
       const paymentId = createPaymentId();
 
       await runStrictFulfill({
         paymentId,
-        replayArgs: createStrictFulfillReplayArgs(),
+        timingArgs: createStrictFulfillTimingArgs(),
       });
 
       try {
-        // Fresh nonce — the replay bucket would allow it, but the per-(quote, settler) marker must not.
+        // Later timing arguments. Only the per-(quote, settler) marker stands in the way.
         await runStrictFulfill({
           paymentId,
-          replayArgs: createStrictFulfillReplayArgs(),
+          timingArgs: createStrictFulfillTimingArgs(),
         });
         expect.fail("Should have failed with AlreadyFulfilled");
       } catch (err: any) {
@@ -545,69 +536,28 @@ describe("6. Fulfillment Proxy", () => {
       }
     });
 
-    it("6.5.2. Should reject duplicate nonce replay", async () => {
-      const paymentId = createPaymentId();
+    it("6.5.3. Should let one settler strict-fulfill two different quotes with identical timing arguments", async () => {
+      // There is no nonce to collide on: two different quotes from one settler share nothing but
+      // the settler, and the marker is per (quote, settler).
       const now = Math.floor(Date.now() / 1000);
-      const replayArgs = {
-        nonce: new anchor.BN("000000200000000a", 16),
+      const timingArgs = {
         issuedAt: new anchor.BN(now - 5),
         deadline: new anchor.BN(now + 30),
       };
 
-      await runStrictFulfill({ paymentId, replayArgs });
-
-      try {
-        await runStrictFulfill({ paymentId, replayArgs });
-        expect.fail("Should have failed with AlreadyFulfilled");
-      } catch (err: any) {
-        expect(err.error.errorCode.code).to.equal("AlreadyFulfilled");
-      }
-    });
-
-    it("6.5.3. Should reject replay even when payment ID changes", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const replayArgs = {
-        nonce: new anchor.BN("0000002900000011", 16),
-        issuedAt: new anchor.BN(now - 5),
-        deadline: new anchor.BN(now + 30),
-      };
-
-      await runStrictFulfill({ paymentId: createPaymentId(), replayArgs });
-
-      try {
-        await runStrictFulfill({ paymentId: createPaymentId(), replayArgs });
-        expect.fail("Should have failed with AlreadyFulfilled");
-      } catch (err: any) {
-        expect(err.error.errorCode.code).to.equal("AlreadyFulfilled");
-      }
-    });
-
-    it("6.5.4. Should reject invalid slot", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const replayArgs = {
-        nonce: new anchor.BN("00000021000000eb", 16), // slot = 235 (invalid)
-        issuedAt: new anchor.BN(now - 5),
-        deadline: new anchor.BN(now + 30),
-      };
-
-      try {
-        await runStrictFulfill({ replayArgs });
-        expect.fail("Should have failed with InvalidSlot");
-      } catch (err: any) {
-        expect(err.error.errorCode.code).to.equal("InvalidSlot");
-      }
+      await runStrictFulfill({ paymentId: createPaymentId(), timingArgs });
+      await runStrictFulfill({ paymentId: createPaymentId(), timingArgs });
     });
 
     it("6.5.5. Should reject future transaction", async () => {
       const now = Math.floor(Date.now() / 1000);
-      const replayArgs = {
-        nonce: new anchor.BN("000000220000000b", 16),
+      const timingArgs = {
         issuedAt: new anchor.BN(now + 30),
         deadline: new anchor.BN(now + 60),
       };
 
       try {
-        await runStrictFulfill({ replayArgs });
+        await runStrictFulfill({ timingArgs });
         expect.fail("Should have failed with FutureTransaction");
       } catch (err: any) {
         expect(err.error.errorCode.code).to.equal("FutureTransaction");
@@ -619,14 +569,13 @@ describe("6. Fulfillment Proxy", () => {
       // issued_at is beyond the replay horizon so now > issued_at + 128,
       // but deadline is in the future so the deadline check passes first.
       const issuedAt = new anchor.BN(now - (REPLAY_HORIZON_SECS + 10));
-      const replayArgs = {
-        nonce: new anchor.BN("000000230000000c", 16),
+      const timingArgs = {
         issuedAt,
         deadline: new anchor.BN(now + 30),
       };
 
       try {
-        await runStrictFulfill({ replayArgs });
+        await runStrictFulfill({ timingArgs });
         expect.fail("Should have failed with ExpiredTransaction");
       } catch (err: any) {
         expect(err.error.errorCode.code).to.equal("ExpiredTransaction");
@@ -636,14 +585,13 @@ describe("6. Fulfillment Proxy", () => {
     it("6.5.7. Should reject deadline too far in future", async () => {
       const now = Math.floor(Date.now() / 1000);
       const issuedAt = new anchor.BN(now - 5);
-      const replayArgs = {
-        nonce: new anchor.BN("000000240000000d", 16),
+      const timingArgs = {
         issuedAt,
         deadline: new anchor.BN(issuedAt.toNumber() + REPLAY_HORIZON_SECS + 1),
       };
 
       try {
-        await runStrictFulfill({ replayArgs });
+        await runStrictFulfill({ timingArgs });
         expect.fail("Should have failed with DeadlineTooFarInFuture");
       } catch (err: any) {
         expect(err.error.errorCode.code).to.equal("DeadlineTooFarInFuture");
@@ -653,75 +601,17 @@ describe("6. Fulfillment Proxy", () => {
     it("6.5.8. Should reject deadline before issued_at", async () => {
       const now = Math.floor(Date.now() / 1000);
       // Both values in the future so now <= deadline passes, but deadline < issued_at fails
-      const replayArgs = {
-        nonce: new anchor.BN("0000002a00000012", 16),
+      const timingArgs = {
         issuedAt: new anchor.BN(now + 60),
         deadline: new anchor.BN(now + 30),
       };
 
       try {
-        await runStrictFulfill({ replayArgs });
+        await runStrictFulfill({ timingArgs });
         expect.fail("Should have failed with InconsistentTimestamps");
       } catch (err: any) {
         expect(err.error.errorCode.code).to.equal("InconsistentTimestamps");
       }
-    });
-
-    it.skip("6.5.9. Should reset replay slot after epoch rollover (timing-sensitive on localnet)", async () => {
-      // Placeholder: requires deterministic time control to advance issued_at
-      // by >= REPLAY_HORIZON_SECS * 2 between two strictFulfill calls.
-      // Expected behavior:
-      // 1) First call with nonce N succeeds.
-      // 2) Second call with same nonce N in the next replay epoch succeeds.
-      // 3) If bitmap reset regresses, step (2) fails with AlreadyFulfilled.
-    });
-
-    it("6.5.10a. Should isolate replay buckets across settlers for distinct quotes", async () => {
-      const settler2 = await generateFundedKeypair();
-      const settler2Ata = await getOrCreateAssociatedTokenAccount(
-        mint,
-        settler2.publicKey
-      );
-      const fundTx = new Transaction().add(
-        createTransferInstruction(
-          authorityTokenAccount,
-          settler2Ata,
-          provider.wallet.publicKey,
-          BigInt(100_000_000)
-        )
-      );
-      await sendAndConfirmTransaction(provider.connection, fundTx, [
-        provider.wallet.payer!,
-      ]);
-
-      const now = Math.floor(Date.now() / 1000);
-      // Reuse one nonce across both settlers so the only isolation under test is the
-      // per-(settler, nonce) replay bucket. Each settler fulfills a DISTINCT quote, so
-      // the strict marker is not involved and both calls succeed.
-      const replayArgs = {
-        nonce: new anchor.BN("000000250000000e", 16),
-        issuedAt: new anchor.BN(now - 5),
-        deadline: new anchor.BN(now + 30),
-      };
-      const [bucket1] = deriveFulfillmentReplayBucket(
-        replayArgs.nonce,
-        settler.publicKey
-      );
-      const [bucket2] = deriveFulfillmentReplayBucket(
-        replayArgs.nonce,
-        settler2.publicKey
-      );
-
-      expect(bucket1.toBase58()).to.not.equal(bucket2.toBase58());
-
-      await runStrictFulfill({ paymentId: createPaymentId(), replayArgs });
-      await runStrictFulfill({
-        paymentId: createPaymentId(),
-        replayArgs,
-        settlerSigner: settler2,
-        payerSigner: settler2,
-        fromAta: settler2Ata,
-      });
     });
 
     it("6.5.10b. Should let a different settler strict-fulfill the same quote (marker is per settler)", async () => {
@@ -757,11 +647,11 @@ describe("6. Fulfillment Proxy", () => {
       // (quote, settler) pair, so it is not blocked; each pays from its own funds.
       await runStrictFulfill({
         paymentId,
-        replayArgs: createStrictFulfillReplayArgs(),
+        timingArgs: createStrictFulfillTimingArgs(),
       });
       await runStrictFulfill({
         paymentId,
-        replayArgs: createStrictFulfillReplayArgs(),
+        timingArgs: createStrictFulfillTimingArgs(),
         settlerSigner: settler2,
         payerSigner: settler2,
         fromAta: settler2Ata,
@@ -806,7 +696,7 @@ describe("6. Fulfillment Proxy", () => {
         runStrictFulfill({
           paymentId,
           amount: new anchor.BN(1),
-          replayArgs: createStrictFulfillReplayArgs(),
+          timingArgs: createStrictFulfillTimingArgs(),
           settlerSigner: settler2,
           payerSigner: settler2,
           fromAta: attackerAta,
@@ -823,7 +713,7 @@ describe("6. Fulfillment Proxy", () => {
       // The assigned settler is not blocked ...
       await runStrictFulfill({
         paymentId,
-        replayArgs: createStrictFulfillReplayArgs(),
+        timingArgs: createStrictFulfillTimingArgs(),
       });
 
       // ... and the attacker cannot repeat it: its own marker for this quote is already set.
@@ -835,50 +725,15 @@ describe("6. Fulfillment Proxy", () => {
       }
     });
 
-    it("6.5.11. Should isolate replay state per bucket selector", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const replayArgsA = {
-        nonce: new anchor.BN("000000260000000f", 16),
-        issuedAt: new anchor.BN(now - 5),
-        deadline: new anchor.BN(now + 30),
-      };
-      const replayArgsB = {
-        nonce: new anchor.BN("000000270000000f", 16), // same slot, different bucket selector
-        issuedAt: replayArgsA.issuedAt,
-        deadline: replayArgsA.deadline,
-      };
-
-      const [bucketA] = deriveFulfillmentReplayBucket(
-        replayArgsA.nonce,
-        settler.publicKey
-      );
-      const [bucketB] = deriveFulfillmentReplayBucket(
-        replayArgsB.nonce,
-        settler.publicKey
-      );
-
-      expect(bucketA.toBase58()).to.not.equal(bucketB.toBase58());
-
-      await runStrictFulfill({
-        paymentId: createPaymentId(),
-        replayArgs: replayArgsA,
-      });
-      await runStrictFulfill({
-        paymentId: createPaymentId(),
-        replayArgs: replayArgsB,
-      });
-    });
-
     it("6.5.12. Should emit StrictFulfilled event with strict fields", async () => {
       const now = Math.floor(Date.now() / 1000);
       const paymentId = createPaymentId();
-      const replayArgs = {
-        nonce: new anchor.BN("0000002800000010", 16),
+      const timingArgs = {
         issuedAt: new anchor.BN(now - 5),
         deadline: new anchor.BN(now + 30),
       };
 
-      const { txSig } = await runStrictFulfill({ paymentId, replayArgs });
+      const { txSig } = await runStrictFulfill({ paymentId, timingArgs });
       const payload = await findEventPayload(
         txSig,
         STRICT_FULFILLED_EVENT_DISCRIMINATOR
@@ -889,12 +744,13 @@ describe("6. Fulfillment Proxy", () => {
       expect(event.to.toBase58()).to.equal(to.publicKey.toBase58());
       expect(event.token.toBase58()).to.equal(mint.toBase58());
       expect(event.amount.toString()).to.equal(DEPOSIT_AMOUNT.toString());
-      expect(event.nonce.toString()).to.equal(replayArgs.nonce.toString());
+      // strict_fulfill_v2 takes no nonce; the event keeps the field and reports 0.
+      expect(event.nonce.toString()).to.equal("0");
       expect(event.issuedAt.toString()).to.equal(
-        replayArgs.issuedAt.toString()
+        timingArgs.issuedAt.toString()
       );
       expect(event.deadline.toString()).to.equal(
-        replayArgs.deadline.toString()
+        timingArgs.deadline.toString()
       );
     });
 
@@ -947,53 +803,35 @@ describe("6. Fulfillment Proxy", () => {
       expect(event.amount.toString()).to.equal(DEPOSIT_AMOUNT.toString());
     });
 
-    it("6.5.14. Should refuse a quote strict-fulfilled under the previous build (legacy marker)", async () => {
-      // The validator is started with an account at [strict_fulfilled, quote_hash] for the quote
-      // hash 0xab x 32, owned by this program and set, as the previous build left it (see
-      // Anchor.toml). This settler has no marker of its own for that quote, so only the legacy
-      // check stops it paying the quote a second time.
-      const legacyQuote = Buffer.alloc(32, 0xab);
-      const legacyMarker = PublicKey.findProgramAddressSync(
-        [Buffer.from("strict_fulfilled"), legacyQuote],
-        fulfillmentProgram.programId
-      )[0];
-      const fixture = await provider.connection.getAccountInfo(legacyMarker);
-      expect(fixture, "the legacy marker fixture is loaded").to.not.be.null;
-      expect(fixture!.owner.toBase58()).to.equal(
-        fulfillmentProgram.programId.toBase58()
-      );
+    for (const fixture of [
+      { name: "quote-only", quote: Buffer.alloc(32, 0xab), settlerScoped: false },
+      { name: "settler-scoped", quote: Buffer.alloc(32, 0xac), settlerScoped: true },
+    ]) {
+      it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker`, async () => {
+        const seeds = [Buffer.from("strict_fulfilled"), fixture.quote];
+        if (fixture.settlerScoped) seeds.push(Buffer.from(settler.publicKey.toBytes()));
+        const [previousMarker] = PublicKey.findProgramAddressSync(seeds, TEST_PREDECESSOR_PROXY);
+        const previousAccount = await provider.connection.getAccountInfo(previousMarker);
+        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
+        const currentMarker = deriveStrictFulfillment(fixture.quote, settler.publicKey);
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        const fromBefore = await getAccount(provider.connection, settlerAta);
+        const toBefore = await getAccount(provider.connection, toAta);
 
-      const toBefore = await getAccount(provider.connection, toAta);
-      let failure: any;
-      try {
-        await runStrictFulfill({
-          paymentId: legacyQuote,
-          replayArgs: createStrictFulfillReplayArgs(),
-        });
-      } catch (err: any) {
-        failure = err;
-      }
-      expect(
-        failure,
-        "a quote paid under the old build is refused"
-      ).to.not.equal(undefined);
-      expect(failure.error.errorCode.code).to.equal("AlreadyFulfilled");
-
-      const toAfter = await getAccount(provider.connection, toAta);
-      expect(toAfter.amount.toString()).to.equal(toBefore.amount.toString());
-      expect(
-        await provider.connection.getAccountInfo(
-          deriveStrictFulfillment(legacyQuote, settler.publicKey)
-        ),
-        "the refused call left no marker"
-      ).to.be.null;
-
-      // Control: a quote with no legacy marker is still payable.
-      await runStrictFulfill({
-        paymentId: createPaymentId(),
-        replayArgs: createStrictFulfillReplayArgs(),
+        let failure: any;
+        try {
+          await runStrictFulfill({ paymentId: fixture.quote });
+        } catch (err: any) {
+          failure = err;
+        }
+        expect(failure?.error?.errorCode?.code).to.equal("AlreadyFulfilled");
+        const fromAfter = await getAccount(provider.connection, settlerAta);
+        const toAfter = await getAccount(provider.connection, toAta);
+        expect(fromAfter.amount).to.equal(fromBefore.amount);
+        expect(toAfter.amount).to.equal(toBefore.amount);
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
       });
-    });
+    }
 
     it("6.5.15. Should not let prefunding the legacy marker address block a quote", async () => {
       // Anyone can send lamports to any address. A prefunded legacy address is system owned with no
@@ -1001,7 +839,7 @@ describe("6. Fulfillment Proxy", () => {
       const paymentId = createPaymentId();
       const legacyMarker = PublicKey.findProgramAddressSync(
         [Buffer.from("strict_fulfilled"), paymentId],
-        fulfillmentProgram.programId
+        TEST_PREDECESSOR_PROXY
       )[0];
       const prefund = new Transaction().add(
         SystemProgram.transfer({
@@ -1019,8 +857,119 @@ describe("6. Fulfillment Proxy", () => {
 
       await runStrictFulfill({
         paymentId,
-        replayArgs: createStrictFulfillReplayArgs(),
+        timingArgs: createStrictFulfillTimingArgs(),
       });
+    });
+
+    for (const fixture of [
+      {
+        name: "foreign-owned data",
+        byte: 0xad,
+        owner: SystemProgram.programId,
+        size: 9,
+      },
+      {
+        name: "empty predecessor account",
+        byte: 0xae,
+        owner: TEST_PREDECESSOR_PROXY,
+        size: 0,
+      },
+    ]) {
+      it(`6.5.15. Allows fulfillment with a legacy address containing ${fixture.name}`, async () => {
+        const paymentId = Buffer.alloc(32, fixture.byte);
+        const [marker] = PublicKey.findProgramAddressSync(
+          [Buffer.from("strict_fulfilled"), paymentId],
+          TEST_PREDECESSOR_PROXY
+        );
+        const account = await provider.connection.getAccountInfo(marker);
+        expect(account?.owner.equals(fixture.owner)).to.equal(true);
+        expect(account?.data.length).to.equal(fixture.size);
+        await runStrictFulfill({ paymentId });
+        expect(
+          await provider.connection.getAccountInfo(
+            deriveStrictFulfillment(paymentId, settler.publicKey)
+          )
+        ).not.to.be.null;
+      });
+    }
+
+    it("6.5.16. Should refuse a call built for the removed strict_fulfill and move nothing", async () => {
+      // A settler build that still sends the old instruction: the old 8-byte discriminator, the
+      // nonce in the data, and the replay bucket in the account list. The program no longer has
+      // that instruction, so it must fail as an unknown instruction, never be read as
+      // strict_fulfill_v2 with shifted arguments.
+      const paymentId = createPaymentId();
+      const now = Math.floor(Date.now() / 1000);
+      const u64 = (n: number) => new anchor.BN(n).toArrayLike(Buffer, "le", 8);
+      const data = Buffer.concat([
+        createHash("sha256")
+          .update("global:strict_fulfill")
+          .digest()
+          .subarray(0, 8),
+        paymentId,
+        u64(1), // nonce
+        u64(now - 5), // issued_at
+        DEPOSIT_AMOUNT.toArrayLike(Buffer, "le", 8),
+        u64(now + 30), // deadline
+      ]);
+      const [replayBucket] = PublicKey.findProgramAddressSync(
+        [
+          Buffer.from("replay"),
+          settler.publicKey.toBuffer(),
+          u64(0).subarray(0, 4),
+        ],
+        fulfillmentProgram.programId
+      );
+      const keys = [
+        { pubkey: protocolConfig, isSigner: false, isWritable: false },
+        { pubkey: settler.publicKey, isSigner: true, isWritable: false },
+        { pubkey: settler.publicKey, isSigner: true, isWritable: true },
+        { pubkey: replayBucket, isSigner: false, isWritable: true },
+        {
+          pubkey: deriveStrictFulfillment(paymentId, settler.publicKey),
+          isSigner: false,
+          isWritable: true,
+        },
+        { pubkey: settlerAta, isSigner: false, isWritable: true },
+        { pubkey: toAta, isSigner: false, isWritable: true },
+        { pubkey: to.publicKey, isSigner: false, isWritable: false },
+        { pubkey: mint, isSigner: false, isWritable: false },
+        { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+        {
+          pubkey: ASSOCIATED_TOKEN_PROGRAM_ID,
+          isSigner: false,
+          isWritable: false,
+        },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      ];
+      const ix = new anchor.web3.TransactionInstruction({
+        programId: fulfillmentProgram.programId,
+        keys,
+        data,
+      });
+      const before = await getAccount(provider.connection, toAta);
+
+      try {
+        await sendAndConfirmTransaction(
+          provider.connection,
+          new Transaction().add(ix),
+          [settler]
+        );
+        expect.fail("The removed instruction must not execute");
+      } catch (err: any) {
+        // Anchor's InstructionFallbackNotFound (101): no instruction has that discriminator.
+        expect(String(err?.message ?? err)).to.match(
+          /0x65|custom program error: 101|InstructionFallbackNotFound/
+        );
+      }
+
+      const after = await getAccount(provider.connection, toAta);
+      expect(after.amount.toString()).to.equal(before.amount.toString());
+      expect(
+        await provider.connection.getAccountInfo(
+          deriveStrictFulfillment(paymentId, settler.publicKey)
+        )
+      ).to.equal(null);
     });
   });
 
@@ -1148,7 +1097,7 @@ describe("6. Fulfillment Proxy", () => {
         .rpc();
     });
 
-    it("6.6.3. Should block strict_fulfill while paused (no replay bucket init side effects)", async () => {
+    it("6.6.3. Should block strict_fulfill_v2 while paused (no marker init side effects)", async () => {
       await fundPauser(provider);
 
       await fulfillmentProgram.methods
@@ -1161,31 +1110,25 @@ describe("6. Fulfillment Proxy", () => {
         .rpc();
 
       const paymentId = createPaymentId();
-      const replayArgs = createStrictFulfillReplayArgs();
+      const timingArgs = createStrictFulfillTimingArgs();
       const strictArgs = createStrictFulfillArgs(
         paymentId,
         DEPOSIT_AMOUNT,
-        replayArgs
-      );
-      const [replayBucket] = deriveFulfillmentReplayBucket(
-        replayArgs.nonce,
-        settler.publicKey
+        timingArgs
       );
 
-      // Ensure replay bucket is missing before the tx.
-      const replayBefore = await provider.connection.getAccountInfo(
-        replayBucket
-      );
-      expect(replayBefore).to.equal(null);
+      // Ensure the strict-fulfillment marker is missing before the tx.
+      const marker = deriveStrictFulfillment(paymentId, settler.publicKey);
+      const markerBefore = await provider.connection.getAccountInfo(marker);
+      expect(markerBefore).to.equal(null);
 
       try {
         await fulfillmentProgram.methods
-          .strictFulfill(...strictArgs)
+          .strictFulfillV2(...strictArgs)
           .accountsPartial({
             protocolConfig,
             settler: settler.publicKey,
             payer: settler.publicKey,
-            replayBucket,
             fromAta: settlerAta,
             toAta,
             to: to.publicKey,
@@ -1201,11 +1144,9 @@ describe("6. Fulfillment Proxy", () => {
         expect(err.error?.errorCode?.code).to.equal("ProtocolPaused");
       }
 
-      // Replay bucket should still be missing (hard pause = no init side effects).
-      const replayAfter = await provider.connection.getAccountInfo(
-        replayBucket
-      );
-      expect(replayAfter).to.equal(null);
+      // The marker should still be missing (hard pause = no init side effects).
+      const markerAfter = await provider.connection.getAccountInfo(marker);
+      expect(markerAfter).to.equal(null);
 
       await fulfillmentProgram.methods
         .unpause()
@@ -1388,7 +1329,7 @@ describe("6. Fulfillment Proxy", () => {
 
     it("6.7.2. Should require remaining accounts for strict_fulfill", async () => {
       const paymentId = createPaymentId();
-      const replayArgs = createStrictFulfillReplayArgs();
+      const timingArgs = createStrictFulfillTimingArgs();
       const toBefore = await splGetAccount(
         provider.connection,
         transferHookToAta,
@@ -1400,7 +1341,7 @@ describe("6. Fulfillment Proxy", () => {
         runTransferHookStrictFulfill({
           withRemainingAccounts: false,
           paymentId,
-          replayArgs,
+          timingArgs,
         })
       );
 
@@ -1414,7 +1355,7 @@ describe("6. Fulfillment Proxy", () => {
       await runTransferHookStrictFulfill({
         withRemainingAccounts: true,
         paymentId,
-        replayArgs,
+        timingArgs,
       });
 
       const settlerAfter = await splGetAccount(
@@ -1572,20 +1513,16 @@ describe("6. Fulfillment Proxy", () => {
           .rpc()
       );
 
-      const replayArgs = createStrictFulfillReplayArgs();
+      const timingArgs = createStrictFulfillTimingArgs();
       const strictArgs = createStrictFulfillArgs(
         createPaymentId(),
         DEPOSIT_AMOUNT,
-        replayArgs
-      );
-      const [replayBucket] = deriveFulfillmentReplayBucket(
-        replayArgs.nonce,
-        settler.publicKey
+        timingArgs
       );
       await expectNonExactTransfer(() =>
         fulfillmentProgram.methods
-          .strictFulfill(...strictArgs)
-          .accountsPartial({ ...accounts, replayBucket })
+          .strictFulfillV2(...strictArgs)
+          .accountsPartial(accounts)
           .signers([settler])
           .rpc()
       );

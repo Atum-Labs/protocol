@@ -9,11 +9,14 @@ import {
   deterministicPermitNonce,
   deterministicSolanaNonce,
   deterministicStellarNonce,
+  deriveQuoteDirectDeposit,
   getChainAdapter as getSenderAuthAdapter,
   POSITIVE_DECIMAL_UINT,
   verifyQuoteRequestBinding,
 } from '@atum-labs/payment-request-sender-auth';
-import type { ReserveMessageInput } from '@atum-labs/payment-request-sender-auth';
+import type { DirectDeposit, ReserveMessageInput } from '@atum-labs/payment-request-sender-auth';
+import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
+import { validateQuoteRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
 import { computePaymentIdV2 } from '@atum-labs/evm-escrow-encoding';
 import {
   computePaymentId as computeTronPaymentId,
@@ -30,6 +33,11 @@ import {
 import { Address, ACCOUNT_ADDRESS } from '@atum-labs/stellar-escrow-encoding';
 import { parseAssetIdentifier } from './asset-identifier';
 import type { ChainDefaults } from './chain-adapters';
+import {
+  assertQuoteDepositHashVersion,
+  directDepositSourceChainId,
+  IF_FUNDED,
+} from './direct-deposit-request';
 import type {
   AwardedQuote,
   AwardRequest,
@@ -56,18 +64,43 @@ export interface AwardInputs {
   /** The quote's `source_amount`, which the permit authorizes and the reserve binds. */
   sourceAmount: string;
   settler: string;
+  /** The deposit the payer funds itself, when the quote request declares a direct deposit. */
+  directDeposit?: DirectDeposit;
 }
 
 /**
- * Checks that `quote` is a quote for `quoteRequest` that can still be awarded, as the gateway
- * checks a quote against the quote request it stored, and that a signer is on hand for the
- * reserve. Throws on the first problem.
+ * {@link readQuoteInputs}, and that a signer is on hand for the reserve. Throws on the first
+ * problem.
  */
 export function readAwardInputs(params: {
   quoteRequestId: string;
   quoteRequest: CreateQuoteRequest;
   quote: Quote | AwardedQuote;
   selectorSigner?: SenderSigner;
+  now: number;
+}): AwardInputs {
+  const inputs = readQuoteInputs(params);
+  if (!params.selectorSigner && !sameAccount(inputs.namespace, inputs.selector, inputs.depositor)) {
+    throw selectorSignerMissing(inputs.selector);
+  }
+  return inputs;
+}
+
+function selectorSignerMissing(selector: string): Error {
+  return new Error(
+    `payment-gateway-client: the quote request names quote_selector ${selector}, which signs the ` +
+      'reserve: pass its signer as selectorSigner',
+  );
+}
+
+/**
+ * Checks that `quote` is a quote for `quoteRequest` that can still be awarded, as the gateway
+ * checks a quote against the quote request it stored. Throws on the first problem.
+ */
+export function readQuoteInputs(params: {
+  quoteRequestId: string;
+  quoteRequest: CreateQuoteRequest;
+  quote: Quote | AwardedQuote;
   now: number;
 }): AwardInputs {
   const { quoteRequest, quote } = params;
@@ -99,18 +132,7 @@ export function readAwardInputs(params: {
       "payment-gateway-client: the quote's source.account is not the quote request's",
     );
   }
-  const awardDeadline =
-    typeof fq.award_deadline === 'string' ? Date.parse(fq.award_deadline) : Number.NaN;
-  if (Number.isNaN(awardDeadline)) {
-    throw new Error("payment-gateway-client: the quote's award_deadline is not a timestamp");
-  }
-  // The gateway replays a re-sent award even after the deadline.
-  const awarded = 'awarded_payment_id' in quote && Boolean(quote.awarded_payment_id);
-  if (!awarded && awardDeadline <= params.now) {
-    throw new Error(
-      `payment-gateway-client: the quote's award_deadline ${String(fq.award_deadline)} has passed`,
-    );
-  }
+  assertAwardOpen(quote, params.now);
   if (typeof fq.source_amount !== 'string' || !POSITIVE_DECIMAL_UINT.test(fq.source_amount)) {
     throw new Error(
       "payment-gateway-client: the quote's source_amount is not a decimal integer above zero",
@@ -133,12 +155,9 @@ export function readAwardInputs(params: {
       );
     }
   }
-  if (!params.selectorSigner && !sameAccount(source.namespace, selector, depositor)) {
-    throw new Error(
-      `payment-gateway-client: the quote request names quote_selector ${selector}, which signs the ` +
-        'reserve: pass its signer as selectorSigner',
-    );
-  }
+  const directDeposit = depositsAsOriginator(quoteRequest.executor)
+    ? readDirectDeposit(quoteRequest, fq.source_amount)
+    : undefined;
   return {
     chainId: source.chainId,
     namespace: source.namespace,
@@ -147,6 +166,191 @@ export function readAwardInputs(params: {
     selector,
     sourceAmount: fq.source_amount,
     settler: fq.settler_address,
+    ...(directDeposit !== undefined ? { directDeposit } : {}),
+  };
+}
+
+function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
+  const deadline: unknown = quote.fulfillment_quote.award_deadline;
+  const awardDeadline = typeof deadline === 'string' ? Date.parse(deadline) : Number.NaN;
+  if (Number.isNaN(awardDeadline)) {
+    throw new Error("payment-gateway-client: the quote's award_deadline is not a timestamp");
+  }
+  // The gateway replays a re-sent award even after the deadline.
+  if (!isAwarded(quote) && awardDeadline <= now) {
+    throw new Error(
+      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed`,
+    );
+  }
+}
+
+function isAwarded(quote: Quote | AwardedQuote): boolean {
+  return 'awarded_payment_id' in quote && Boolean(quote.awarded_payment_id);
+}
+
+/**
+ * Refuses to hand out a deposit whose award the gateway would refuse once the payer has funded it.
+ * Only the funding call checks these: after it, the gateway's answer decides.
+ */
+export function assertFundable(params: {
+  quoteRequest: CreateQuoteRequest;
+  quote: Quote | AwardedQuote;
+  now: number;
+}): void {
+  if (isAwarded(params.quote)) {
+    throw new Error(
+      'payment-gateway-client: the quote is already awarded, so a new deposit would pay nothing: ' +
+        'deriveQuoteDirectDeposit gives back the deposit its award names',
+    );
+  }
+  assertAwardOpen(params.quote, params.now);
+  const deadline = params.quoteRequest.fulfillment_deadline;
+  if (!(Date.parse(deadline) > params.now)) {
+    throw new Error(
+      `payment-gateway-client: the quote request's fulfillment_deadline ${deadline} has passed`,
+    );
+  }
+}
+
+/**
+ * The deposit that pays the quote: exactly its `source_amount`. Refuses a quote request the gateway
+ * would refuse, and a quote above its `max_source_amount`.
+ */
+export function readDirectDeposit(
+  quoteRequest: CreateQuoteRequest,
+  sourceAmount: string,
+): DirectDeposit {
+  const requestJson = JSON.stringify(quoteRequest);
+  validateQuoteRequestJSON(requestJson);
+  return deriveQuoteDirectDeposit(
+    requestJson,
+    directDepositSourceChainId(quoteRequest.source.asset_identifier),
+    quoteRequest.escrow_contract_address,
+    sourceAmount,
+  );
+}
+
+/** For a quote request whose deposit `awardQuote` signs: there is nothing for the payer to fund. */
+export function noDirectDeposit(): Error {
+  return new Error(
+    'payment-gateway-client: the quote request declares no direct deposit, so there is nothing ' +
+      'to fund: awardQuote signs its deposit',
+  );
+}
+
+/**
+ * Refuses an award whose quote names another deposit than the one the payer funded, before anything
+ * is signed: a quote with another `source_amount` names another deposit.
+ */
+export function assertFundedDeposit(inputs: AwardInputs, fundedDepositId: string): void {
+  if (inputs.directDeposit === undefined) {
+    throw new Error(
+      'payment-gateway-client: depositId is for a direct deposit, and the quote request declares ' +
+        'none',
+    );
+  }
+  const named = inputs.directDeposit.depositId;
+  if (named.toLowerCase() !== fundedDepositId.toLowerCase()) {
+    throw new Error(
+      `payment-gateway-client: the quote's source_amount ${inputs.sourceAmount} names deposit ` +
+        `${named}, not ${fundedDepositId}, the deposit you funded: award only a quote with the ` +
+        `source_amount you deposited. ${IF_FUNDED}`,
+    );
+  }
+}
+
+/** Refuses the gateway's own selector, which signs no award. */
+export function assertNotGatewaySelector(
+  namespace: string,
+  selector: string,
+  gatewaySelector: string,
+  named: string = selector,
+  mayBeFunded = false,
+): void {
+  if (sameAccount(namespace, selector, gatewaySelector)) {
+    throw new Error(
+      `payment-gateway-client: quote_selector ${named} is the gateway's own selector, which ` +
+        `signs no award${mayBeFunded ? `. ${IF_FUNDED}` : '; name the depositor or your own account'}`,
+    );
+  }
+}
+
+/** The reserve of a direct deposit, unsigned. Throws on input the escrow could never accept. */
+function directReserveInput(
+  params: { quoteRequest: CreateQuoteRequest; quote: Quote | AwardedQuote; inputs: AwardInputs },
+  deposit: DirectDeposit,
+): ReserveMessageInput {
+  return {
+    network: params.inputs.chainId,
+    escrowContract: params.quoteRequest.escrow_contract_address,
+    depositId: deposit.depositId,
+    quoteHash: params.quote.quote_id,
+    settler: params.inputs.settler,
+    sourceAmount: params.inputs.sourceAmount,
+  };
+}
+
+/**
+ * The deposit to fund for a direct-deposit quote, once every check its award makes on the quote and
+ * the deposit has passed. `prepareQuoteDeposit` and `awardQuote` both run it, so a deposit one
+ * returns is never refused by the other for its terms.
+ */
+export function checkDirectDeposit(params: {
+  quoteRequest: CreateQuoteRequest;
+  quote: Quote | AwardedQuote;
+  inputs: AwardInputs;
+  chainDefaults: ChainDefaults;
+  /** The caller may have funded the deposit, so a refusal must not lead it to fund another. */
+  mayBeFunded: boolean;
+}): DirectDeposit {
+  const { inputs, chainDefaults } = params;
+  if (inputs.directDeposit === undefined) throw noDirectDeposit();
+  // An accepted award is replayed as the gateway stored it, whatever its defaults say now.
+  if (!isAwarded(params.quote)) {
+    assertNotGatewaySelector(
+      inputs.namespace,
+      inputs.selector,
+      chainDefaults.quoteSelector,
+      inputs.selector,
+      params.mayBeFunded,
+    );
+    assertQuoteDepositHashVersion(
+      chainDefaults.directDepositRequestHashVersion,
+      inputs.chainId,
+      params.mayBeFunded,
+    );
+  }
+  buildReserveMessage(directReserveInput(params, inputs.directDeposit));
+  return inputs.directDeposit;
+}
+
+/**
+ * Builds the award of a direct deposit: the selector's `reserve_auth` over the deposit the payer
+ * funded, and no `sender_auth`.
+ *
+ * @returns the award body and the payment id, which is the deposit id
+ */
+export async function signDirectDepositAward(params: {
+  requestId: string;
+  quoteRequestId: string;
+  quoteRequest: CreateQuoteRequest;
+  quote: Quote | AwardedQuote;
+  inputs: AwardInputs;
+  depositorSigner?: SenderSigner;
+  selectorSigner?: SenderSigner;
+  chainDefaults: ChainDefaults;
+}): Promise<{ request: AwardRequest; paymentId: string }> {
+  const deposit = checkDirectDeposit({ ...params, mayBeFunded: true });
+  const signer = params.selectorSigner ?? params.depositorSigner;
+  if (!signer) throw selectorSignerMissing(params.inputs.selector);
+  return {
+    paymentId: deposit.depositId,
+    request: {
+      request_id: params.requestId,
+      quote_request_id: params.quoteRequestId,
+      quote_id: params.quote.quote_id,
+      reserve_auth: await signReserveAuth(directReserveInput(params, deposit), signer),
+    },
   };
 }
 

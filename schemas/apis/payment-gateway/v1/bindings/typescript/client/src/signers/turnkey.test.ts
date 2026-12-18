@@ -31,6 +31,7 @@ import { hashPermitWitnessTransferFrom } from '../sender_auth_schemes/evm_permit
 import { createTvmPermitWitnessTransferFromPrehashWithDestination } from '@atum-labs/tvm-escrow-encoding';
 import { hashTvmPermitWitnessTransferFrom } from '../sender_auth_schemes/tron';
 import { signWithTurnkeyClient, turnkeySign } from './turnkey-impl';
+import { fixtureCase } from '../test-support/server-prepare-fixtures';
 
 // Compile-time guard: the real `turnkeySign` must stay assignable to the interface
 // src/signers/turnkey.ts loads it as. If the impl signature drifts (renamed/removed
@@ -229,6 +230,30 @@ describe('Turnkey prehash binding', () => {
     );
 
     expect(result.signature).toMatch(/^0x[0-9a-f]{130}$/);
+  });
+
+  it('signs a permit a gateway built, whose domain carries empty version and salt', async () => {
+    // POST /v1/payments/prepare (Go) writes the unset domain members as empty strings, which
+    // go-ethereum leaves out of the hash and ethers would read as values.
+    const wallet = new ethers.Wallet(EVM_PK);
+    const { response } = await fixtureCase('v2');
+    const [entry] = response.payment_request.sender_auth.signed_messages;
+    const client = secp256k1Client(wallet, 'ADDRESS_FORMAT_ETHEREUM', wallet.address);
+
+    const result = await signWithTurnkeyClient(
+      client as never,
+      'eip155',
+      CFG,
+      entry!.message,
+      entry!.message_prehash!,
+    );
+
+    expect(ethers.recoverAddress(entry!.message, result.signature)).toBe(wallet.address);
+    const adapter = getChainAdapter('eip155:8453');
+    const local = await localKeySigner('eip155:8453', adapter.formatPrivateKey(EVM_PK)).sign(
+      entry as SignedMessage,
+    );
+    expect(result.signature).toBe(local.signature);
   });
 
   it('refuses to sign when message_prehash disagrees with the advertised digest', async () => {

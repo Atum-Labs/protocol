@@ -184,13 +184,16 @@ const RULES = {
     }),
   },
   StrictFulfilled: {
-    instruction: 'strict_fulfill',
+    // `strict_fulfill_v2` replaced `strict_fulfill`. Transactions the earlier program served still
+    // carry the old instruction, so both pair with the event.
+    instruction: ['strict_fulfill', 'strict_fulfill_v2'],
     expect: (call) => ({
       quote_hash: call.args.quote_hash,
       to: call.accounts.to,
       token: call.accounts.mint,
       amount: moved(call, 'from_ata', 'to_ata'),
-      nonce: call.args.nonce,
+      // v2 takes no nonce and the event reports 0 in that field.
+      nonce: call.name === 'strict_fulfill_v2' ? 0n : call.args.nonce,
       issued_at: call.args.issued_at,
       deadline: call.args.deadline,
       // Pre-v4 only: payment_id where v4 has quote_hash, and the settler as `from`.
@@ -220,9 +223,10 @@ export function checkValues(idl, programId, tx) {
     const rule = RULES[event.name];
     if (!rule) continue;
     const i = (paired[event.name] = (paired[event.name] ?? -1) + 1);
-    const call = calls.filter((c) => c.name === rule.instruction)[i];
+    const names = [].concat(rule.instruction);
+    const call = calls.filter((c) => names.includes(c.name))[i];
     if (!call) {
-      const error = `no ${rule.instruction} instruction to pair it with`;
+      const error = `no ${names.join(' or ')} instruction to pair it with`;
       out.push({ name: event.name, fields: event.fields, results: {}, mismatches: [], error });
       continue;
     }

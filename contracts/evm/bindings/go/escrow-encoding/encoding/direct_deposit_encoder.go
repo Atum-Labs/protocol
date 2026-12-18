@@ -107,8 +107,9 @@ func requirePositiveUint256(label string, v *big.Int) error {
 //	keccak256(abi.encode(DIRECT_DEPOSIT_DOMAIN_TAG, chainid, escrow, owner, token, nonce,
 //	                     depositWitnessHash, amount))
 //
-// owner is the account that calls directDeposit (the depositor), amount the deposited maximum
-// (the request's max_source_amount, fees included). Every member is a static type, so the preimage
+// owner is the account that calls directDeposit (the depositor), amount what it
+// deposits, fees included: a payment's max_source_amount, or the source_amount of the quote a quote
+// request's deposit pays. Every member is a static type, so the preimage
 // is eight words. The token, nonce, amount and witness are validated like the contract does (a
 // zero token, a zero amount or a witness directDeposit rejects would revert), so an id is only
 // returned for a deposit the escrow would accept. chainID, escrow and owner are not checked beyond
@@ -149,8 +150,7 @@ func DirectDepositID(
 	), nil
 }
 
-// EncodeDirectDeposit returns the calldata of escrow.directDeposit(input). input.Amount is the
-// request's max_source_amount.
+// EncodeDirectDeposit returns the calldata of escrow.directDeposit(input).
 func EncodeDirectDeposit(input contracts.IEscrowDirectDepositInput) ([]byte, error) {
 	if input.Token == (common.Address{}) {
 		return nil, errors.New("token is the zero address")

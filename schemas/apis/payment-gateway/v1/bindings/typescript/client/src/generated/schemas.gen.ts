@@ -1305,6 +1305,7 @@ rather than on \`message\`, which is written for a person and may be reworded.
 - \`INSUFFICIENT_FUNDS\`: the paying account held too little of the source token to fund the deposit
 - \`MISSING_TOKEN_APPROVAL\`: the paying account had not approved Permit2 for enough of the source token
 - \`QUOTE_NOT_HONORED\`: the settler reported declining the payment before making any deposit
+- \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
 - \`INTERNAL_ERROR\`: an unexpected error occurred
 
 On a payment, an auction that closes without a usable quote fails it here, under
@@ -1474,6 +1475,8 @@ both of quote_deadline's bounds, so add only the time you expect to spend signin
 and submit promptly. A request
 submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
 needs a fresh prepare and a new signature.
+
+Must be a whole number from 1 to 2592000 (30 days).
 `,
             default: 3,
             example: 3
@@ -1487,6 +1490,9 @@ payer's funds back sooner. The default fits every supported source chain for eve
 payment sizes. For a large payment a settler may wait until the source chain finalizes
 the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 value, for example 3600.
+
+Must be a whole number from 1 to 2592000 (30 days), and greater than
+quote_deadline_seconds.
 `,
             default: 300,
             example: 300
@@ -1567,8 +1573,8 @@ request is submitted.
 export const $PrepareNextStep = {
     type: 'string',
     description: `A step left to submit a prepared request. \`sign_sender_auth\`: the sender signs the
-entries of \`sender_auth.signed_messages\`. \`submit\`: send the signed request to the
-submit endpoint. More steps may be added; a client that meets a step it does not know
+entries of \`sender_auth.signed_messages\`. \`submit\`: send the request, signed if a
+\`sign_sender_auth\` step came first, to the submit endpoint. More steps may be added; a client that meets a step it does not know
 must not submit the request.
 `,
     enum: ['sign_sender_auth', 'submit'],
@@ -1577,8 +1583,8 @@ must not submit the request.
 
 export const $PrepareSubmitEndpoint = {
     type: 'object',
-    description: `Where to send a signed prepared request: the HTTP method, and the path to append to the
-base URL the prepare request was sent to.
+    description: `Where to send a prepared request, once any signing step is done: the HTTP method, and
+the path to append to the base URL the prepare request was sent to.
 `,
     required: ['method', 'path'],
     properties: {
@@ -1595,9 +1601,186 @@ base URL the prepare request was sent to.
 
 export const $PrepareSubmitMethod = {
     type: 'string',
-    description: 'The HTTP method to submit a signed prepared request with.',
+    description: 'The HTTP method to submit a prepared request with.',
     enum: ['POST'],
     'x-enum-varnames': ['PrepareSubmitMethodPost']
+} as const;
+
+export const $PrepareQuoteRequestRequest = {
+    type: 'object',
+    description: `Human-readable parameters for building an unsigned quote request.
+`,
+    additionalProperties: false,
+    required: ['request_id', 'source_asset', 'source_account', 'destination_asset', 'destination_account', 'fulfillment_amount'],
+    properties: {
+        request_id: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 128,
+            pattern: '^[a-zA-Z0-9._-]+$',
+            description: `The quote request's \`request_id\`, its idempotency key at
+\`POST /v1/payments/quote-requests\`: 1 to 128 characters, each a letter, a digit, \`.\`,
+\`_\` or \`-\`. Any other is refused with \`400\` \`INVALID_REQUEST_ID\`.
+`,
+            example: 'qr-2026-04-29-001'
+        },
+        source_asset: {
+            type: 'string',
+            description: `Source asset as \`{chain}/{asset}\`: a full CAIP-19 identifier, or the chain's CAIP-2
+identifier and a token symbol the gateway lists for it.
+`,
+            example: 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+        },
+        source_account: {
+            type: 'string',
+            description: `The account the payment is sent from, in the source chain's address format.
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        destination_asset: {
+            type: 'string',
+            description: `Destination asset as \`{chain}/{asset}\`, in the same forms as \`source_asset\`.
+`,
+            example: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831'
+        },
+        destination_account: {
+            type: 'string',
+            description: 'The account that receives the payment.',
+            example: '0x892BB2e4F6b14a2B5b82Ba8d33E5925D42D4431F'
+        },
+        fulfillment_amount: {
+            type: 'string',
+            description: `The exact amount to deliver at the destination, in decimal format (e.g. "1.50").
+Alone, it sets no cap on what the source pays.
+`,
+            example: '1.50'
+        },
+        max_source_amount: {
+            type: 'string',
+            description: `The most the source may pay, in decimal format. Only together with
+\`fulfillment_amount\`; alone, it is refused.
+`,
+            example: '1.60'
+        },
+        quote_deadline_seconds: {
+            type: 'integer',
+            description: `Seconds from now until the quote request's \`quote_deadline\`: how long settlers have to
+quote. A settler that must source the payout first, such as through a swap, may need
+longer than the default and declines a window too short for that work with
+QUOTE_WINDOW_TOO_SHORT; settlers also decline a window longer than they hold quotes
+for. The deadline is stamped when the request is prepared, so post the request
+promptly: one posted after its \`quote_deadline\` is refused with
+QUOTE_DEADLINE_NOT_FUTURE and needs a fresh prepare.
+`,
+            default: 3,
+            example: 3
+        },
+        fulfillment_deadline_seconds: {
+            type: 'integer',
+            description: `Seconds from now until the fulfillment deadline: the time by which the payout to the
+recipient must be mined on the destination chain. A failed payment is refunded only
+after this deadline. For a large payment a settler may wait until the source chain
+finalizes the deposit, so pass a longer value, for example 3600.
+`,
+            default: 300,
+            example: 300
+        },
+        quote_selector: {
+            type: 'string',
+            nullable: true,
+            description: `The account that picks the settler at award and signs the award's \`reserve_auth\`, in
+the source chain's address format, checked as \`source_account\` is: no surrounding
+whitespace, and on an EVM chain a lowercase \`0x\` prefix and, if it is mixed-case, a
+valid EIP-55 checksum. Omitted or \`null\`, it is \`source_account\`. A
+payment service provider paying for a customer names its own address. It cannot be
+the gateway's own selector (\`quote_selector\` in GET /v1/defaults).
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        settler_requirements: {
+            type: 'object',
+            additionalProperties: false,
+            description: `Optional settler filtering, copied into the quote request. If whitelist is present,
+only whitelisted settlers may win. If blacklist is present, blacklisted settlers are
+excluded. Both can be specified; blacklist takes precedence. It is part of
+\`request_hash\`, so set it here rather than adding it to the returned request. Any
+other member, such as \`white_list\`, is refused.
+`,
+            properties: {
+                whitelist: {
+                    type: 'array',
+                    description: 'Settler DIDs permitted to fulfill this request (W3C DID format). If present, only these may win.',
+                    minItems: 1,
+                    maxItems: 100,
+                    uniqueItems: true,
+                    items: {
+                        type: 'string',
+                        pattern: '^did:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$'
+                    },
+                    example: ['did:pkh:eip155:1:0x742D35cC6634c0532925a3b844Bc9e7595F41360']
+                },
+                blacklist: {
+                    type: 'array',
+                    description: 'Settler DIDs excluded from fulfilling this request (W3C DID format).',
+                    minItems: 1,
+                    maxItems: 100,
+                    uniqueItems: true,
+                    items: {
+                        type: 'string',
+                        pattern: '^did:[a-z][a-z0-9]*:[a-zA-Z0-9._:%-]+$'
+                    },
+                    example: ['did:pkh:eip155:1:0x892bb2E4F6b14a2B5b82bA8D33e5925d42d4432f']
+                }
+            }
+        }
+    }
+} as const;
+
+export const $PrepareQuoteRequestResponse = {
+    type: 'object',
+    description: `An unsigned quote request, its content hash, and the steps left to submit it.
+Preparing a quote request submits nothing and moves no funds.
+`,
+    required: ['quote_request', 'request_hash', 'next_steps', 'submit_endpoint', 'funds_moved'],
+    properties: {
+        quote_request: {
+            '$ref': '#/components/schemas/CreateQuoteRequest',
+            description: `The complete quote request, to post unchanged to \`submit_endpoint\`. Check its
+accounts, amounts and deadlines against your own request, and the chain defaults
+against \`GET /v1/defaults\` for the source chain, before you post it.
+`
+        },
+        request_hash: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]{64}$',
+            description: `The content hash of \`quote_request\`, as \`0x\` and 64 lowercase hex digits. It is the
+\`challenge\` that a holder-signed presentation sent with the request binds to.
+Adding the request's own \`proof\` or that presentation does not change it. Changing
+any of the terms does, such as an amount, an account, a deadline or
+\`settler_requirements\`.
+`,
+            example: '0xbfbc93b3e51eb4ad108b8dff22b6fcd2bf066679dd9a3a6a22cab920f7a335d0'
+        },
+        next_steps: {
+            type: 'array',
+            description: `The steps left, in order: \`submit\`, posting \`quote_request\` to \`submit_endpoint\`
+before its \`quote_deadline\`. Steps may be added: a client that meets a step it does
+not know must not submit the request.
+`,
+            items: {
+                '$ref': '#/components/schemas/PrepareNextStep'
+            },
+            example: ['submit']
+        },
+        submit_endpoint: {
+            '$ref': '#/components/schemas/PrepareSubmitEndpoint'
+        },
+        funds_moved: {
+            type: 'boolean',
+            description: 'Always `false`: preparing a quote request moves no funds.',
+            example: false
+        }
+    }
 } as const;
 
 export const $ResolvePaymentResponse = {
@@ -1792,7 +1975,7 @@ A panic is caught by shared middleware that responds \`{"error": "Internal serve
             type: 'string',
             description: 'Curated, safe, human-readable message.',
             maxLength: 500,
-            example: 'The source asset identifier is not a valid CAIP-19 asset.'
+            example: 'The source asset is not a valid asset identifier. Use a CAIP-19 asset ID from the Supported assets page in the docs.'
         },
         request_id: {
             type: 'string',
@@ -1831,8 +2014,8 @@ Re-sending the same \`request_id\` is an idempotent replay and always safe. This
 export const $CreateQuoteRequest = {
     type: 'object',
     description: `Request body for opening a quote-request batch. Structurally the existing PaymentRequest
-with \`sender_auth\` omitted (the spend authorization is deferred to the award call); see
-schemas/declarations/PaymentRequest/v1/schema.json.
+with \`sender_auth\` omitted (the spend authorization is deferred to the award call, or is
+the payer's own direct deposit); see schemas/declarations/PaymentRequest/v1/schema.json.
 `,
     required: ['version', 'request_id', 'source', 'destination', 'fulfillment_amount', 'quote_deadline', 'fulfillment_deadline', 'fulfillment_verifier', 'escrow_contract_address'],
     properties: {
@@ -1904,6 +2087,9 @@ service cannot tell slow from down, so if the longer window is declined with a r
 whose retry_classification is not NOT_RETRYABLE_FIX_REQUEST, the cause is on the
 settler's side, not in your request. Both bounds are counted from when a settler
 receives the request.
+
+A direct deposit is funded after you have chosen a quote, so this window does not need
+to leave time for it.
 `,
             example: '2026-04-29T12:00:03Z'
         },
@@ -1916,9 +2102,58 @@ The payout does not have to be final by then: \`completed\`
 follows once the destination chain judges it final. The gateway injects no default and
 never mutates the originator-supplied body, so the value is carried through verbatim to
 the award call. It must be supplied and must be in the future. Must be strictly later
-than quote_deadline.
+than quote_deadline. For a direct deposit, leave room to fund it and for the source
+chain to judge it final, since the payout comes after that.
 `,
             example: '2026-04-29T12:30:00Z'
+        },
+        executor: {
+            description: `Who performs each leg of the payment. Omitted means settler for every leg. For a direct
+deposit, which the payer funds itself with the escrow's \`directDeposit\`, send the split
+object with \`deposit\` \`originator\` and \`reserve\` \`settler\`; \`deposit_nonce\` is then
+required. For an originator fulfill, send \`fulfill\` \`originator\` with \`deposit\` and
+\`reserve\` \`settler\`: every destination token must implement EIP-3009
+\`transferWithAuthorization\`. The settler's signed transfer is returned as
+\`fulfillment_authorization\` on the payment status; submit it on the destination chain
+before \`fulfillment_deadline\`, or the deposit is refunded.
+`,
+            oneOf: [
+                {
+                    type: 'string',
+                    enum: ['settler', 'originator']
+                },
+                {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['deposit', 'reserve', 'fulfill'],
+                    properties: {
+                        deposit: {
+                            type: 'string',
+                            enum: ['settler', 'originator']
+                        },
+                        reserve: {
+                            type: 'string',
+                            enum: ['settler', 'originator']
+                        },
+                        fulfill: {
+                            type: 'string',
+                            enum: ['settler', 'originator']
+                        }
+                    }
+                }
+            ]
+        },
+        deposit_nonce: {
+            type: 'string',
+            description: `The nonce the payer will pass to the escrow's \`directDeposit\`, as a decimal uint256.
+Only for a direct deposit (\`executor.deposit\` is \`originator\`), where it is required:
+with the source account, chain and escrow it names the deposit the payer funds. Each
+nonce funds one deposit per account, forever, so use a new one for each quote request.
+`,
+            minLength: 1,
+            maxLength: 78,
+            pattern: '^[0-9]+$',
+            example: '1765886400123'
         },
         settler_auth_required: {
             type: 'object',
@@ -1939,13 +2174,14 @@ than quote_deadline.
 the \`reserver\`, and it signs the award's \`reserve_auth\`. Name it on every quote
 request: \`source.account\` to have its owner pick, the usual case. A payment service
 provider paying for a customer names its own address, so the customer signs only
-\`sender_auth\`.
+\`sender_auth\`. For a direct deposit, the deposit itself names it as the \`reserver\`.
 
 It must be able to sign \`reserve_auth\`: on Solana a key account, not a program-owned
 address such as a multisig vault; on EVM and Tron a key account or a contract that
 supports ERC-1271. Any such address may be named except the gateway's own selector
 (\`quote_selector\` in GET /v1/defaults), which signs no award and is refused with
-\`400\` \`QUOTE_SELECTOR_NOT_ALLOWED\`.
+\`400\` \`QUOTE_SELECTOR_NOT_ALLOWED\`. That holds for a direct deposit too, unlike on
+POST /v1/payments, where a direct deposit names the gateway's own selector.
 `,
             example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
         },
@@ -1977,7 +2213,8 @@ supplies the default fulfillment verifier for each chain.
             type: 'string',
             description: `Escrow contract on the source chain that holds the source funds until proof of
 fulfillment has been verified. Required on every chain: the gateway's \`/v1/defaults\`
-response supplies it for each chain (\`escrow_contract\`).
+response supplies it for each chain (\`escrow_contract\`). For a direct deposit, name the
+escrow the payer will fund, which must support \`directDeposit\`.
 `,
             example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
         },
@@ -2162,9 +2399,9 @@ export const $AwardedPayment = {
 export const $QuoteRequestResponse = {
     type: 'object',
     description: `Synchronous response to POST /v1/payments/quote-requests. The corridor fields are echoed
-at the response root. Keep the request body you sent: the award's \`sender_auth\` signs
-values from it that are not echoed here, such as its \`request_id\`, \`quote_selector\`,
-\`escrow_contract_address\` and \`fulfillment_verifier\`.
+at the response root. Keep the request body you sent: the award's \`sender_auth\`, or a
+direct deposit, commits values from it that are not echoed here, such as its \`request_id\`,
+\`quote_selector\`, \`escrow_contract_address\` and \`fulfillment_verifier\`.
 
 The corridor echoed here describes the batch you actually receive. On an idempotent
 replay that is the ORIGINAL batch's corridor and window, which may differ from what you
@@ -2542,7 +2779,7 @@ without relaying text we neither author nor validate.
 export const $AwardRequest = {
     type: 'object',
     description: `Request body for POST /v1/payments/awards: the quote request, the chosen quote and the
-two signatures that authorize the payment.
+signatures that authorize the payment.
 `,
     required: ['request_id', 'quote_request_id', 'quote_id'],
     properties: {
@@ -2574,9 +2811,12 @@ one quote.
                     '$ref': '#/components/schemas/SenderAuth'
                 }
             ],
-            description: `Required. Signed by the owner of the quote request's \`source.account\`, as on
-POST /v1/payments, for exactly the chosen quote's \`source_amount\`. It names the
-quote request's \`quote_selector\` as the \`reserver\`.
+            description: `Required, except for a direct deposit (the quote request's \`executor.deposit\` is
+\`originator\`), where it must be omitted: the payment is then the deposit the payer
+funded, of exactly the chosen quote's \`source_amount\`, with a witness that commits the
+quote request at depositRequestHash version 2. Signed by the owner of the quote request's
+\`source.account\`, as on POST /v1/payments, for exactly the chosen quote's
+\`source_amount\`. It names the quote request's \`quote_selector\` as the \`reserver\`.
 `
         },
         reserve_auth: {
@@ -2596,9 +2836,9 @@ holding the originator's own credentials, signed by the holder it names, in the
 AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
 \`proof.challenge\` binds it to this award: \`0x\` and the hex keccak256 of the UTF-8
 string \`atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>\`, where
-\`payment_id\` is the id of the deposit this request's \`sender_auth\` signs, as \`0x\` and
-64 lowercase hex digits, and \`quote_id\` (this body's) and \`settler_address\` (the
-quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+\`payment_id\` is the id of the deposit this request's \`sender_auth\` signs, or of the
+direct deposit the payer funded, as \`0x\` and 64 lowercase hex digits, and \`quote_id\`
+(this body's) and \`settler_address\` (the quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
 Stellar retry does, binds the new deposit's id, which differs from the \`payment_id\` of
 the payment it replays.
 \`proof.domain\` names the environment, e.g. \`did:web:devnet.atum.network\`. Send it as
@@ -2617,13 +2857,14 @@ export const $ReserveAuth = {
     type: 'object',
     description: `The reserve message naming the chosen quote's settler, signed by the quote request's
 \`quote_selector\`. The escrow verifies it on chain against the \`reserver\` that
-\`sender_auth\` names. It binds the deposit, the chosen quote's \`quote_id\`, the quote's
-\`settler_address\` and its \`source_amount\`.
+\`sender_auth\` names, or that a direct deposit names. It binds the deposit, the chosen
+quote's \`quote_id\`, the quote's \`settler_address\` and its \`source_amount\`.
 
 - EVM and Tron: the message is the escrow's reserve witness, \`{depositId, quoteHash,
   settler, sourceAmount}\`. The deposit id is derived from the signed \`sender_auth\`,
   \`keccak256(abi.encode(depositor, signature, nonce))\` over the Permit2 signature and
-  nonce, so sign \`reserve_auth\` after \`sender_auth\`. \`message_prehash\` is the witness as
+  nonce, so sign \`reserve_auth\` after \`sender_auth\`. For a direct deposit it is the id
+  that \`directDeposit\` returned. \`message_prehash\` is the witness as
   typed data (EIP-712, TIP-712 on Tron), a JSON string \`{domain, types, primaryType,
   message}\` with \`primaryType\` \`ReserveWitness\`. The domain is \`name\` \`Escrow\`, \`version\`
   \`3\`, \`chainId\` as 0x-prefixed hex without leading zeros (its lower 32 bits on Tron) and

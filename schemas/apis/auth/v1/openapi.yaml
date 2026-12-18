@@ -3,7 +3,8 @@ info:
   title: Atum Auth Service API
   description: |
     The Atum Auth Service authorizes payment requests and returns the decision. A decline
-    made by the per-payment amount limit alone also names that limit, and nothing more.
+    made by the per-payment amount limit alone, or by a session that doesn't belong to the
+    payment request's signer alone, also names that reason, and nothing more.
 
     It also issues session tokens. A caller proves control of its `did:pkh` by presenting a
     Verifiable Presentation signed over a single-use nonce, and exchanges it for a short-lived
@@ -29,8 +30,8 @@ paths:
       summary: Authorize a payment request
       description: |
         Authorizes a payment request and returns the decision. A decline made by the per-payment
-        amount limit alone also carries `decline_reason`. No other internal detail about how the
-        decision was reached is returned.
+        amount limit alone, or by a session/signer mismatch alone, also carries `decline_reason`.
+        No other internal detail about how the decision was reached is returned.
       operationId: authorizePaymentRequest
       tags:
         - Authorization
@@ -574,8 +575,9 @@ components:
     AuthorizationResponse:
       type: object
       description: |
-        The decision, and `decline_reason` when the per-payment amount limit alone declined the
-        payment. No other internal detail about how the decision was reached is returned.
+        The decision, and `decline_reason` when the per-payment amount limit alone, or a
+        session/signer mismatch alone, declined the payment. No other internal detail about how
+        the decision was reached is returned.
       required:
         - request_id
         - decision
@@ -602,17 +604,23 @@ components:
           type: string
           enum:
             - AMOUNT_LIMIT
+            - IDENTITY_MISMATCH
           x-enum-varnames:
             - DeclineReasonAmountLimit
+            - DeclineReasonIdentityMismatch
           description: |
             Why the payment was declined, sent only when it is safe for the caller to know.
             Present only when `decision` is `DECLINED` and every check passed except the one
             named here. Absent for every other decline. A compliance check that declined, or
-            could not complete, alongside the limit leaves it absent too, so a compliance
-            decline is never reported as a limit. It names the kind of limit and never its
-            amount, what is left of it, or the caller's tier.
+            could not complete, alongside the limit or the mismatch leaves it absent too, so a
+            compliance decline is never reported as either. A limit reason names the kind of
+            limit and never its amount, what is left of it, or the caller's tier.
 
             AMOUNT_LIMIT: the payment is over the per-payment amount limit for its source wallet.
+            IDENTITY_MISMATCH: where the payer's session decides its dollar limits, the session
+            sent with the payment belongs to a different key than the one that signed the payment
+            request. The caller fixes it on its side: it signs the request with the session's key,
+            or sends the request without the session.
 
             New values may be added. Read a value you do not recognise as absent.
           example: "AMOUNT_LIMIT"

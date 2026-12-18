@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json",
   "title": "AwardRequestEnvelope",
-  "description": "W3C VerifiablePresentation envelope carrying an originator's own credentials, sent as the `presentation` of POST /v1/payments/awards and bound to that award via proof.challenge = award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it. The holder is the account presenting the credentials: the depositor, or another account such as a payment provider awarding for its customer. Mirror of PaymentRequestEnvelope / BidAwardEnvelope; it uses the same award_hash as the BidAwardEnvelope the Atum award authority signs, and the AwardRequestEnvelope declaration type bound into the signature keeps the two kinds apart.",
+  "description": "W3C VerifiablePresentation envelope carrying an originator's own credentials, sent as the `presentation` of POST /v1/payments/awards and bound to that award via proof.challenge = award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, or of the direct deposit the payer funded, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it. The holder is the account presenting the credentials: the depositor, or another account such as a payment provider awarding for its customer. Mirror of PaymentRequestEnvelope / BidAwardEnvelope; it uses the same award_hash as the BidAwardEnvelope the Atum award authority signs, and the AwardRequestEnvelope declaration type bound into the signature keeps the two kinds apart.",
   "type": "object",
   "required": ["@context", "type", "holder", "verifiableCredential", "proof"],
   "properties": {
@@ -57,7 +57,7 @@
     },
     "proof": {
       "$ref": "#/$defs/VPDataIntegrityProof",
-      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it; domain MUST equal the identifier of the environment the award is sent to. The award_hash challenge + the AwardRequestEnvelope declaration-type binding keep a captured envelope from being replayed onto another award or as / against a BidAwardEnvelope, FQE or PRE verifier."
+      "description": "Holder-signed W3C Data Integrity proof. proofPurpose MUST be 'authentication'; challenge MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, or of the direct deposit the payer funded, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it; domain MUST equal the identifier of the environment the award is sent to. The award_hash challenge + the AwardRequestEnvelope declaration-type binding keep a captured envelope from being replayed onto another award or as / against a BidAwardEnvelope, FQE or PRE verifier."
     }
   },
   "$defs": {
@@ -115,7 +115,7 @@
         },
         "challenge": {
           "type": "string",
-          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — recomputed by the verifier from the award request it received. The same holder key signing for a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
+          "description": "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where payment_id is the id of the deposit the award request's sender_auth signs, or of the direct deposit the payer funded, as 0x and 64 lowercase hex digits, quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it — recomputed by the verifier from the award request it received. The same holder key signing for a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards.",
           "minLength": 1
         },
         "domain": {

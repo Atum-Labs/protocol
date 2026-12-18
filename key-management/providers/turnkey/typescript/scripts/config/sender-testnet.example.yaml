@@ -8,7 +8,8 @@
 # destination, a per-chain reserve typed-data ALLOW binding the escrow domain and escrow, the
 # ed25519 raw allow, the raw-signing denies (batch form, KECCAK256/SHA256/NO_OP, 7702 delegation),
 # the per-chain approve-to-Permit2 ALLOW, zero-native-value DENY, gas/fee caps, and the Solana
-# program allowlist.
+# program allowlist. Optionally, per EVM chain, the two allows of an originator-executed direct
+# deposit (see `originatorDeposit` below).
 type: sender
 
 chains:
@@ -112,6 +113,50 @@ senderExtras:
   # stellarSigners:
   #   Stellar:
   #     - 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF' # PLACEHOLDER, the sub-org's Stellar account
+
+  # OPTIONAL. Lets the sender fund an originator-executed direct deposit on the listed EVM chains,
+  # where the wallet itself signs `approve(escrow, amount)` and then `escrow.directDeposit(input)`.
+  # Leave it out and the policy set is exactly the Permit2 set above. A chain not listed here gets
+  # nothing. For each listed chain it emits ALLOWs on SIGN_TRANSACTION_V2 (the zero-native-value
+  # DENY and the gas/fee caps apply to both):
+  #   allowApproveToEscrow          approve on an allowedTokens contract, spender one of the listed
+  #                                 escrows, amount <= maxAmount
+  #   allowDirectDepositToEscrow (<caip2>) [<n>]
+  #                                 ONE POLICY PER DESTINATION LENGTH: n is the calldata length in hex
+  #                                 chars of a canonical call (for example 906 for an EVM-asset
+  #                                 destination, 970 for a Solana-asset one), and each policy holds
+  #                                 only the destinations of that length. directDeposit (selector 0xf0028919) on a listed escrow, with the
+  #                                 token in allowedTokens, amount <= maxAmount, and the reserver,
+  #                                 releaser and destination in this chain's `reservers`,
+  #                                 `releasers` and `allowedDestinations` (the same lists the
+  #                                 Permit2 allow binds, so they must be set for the chain)
+  # The escrows listed here are their OWN list, independent of `escrows` above: the escrow that
+  # supports directDeposit can be a different deployment from the one the Permit2 path and the
+  # gateway's /v1/defaults name (on Moderato they differ), and naming one here never adds it to the
+  # Permit2 `spender` list. Take each from the deployment record and CHECK ITS BYTECODE has the
+  # directDeposit selector before listing it: this list is the contracts the sender may approve.
+  #
+  # `maxAmount` is REQUIRED: a decimal integer string in token base units, one number per chain for
+  # every token on it, applied to each approve and each deposit (not to their sum over time). The
+  # comparison is exact, not rounded. Only `nonce` and the deposit's `depositRequestHash` stay
+  # unbound; see "What the sender set does NOT bind" in scripts/PROVISIONING.md.
+  #
+  # Moderato (Tempo testnet) example. On staging-testnet, payment-gw GET
+  # /v1/defaults?chain_id=eip155:42431 names the OLDER escrow 0x0f875601504c9179562506afa34b2d084268869b
+  # (what `escrows` carries, and which has no directDeposit selector in its bytecode); the escrow
+  # below is the one in contracts/evm/deploy/README.md and testnet.env.example. CONFIRM which escrow
+  # the services will use for direct deposits before applying. To use it, add a
+  # `Moderato: { kind: evm, chainId: 'eip155:42431' }` chain and give Moderato its own `escrows`
+  # (the Permit2 escrow), `allowedTokens` (the token addresses the sender pays with on Moderato),
+  # `allowedDestinations`, `reservers` and `releasers` entries, pick a maxAmount, then uncomment:
+  #
+  # originatorDeposit:
+  #   Moderato:
+  #     escrows:
+  #       - '0x2db35C05D04F8bB21C602735C4FA9eEc932c2536'
+  #     maxAmount: '100000000' # 100 of a 6-decimal token; CHOOSE THIS, there is no default
+  #     refundUnreserved: true # optional: lets the wallet take back a deposit that was never reserved
+  #     # Keep an escrow listed while it holds unreserved deposits: removing it removes the refund allow.
 
   # Optional gas/fee DoS caps.
   evmCaps:

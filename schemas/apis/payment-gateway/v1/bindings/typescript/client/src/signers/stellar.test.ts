@@ -77,7 +77,7 @@ describe('raw Stellar signer', () => {
   });
 });
 
-// Turnkey's Stellar address format is unconfirmed, so every path fails closed.
+// This package has no Stellar signing path through Turnkey, so every path fails closed.
 describe('Turnkey Stellar signer (not supported yet)', () => {
   const cfg = {
     organizationId: 'org',

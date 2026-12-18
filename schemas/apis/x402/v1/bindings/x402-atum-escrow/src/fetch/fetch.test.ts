@@ -13,14 +13,13 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
-import { x402Client } from '@x402/core/client';
+import { x402Client, x402HTTPClient } from '@x402/core/client';
 import { encodePaymentRequiredHeader } from '@x402/core/http';
-import { x402ResourceServer } from '@x402/core/server';
 import type { PaymentPayload, PaymentRequired } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import { atumEscrowRequestId } from '../request-id';
-import { httpRequest, pricedRequirement } from '../server/test-support';
+import { payerClient, paymentRequiredFor, thrownBy } from '../server/test-support';
 import { PAYMENT_IDENTIFIER, toPaymentIdentifier } from '../payment-identifier';
 import { wrapFetchWithAtumPayment } from './index';
 
@@ -40,7 +39,7 @@ const serverConfig: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -100,26 +99,19 @@ const PAGE = 'GET /report';
 async function paymentRequired(
   declaredExtensions?: Record<string, unknown>,
 ): Promise<PaymentRequired> {
-  const scheme = new AtumEscrowServerScheme(serverConfig);
-  const server = new x402ResourceServer();
-  server.register(SOURCE_NETWORK, scheme);
-  // The scheme shapes each accept first, as x402's middleware would, so the 402 carries the
-  // corridor data a payer needs.
-  const accept = await pricedRequirement(scheme, atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-  return server.createPaymentRequiredResponse(
-    [accept],
-    { url: RESOURCE, method: 'GET' } as never,
-    undefined,
+  const built = await paymentRequiredFor(
+    new AtumEscrowServerScheme(serverConfig),
+    SOURCE_NETWORK,
+    atumEscrowPrice(serverConfig),
+    RESOURCE,
     declaredExtensions,
-    httpRequest(RESOURCE),
   );
+  return built.paymentRequired;
 }
 
 /** One long-lived client, exactly as an application would build it. */
 function longLivedClient(): x402Client {
-  const client = new x402Client();
-  client.register(
-    SOURCE_NETWORK,
+  return payerClient(
     new AtumEscrowClientScheme({
       signer: wallet,
       trust,
@@ -130,8 +122,8 @@ function longLivedClient(): x402Client {
         return () => (t += 1_500);
       })(),
     }),
+    SOURCE_NETWORK,
   );
-  return client;
 }
 
 /**
@@ -344,6 +336,53 @@ describe('wrapFetchWithAtumPayment — the client it wraps is left intact', () =
     await wrapFetchWithAtumPayment(fetch, client)(RESOURCE, {}, { paymentIdentifier: 'order-B' });
 
     expect(requestIdOf(paid[0]!)).not.toBe(requestIdOf(paid[1]!));
+  });
+});
+
+describe('wrapFetchWithAtumPayment — which clients it takes', () => {
+  it('pays through an x402HTTPClient', async () => {
+    const { fetch, paid } = fakeFetch(await paymentRequired());
+    const pay = wrapFetchWithAtumPayment(fetch, new x402HTTPClient(longLivedClient()));
+    await pay(RESOURCE, {}, { paymentIdentifier: 'order-4711' });
+    expect(paid).toHaveLength(1);
+  });
+
+  it('refuses an x402HTTPClient from another copy of @x402/core before any request', () => {
+    // Same methods, another class: what a second installed copy looks like.
+    class OtherCopy {
+      constructor(private readonly client: x402Client) {}
+      createPaymentPayload(required: PaymentRequired) {
+        return this.client.createPaymentPayload(required);
+      }
+      encodePaymentSignatureHeader() {
+        return {};
+      }
+    }
+    let requests = 0;
+    const fetch = async () => {
+      requests++;
+      return new Response('{}');
+    };
+    const err = thrownBy(() =>
+      wrapFetchWithAtumPayment(fetch, new OtherCopy(longLivedClient()) as never),
+    );
+    expect(err).toBeInstanceOf(TypeError);
+    expect(String(err)).toMatch(/install @x402\/core and @x402\/fetch at the same version/);
+    expect(requests).toBe(0);
+  });
+
+  it('pays through a plain x402Client from another copy', async () => {
+    const own = longLivedClient();
+    // A prototype of its own, so `instanceof x402Client` is false as it is across copies.
+    const foreign = {
+      createPaymentPayload: own.createPaymentPayload.bind(own),
+      getExtensions: () => own.getExtensions(),
+      handlePaymentResponse: own.handlePaymentResponse.bind(own),
+    };
+    const { fetch, paid } = fakeFetch(await paymentRequired());
+    const pay = wrapFetchWithAtumPayment(fetch, foreign as never);
+    await pay(RESOURCE, {}, { paymentIdentifier: 'order-4711' });
+    expect(paid).toHaveLength(1);
   });
 });
 

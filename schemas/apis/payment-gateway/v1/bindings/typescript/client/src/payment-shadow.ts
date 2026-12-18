@@ -22,12 +22,16 @@ export type { DepositRequestHashShadow };
  * `client.payments.submitPayment({ requestBody, ...submitPaymentShadow(shadow) })`.
  *
  * @param shadow - what `depositRequestHashShadowOf` returns for the body as posted, or the shadow an
- *   x402 facilitator or MPP server hands its submitter. Absent sends neither.
+ *   x402 facilitator or MPP server hands its submitter. Absent names none, so a
+ *   `PaymentGatewayClient` sends its own (`sdk-ts`); `null` sends neither header, for a body whose
+ *   producer cannot vouch for a v2 and must not be counted as this SDK's.
  */
 export function submitPaymentShadow(
-  shadow: DepositRequestHashShadow | undefined,
+  shadow: DepositRequestHashShadow | null | undefined,
 ): Pick<SubmitPaymentData, 'xAtumProducer' | 'xAtumDepositRequestHashV2'> {
   if (shadow === undefined) return {};
+  // Present but unset: the client sends no headers of its own for it.
+  if (shadow === null) return { xAtumProducer: undefined };
   return {
     xAtumProducer: shadow.producer,
     ...(shadow.depositRequestHashV2 !== undefined && {
@@ -42,14 +46,38 @@ export function sdkPaymentShadow(paymentRequest: SubmitPaymentRequest): DepositR
 }
 
 /**
+ * The shadow of a payment request the gateway prepared (`POST /v1/payments/prepare`), as
+ * `prepare`: the producer that built it, whoever signs and submits it. It carries the
+ * `X-Atum-Deposit-Request-Hash-V2` the gateway sent with the prepared request, so the gateway
+ * compares its prepare output with what it receives, and only the producer when the response came
+ * without one, which the gateway reads as a body version 2 cannot hash. When the response was not
+ * seen it is `null`, which `submitPaymentShadow` sends as neither header: the producer alone would
+ * report a refusal that never happened, and the SDK's own shadow would name the wrong producer.
+ *
+ * @param prepared - what `preparePaymentOnServer` returned, or the header value kept from it:
+ *   a string, `null` for a response without one, or absent when the response was not seen.
+ */
+export function serverPreparedPaymentShadow(prepared: {
+  depositRequestHashV2?: string | null;
+}): DepositRequestHashShadow | null {
+  if (prepared.depositRequestHashV2 === undefined) return null;
+  return {
+    producer: 'prepare',
+    ...(prepared.depositRequestHashV2 !== null && {
+      depositRequestHashV2: prepared.depositRequestHashV2,
+    }),
+  };
+}
+
+/**
  * The `payments` service of a `PaymentGatewayClient`. `submitPayment` adds this SDK's shadow
- * ({@link sdkPaymentShadow}) to a call that names no `xAtumProducer`, so every payment the SDK
- * submits carries both headers. A call that names one, such as an x402 facilitator or MPP server
- * forwarding its own shadow, is sent as given.
+ * ({@link sdkPaymentShadow}) to a call that has no `xAtumProducer` key, so every payment the SDK
+ * submits carries both headers. A call that has the key, such as an x402 facilitator or MPP server
+ * forwarding its own shadow, or `submitPaymentShadow(null)` setting it unset, is sent as given.
  */
 export class ShadowingPaymentsService extends PaymentsService {
   override submitPayment(data: SubmitPaymentData): CancelablePromise<SubmitPaymentResponse> {
-    if (data.xAtumProducer !== undefined) return super.submitPayment(data);
+    if ('xAtumProducer' in data) return super.submitPayment(data);
     let shadow: DepositRequestHashShadow | undefined;
     try {
       shadow = sdkPaymentShadow(data.requestBody);

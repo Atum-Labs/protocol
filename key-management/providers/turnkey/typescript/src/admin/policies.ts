@@ -21,6 +21,12 @@ export interface PolicyDefinition {
   readonly consensus?: string;
   /** Human-readable note shown in the Turnkey console. */
   readonly notes?: string;
+  /**
+   * Names of live policies this one replaces, such as the per-chain copies a merged policy folds
+   * together. When this name is not live, an apply turns one of them into this policy in place, so
+   * the change needs no free slot. Not sent to Turnkey.
+   */
+  readonly supersedes?: readonly string[];
 }
 
 /**
@@ -188,10 +194,12 @@ export function derivePoliciesFromAllowlist(
 
   // Universal-oracle defense on secp256k1: deny `sign_raw_payload(s)` with `HASH_FUNCTION_NO_OP`.
   // NO_OP signs an arbitrary 32-byte digest as-is, so any caller who can present such a digest
-  // (e.g., a transaction hash) gets a usable signature.
+  // (e.g., a transaction hash) gets a usable signature. The condition names no chain, so every
+  // chain emits the same policy under one name and the caller's dedupe keeps a single copy.
   if (chain === 'evm' || chain === 'tron') {
     policies.push({
-      policyName: `denyNoOpHash (${context.chainId})`,
+      policyName: 'denyNoOpHash',
+      supersedes: [`denyNoOpHash (${context.chainId})`],
       effect: 'EFFECT_DENY',
       condition:
         "activity.type in ['ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2', 'ACTIVITY_TYPE_SIGN_RAW_PAYLOADS'] && activity.params.hash_function == 'HASH_FUNCTION_NO_OP'",
@@ -623,8 +631,19 @@ export async function deletePolicy(client: TurnkeyClient, policyId: string): Pro
 export interface PolicyPlan {
   /** Live policies whose name matches but whose content differs. Needs `update`. */
   readonly drifted: ReadonlyArray<{ name: string; diff: string }>;
+  /**
+   * Live policies an emitted policy takes over in place: its name is not live, and it `supersedes`
+   * this one. Needs `update`. They are not stale.
+   */
+  readonly converted: ReadonlyArray<{ from: TurnkeyPolicySummary; to: string; diff: string }>;
   /** Live policies absent from the emitted set. Needs `prune`. */
   readonly stale: readonly TurnkeyPolicySummary[];
+  /**
+   * The stale policies a live emitted policy already covers: it `supersedes` them and is either
+   * converted or live and unchanged. Apply deletes them right after the conversions, before any
+   * create, so taking over per-chain copies frees their slots for new policies.
+   */
+  readonly superseded: readonly TurnkeyPolicySummary[];
   /**
    * `<name> [replacing]` copies an interrupted replacement left, for an emitted policy `<name>`.
    * Not stale: apply deletes them itself once the real copy is live, with no flag needed.
@@ -636,13 +655,53 @@ export interface PolicyPlan {
    * everything by name, so a duplicate would be compared against only one of its copies.
    */
   readonly duplicateNames: readonly string[];
-  /** Most policies live at once while the apply runs: creates first count, and each replacement
-   * holds its temporary copy beside the old one. Stale policies go last, so they never lower it. */
+  /** Most policies live at once while the apply runs: creates count, in-place updates do not, and
+   * a replacement through a temporary copy holds it beside the old one. Superseded policies go
+   * before any create, so they lower it. Other stale policies go last, so they never do. */
   readonly peakCount: number;
+}
+
+/**
+ * Collapse same-name duplicates in an emitted set. They happen when a chain's gas or fee cap is set
+ * in both `allowlists` and `extras`, and when every chain emits the same `denyNoOpHash`. An exact
+ * duplicate keeps one copy and every name either copy supersedes. A same-name policy with other
+ * content is a config error, so it throws.
+ */
+export function dedupePolicies(policies: readonly PolicyDefinition[]): PolicyDefinition[] {
+  const byName = new Map<string, PolicyDefinition>();
+  for (const p of policies) {
+    const prev = byName.get(p.policyName);
+    if (!prev) {
+      byName.set(p.policyName, p);
+      continue;
+    }
+    if (
+      prev.effect !== p.effect ||
+      prev.condition !== p.condition ||
+      (prev.consensus ?? '') !== (p.consensus ?? '')
+    ) {
+      throw new Error(
+        `Config produces two different policies named "${p.policyName}". This usually means a ` +
+          `gas/fee cap is set in both "allowlists" and "extras" for the same chain, so keep it in ` +
+          `one place. Conflicting conditions:\n  A: ${prev.condition}\n  B: ${p.condition}`,
+      );
+    }
+    const supersedes = [...new Set([...(prev.supersedes ?? []), ...(p.supersedes ?? [])])];
+    if (supersedes.length > 0) byName.set(p.policyName, { ...prev, supersedes });
+  }
+  return [...byName.values()];
 }
 
 /** Turnkey refuses `create_policy` past this many per org: "Exceeded maximum number of policies: 100". */
 export const TURNKEY_MAX_POLICIES = 100;
+
+/**
+ * Whether `next` can overwrite `prev` with one update activity. An update that omits the consensus
+ * keeps the old one, so a consensus that must go is replaced through a temporary copy instead.
+ */
+function canUpdateInPlace(prev: TurnkeyPolicySummary, next: PolicyDefinition): boolean {
+  return !prev.consensus || Boolean(next.consensus);
+}
 
 /**
  * Compare the emitted set against what is live, in both directions.
@@ -656,6 +715,13 @@ export function planPolicyChanges(
   existing: readonly TurnkeyPolicySummary[],
   policies: readonly PolicyDefinition[],
 ): PolicyPlan {
+  const seen = new Set<string>();
+  for (const p of policies) {
+    if (seen.has(p.policyName)) {
+      throw new Error(`The emitted set names ${p.policyName} twice. Dedupe it before applying.`);
+    }
+    seen.add(p.policyName);
+  }
   const existingByName = new Map(existing.map((p) => [p.policyName, p]));
   const drifted: Array<{ name: string; diff: string }> = [];
   for (const p of policies) {
@@ -669,34 +735,67 @@ export function planPolicyChanges(
   }
   const emittedNames = new Set(policies.map((p) => p.policyName));
   const replacementNames = new Set(policies.map((p) => replacementName(p.policyName)));
+  // Each emitted policy whose name is not live takes over the first live policy it supersedes,
+  // when that one has the same effect and is not itself emitted.
+  const converted: Array<{ from: TurnkeyPolicySummary; to: string; diff: string }> = [];
+  const claimed = new Set<string>();
+  for (const p of policies) {
+    if (existingByName.has(p.policyName)) continue;
+    for (const name of p.supersedes ?? []) {
+      const from = existingByName.get(name);
+      if (!from || claimed.has(name) || emittedNames.has(name)) continue;
+      if (from.effect !== p.effect || !canUpdateInPlace(from, p)) continue;
+      claimed.add(name);
+      converted.push({ from, to: p.policyName, diff: formatPolicyDiff(from, p) });
+      break;
+    }
+  }
   const leftovers = existing.filter((p) => replacementNames.has(p.policyName));
+  // By id: a name can have several live copies, and only the converted one is taken over.
+  const convertedIds = new Set(converted.map((c) => c.from.policyId));
   const stale = existing.filter(
-    (p) => !emittedNames.has(p.policyName) && !replacementNames.has(p.policyName),
+    (p) =>
+      !emittedNames.has(p.policyName) &&
+      !replacementNames.has(p.policyName) &&
+      !convertedIds.has(p.policyId),
   );
+  const driftedNames = new Set(drifted.map((d) => d.name));
+  const coveredNames = new Set(
+    policies
+      .filter((p) =>
+        existingByName.has(p.policyName)
+          ? !driftedNames.has(p.policyName)
+          : converted.some((c) => c.to === p.policyName),
+      )
+      .flatMap((p) => p.supersedes ?? []),
+  );
+  const superseded = stale.filter((p) => coveredNames.has(p.policyName));
   const copies = new Map<string, number>();
   for (const p of existing) copies.set(p.policyName, (copies.get(p.policyName) ?? 0) + 1);
   const duplicateNames = [...copies].filter(([, n]) => n > 1).map(([name]) => name);
-  // Walk the apply order: a new name adds one, a replacement first clears its own leftover, then
-  // briefly holds the temporary copy, and nets to zero.
-  const driftedNames = new Set(drifted.map((d) => d.name));
+  // Walk the apply order: conversions add none, superseded policies then go, a new name adds one,
+  // an in-place update adds none, and a replacement first clears its own leftover, then briefly
+  // holds the temporary copy, and nets to zero.
+  const convertedNames = new Set(converted.map((c) => c.to));
   const leftoverNames = new Set(leftovers.map((p) => p.policyName));
-  let live = existing.length;
-  let peakCount = live;
+  let peakCount = existing.length;
+  let live = existing.length - superseded.length;
   for (const p of policies) {
-    if (!existingByName.has(p.policyName)) {
-      peakCount = Math.max(peakCount, ++live);
-    } else if (driftedNames.has(p.policyName)) {
+    const prev = existingByName.get(p.policyName);
+    if (!prev) {
+      if (!convertedNames.has(p.policyName)) peakCount = Math.max(peakCount, ++live);
+    } else if (driftedNames.has(p.policyName) && !canUpdateInPlace(prev, p)) {
       if (leftoverNames.has(replacementName(p.policyName))) live--;
       peakCount = Math.max(peakCount, live + 1);
     }
   }
-  return { drifted, stale, leftovers, duplicateNames, peakCount };
+  return { drifted, converted, stale, superseded, leftovers, duplicateNames, peakCount };
 }
 
 export interface ApplyPoliciesOptions {
   readonly organizationId: string;
-  /** Replace policies whose content drifted, through a temporary copy. Off by default, so drift
-   * fails loudly and the operator reviews the diff first. */
+  /** Rewrite live policies whose content drifted, and let an emitted policy take over a live one
+   * it supersedes. Off by default, so drift fails loudly and the operator reviews the diff first. */
   readonly update?: boolean;
   /**
    * Delete live policies that the emitted set no longer contains. Off by default, because
@@ -713,6 +812,8 @@ export interface ApplyPoliciesResult {
   readonly created: string[];
   readonly skippedUnchanged: string[];
   readonly replaced: ReadonlyArray<{ name: string; oldPolicyId: string; newPolicyId: string }>;
+  /** Live policies an emitted policy took over in place, under the emitted name. */
+  readonly converted: ReadonlyArray<{ from: string; to: string; policyId: string }>;
   /** Live policies absent from the emitted set, deleted when `prune` is set. */
   readonly pruned: ReadonlyArray<{ name: string; policyId: string }>;
   /** `[replacing]` copies an interrupted replacement left, deleted once the real copy is live. */
@@ -721,10 +822,12 @@ export interface ApplyPoliciesResult {
 
 /**
  * Push a derived policy set to Turnkey with content-drift detection by `policyName`:
+ *   - missing name, superseding a live policy → that policy is updated in place into it
  *   - missing name        → create
  *   - same effect+condition+consensus → skip (true idempotency)
  *   - drift, no `--update` → fail with diff
- *   - drift, with `--update` → replace through a temporary copy, so the policy is never absent
+ *   - drift, with `--update` → update in place, one activity, so the policy is never absent; a
+ *     consensus that must go is replaced through a temporary copy instead
  *   - `[replacing]` copy an interrupted run left → deleted once the real copy is live
  * `notes` is compared as cosmetic-only.
  */
@@ -738,6 +841,7 @@ export async function applyPolicies(
   const created: string[] = [];
   const skippedUnchanged: string[] = [];
   const replaced: Array<{ name: string; oldPolicyId: string; newPolicyId: string }> = [];
+  const convertedResult: Array<{ from: string; to: string; policyId: string }> = [];
   const pruned: Array<{ name: string; policyId: string }> = [];
   const clearedLeftovers: Array<{ name: string; policyId: string }> = [];
 
@@ -745,7 +849,8 @@ export async function applyPolicies(
   // emit, so they are decided BEFORE anything is written. Deciding them afterwards meant a run
   // that ends in an error had already created policies, and with `prune` had already deleted
   // live ones, leaving the sub-org changed in both directions with no result to report.
-  const { drifted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(existing, policies);
+  const { drifted, converted, stale, superseded, leftovers, duplicateNames, peakCount } =
+    planPolicyChanges(existing, policies);
   // Live policies are keyed by name below, so with two copies of an emitted name only one is seen:
   // the other is neither drifted nor stale, and a DENY fix could silently not take effect.
   const emitted = new Set(policies.map((p) => p.policyName));
@@ -774,11 +879,14 @@ export async function applyPolicies(
         `or reconcile the config if they are policies this set should still emit.`,
     );
   }
-  if (drifted.length > 0 && !options.update) {
-    const detail = drifted.map((d) => `  - ${d.name}:\n${indent(d.diff, '      ')}`).join('\n');
+  if ((drifted.length > 0 || converted.length > 0) && !options.update) {
+    const detail = [
+      ...drifted.map((d) => `  - ${d.name}:\n${indent(d.diff, '      ')}`),
+      ...converted.map((c) => `  - ${c.from.policyName} → ${c.to}:\n${indent(c.diff, '      ')}`),
+    ].join('\n');
     throw new Error(
-      `Content drift detected on ${drifted.length} polic${drifted.length === 1 ? 'y' : 'ies'}. ` +
-        `Re-run with --update to replace them through a temporary copy, or fix the existing policy in the Turnkey console.\n${detail}`,
+      `Content drift detected on ${drifted.length + converted.length} polic${drifted.length + converted.length === 1 ? 'y' : 'ies'}. ` +
+        `Re-run with --update to rewrite them in place, or fix the existing policy in the Turnkey console.\n${detail}`,
     );
   }
 
@@ -794,17 +902,35 @@ export async function applyPolicies(
   // Consume the plan rather than recomputing the comparison: two copies of the predicate would
   // drift apart and a policy could be pre-approved as clean here yet take the recreate branch.
   const driftedNames = new Set(drifted.map((d) => d.name));
+  const convertedByName = new Map(converted.map((c) => [c.to, c.from]));
   const leftoverByName = new Map(leftovers.map((p) => [p.policyName, p]));
   const clearLeftover = async (leftover: TurnkeyPolicySummary) => {
     await deletePolicy(client, leftover.policyId);
     clearedLeftovers.push({ name: leftover.policyName, policyId: leftover.policyId });
     leftoverByName.delete(leftover.policyName);
   };
+  // Conversions first, then the copies they cover, so the slots those copies held are free before
+  // the first create.
+  for (const c of converted) {
+    const p = policies.find((q) => q.policyName === c.to)!;
+    await updatePolicyRaw(client, c.from.policyId, p);
+    convertedResult.push({ from: c.from.policyName, to: p.policyName, policyId: c.from.policyId });
+  }
+  const supersededIds = new Set(superseded.map((p) => p.policyId));
+  for (const p of superseded) {
+    await deletePolicy(client, p.policyId);
+    pruned.push({ name: p.policyName, policyId: p.policyId });
+  }
   for (const p of policies) {
     const prev = existingByName.get(p.policyName);
     if (prev) {
       if (!driftedNames.has(p.policyName)) {
         skippedUnchanged.push(p.policyName);
+        continue;
+      }
+      if (canUpdateInPlace(prev, p)) {
+        await updatePolicyRaw(client, prev.policyId, p);
+        replaced.push({ name: p.policyName, oldPolicyId: prev.policyId, newPolicyId: prev.policyId });
         continue;
       }
       // Keep a copy live at every step: a missing DENY admits what it fenced, a missing ALLOW
@@ -819,6 +945,7 @@ export async function applyPolicies(
       created.push(newId);
       continue;
     }
+    if (convertedByName.has(p.policyName)) continue;
     const id = await createPolicyRaw(client, p);
     created.push(id);
   }
@@ -828,16 +955,42 @@ export async function applyPolicies(
 
   // Deletions last, so the narrow replacements are already live before the broad allow goes.
   for (const p of stale) {
+    if (supersededIds.has(p.policyId)) continue;
     await deletePolicy(client, p.policyId);
     pruned.push({ name: p.policyName, policyId: p.policyId });
   }
 
-  return { created, skippedUnchanged, replaced, pruned, clearedLeftovers };
+  return { created, skippedUnchanged, replaced, converted: convertedResult, pruned, clearedLeftovers };
 }
 
 /** The name a drifted policy's new copy holds while the old copy is deleted. */
 export function replacementName(policyName: string): string {
   return `${policyName} [replacing]`;
+}
+
+/** Rewrite a live policy in one activity, so it is never absent. Callers check `canUpdateInPlace`. */
+async function updatePolicyRaw(
+  client: TurnkeyClient,
+  policyId: string,
+  p: PolicyDefinition,
+): Promise<void> {
+  const result = await client.executeActivity<{ updatePolicyResultV2: { policyId: string } }>(
+    'ACTIVITY_TYPE_UPDATE_POLICY_V2',
+    'update_policy',
+    {
+      policyId,
+      policyName: p.policyName,
+      policyEffect: p.effect,
+      policyCondition: p.condition,
+      ...(p.consensus ? { policyConsensus: p.consensus } : {}),
+      ...(p.notes ? { policyNotes: p.notes } : {}),
+    },
+  );
+  if (result.updatePolicyResultV2?.policyId !== policyId) {
+    throw new Error(
+      `UPDATE_POLICY_V2 for "${p.policyName}" did not confirm policy ${policyId}: ${JSON.stringify(result)}`,
+    );
+  }
 }
 
 async function createPolicyRaw(client: TurnkeyClient, p: PolicyDefinition): Promise<string> {

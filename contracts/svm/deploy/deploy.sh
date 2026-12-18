@@ -187,6 +187,19 @@ case "$PROGRAMS" in
   escrow)                     ESCROW_ONLY=true; ok "PROGRAMS=escrow — the proxy at FP_ID is left as it is" ;;
   *) die "PROGRAMS='$PROGRAMS' must be unset or 'escrow'" ;;
 esac
+if [ "$ESCROW_ONLY" = false ] && grep -q 'pub predecessor_proxy:' "$SRC_DIR/programs/fulfillment_proxy/src/state.rs"; then
+  if [ -z "${FP_PREDECESSOR_ID:-}" ]; then
+    bad "FP_PREDECESSOR_ID is required for the v2 proxy"
+  elif [ "$FP_PREDECESSOR_ID" = "${FP_ID:-}" ]; then
+    bad "FP_PREDECESSOR_ID must differ from FP_ID"
+  elif ! solana program show "$FP_PREDECESSOR_ID" --url "$SOLANA_RPC_URL" >/dev/null 2>&1; then
+    bad "FP_PREDECESSOR_ID must name a deployed program"
+  elif [ "$(python3 "$HERE/read-protocol-config.py" --program "$FP_PREDECESSOR_ID" --url "$SOLANA_RPC_URL" --field size)" != 636 ]; then
+    bad "FP_PREDECESSOR_ID must have an initialized v4 proxy config"
+  else
+    ok "predecessor v4 config at $FP_PREDECESSOR_ID"
+  fi
+fi
 declare_id_of() { grep -ohE 'declare_id!\("[^"]+"\)' "$SRC_DIR/programs/$1/src/lib.rs" 2>/dev/null | sed 's/declare_id!("//;s/")//' | head -1; }
 # deploy.ts initializes whatever ESCROW_ID names, so it must be the escrow this run deploys.
 if [ -n "${ESCROW_ID:-}" ] && [ "$ESCROW_ID" != "$(declare_id_of escrow)" ]; then

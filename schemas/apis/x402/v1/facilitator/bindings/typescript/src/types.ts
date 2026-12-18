@@ -150,7 +150,7 @@ export interface components {
              *
              *     The x402 v2 specification's §9 codes: invalid_payload, invalid_payment_requirements and invalid_x402_version (answered 400); unsupported_scheme and invalid_network (200, for a scheme or network the facilitator does not serve); settlement_pending (200, not terminal: the payment may still settle); unexpected_settle_error (500, and on a 200 when a refusal named no reason). Atum's facilitator answers settlement_pending with an empty transaction, a departure from §9, which requires a non-empty one: do not reconcile a pending answer by transaction hash, and a client whose automatic pending retry waits for a hash does not retry. The answer names the payment in extensions.atum.paymentId, with a statusUrl to poll where one is configured; follow those for the outcome rather than asking the payer to pay again.
              *
-             *     Atum codes: settlement_failed (200, terminal; a terminal settlement does not prove nothing moved, so reconcile against extensions.atum.paymentId before acting; the x402 Go SDK (v2.24.0) also exports this string, with a generic meaning), settlement_not_accepted (200, the network declined to take the payment up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200, refused before anything was committed; retry after a short wait), and other codes from Atum's error catalog relayed from the network's own refusal of the payment, such as UNAUTHENTICATED.
+             *     Atum codes: settlement_failed (200, terminal; a terminal settlement does not prove nothing moved, so reconcile against extensions.atum.paymentId before acting; the x402 Go SDK (v2.24.0) also exports this string, with a generic meaning), settlement_not_accepted (200, the network declined to take the payment up, so nothing was created), AUTHORIZATION_UNAVAILABLE (200, refused before this attempt committed anything; retry after a short wait), and other codes from Atum's error catalog relayed from the network's own refusal of the payment, such as UNAUTHENTICATED. When the network refused the payment after creating it, the refusal can name that payment in extensions.atum.paymentId, with a statusUrl where one is configured; reconcile against it before the payer is asked to pay again. Except for settlement_not_accepted, a refusal that names no payment, including AUTHORIZATION_UNAVAILABLE, does not show that none was created, since another attempt for the same purchase may have created one: find it by the payload's paymentRequest.request_id, as the 500 answer describes, before asking the payer to pay again.
              *
              *     Free prose from the atum-escrow scheme, relayed from verification, naming the term of the payment at fault. Branch on the codes; display the prose.
              *
@@ -236,8 +236,9 @@ export interface components {
             scheme: string;
             /** @description CAIP-2 chain id. */
             network: string;
-            /** @description Per-kind detail; supported tokens for the network are listed here. */
+            /** @description Per-kind detail beyond scheme and network; the extension point for anything a kind adds. Absent when the facilitator publishes nothing for the kind. */
             extra?: {
+                /** @description The token addresses the facilitator accepts as a payment source on this network, sorted by byte order. Each entry is a bare address in the form PaymentRequirements.asset takes, so a client can copy it into asset unchanged; the kind's network supplies the chain, so an entry is not a CAIP-19 asset type. When tokens is absent, no list is published for the network; that does not mean no token is accepted. */
                 tokens?: string[];
             };
         };
@@ -506,7 +507,7 @@ export interface operations {
                 };
             };
             429: components["responses"]["EdgeRateLimited"];
-            /** @description A fault in the facilitator, answered in the settlement shape because x402 clients parse this route as one: success is false, errorReason is unexpected_settle_error, and transaction and network are empty. It is not a settlement outcome, and it says nothing about whether a payment was created. It names no payment, but on Atum's facilitator the payment the first attempt created can be found by the payload's paymentRequest.request_id, with the payment gateway's GET /v1/payments/resolve. A 404 there does not by itself show that no payment will be made. Confirm the first attempt's outcome before the payer is asked to pay again under a new idempotency key (the payment-identifier extension of the payment payload).
+            /** @description A fault in the facilitator, answered in the settlement shape because x402 clients parse this route as one: success is false, errorReason is unexpected_settle_error, and transaction and network are empty. It is not a settlement outcome. When the fault followed a payment the network created, the answer can name that payment in extensions.atum.paymentId, with a statusUrl to poll where one is configured, and no state; follow those for the outcome. An answer that names no payment says nothing about whether one was created: on Atum's facilitator the payment the first attempt created can be found by the payload's paymentRequest.request_id, with the payment gateway's GET /v1/payments/resolve. A 404 there does not by itself show that no payment will be made. Confirm the first attempt's outcome before the payer is asked to pay again under a new idempotency key (the payment-identifier extension of the payment payload).
              *      */
             500: {
                 headers: {
@@ -523,7 +524,7 @@ export interface operations {
             query?: {
                 /** @description Filter to a single CAIP-2 chain. */
                 chain?: string;
-                /** @description Filter to a token by symbol or CAIP-19 asset id. */
+                /** @description Filter by token. Accepts a symbol (case-insensitive), a CAIP-19 asset type, or a bare token address. A value longer than 200 bytes after percent-decoding matches no kind. A bare address is compared under the address rules of each kind's network, so the same address can match kinds on several networks. Only kinds that publish a token list can match; a kind without one is never kept. */
                 token?: string;
                 limit?: number;
                 offset?: number;

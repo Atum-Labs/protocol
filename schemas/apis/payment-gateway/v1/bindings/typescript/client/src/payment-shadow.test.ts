@@ -73,6 +73,13 @@ describe('PaymentGatewayClient payments.submitPayment', () => {
     });
   });
 
+  it('sends neither header for a null shadow, rather than the SDK default', async () => {
+    expect(await submitted({ requestBody: pr, ...submitPaymentShadow(null) })).toEqual({
+      'X-Atum-Producer': undefined,
+      'X-Atum-Deposit-Request-Hash-V2': undefined,
+    });
+  });
+
   it('sends a shadow the caller names as given', async () => {
     const named = submitPaymentShadow({ producer: 'mppx', depositRequestHashV2: '0xab' });
     expect(await submitted({ requestBody: pr, ...named })).toEqual({

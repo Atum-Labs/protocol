@@ -12,7 +12,11 @@
  *
  * Idempotent by policy name with content-drift detection: a policy whose name exists with the
  * SAME effect+condition is skipped; a drifted one FAILS the run unless `--update` is passed, in
- * which case it is replaced through a temporary copy so it is never absent. Always dry-run first.
+ * which case it is updated in place so it is never absent. Always dry-run first.
+ *
+ * A settler set merges several per-EVM-chain families into one policy each (mergeEvmChainPolicies).
+ * On a sub-org that still holds the per-chain copies, `--update` turns one copy of each family into
+ * the merged policy in place and `--prune` deletes the rest, so the run needs no free slot.
  *
  * Reconciliation runs both ways. A live policy the emitted set no longer contains FAILS the run
  * unless `--prune` is passed. That matters because a policy set is only as tight as its widest
@@ -43,16 +47,12 @@ import { parse as parseYaml } from 'yaml';
 
 import {
   applyPolicies,
+  dedupePolicies,
   assertCowswapHookFencesPrunable,
   listPolicies,
   planPolicyChanges,
-  buildDenyApproveToNonAllowedSpenderEvm,
-  buildDenyApproveToNonAllowedSpenderTron,
-  buildExtrasPolicies,
   buildSenderPolicies,
-  buildSettlerRawPayloadPolicies,
   buildVerifierPolicies,
-  derivePoliciesFromAllowlist,
   parseCowswapHook,
   parseAgentUser,
   prepareSettlerUsers,
@@ -60,11 +60,9 @@ import {
   TURNKEY_MAX_POLICIES,
 } from '../src/admin';
 import type {
-  ChainEntry,
   CowswapHookConfig,
   PolicyDefinition,
   SenderExtras,
-  TurnkeyPolicyExtras,
   VerifierExtras,
 } from '../src/admin';
 import {
@@ -78,44 +76,10 @@ import {
 import type { TurnkeyClient } from '../src/client';
 import { assertNoRetiredContracts } from './retired-contracts';
 import { composeSenderExtras } from './sender-config';
-import { assertAllowanceGrantsFenced, toSigningPolicy } from './settler-config';
-import type { AllowlistCfg, ApproveDenyCfg } from './settler-config';
+import { assertAllowanceGrantsFenced } from './settler-config';
 import type { ChainCfg, SenderConfig } from './sender-config';
-
-interface SettlerConfig {
-  type: 'settler';
-  chains: Record<string, ChainCfg>;
-  /** Per-chain allow rules. A chain in `chains` may be omitted here to get extras/approveDeny
-   * only (no allowedTo/denyNoOpHash/maxNativeValue derived for it). */
-  allowlists: Record<string, AllowlistCfg>;
-  /** Optional spender denies on approve() and the other allowance grants, per chain key. */
-  approveDeny?: ApproveDenyCfg;
-  /** Optional recipient allowlists + gas/fee caps (buildExtrasPolicies). */
-  extras?: TurnkeyPolicyExtras;
-  /**
-   * Required per Stellar chain key: the settler's Stellar account(s), `G...` strkeys. The Stellar
-   * raw allow is scoped to them. Turnkey cannot parse Stellar transactions, so a Stellar chain has
-   * no `allowlists` fields to enforce server-side (see derivePoliciesFromAllowlist).
-   */
-  stellarSigners?: Record<string, string[]>;
-  /** Required when extras.allowedSplRecipients is set — per Solana chain key, the asset mints. */
-  solanaMints?: Record<string, string[]>;
-  /** Required. Per EVM chain key, the EIP-3009 token contracts; `{}` means no EIP-3009. */
-  transferWithAuthorizationTokens: Record<string, string[]>;
-  /**
-   * Required. The agent's API user. Apply refuses any other non-root user that `cowswapHook.users`
-   * does not list, since it would hold every settler ALLOW.
-   */
-  agentUser: { userId: string; userName: string };
-  /**
-   * Optional. Fenced API users on this wallet (the CoW Swap hook, a swap CLI) that sign CoW orders
-   * and nothing else, and per EVM chain the token pairs they may order.
-   */
-  cowswapHook?: {
-    users: Array<{ userId: string; userName: string }>;
-    chains: Record<string, { pairs: Array<{ sell: string; buy: string }> }>;
-  };
-}
+import { buildSettlerPolicySet, chainEntries } from './settler-policy-set';
+import type { SettlerConfig } from './settler-policy-set';
 
 interface VerifierConfig {
   type: 'verifier';
@@ -124,113 +88,6 @@ interface VerifierConfig {
 }
 
 type Config = SettlerConfig | SenderConfig | VerifierConfig;
-
-function chainEntries(chains: Record<string, ChainCfg>): ChainEntry[] {
-  return Object.entries(chains).map(([key, c]) => ({ key, kind: c.kind, chainId: c.chainId }));
-}
-
-/**
- * Collapse within-batch duplicates before handing the set to `applyPolicies`, which keys existing
- * policies by name but does NOT guard against the SAME name appearing twice in one input batch.
- * That happens on the settler path when a chain's gas/fee cap is set in BOTH `allowlists` and
- * `extras` (derivePoliciesFromAllowlist and buildExtrasPolicies emit the same policyName). Exact
- * duplicates (same effect+condition) collapse silently; a same-name/different-condition clash is a
- * config error, so we fail closed with a clear message rather than silently create two rules.
- */
-function dedupePolicies(policies: PolicyDefinition[]): PolicyDefinition[] {
-  const byName = new Map<string, PolicyDefinition>();
-  for (const p of policies) {
-    const prev = byName.get(p.policyName);
-    if (!prev) {
-      byName.set(p.policyName, p);
-      continue;
-    }
-    if (prev.effect !== p.effect || prev.condition !== p.condition) {
-      throw new Error(
-        `Config produces two different policies named "${p.policyName}". This usually means a ` +
-          `gas/fee cap is set in both "allowlists" and "extras" for the same chain — keep it in ` +
-          `one place. Conflicting conditions:\n  A: ${prev.condition}\n  B: ${p.condition}`,
-      );
-    }
-    // identical duplicate — drop
-  }
-  return [...byName.values()];
-}
-
-async function buildSettlerPolicies(
-  cfg: SettlerConfig,
-  settlerEvmSelfAddress: string,
-  cowswapHook: CowswapHookConfig | undefined,
-): Promise<PolicyDefinition[]> {
-  const out: PolicyDefinition[] = [];
-  // Non-transaction signing: identity and EIP-3009 typed data, Solana ed25519 raw signing, the
-  // KECCAK256 / NO_OP / SHA256, EIP-7702 and batch denies, and the CoW Swap hook user's fence.
-  out.push(
-    ...buildSettlerRawPayloadPolicies({
-      chains: chainEntries(cfg.chains),
-      transferWithAuthorizationTokens: cfg.transferWithAuthorizationTokens,
-      evmAddress: settlerEvmSelfAddress,
-      ...(cfg.stellarSigners ? { stellarSigners: cfg.stellarSigners } : {}),
-      ...(cowswapHook ? { cowswapHook } : {}),
-    }),
-  );
-
-  for (const [key, chain] of Object.entries(cfg.chains)) {
-    const allow = cfg.allowlists[key];
-    // A chain may be listed with NO allowlist entry when you only want extras/approveDeny on it
-    // (e.g. Tron with just a fee cap + TRC-20 recipient allowlist). Skip the derived allow/deny
-    // set for it; it still resolves its chainId for the extras/approveDeny blocks below.
-    if (!allow) {
-      console.log(`(chain "${key}" has no allowlists entry — emitting extras/approveDeny only)`);
-      continue;
-    }
-    // The self-send nonce-burn is always from the settler's own EOA, so every EVM chain uses the
-    // one address resolved from the sub-org's Turnkey wallet. Non-EVM chains never use it.
-    const selfAddress = chain.kind === 'evm' ? settlerEvmSelfAddress : undefined;
-    out.push(
-      ...derivePoliciesFromAllowlist(toSigningPolicy(allow), chain.kind, {
-        chainId: chain.chainId,
-        ...(selfAddress ? { selfAddress } : {}),
-      }),
-    );
-  }
-
-  for (const [key, ad] of Object.entries(cfg.approveDeny?.evm ?? {})) {
-    const chain = cfg.chains[key];
-    if (!chain) throw new Error(`approveDeny.evm references unknown chain key "${key}".`);
-    out.push(
-      buildDenyApproveToNonAllowedSpenderEvm({
-        chainId: chain.chainId,
-        tokenContractsHex: ad.tokenContractsHex,
-        allowedSpendersHex: ad.allowedSpendersHex,
-      }),
-    );
-  }
-  for (const [key, ad] of Object.entries(cfg.approveDeny?.tron ?? {})) {
-    const chain = cfg.chains[key];
-    if (!chain) throw new Error(`approveDeny.tron references unknown chain key "${key}".`);
-    out.push(
-      buildDenyApproveToNonAllowedSpenderTron({
-        chainId: chain.chainId,
-        tokenContractsBase58: ad.tokenContractsBase58,
-        allowedSpendersHex: ad.allowedSpendersHex,
-      }),
-    );
-  }
-
-  if (cfg.extras) {
-    const chainKeyToChainId: Record<string, string> = {};
-    for (const [key, c] of Object.entries(cfg.chains)) chainKeyToChainId[key] = c.chainId;
-    out.push(
-      ...(await buildExtrasPolicies(cfg.extras, {
-        chainKeyToChainId,
-        solanaMintsByChainKey: cfg.solanaMints ?? {},
-      })),
-    );
-  }
-
-  return out;
-}
 
 /**
  * Resolve the sub-org's own EVM EOA from Turnkey. The settler wallet is one seed with a single
@@ -354,7 +211,8 @@ async function main() {
       console.log(`CoW Swap fenced user ${u.userName} (${u.userId}): exists, not root, name unique`);
     }
     console.log('No other non-root user in the sub-org.');
-    policies = dedupePolicies(await buildSettlerPolicies(cfg, evmSelfAddress, cowswapHook));
+    // One policy per merged family instead of one per EVM chain, to stay under Turnkey's limit.
+    policies = await buildSettlerPolicySet(cfg, evmSelfAddress, cowswapHook);
   }
 
   console.log(`\n=== ${cfg.type} policies to apply (${policies.length}) → sub-org ${subOrg} ===`);
@@ -370,7 +228,10 @@ async function main() {
     // one question a dry run most needs to answer before a destructive flag is used.
     if (client) {
       const live = await listPolicies(client, subOrg);
-      const { drifted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(live, policies);
+      const { drifted, converted, stale, leftovers, duplicateNames, peakCount } = planPolicyChanges(
+        live,
+        policies,
+      );
       console.log(
         `\nLive policies: ${live.length}. Most live at once during this run: ${peakCount} of ` +
           `Turnkey's ${TURNKEY_MAX_POLICIES}.`,
@@ -409,6 +270,12 @@ async function main() {
         console.log(`\nWould need --update, ${drifted.length} live policy(ies) drifted:`);
         for (const d of drifted) console.log(`  - ${d.name}`);
       }
+      if (converted.length > 0) {
+        console.log(
+          `\nWould need --update, ${converted.length} live policy(ies) become a merged policy in place:`,
+        );
+        for (const c of converted) console.log(`  - ${c.from.policyName} → ${c.to}`);
+      }
       if (stale.length > 0) {
         // The real run checks this before pruning, so the preview does too: a refused prune
         // deletes nothing, and listing deletions would contradict it.
@@ -433,6 +300,7 @@ async function main() {
       }
       if (
         drifted.length === 0 &&
+        converted.length === 0 &&
         stale.length === 0 &&
         leftovers.length === 0 &&
         duplicateNames.length === 0
@@ -462,7 +330,17 @@ async function main() {
   }
   if (res.replaced.length) {
     console.log(`Replaced ${res.replaced.length} drifted:`);
-    for (const r of res.replaced) console.log(`  ${r.name}: ${r.oldPolicyId} → ${r.newPolicyId}`);
+    for (const r of res.replaced) {
+      console.log(
+        r.oldPolicyId === r.newPolicyId
+          ? `  ${r.name}: updated in place (${r.oldPolicyId})`
+          : `  ${r.name}: ${r.oldPolicyId} → ${r.newPolicyId}`,
+      );
+    }
+  }
+  if (res.converted.length) {
+    console.log(`Updated ${res.converted.length} in place into a merged policy:`);
+    for (const c of res.converted) console.log(`  ${c.from} → ${c.to} (${c.policyId})`);
   }
   if (res.clearedLeftovers.length) {
     console.log(`Deleted ${res.clearedLeftovers.length} temporary copy(ies) an interrupted replacement left:`);

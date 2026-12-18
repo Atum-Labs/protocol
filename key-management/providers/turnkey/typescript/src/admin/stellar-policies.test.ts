@@ -161,7 +161,7 @@ describe('verifier policy set with a Stellar chain', () => {
     expect(p.condition).toContain(`wallet_account.address in ['${G1}']`);
   });
 
-  it('still refuses to sign any transaction, which is what keeps a Stellar tx off this key', () => {
+  it('still denies SIGN_TRANSACTION, which does not cover a Stellar tx hash signed as a raw payload', () => {
     const out = buildVerifierPolicies(extras(), [STELLAR]);
     expect(out.find((x) => x.policyName === 'denySignTransaction')?.effect).toBe('EFFECT_DENY');
   });

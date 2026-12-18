@@ -10,6 +10,9 @@
 //         that deposit. It is bound to the escrow domain and the allowlisted escrows.
 //   - The only transaction the EVM/Tron wallet signs is `approve(Permit2, ...)`; token movement
 //     goes through Permit2 under the signed authorization.
+//   - Optionally, per EVM chain (`originatorDeposit`), the wallet also signs `approve(escrow, amount)`
+//     and `escrow.directDeposit(input)` transactions for an originator-executed direct deposit,
+//     and, when enabled, `escrow.refundUnreserved(input)` to take back one never reserved.
 //   - On Solana the sender signs raw ed25519 digests (the deposit's inner signature and an
 //     award's reserve) and broadcasts only the escrow delegate create/revoke transactions. The
 //     settler assembles and signs the deposit transaction.
@@ -23,6 +26,8 @@
 //     payer that is its own quote selector needs, the sender's key alone completes a deposit and
 //     names its settler and charge. That deposit never reaches the gateway, and once reserved
 //     only a release or refund signed by one of the chain's `releasers` ends it.
+//   - The optional originator-deposit allows leave `nonce` and `witness.depositRequestHash` of a
+//     directDeposit unbound, and cap each approve and each deposit but not their sum over time.
 //   - The Solana account is not bounded against a stolen key. A Solana transaction signature is
 //     raw ed25519 over the serialized message, so anyone holding the API key can produce one
 //     through the raw-payload allow without calling signTransaction, which is where the
@@ -51,6 +56,21 @@ export const TRON_PERMIT2 = {
 
 /** ERC-20 / TRC-20 transfer/approve selectors (4-byte function signatures). */
 const APPROVE_SELECTOR = '0x095ea7b3';
+
+/**
+ * Selector of `Escrow.directDeposit(DirectDepositInput)`, that is
+ * `directDeposit((address,uint256,uint256,(bytes32,string,address,address)))`. Read from the
+ * compiler-emitted ABI at contracts/evm/source/generated/abi/Escrow.json; sender-policies.test.ts
+ * recomputes it from that file, so an ABI change fails there rather than denying every deposit.
+ */
+const DIRECT_DEPOSIT_SELECTOR = '0xf0028919';
+
+/**
+ * Selector of `Escrow.refundUnreserved(RefundUnreservedInput)`, that is
+ * `refundUnreserved((bytes32,bytes32,bytes32,address,uint256,address,address))`. Read from the
+ * same compiled ABI and recomputed from it in sender-policies.test.ts.
+ */
+const REFUND_UNRESERVED_SELECTOR = '0x9c52c24f';
 
 /** The struct the sender signs. Anything else is a different authorization. */
 const PERMIT2_PRIMARY_TYPE = 'PermitWitnessTransferFrom';
@@ -237,6 +257,37 @@ export interface SenderExtras {
    * `chains:`, not here with an empty list.
    */
   readonly allowedDestinations: Readonly<Record<string, readonly string[]>>;
+  /**
+   * OPTIONAL, per EVM chain key: opt the sender into the originator-executed direct deposit, where
+   * the wallet itself calls `approve(escrow, amount)` and then `escrow.directDeposit(input)`
+   * instead of signing a Permit2 authorization. A chain without an entry here emits nothing new,
+   * so existing configs produce the same policy set as before.
+   *
+   * Each chain emits ALLOWs on `SIGN_TRANSACTION_V2`: one for approve to a listed escrow on an
+   * allowlisted token, and one `directDeposit` allow per ABI-encoded length of the destination
+   * (named `... [<length>]`; see `originatorDepositAllows`). The listed escrows are independent of
+   * `escrows`: the escrow that supports `directDeposit` may be a different deployment from the one
+   * the Permit2 path names, and naming one here never adds it to the Permit2 `spender` list.
+   *
+   * `maxAmount` is REQUIRED: the cap, in token base units, on both the approve amount and the
+   * deposit amount (one number per chain, whatever the token's decimals). The directDeposit allow
+   * also binds the token, `reservers`, `releasers` and `allowedDestinations` of the same chain, so
+   * those must be set for it, as the Permit2 allow already requires.
+   *
+   * `refundUnreserved: true` also emits `allowRefundUnreservedFromEscrow (<chain>)`, so the wallet
+   * can take back a direct deposit that was never reserved. See `originatorDepositAllows`. It lists
+   * the same escrows, so an escrow must stay listed while it holds unreserved deposits.
+   */
+  readonly originatorDeposit?: Readonly<
+    Record<
+      string,
+      {
+        readonly escrows: readonly string[];
+        readonly maxAmount: string;
+        readonly refundUnreserved?: boolean;
+      }
+    >
+  >;
   /** Permit2 address, if an EVM deployment ever diverges from the canonical CREATE2 one. */
   readonly permit2?: string;
   /** Atum's Solana escrow program ID, or several of them. Required if Solana is in the chain map.
@@ -275,6 +326,17 @@ export function buildSenderPolicies(
 ): PolicyDefinition[] {
   const policies: PolicyDefinition[] = [];
   const permit2Evm = lower(extras.permit2 ?? EVM_PERMIT2);
+
+  // A block for a chain that is not an EVM chain in this config would otherwise be ignored, and
+  // the operator would believe a direct deposit was enabled when nothing was emitted.
+  for (const key of Object.keys(extras.originatorDeposit ?? {})) {
+    if (!chains.some((c) => c.key === key && c.kind === 'evm')) {
+      throw new Error(
+        `Sender extras: originatorDeposit names "${key}", which is not an EVM chain in this ` +
+          `config, so it would emit nothing. Add the chain or remove the entry.`,
+      );
+    }
+  }
 
   // The Permit2 authorization, bound field by field: the only raw-payload signature the sender's
   // secp256k1 accounts produce. PAYLOAD_ENCODING_EIP712 lets Turnkey parse the struct and expose
@@ -339,6 +401,8 @@ export function buildSenderPolicies(
           'Allows ERC-20 approve(Permit2, amount) on allowlisted token contracts. Permit2 is ' +
           'the only legitimate approve spender for the sender flow.',
       });
+
+      policies.push(...originatorDepositAllows(chain, evmChainId, tokenList, extras));
 
       // Native value defense: sender never sends ETH. Default cap = 0 (deny any non-zero).
       policies.push({
@@ -616,6 +680,255 @@ function reserveWitnessTypedDataAllow(chain: ChainEntry, extras: SenderExtras): 
       "An award's reserve on an allowlisted escrow: names the settler and charge of a " +
       'deposit.',
   };
+}
+
+/**
+ * Calldata layout of the two transactions the originator-deposit allows match, as string indexes
+ * into `eth.tx.data` (`0x` + hex, so the selector is [0..10] and word k is [10+64k..74+64k]).
+ *
+ * approve(address,uint256) is all static: word 0 the spender, word 1 the amount.
+ *
+ * directDeposit(DirectDepositInput) is not: the input tuple holds a tuple that holds a string. The
+ * ABI places each dynamic member behind an offset the CALLER chooses, and the escrow decodes
+ * through those offsets, so a slice at a fixed index binds the field only if the offsets that lead
+ * to it are pinned too. The allow therefore pins all three offsets to the canonical encoding
+ * (input at 0x20, witness at 0x80 inside it, destination at 0x80 inside that) before it reads any
+ * member. With those pinned the layout below is the only layout the decoder can read.
+ * sender-policies.test.ts encodes real calldata with the compiled ABI and checks every index.
+ */
+const APPROVE_SPENDER = [34, 74] as const; // address in the low 20 bytes of word 0
+const APPROVE_AMOUNT = [74, 138] as const; // word 1
+const DD_INPUT_OFFSET = [10, 74] as const; // word 0: offset of `input`, must be 0x20
+const DD_TOKEN = [98, 138] as const; // input.token, address in the low 20 bytes of its word
+const DD_AMOUNT = [138, 202] as const; // input.amount
+const DD_WITNESS_OFFSET = [266, 330] as const; // input.depositWitness offset, must be 0x80
+const DD_DESTINATION_OFFSET = [394, 458] as const; // witness.destination offset, must be 0x80
+const DD_RESERVER = [482, 522] as const; // witness.reserver
+const DD_RELEASER = [546, 586] as const; // witness.releaser
+const DD_DESTINATION_START = 586; // destination length word, then its bytes padded to 32
+
+const wordHex = (n: bigint): string => n.toString(16).padStart(64, '0');
+const slice = (r: readonly [number, number]): string => `eth.tx.data[${r[0]}..${r[1]}]`;
+
+/**
+ * `maxAmount`, the per-chain cap in token base units, as a positive integer that fits a uint256.
+ * Refused rather than coerced: a cap that silently became 0 or NaN would deny every deposit, and
+ * one that silently became huge would cap nothing.
+ */
+function parseMaxAmount(value: unknown, chainKey: string): bigint {
+  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) {
+    throw new Error(
+      `Sender extras: originatorDeposit for chain "${chainKey}" needs maxAmount as a positive ` +
+        `decimal integer string in token base units (for example '100000000' for 100 of a 6-decimal ` +
+        `token), got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}. Without it the approve amount would be uncapped.`,
+    );
+  }
+  const n = BigInt(value);
+  if (n >= 1n << 256n) {
+    throw new Error(
+      `Sender extras: originatorDeposit.maxAmount ${value} on chain "${chainKey}" does not fit a uint256.`,
+    );
+  }
+  return n;
+}
+
+/**
+ * A condition clause that is true exactly when the uint256 word at `range` is <= `cap`.
+ *
+ * The policy language has no numeric comparison on calldata (slices are strings, and strings
+ * compare only with == and !=), so the comparison is done digit by digit on the 64-hex-digit word:
+ * the word is <= cap iff it equals cap, or it shares cap's leading digits and has a smaller digit
+ * at the first place they differ. Each such place is one disjunct. A short word, or one that is not
+ * lowercase hex, matches none of them, and an ALLOW that matches nothing signs nothing.
+ */
+function hexAtMost(range: readonly [number, number], cap: bigint): string {
+  const hex = wordHex(cap);
+  const start = range[0];
+  const parts = [`${slice(range)} == '${hex}'`];
+  for (let i = 0; i < 64; i++) {
+    const d = parseInt(hex[i]!, 16);
+    if (d === 0) continue;
+    const smaller = Array.from({ length: d }, (_, k) => `'${k.toString(16)}'`).join(', ');
+    const digit = `eth.tx.data[${start + i}..${start + i + 1}] in [${smaller}]`;
+    parts.push(
+      i === 0
+        ? `(${digit})`
+        : `(eth.tx.data[${start}..${start + i}] == '${hex.slice(0, i)}' && ${digit})`,
+    );
+  }
+  return `(${parts.join(' || ')})`;
+}
+
+/**
+ * The ALLOWs of an originator-executed direct deposit on one EVM chain, or none when the chain has
+ * no `originatorDeposit` entry: `allowApproveToEscrow (<chain>)`, and one
+ * `allowDirectDepositToEscrow (<chain>) [<n>]` per distinct ABI-encoded length of an allowlisted
+ * destination, where n is the calldata length in hex chars (`0x` included) of a canonical call.
+ * Replacing the former single, unsuffixed `allowDirectDepositToEscrow (<chain>)` leaves that policy
+ * stale in an already-applied sub-org. It matches nothing the buckets do not also match, since it
+ * only ever matched calldata at least as long as its longest destination, but it is dead weight and
+ * should be pruned.
+ *
+ * They are built like `allowApproveToPermit2`: same activity and chain id, same allowed-token list
+ * on `eth.tx.to`, and the spender sliced from calldata at data[34..74]. The zero-native-value DENY
+ * and the gas and fee caps are emitted by the caller for the chain, are DENYs, and so apply to both.
+ *
+ * What the two allows bind:
+ *   approve         the token (`to`), the spender (a listed escrow), the amount (<= maxAmount)
+ *   directDeposit   the escrow (`to`), the token, the amount (<= maxAmount), `witness.reserver`,
+ *                   `witness.releaser` and `witness.destination` (the same lists the Permit2
+ *                   allow binds), with the three ABI offsets pinned so those slices are the fields
+ * Left unbound: `nonce`, `witness.depositRequestHash` and any bytes AFTER the destination. The
+ * language has no calldata length test (an out-of-range slice is an error, which cannot be told from
+ * a mismatch), so the length is only bounded below: a policy cannot match a call shorter than its
+ * destination slice end. The escrow's calldata decoder ignores bytes past the decoded input, so
+ * trailing bytes cannot change what is deposited. See PROVISIONING.md.
+ *
+ * Why the roles and destination must be bound. `reserve` needs the reserver's signature over the
+ * settler that is paid, and `release` needs the releaser's, both checked against the addresses in
+ * the deposit's witness (Escrow.sol `_verifyReserveSignature`, EscrowReserveLib.reserve,
+ * `_consumeActiveDeposit`). A `directDeposit` that named reserver and releaser accounts the key
+ * holder controls would let them reserve and release the funds to themselves.
+ *
+ * Why slices and not `contract_call_args`: that needs a Smart Contract Interface uploaded per
+ * contract, and extras-policies.ts records that it does not reliably fire (a clause that errors
+ * does not deny). Every clause here is on the ALLOW, which fails closed when it errors.
+ */
+function originatorDepositAllows(
+  chain: ChainEntry,
+  evmChainId: number,
+  tokenList: string,
+  extras: SenderExtras,
+): PolicyDefinition[] {
+  const entry = extras.originatorDeposit?.[chain.key];
+  if (entry === undefined) return [];
+
+  const listed = entry.escrows ?? [];
+  if (listed.length === 0) {
+    throw new Error(
+      `Sender extras: originatorDeposit for chain "${chain.key}" has no escrows. An allow that ` +
+        `names no escrow would match nothing, or tempt a wider one; remove the entry instead.`,
+    );
+  }
+  const maxAmount = parseMaxAmount(entry.maxAmount, chain.key);
+  // The direct-deposit escrows are their own list, not a subset of `escrows`: the escrow that
+  // supports `directDeposit` can be a different deployment from the one the Permit2 path (and the
+  // gateway's /v1/defaults) names. They are validated, lowercased and deduped here and nowhere else
+  // read, so naming one cannot widen the Permit2 `spender` list, which stays exactly `escrows`.
+  const escrows = [...new Set(listed.map((e) => lower(assertEvmAddress(e, chain.key))))];
+
+  // The deposit allow reads the roles and the payee from the same lists the Permit2 allow binds,
+  // so the two paths cannot disagree about who may act at settlement. Empty lists throw, as there.
+  const roles = (
+    [
+      ['reservers', extras.reservers?.[chain.key] ?? []],
+      ['releasers', extras.releasers?.[chain.key] ?? []],
+    ] as const
+  ).map(([name, vals]) => {
+    if (vals.length === 0) {
+      throw new Error(
+        `Sender extras: originatorDeposit on chain "${chain.key}" needs ${name} for the same chain: ` +
+          `directDeposit carries the role in calldata, and an unbound ${name.slice(0, -1)} could ` +
+          `be an account the key holder controls.`,
+      );
+    }
+    return [...new Set(vals.map((v) => lower(assertEvmAddress(v, chain.key)).replace(/^0x/, '')))];
+  });
+  const [reservers, releasers] = roles as [string[], string[]];
+  const destinations = extras.allowedDestinations?.[chain.key] ?? [];
+  if (destinations.length === 0) {
+    throw new Error(
+      `Sender extras: originatorDeposit on chain "${chain.key}" needs allowedDestinations for the ` +
+        `same chain: directDeposit carries the payee in calldata.`,
+    );
+  }
+  quotedExact(destinations, chain.key); // same validation as the Permit2 allow: quote, '@', length
+  // One bucket per ABI-encoded length of the destination region. A slice that runs past the end of
+  // `eth.tx.data` is an evaluation error, and an ALLOW that errors does not match, so a single
+  // policy that ORed slices of different ends could never match a call shorter than its longest
+  // alternative (measured on staging-testnet: only calldata of 970 hex chars matched an allow whose
+  // alternatives ended at 842, 906 and 970). Inside a bucket every destination has the same end, so
+  // every slice of the policy is in range for exactly the calls it is meant to match.
+  const buckets = new Map<number, string[]>();
+  for (const d of new Set(destinations)) {
+    const bytes = Buffer.from(d, 'utf8');
+    const padded = bytes.toString('hex').padEnd(Math.ceil(bytes.length / 32) * 64, '0');
+    const tail = wordHex(BigInt(bytes.length)) + padded;
+    const end = DD_DESTINATION_START + tail.length;
+    buckets.set(end, [...(buckets.get(end) ?? []), tail]);
+  }
+
+  const base = `activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.chain_id == ${evmChainId}`;
+  const list = (xs: readonly string[]): string => xs.map((x) => `'${x}'`).join(', ');
+  const noPrefix = (xs: readonly string[]): string[] => xs.map((e) => e.replace(/^0x/, ''));
+  const tokensNoPrefix = tokenList.replace(/'0x/g, "'");
+  if (entry.refundUnreserved !== undefined && typeof entry.refundUnreserved !== 'boolean') {
+    throw new Error(
+      `Sender extras: originatorDeposit.refundUnreserved on chain "${chain.key}" must be true or ` +
+        `false, got ${JSON.stringify(entry.refundUnreserved)}.`,
+    );
+  }
+  // refundUnreserved pays the deposit back to msg.sender, the depositor, and only while it is not
+  // reserved, so the escrow and the selector are all it needs. Binding the token or the roles would
+  // strand a deposit made before one of those lists changed.
+  const refund: PolicyDefinition[] = entry.refundUnreserved
+    ? [
+        {
+          policyName: `allowRefundUnreservedFromEscrow (${chain.chainId})`,
+          effect: 'EFFECT_ALLOW',
+          condition:
+            `${base} && ` +
+            `eth.tx.to in [${list(escrows)}] && ` +
+            `eth.tx.data[0..10] == '${REFUND_UNRESERVED_SELECTOR}'`,
+          notes:
+            'Allows escrow.refundUnreserved(input) on the listed escrows only, so the sender can ' +
+            'take back its own direct deposit that was never reserved. The escrow pays the ' +
+            'depositor only.',
+        },
+      ]
+    : [];
+  return [
+    {
+      policyName: `allowApproveToEscrow (${chain.chainId})`,
+      effect: 'EFFECT_ALLOW',
+      condition:
+        `${base} && ` +
+        `eth.tx.to in [${tokenList}] && ` +
+        `eth.tx.data[0..10] == '${APPROVE_SELECTOR}' && ` +
+        `${slice(APPROVE_SPENDER)} in [${list(noPrefix(escrows))}] && ` +
+        hexAtMost(APPROVE_AMOUNT, maxAmount),
+      notes:
+        'Allows ERC-20 approve(escrow, amount) on allowlisted token contracts, for the listed ' +
+        `escrows only and for an amount of at most ${maxAmount} base units, so the sender can ` +
+        'fund an originator-executed direct deposit.',
+    },
+    ...[...buckets.entries()]
+      .sort(([x], [y]) => x - y)
+      .map(([end, tails]): PolicyDefinition => ({
+        // The bucket's name is its calldata length in hex chars (`0x` included): the length of a
+        // canonical call, which is also where its destination slice ends.
+        policyName: `allowDirectDepositToEscrow (${chain.chainId}) [${end}]`,
+        effect: 'EFFECT_ALLOW',
+        condition:
+          `${base} && ` +
+          `eth.tx.to in [${list(escrows)}] && ` +
+          `eth.tx.data[0..10] == '${DIRECT_DEPOSIT_SELECTOR}' && ` +
+          `${slice(DD_INPUT_OFFSET)} == '${wordHex(0x20n)}' && ` +
+          `${slice(DD_WITNESS_OFFSET)} == '${wordHex(0x80n)}' && ` +
+          `${slice(DD_DESTINATION_OFFSET)} == '${wordHex(0x80n)}' && ` +
+          `${slice(DD_TOKEN)} in [${tokensNoPrefix}] && ` +
+          `${hexAtMost(DD_AMOUNT, maxAmount)} && ` +
+          `${slice(DD_RESERVER)} in [${list(reservers)}] && ` +
+          `${slice(DD_RELEASER)} in [${list(releasers)}] && ` +
+          `eth.tx.data[${DD_DESTINATION_START}..${end}] in [${list(tails)}]`,
+        notes:
+          'Allows escrow.directDeposit(input) on the listed escrows only, for an allowlisted ' +
+          `token, an amount of at most ${maxAmount} base units, an allowlisted reserver and ` +
+          `releaser and one of ${tails.length} allowlisted destinations whose encoding ends at ` +
+          `${end}. nonce, depositRequestHash and any bytes after the destination are not bound.`,
+      })),
+    ...refund,
+  ];
 }
 
 /**

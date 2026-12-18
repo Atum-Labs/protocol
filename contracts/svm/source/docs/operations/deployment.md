@@ -203,6 +203,15 @@ The end-to-end drain + redeploy + re-init sequence is owned by atum-core's cutov
 (`CORE-2116-ESCROW-CUTOVER.md`). This note records the on-chain rationale — i.e. why no
 `realloc`/migration instruction exists in these programs.
 
+## Deploying the strict_fulfill_v2 proxy alongside its predecessor
+
+Use a fresh proxy address for `FP_ID` and set `FP_PREDECESSOR_ID` to the executable proxy already
+serving the target cluster. The deploy script checks the predecessor and verifies that the new
+668-byte config stores that address. Provision the allowlist and verify both proxy addresses in
+the settler and verifier configurations before routing payments to v2. Keep existing payments
+on their original proxy through retries and rollback. See
+[the predecessor marker check](../programs/fulfillment-proxy.md#quotes-paid-by-the-predecessor-deployment).
+
 ## Deployment Checklist
 
 ### Pre-Deployment

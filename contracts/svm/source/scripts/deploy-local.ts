@@ -639,7 +639,8 @@ async function initializeProtocols(
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // pauser
-        0 // default_admin_delay_seconds
+        0, // default_admin_delay_seconds
+        Keypair.generate().publicKey // This local deployment has no predecessor.
       )
       .accountsPartial({
         authority: authority.publicKey,
