@@ -51,17 +51,43 @@ func TestDirectDepositNotFound_IsAPublic409ThatKeepsTheRequestID(t *testing.T) {
 	}
 }
 
-// The payer is told that nothing happened and to fund the deposit first, never to take a deposit back:
-// a deposit that is there after all still pays this award.
-func TestDirectDepositNotFound_MessageSaysNothingHappenedAndToFundFirst(t *testing.T) {
+// The payer is told that nothing happened and to fund the deposit only if it has not yet, never to take a
+// deposit back: a deposit that is there after all still pays this award, and a second deposit under the
+// same deposit_nonce reverts, so "fund" alone would loop a payer that already funded another amount.
+func TestDirectDepositNotFound_MessageSaysNothingHappenedAndToFundOnlyOnce(t *testing.T) {
 	msg := strings.ToLower(catalog.Entries[directDepositNotFound].PublicMessage)
-	if !strings.Contains(msg, "nothing was awarded or charged") {
-		t.Errorf("public_message does not say that nothing was awarded or charged: %q", msg)
-	}
-	if !strings.Contains(msg, "fund the deposit") {
-		t.Errorf("public_message does not tell the payer to fund the deposit: %q", msg)
+	for _, want := range []string{
+		"nothing was awarded or charged",
+		"if you have not funded it yet, fund the deposit",
+		"do not fund again",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("public_message does not say %q: %q", want, msg)
+		}
 	}
 	if strings.Contains(msg, "take back") || strings.Contains(msg, "refund") {
 		t.Errorf("public_message tells the payer to take the deposit back, which this code must not do: %q", msg)
+	}
+}
+
+// The README splits the guidance: fund and resend only when nothing was funded yet; a payer that funded
+// another amount or took the deposit back must not fund again, since the escrow spends the nonce once.
+func TestDirectDepositNotFound_READMENeverTellsAPayerThatFundedToFundAgain(t *testing.T) {
+	const heading = "An award whose direct deposit is not in the escrow yet"
+	lines, found := readmeSection(t, heading)
+	if !found {
+		t.Fatalf("README has no heading %q", heading)
+	}
+	section := strings.Join(lines, " ")
+	for _, want := range []string{
+		"**Not funded yet, or funded a moment ago:**",
+		"**Already funded a different amount, or took the deposit back:** do not fund again.",
+		"`NonceAlreadyUsed`",
+		"`refundUnreserved`",
+		"new `deposit_nonce`",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("README section %q does not say %q: %q", heading, want, section)
+		}
 	}
 }

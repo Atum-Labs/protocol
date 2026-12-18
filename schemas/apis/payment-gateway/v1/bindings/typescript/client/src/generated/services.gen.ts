@@ -662,9 +662,13 @@ awarded, and its payment is listed on the quote request's status.
 \`IDEMPOTENCY_TERMS_MISMATCH\`: this \`request_id\` was already used for a different
 award or payment.
 \`DIRECT_DEPOSIT_NOT_FOUND\`: the quote request declares a direct deposit, and the escrow
-holds no deposit at the award's \`payment_id\` yet. Nothing was created. Fund the deposit
-of exactly the chosen quote's \`source_amount\`, wait until it is mined, and send the same
-award again.
+holds no deposit at the award's \`payment_id\` yet. Nothing was created. If you have not
+funded it yet, fund the deposit of exactly the chosen quote's \`source_amount\`, wait until
+it is mined, and send the same award again. If you already funded a different amount
+under this quote request, or took the deposit back, do not fund again: the escrow takes
+one deposit per payer and \`deposit_nonce\`. Award another open quote whose
+\`source_amount\` is what you funded, or take the deposit back with \`refundUnreserved\`
+and open a new quote request with a new \`deposit_nonce\`.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
