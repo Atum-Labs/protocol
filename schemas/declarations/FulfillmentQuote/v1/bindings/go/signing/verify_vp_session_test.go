@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,21 +193,23 @@ func TestSessionTyped_NeverForADeclaredEnvelope(t *testing.T) {
 }
 
 // ecrecoverContract stands in for a contract wallet that accepts signatures by one key, as an
-// EIP-1271 module whose isValidSignature checks its authorised key does. It records every digest it is
-// asked about.
+// EIP-1271 module whose isValidSignature checks its authorised key does. Like one built on
+// ecrecover, it refuses a v of 0 or 1. It records every digest and signature it is asked about.
 type ecrecoverContract struct {
 	chain, address string
 	key            common.Address
 	answerErr      error
 	asked          [][32]byte
+	sigs           [][]byte
 }
 
 func (c *ecrecoverContract) VerifyContractSignature(_ context.Context, chain, contract string, digest [32]byte, sig []byte) (bool, error) {
 	c.asked = append(c.asked, digest)
+	c.sigs = append(c.sigs, slices.Clone(sig))
 	if c.answerErr != nil {
 		return false, c.answerErr
 	}
-	if chain != c.chain || !strings.EqualFold(contract, c.address) || len(sig) != 65 {
+	if chain != c.chain || !strings.EqualFold(contract, c.address) || len(sig) != 65 || (sig[64] != 27 && sig[64] != 28) {
 		return false, nil
 	}
 	recovered, err := lddataintegrity.RecoverSecp256k1Signer(digest[:], sig)
@@ -289,24 +292,45 @@ func jwsSignature(t *testing.T, signed []byte) []byte {
 	return sig
 }
 
-func TestContractHolder_RefusedWithoutTheHookOrTheOption(t *testing.T) {
-	holder, contract, opts := contractHolderCase(t)
+func TestContractHolder_RefusedWithoutTheHook(t *testing.T) {
+	holder, _, opts := contractHolderCase(t)
 	signed := signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder))
-
-	noHook := opts
-	noHook.ContractHolderSignature = nil
-	if _, err := VerifyVP(signed, noHook); !errors.Is(err, ErrVPSignerHolderMismatch) {
+	opts.ContractHolderSignature = nil
+	if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
 		t.Errorf("no hook: %v, want ErrVPSignerHolderMismatch", err)
 	}
+}
 
-	contract.asked = nil
-	noOption := opts
-	noOption.AcceptSessionPresentationTypedProof = false
-	if _, err := VerifyVP(signed, noOption); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Errorf("hook without the option: %v, want ErrVPSignerHolderMismatch", err)
+// A contract verifier without AcceptSessionPresentationTypedProof would never be asked, so every
+// contract holder would be refused as a mismatch and the caller would find out only from refused
+// sign-ins. VerifyVP refuses that configuration instead, for every presentation: an EOA's that
+// verifies without the contract verifier too, and without asking anything.
+func TestContractHolder_AVerifierWithoutTheOptionIsMisconfigured(t *testing.T) {
+	holder, contract, opts := contractHolderCase(t)
+	opts.AcceptSessionPresentationTypedProof = false
+	_, key := sessionKey(t)
+	eoa := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
+	eoaSigned := signSession(t, eoa, sessionSignOptions(eoa), rawDigestOf)
+	eoaOpts := vpHappyOpts(t, eoa)
+	if _, err := VerifyVP(eoaSigned, eoaOpts); err != nil {
+		t.Fatalf("EOA control without a contract verifier: %v", err)
+	}
+	eoaOpts.ContractHolderSignature = contract
+	for name, tc := range map[string]struct {
+		signed []byte
+		opts   VerifyVPOptions
+	}{
+		"contract holder": {signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder)), opts},
+		"EOA holder":      {eoaSigned, eoaOpts},
+	} {
+		_, err := VerifyVP(tc.signed, tc.opts)
+		if !errors.Is(err, ErrMalformedProof) || errors.Is(err, ErrVPSignerHolderMismatch) ||
+			!strings.Contains(err.Error(), "ContractHolderSignature is set without AcceptSessionPresentationTypedProof") {
+			t.Errorf("%s: %v; want the configuration refused", name, err)
+		}
 	}
 	if len(contract.asked) != 0 {
-		t.Errorf("hook consulted %d times without the option, want 0", len(contract.asked))
+		t.Errorf("contract asked %d times, want 0", len(contract.asked))
 	}
 }
 
@@ -388,5 +412,119 @@ func TestContractHolder_NeverForADeclaredEnvelope(t *testing.T) {
 	}
 	if len(contract.asked) != 0 {
 		t.Errorf("hook consulted %d times for a declared envelope, want 0", len(contract.asked))
+	}
+}
+
+// The contract is offered v as 27 or 28, whichever v the proof carries: an ecrecover-based
+// isValidSignature refuses a v of 0 or 1, though the verifier accepts the same signature with it.
+func TestContractHolder_OfferedVAs27Or28(t *testing.T) {
+	holder, contract, opts := contractHolderCase(t)
+	signed := signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder))
+	want := jwsSignature(t, signed)[64]
+	if want != 27 && want != 28 {
+		t.Fatalf("SignVP wrote v = %d, want 27 or 28", want)
+	}
+	for _, v := range []byte{want, want - 27} {
+		contract.sigs = nil
+		res, err := VerifyVP(withRecoveryByte(t, signed, v), opts)
+		if err != nil || !res.ContractHolder {
+			t.Errorf("proof v = %d: %v, want a verified contract holder", v, err)
+			continue
+		}
+		if len(contract.sigs) != 1 || contract.sigs[0][64] != want {
+			t.Errorf("proof v = %d: contract offered %v, want one signature with v = %d", v, contract.sigs, want)
+		}
+	}
+}
+
+// withRecoveryByte returns the presentation with its JWS signature's v set to v.
+func withRecoveryByte(t *testing.T, signed []byte, v byte) []byte {
+	t.Helper()
+	var env map[string]any
+	if err := json.Unmarshal(signed, &env); err != nil {
+		t.Fatal(err)
+	}
+	sig := jwsSignature(t, signed)
+	sig[64] = v
+	jws, err := lddataintegrity.BuildSecp256k1JWS(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["proof"].(map[string]any)["jws"] = jws
+	out, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// contractHolderVector is one row of contract-holder-vectors.json.
+type contractHolderVector struct {
+	Name    string `json:"name"`
+	Holder  string `json:"holder"`
+	Asked   bool   `json:"asked"`
+	Chain   string `json:"chain"`
+	Refused string `json:"refused"`
+}
+
+// acceptAll is a contract verifier that accepts every signature and records what it was asked.
+type acceptAll struct{ asked []string }
+
+func (a *acceptAll) VerifyContractSignature(_ context.Context, chain, contract string, _ [32]byte, _ []byte) (bool, error) {
+	a.asked = append(a.asked, chain+" "+contract)
+	return true, nil
+}
+
+// A contract verifier is asked only about a did:pkh:eip155:<chain id>:0x<address> holder, the
+// chain id a decimal with no leading zero. Any other holder, an eip155 account written another way
+// or an account on another chain, gets exactly the error it gets with no contract verifier, and the
+// verifier, which would accept anything, is never asked. The rows are shared with the TypeScript
+// suite.
+func TestContractHolder_AskedOnlyAboutAnEip155ContractHolder(t *testing.T) {
+	var table struct {
+		Rows []contractHolderVector `json:"rows"`
+	}
+	if err := json.Unmarshal(readFixture(t, "contract-holder-vectors.json"), &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Rows) == 0 {
+		t.Fatal("contract-holder-vectors.json has no rows")
+	}
+	refusals := map[string]error{
+		"signer_holder_mismatch": ErrVPSignerHolderMismatch,
+		"unsupported_namespace":  ErrUnsupportedProofType,
+	}
+	for _, row := range table.Rows {
+		t.Run(row.Name, func(t *testing.T) {
+			signed := signSession(t, row.Holder, sessionSignOptions(row.Holder), sessionDigestOf(row.Holder))
+			contract := &acceptAll{}
+			opts := sessionVerifyOptions(t, row.Holder)
+			opts.ContractHolderSignature = contract
+			res, err := VerifyVP(signed, opts)
+			if row.Asked {
+				_, contractAddress, _ := strings.Cut(strings.TrimPrefix(row.Holder, "did:pkh:"+row.Chain), ":")
+				if err != nil || !res.ContractHolder {
+					t.Fatalf("%v, want a verified contract holder", err)
+				}
+				if want := []string{row.Chain + " " + contractAddress}; !slices.Equal(contract.asked, want) {
+					t.Fatalf("asked %v, want %v", contract.asked, want)
+				}
+				return
+			}
+			want, ok := refusals[row.Refused]
+			if !ok {
+				t.Fatalf("unknown refusal %q", row.Refused)
+			}
+			if !errors.Is(err, want) {
+				t.Errorf("%v, want %v", err, want)
+			}
+			_, without := VerifyVP(signed, sessionVerifyOptions(t, row.Holder))
+			if err == nil || without == nil || err.Error() != without.Error() {
+				t.Errorf("with a contract verifier: %v; without one: %v; want the same refusal", err, without)
+			}
+			if len(contract.asked) != 0 {
+				t.Errorf("contract verifier asked %v, want never", contract.asked)
+			}
+		})
 	}
 }

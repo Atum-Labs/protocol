@@ -339,11 +339,21 @@ PaymentRequestEnvelope or a FulfillmentQuoteEnvelope.
 
 A contract wallet can be the holder. When no form's signer is the holder, a verifier that supplies
 `ContractHolderSignature` / `contractHolderSignature` asks whether the contract the holder names
-accepts the signature (EIP-1271), offering it the session typed digest and nothing else. It asks
-last, once the presentation's credentials have passed issuer trust and their own proofs, so a
+accepts the signature (EIP-1271), offering it the session typed digest and nothing else, and the
+signature with its `v` as 27 or 28, also where the proof carries 0 or 1. It asks last, once the
+presentation's credentials have passed issuer trust, their own proofs and the required types, so a
 presentation with no trusted credential never costs the verifier a contract call. The
 contract-holder fixtures name `did:pkh:eip155:1:0x000000000000000000000000000000000000c0de`, which
 no key derives to; the tests stand in for it with a verifier that accepts a signature by Hardhat #0.
+
+Only a `did:pkh:eip155:<chain id>:0x<40 hex digits>` holder, its chain id a decimal with no leading
+zero, is asked about: the shape a typed-data policy names a holder in. Any other holder, an eip155
+account written another way (`eip155:01`, `eip155:0x10b9`, an address without `0x` or with `0X`) or
+an account on another chain, is refused with exactly the error it gets with no contract verifier,
+and the contract is never asked. `contract-holder-vectors.json` lists these holders, which both
+suites sign for and verify with a contract verifier that accepts every signature. A contract
+verifier supplied without the session form accepted would never be asked, so both verifiers refuse
+that configuration for every presentation.
 
 | File | Holder | Signed by |
 |---|---|---|

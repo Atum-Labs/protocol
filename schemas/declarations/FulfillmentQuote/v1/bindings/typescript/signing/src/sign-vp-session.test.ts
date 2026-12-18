@@ -7,7 +7,12 @@ import { recoverSecp256k1Signer, sessionPresentationTypedDigest } from "@atum-la
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
 import { signSessionPresentationWithTypedDataSigner, signVPWithSigner, signVPWithTypedDataSigner } from "./sign-vp.js";
-import { ContractSignatureUnavailableError, verifyVP, type VerifyVPOptions } from "./verify-vp.js";
+import {
+  ContractSignatureUnavailableError,
+  verifyVP,
+  type ContractSignatureVerifier,
+  type VerifyVPOptions,
+} from "./verify-vp.js";
 import { W3C_VC_V1_CONTEXT_URL } from "./canonicalize.js";
 
 // The typed form of the session presentation, and contract wallets as its holder. Mirror of
@@ -244,17 +249,47 @@ describe("session presentation, contract wallet holder", () => {
     expect(recoverSecp256k1Signer(c.asked[0], sig).toLowerCase()).not.toBe(wallet.address.toLowerCase());
   });
 
-  it("is refused without the hook, and without the option the hook is never asked", async () => {
+  it("is refused without the hook", async () => {
     const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER))).rejects.toThrow();
+    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER))).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
+  });
+
+  // A hook without acceptSessionPresentationTypedProof would never be asked, so every contract holder
+  // would be refused as a mismatch and the caller would find out only from refused sign-ins. verifyVP
+  // refuses that configuration instead, for every presentation: an EOA's that verifies without the
+  // hook too, and without asking anything.
+  it("refuses a hook without the option as misconfigured, for every presentation", async () => {
     const c = contract();
-    await expect(
-      verifyVP(
-        signed as unknown as Record<string, unknown>,
-        verifyOptions(CONTRACT_HOLDER, { acceptSessionPresentationTypedProof: false, contractHolderSignature: c.verifier })
-      )
-    ).rejects.toThrow();
+    const noOption = { acceptSessionPresentationTypedProof: false, contractHolderSignature: c.verifier };
+    const eoa = (await rawSigned(EOA_HOLDER)) as unknown as Record<string, unknown>;
+    await expect(verifyVP(eoa, verifyOptions(EOA_HOLDER, { acceptSessionPresentationTypedProof: false }))).resolves.toBeDefined();
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
+    for (const [presentation, holder] of [
+      [signed as unknown as Record<string, unknown>, CONTRACT_HOLDER],
+      [eoa, EOA_HOLDER],
+    ] as const) {
+      await expect(verifyVP(presentation, verifyOptions(holder, noOption))).rejects.toThrow(
+        /contractHolderSignature is set without acceptSessionPresentationTypedProof/
+      );
+    }
     expect(c.asked).toHaveLength(0);
+  });
+
+  // A hook that isn't a function, null or an object with a method, would throw a TypeError when
+  // called, which would surface as ContractSignatureUnavailableError and read as retryable. It is a
+  // configuration error, refused before anything is verified.
+  it("refuses a hook that isn't a function as misconfigured, not unavailable", async () => {
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
+    for (const hook of [null, { verifyContractSignature: () => true }, "0xc0de"]) {
+      const err = await verifyVP(
+        signed as unknown as Record<string, unknown>,
+        verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: hook as unknown as ContractSignatureVerifier })
+      ).catch((e: unknown) => e);
+      expect(err).not.toBeInstanceOf(ContractSignatureUnavailableError);
+      expect((err as Error).message).toMatch(/contractHolderSignature must be a function/);
+    }
   });
 
   it("never asks the contract about a declared envelope", async () => {
@@ -274,6 +309,56 @@ describe("session presentation, contract wallet holder", () => {
     ).rejects.toThrow(/does not accept/);
   });
 
+  // The hook gets a copy of the digest: the verifier recovers the signer from its own afterwards, so
+  // a hook that writes over what it was given can't change the key the result reports.
+  it("offers the hook copies, so it can't change the signer reported", async () => {
+    const c = contract();
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
+    const res = await verifyVP(
+      signed as unknown as Record<string, unknown>,
+      verifyOptions(CONTRACT_HOLDER, {
+        contractHolderSignature: async (chain, address, digest, sig) => {
+          const ok = await c.verifier(chain, address, digest, sig);
+          digest.fill(0);
+          sig.fill(0);
+          return ok;
+        },
+      })
+    );
+    expect(res.contractHolder).toBe(true);
+    expect(res.signerAddress).toBe(wallet.address.toLowerCase());
+  });
+
+  // The hook is offered v as 27 or 28, whichever v the proof carries: an ecrecover-based
+  // isValidSignature refuses a v of 0 or 1, though the verifier accepts the same signature with it.
+  it("offers the hook v as 27 or 28, whichever v the proof carries", async () => {
+    const signed = (await signSessionPresentationWithTypedDataSigner(
+      credentials(CONTRACT_HOLDER),
+      wallet,
+      signOptions(CONTRACT_HOLDER)
+    )) as unknown as { proof: { jws: string } };
+    const [header, , sigPart] = signed.proof.jws.split(".");
+    const sig = Buffer.from(sigPart, "base64url");
+    const want = sig[64];
+    expect([27, 28]).toContain(want);
+    for (const v of [want, want - 27]) {
+      sig[64] = v;
+      const withV = { ...signed, proof: { ...signed.proof, jws: `${header}..${sig.toString("base64url")}` } };
+      const seen: number[] = [];
+      // Like an ecrecover-based isValidSignature, it refuses a v of 0 or 1.
+      const ecrecoverWallet = (_chain: string, _address: string, digest: Uint8Array, s: Uint8Array) => {
+        seen.push(s[64]);
+        return (s[64] === 27 || s[64] === 28) && recoverSecp256k1Signer(digest, s).toLowerCase() === wallet.address.toLowerCase();
+      };
+      const res = await verifyVP(
+        withV as unknown as Record<string, unknown>,
+        verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: ecrecoverWallet })
+      );
+      expect(res.contractHolder).toBe(true);
+      expect(seen).toEqual([want]);
+    }
+  });
+
   it("is unavailable, not invalid, when the contract can't be asked", async () => {
     const c = contract({ fail: true });
     const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
@@ -281,4 +366,54 @@ describe("session presentation, contract wallet holder", () => {
       verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier }))
     ).rejects.toBeInstanceOf(ContractSignatureUnavailableError);
   });
+});
+
+// A contract verifier is asked only about a did:pkh:eip155:<chain id>:0x<address> holder, the chain
+// id a decimal with no leading zero. Any other holder, an eip155 account written another way or an
+// account on another chain, gets exactly the error it gets with no contract verifier, and the
+// verifier, which would accept anything, is never asked. The rows are shared with the Go suite.
+describe("session presentation, which holders a contract verifier is asked about", () => {
+  const table = JSON.parse(
+    readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../../../conformance/fixtures/contract-holder-vectors.json"),
+      "utf-8"
+    )
+  ) as { rows: { name: string; holder: string; asked: boolean; chain?: string; refused?: string }[] };
+  const refusals: Record<string, RegExp> = {
+    signer_holder_mismatch: /VP signer\/holder mismatch/,
+    unsupported_namespace: /is not supported for secp256k1 VP holder binding/,
+  };
+
+  it("has rows", () => {
+    expect(table.rows.length).toBeGreaterThan(0);
+  });
+
+  for (const row of table.rows) {
+    it(row.name, async () => {
+      const signed = (await signSessionPresentationWithTypedDataSigner(
+        credentials(row.holder),
+        wallet,
+        signOptions(row.holder)
+      )) as unknown as Record<string, unknown>;
+      const asked: string[] = [];
+      const acceptAll = (chain: string, address: string) => {
+        asked.push(`${chain} ${address}`);
+        return true;
+      };
+      const withHook = verifyVP(signed, verifyOptions(row.holder, { contractHolderSignature: acceptAll }));
+      if (row.asked) {
+        const res = await withHook;
+        expect(res.contractHolder).toBe(true);
+        const address = row.holder.slice(`did:pkh:${row.chain}:`.length);
+        expect(asked).toEqual([`${row.chain} ${address}`]);
+        return;
+      }
+      const err = await withHook.catch((e: unknown) => e);
+      const without = await verifyVP(signed, verifyOptions(row.holder)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toMatch(refusals[row.refused ?? ""] ?? /no refusal named/);
+      expect((err as Error).message).toBe((without as Error).message);
+      expect(asked).toEqual([]);
+    });
+  }
 });

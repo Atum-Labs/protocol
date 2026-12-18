@@ -57,6 +57,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -361,14 +362,18 @@ type VerifyVPOptions struct {
 	AcceptSessionPresentationTypedProof bool
 
 	// ContractHolderSignature lets a contract wallet be the holder: when the
-	// holder is a did:pkh:eip155 account that no accepted form's signer matches,
-	// the verifier asks it whether that contract accepts the signature (EIP-1271
-	// isValidSignature) over the session typed digest. It is consulted only
-	// when AcceptSessionPresentationTypedProof is set and the presentation is
-	// undeclared, and it is only ever offered the session typed digest: never the
-	// raw digest, which carries no domain or holder a policy could read, and
-	// never another typed form. Nil, as everywhere but a session verifier, keeps
-	// a contract holder refused.
+	// holder is a did:pkh:eip155:<chain id>:0x<address> account that no
+	// accepted form's signer matches, the verifier asks it whether that
+	// contract accepts the signature (EIP-1271 isValidSignature) over the
+	// session typed digest. The chain id is a decimal with no leading zero and
+	// the address 0x and 40 hex digits; a holder written any other way is
+	// refused as a signer/holder mismatch without asking. It is consulted only
+	// when the presentation is undeclared, and it is only ever offered the
+	// session typed digest: never the raw digest, which carries no domain or
+	// holder a policy could read, and never another typed form. Nil, as
+	// everywhere but a session verifier, keeps a contract holder refused. Set
+	// without AcceptSessionPresentationTypedProof, VerifyVP refuses every
+	// presentation as misconfigured, since it would never be asked.
 	// Its call is bounded by Context, as the issuer key resolver's is.
 	ContractHolderSignature ContractSignatureVerifier
 }
@@ -376,8 +381,10 @@ type VerifyVPOptions struct {
 // ContractSignatureVerifier answers whether a contract wallet accepts a signature over a digest,
 // as EIP-1271's isValidSignature(digest, signature) does on the chain the holder names. chain is
 // the holder's CAIP-2 network ("eip155:<chain id>"), contract its 0x address as the holder DID
-// writes it, sig the 65-byte r || s || v the proof carries (v ∈ {27, 28}). A false answer refuses
-// the presentation; an error leaves it unverified (ErrVPContractSignatureUnavailable).
+// writes it, sig a copy of the 65-byte r || s || v the proof carries, with v always 27 or 28: a
+// proof whose v is 0 or 1 is offered as 27 or 28, as an ecrecover-based isValidSignature expects.
+// A false answer refuses the presentation; an error leaves it unverified
+// (ErrVPContractSignatureUnavailable).
 type ContractSignatureVerifier interface {
 	VerifyContractSignature(ctx context.Context, chain string, contract string, digest [32]byte, sig []byte) (bool, error)
 }
@@ -534,6 +541,12 @@ func VerifyVP(envelopeJSON []byte, opts VerifyVPOptions) (result VPResult, err e
 	}
 	if err := checkExtraContexts(opts); err != nil {
 		return VPResult{}, err
+	}
+	// A contract verifier is consulted only for the session typed form, so without it the verifier
+	// would never be asked and every contract holder would be refused as a mismatch. That is a
+	// misconfiguration, refused here rather than found from refused sign-ins.
+	if opts.ContractHolderSignature != nil && !opts.AcceptSessionPresentationTypedProof {
+		return VPResult{}, fmt.Errorf("VerifyVPOptions.ContractHolderSignature is set without AcceptSessionPresentationTypedProof, so it would never be asked: %w", ErrMalformedProof)
 	}
 
 	// Refused before any typed read. encoding/json matches a member name to a
@@ -741,11 +754,20 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	//
 	// When no form's signer is the holder, a session presentation's holder
 	// may still be a contract wallet that accepts the session-form signature
-	// (EIP-1271). Only the session typed digest is offered to it, and only
-	// after every local check below has passed.
+	// (EIP-1271). That is only ever a did:pkh:eip155 account written as
+	// contractHolderOf requires, whose signer simply didn't match: any other
+	// refusal (a holder on another chain, a malformed one) is returned as it
+	// is, as it would be without a contract verifier. Only the session typed
+	// digest is offered to the contract, and only after every local check
+	// below has passed.
 	mismatch := signerMatchesHolderSecp256k1(addr, envelope.Holder)
-	if mismatch != nil && (!session || opts.ContractHolderSignature == nil) {
-		return VPResult{}, mismatch
+	var contract contractHolderRef
+	if mismatch != nil {
+		ref, ok := contractHolderOf(envelope.Holder)
+		if !session || opts.ContractHolderSignature == nil || !errors.Is(mismatch, ErrVPSignerHolderMismatch) || !ok {
+			return VPResult{}, mismatch
+		}
+		contract = ref
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
@@ -762,7 +784,7 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	// credential for the holder can't make the verifier ask anything.
 	contractHolder := false
 	if mismatch != nil {
-		signer, err := verifyContractHolder(hash, signature, envelope, opts)
+		signer, err := verifyContractHolder(hash, signature, envelope, contract, opts)
 		if err != nil {
 			return VPResult{}, err
 		}
@@ -791,22 +813,42 @@ func undeclaredPresentation(types []string) bool {
 	return len(types) == 1 && types[0] == "VerifiablePresentation"
 }
 
+// contractHolderRef is the chain and contract a contract-wallet holder names.
+type contractHolderRef struct {
+	chain    string // CAIP-2, "eip155:<chain id>"
+	contract string // 0x and 40 hex digits, as the holder DID writes it
+}
+
+var (
+	contractHolderChainID = regexp.MustCompile(`^[1-9][0-9]*$`)
+	contractHolderAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+)
+
+// contractHolderOf reports the chain and contract a holder names when it can
+// be a contract wallet: a did:pkh:eip155:<chain id>:0x<address> account, its
+// chain id a decimal with no leading zero and its address 0x and 40 hex
+// digits, the shape a typed-data policy names a holder in. EIP-1271 is an EVM
+// contract interface, so a holder on another chain never is one. A chain id
+// such as "01" or "0x10b9", or an address without its 0x or with 0X, would
+// name the same account under a second spelling, which a contract verifier
+// could read as another chain or answer for unseen, so none of them is asked
+// about. Mirror of the TypeScript contractHolderOf.
+func contractHolderOf(holder string) (contractHolderRef, bool) {
+	seg, ok := splitDIDPKH(holder)
+	if !ok || !strings.EqualFold(seg[2], "eip155") ||
+		!contractHolderChainID.MatchString(seg[3]) || !contractHolderAddress.MatchString(seg[4]) {
+		return contractHolderRef{}, false
+	}
+	return contractHolderRef{chain: "eip155:" + seg[3], contract: seg[4]}, true
+}
+
 // verifyContractHolder asks opts.ContractHolderSignature whether the contract
 // the holder names accepts the signature over the session typed digest, and
-// returns the key that signed it. The holder must be a did:pkh:eip155 account:
-// EIP-1271 is an EVM contract interface. A false answer is the signer/holder
+// returns the key that signed it. A false answer is the signer/holder
 // mismatch it would have been; an error leaves the presentation unverified.
-func verifyContractHolder(hash HashResult, signature []byte, envelope *fqe.SchemaJson, opts VerifyVPOptions) (common.Address, error) {
-	seg, ok := splitDIDPKH(envelope.Holder)
-	if !ok || !strings.EqualFold(seg[2], "eip155") {
-		return common.Address{}, fmt.Errorf("holder %q is not an eip155 account, so it can't be a contract wallet: %w",
-			envelope.Holder, ErrVPSignerHolderMismatch)
-	}
-	if !common.IsHexAddress(seg[4]) {
-		return common.Address{}, fmt.Errorf("holder %q does not name a 0x address: %w", envelope.Holder, ErrVPSignerHolderMismatch)
-	}
-	if len(hash.ProofHash) != 32 || len(hash.DocHash) != 32 {
-		return common.Address{}, fmt.Errorf("session typed digest: hashes must be 32 bytes: %w", ErrMalformedProof)
+func verifyContractHolder(hash HashResult, signature []byte, envelope *fqe.SchemaJson, holder contractHolderRef, opts VerifyVPOptions) (common.Address, error) {
+	if len(hash.ProofHash) != 32 || len(hash.DocHash) != 32 || len(signature) != 65 {
+		return common.Address{}, fmt.Errorf("session typed digest: hashes must be 32 bytes and the signature 65: %w", ErrMalformedProof)
 	}
 	var proofHash, docHash [32]byte
 	copy(proofHash[:], hash.ProofHash)
@@ -816,13 +858,19 @@ func verifyContractHolder(hash HashResult, signature []byte, envelope *fqe.Schem
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	chain := strings.ToLower(seg[2]) + ":" + strings.ToLower(seg[3])
-	accepted, err := opts.ContractHolderSignature.VerifyContractSignature(ctx, chain, seg[4], digest, slices.Clone(signature))
+	// The contract gets a copy, with v as 27 or 28. The raw recovery above already refused any v
+	// but 0, 1, 27 and 28, and an ecrecover-based isValidSignature refuses a v of 0 or 1, though the
+	// signature is the same one.
+	sig := slices.Clone(signature)
+	if sig[64] < 27 {
+		sig[64] += 27
+	}
+	accepted, err := opts.ContractHolderSignature.VerifyContractSignature(ctx, holder.chain, holder.contract, digest, sig)
 	if err != nil {
-		return common.Address{}, fmt.Errorf("contract holder %s on %s: %w", seg[4], chain, errors.Join(ErrVPContractSignatureUnavailable, err))
+		return common.Address{}, fmt.Errorf("contract holder %s on %s: %w", holder.contract, holder.chain, errors.Join(ErrVPContractSignatureUnavailable, err))
 	}
 	if !accepted {
-		return common.Address{}, fmt.Errorf("contract holder %s on %s does not accept the session signature: %w", seg[4], chain, ErrVPSignerHolderMismatch)
+		return common.Address{}, fmt.Errorf("contract holder %s on %s does not accept the session signature: %w", holder.contract, holder.chain, ErrVPSignerHolderMismatch)
 	}
 	signer, err := lddataintegrity.RecoverSecp256k1Signer(digest[:], signature)
 	if err != nil {
