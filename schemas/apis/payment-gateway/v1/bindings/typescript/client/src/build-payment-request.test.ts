@@ -738,6 +738,33 @@ describe('preparePaymentRequest refuses an originator-executed deposit', () => {
     await expect(attempt).rejects.toBeInstanceOf(PaymentRequestError);
   });
 
+  it.each([
+    ['an originator fulfill', { ...originatorFulfill, reserve: 'originator' }],
+    ['a settler fulfill', { ...originatorFulfill, fulfill: 'settler', reserve: 'originator' }],
+    ['no reserve', { deposit: 'settler', fulfill: 'originator' }],
+  ])('refuses %s without a settler reserve before any network call', async (_label, executor) => {
+    const { resolvedDefaults: _offline, ...fetching } = offlineParams();
+
+    await expect(
+      new NoFetchClient().preparePaymentRequest({
+        ...fetching,
+        destinationAsset: BASE_USDC,
+        executor: executor as PaymentRequest['executor'],
+      }),
+    ).rejects.toThrow(/preparePaymentRequest with executor needs reserve 'settler'/);
+  });
+
+  it('refuses an originator deposit and reserve as an originator deposit, pointing at prepareDirectDepositRequest', async () => {
+    const { resolvedDefaults: _offline, ...fetching } = offlineParams();
+
+    await expect(
+      new NoFetchClient().preparePaymentRequest({
+        ...fetching,
+        executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' },
+      }),
+    ).rejects.toThrow(/originator-executed deposit .* prepareDirectDepositRequest/);
+  });
+
   it('builds a request without executor to that destination as before', async () => {
     const pr = await new NoFetchClient().preparePaymentRequest(offlineParams());
 

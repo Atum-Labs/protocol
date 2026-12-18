@@ -437,6 +437,17 @@ function assertPayableAccount(assetIdentifier: string, account: string): void {
   validateChainAccount(assetChainId(assetIdentifier), account);
 }
 
+// Settlers decline a request whose reserve leg is not theirs, so the payer would wait out the
+// quote window for no quote.
+function assertSettlerReserve(executor: PaymentRequest['executor'], method: string): void {
+  if (typeof executor === 'object' && executor !== null && executor.reserve !== 'settler') {
+    throw new Error(
+      `payment-gateway-client: ${method} with executor needs reserve 'settler'; pass ` +
+        "{ deposit: 'settler', reserve: 'settler', fulfill: 'settler' | 'originator' }",
+    );
+  }
+}
+
 type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
 
 /**
@@ -1430,9 +1441,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     stellarSigningKey?: string;
     /**
      * Who performs deposit, reserve, and fulfill. Omitted leaves the key off. Omitted on the
-     * wire means settler. Send-payment does not set this. An originator fulfill needs every
-     * destination token to implement EIP-3009 `transferWithAuthorization`, or the build throws
-     * `UnsupportedDestinationAssetError`.
+     * wire means settler. Send-payment does not set this. The reserve leg must be the settler's,
+     * or the build throws. An originator fulfill needs every destination token to implement
+     * EIP-3009 `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`.
+     * The check uses the EIP-3009 token list bundled with this release, so a newly listed token
+     * needs a release that includes it.
      */
     executor?: PaymentRequest['executor'];
 
@@ -1455,6 +1468,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
           'originator-executed deposit use prepareDirectDepositRequest',
       );
     }
+    assertSettlerReserve(params.executor, 'preparePaymentRequest');
     assertPayableAccount(params.destinationAsset, params.destinationAccount);
     // Validated before any network call; stamped only after the network reads below.
     const windows = resolveDeadlineWindows(params, DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS);
@@ -1780,7 +1794,9 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
      * that supports it in `resolvedDefaults.destination`: the settler then signs an EIP-3009
      * transfer, returned as `fulfillment_authorization` on the payment status, and the originator
      * submits it before `fulfillment_deadline`. Every destination token must implement EIP-3009
-     * `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`. An
+     * `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`; the
+     * check uses the EIP-3009 token list bundled with this release, so a newly listed token needs a
+     * release that includes it. The reserve leg must be the settler's, or the build throws. An
      * originator deposit is declared with `directDeposit` instead, and the two cannot be combined.
      */
     executor?: PaymentRequest['executor'];
@@ -1820,6 +1836,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
           'with a Permit2 deposit; for an originator-executed deposit use directDeposit',
       );
     }
+    assertSettlerReserve(executor, 'prepareQuoteRequest');
     const direct = params.directDeposit && quoteRequestDirectDeposit(params, params.directDeposit);
 
     const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);

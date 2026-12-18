@@ -136,9 +136,12 @@ appears, contact support with the `payment_id`.
 
 `DIRECT_DEPOSIT_NOT_PROVEN` means the settlement provider chosen for a payment the
 payer funded itself reported that it could not find that deposit in the escrow
-with the quoted amount and terms, and moved no funds. The payment is spent: the
-payer takes the deposit back with the escrow's `refundUnreserved`, then pays again
-from a new quote request, or for a payment a new `request_id`.
+with the amount and terms the payment names, and that it moved no funds. The
+payment is spent: the payer takes the deposit back with the escrow's
+`refundUnreserved`, then pays again from a new quote request, or for a payment a
+new `request_id`, in both cases with a new `deposit_nonce`, because a refund does
+not free the nonce. If `refundUnreserved` reverts because a settlement provider
+reserved the deposit, do not fund again: contact support with the `payment_id`.
 
 ### Limit refusals
 

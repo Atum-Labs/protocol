@@ -130,6 +130,28 @@ describe('prepareQuoteRequest executor', () => {
     },
   );
 
+  it.each([
+    ['an originator fulfill', { ...ORIGINATOR_FULFILL, reserve: 'originator' }],
+    ['a settler fulfill', { ...ORIGINATOR_FULFILL, fulfill: 'settler', reserve: 'originator' }],
+    ['no reserve', { deposit: 'settler', fulfill: 'originator' }],
+  ])('refuses %s without a settler reserve before any network call', async (_label, executor) => {
+    await expect(
+      new NoFetchClient().prepareQuoteRequest({
+        ...params(),
+        executor: executor as CreateQuoteRequest['executor'],
+      }),
+    ).rejects.toThrow(/prepareQuoteRequest with executor needs reserve 'settler'/);
+  });
+
+  it('refuses an originator deposit and reserve as an originator deposit, pointing at directDeposit', async () => {
+    await expect(
+      new NoFetchClient().prepareQuoteRequest({
+        ...params(),
+        executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' },
+      }),
+    ).rejects.toThrow(/originator-executed deposit use directDeposit/);
+  });
+
   it('refuses executor together with directDeposit before any network call', async () => {
     await expect(
       new NoFetchClient().prepareQuoteRequest({

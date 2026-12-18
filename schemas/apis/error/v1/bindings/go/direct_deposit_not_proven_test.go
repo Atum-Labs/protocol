@@ -1,8 +1,8 @@
 package atumerror
 
-// A settler that cannot find an awarded direct deposit in escrow with the quoted amount and terms
-// refuses the award before it reserves anything. The payer must hear that, and that it takes the
-// deposit back, never the "outcome unknown, reconcile" that a rejected broadcast means.
+// A settler that cannot find an awarded direct deposit in escrow with the amount and terms the
+// payment names refuses the award before it reserves anything. The payer must hear that, and that
+// it takes the deposit back, never the "outcome unknown, reconcile" that a rejected broadcast means.
 
 import (
 	"encoding/json"
@@ -58,9 +58,8 @@ func TestDirectDepositNotProven_IsAPublic422ThatSpendsTheRequestID(t *testing.T)
 func TestDirectDepositNotProven_MessageSaysNoFundsMovedAndToTakeTheDepositBack(t *testing.T) {
 	e := catalog.Entries[directDepositNotProven]
 	msg := strings.ToLower(e.PublicMessage)
-	reportedAt, claimAt := strings.Index(msg, "reported"), strings.Index(msg, "moved no funds")
-	if reportedAt < 0 || claimAt < 0 || reportedAt > claimAt {
-		t.Errorf("public_message must report that no funds moved, attributed to the provider: %q", e.PublicMessage)
+	if !strings.Contains(msg, "provider reported") || !strings.Contains(msg, "and that it moved no funds") {
+		t.Errorf("public_message must report that no funds moved as the provider's claim: %q", e.PublicMessage)
 	}
 	if !strings.Contains(msg, "take back") {
 		t.Errorf("public_message does not tell the payer to take the deposit back: %q", e.PublicMessage)

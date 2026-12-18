@@ -58,7 +58,7 @@
     },
     "DIRECT_DEPOSIT_NOT_PROVEN": {
       "public_code": "DIRECT_DEPOSIT_NOT_PROVEN",
-      "public_message": "The settlement provider reported that it could not find the deposit for this payment in escrow with the quoted amount and terms, and moved no funds. Take back any deposit you made for it and pay again.",
+      "public_message": "The settlement provider reported that it could not find the deposit for this payment in escrow with the amount and terms the payment names, and that it moved no funds. Take back any deposit you made for it.",
       "http_status": 422,
       "docs_slug": "direct-deposit-not-proven",
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
