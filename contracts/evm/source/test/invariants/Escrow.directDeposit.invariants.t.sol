@@ -48,6 +48,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
     uint256 public s_directDeposits;
     uint256 public s_permit2Deposits;
     uint256 public s_reserves;
+    uint256 public s_atomicDeposits;
     uint256 public s_releases;
     uint256 public s_refunds;
     uint256 public s_unreservedRefunds;
@@ -115,6 +116,34 @@ contract EscrowDirectDepositHandler is TestHelpers {
         s_escrow.directDeposit(input);
         s_active.push(Active({depositId: depositId, amount: amount, feeAmount: 0, reserved: false}));
         s_directDeposits++;
+    }
+
+    /// @dev The originator's batch with `directDepositAndReserve`: the approval of the maximum, then
+    ///      one call that funds and reserves, charging `sourceAmount` and refunding the rest.
+    function directDepositAndReserve(uint256 amount, uint256 sourceAmount) external {
+        s_calls++;
+        amount = bound(amount, MIN_AMOUNT, MAX_AMOUNT);
+        sourceAmount = bound(sourceAmount, MIN_AMOUNT, amount);
+        _fund(owner, amount);
+        uint256 nonce = s_directNonce++;
+        bytes32 depositId = _directDepositId(address(s_escrow), owner, address(s_token), nonce, _witness(), amount);
+        IEscrow.ReserveWitness memory reserveWitness =
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, sourceAmount);
+        IEscrow.DirectDepositAndReserveInput memory input = IEscrow.DirectDepositAndReserveInput({
+            deposit: IEscrow.DirectDepositInput({
+                token: address(s_token), amount: amount, nonce: nonce, depositWitness: _witness()
+            }),
+            reserveWitness: reserveWitness,
+            reserveSignature: _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey)
+        });
+        vm.prank(owner);
+        s_token.approve(address(s_escrow), amount);
+        vm.prank(owner);
+        s_escrow.directDepositAndReserve(input);
+        s_active.push(
+            Active({depositId: depositId, amount: sourceAmount, feeAmount: _fee(sourceAmount), reserved: true})
+        );
+        s_atomicDeposits++;
     }
 
     function depositPermit2(uint256 amount) external {
@@ -309,7 +338,7 @@ contract EscrowDirectDepositInvariantTest is Test {
         s_handler = new EscrowDirectDepositHandler(s_escrow, s_token, permit2);
         s_escrow.grantRole(s_escrow.TREASURER_ROLE(), s_handler.treasurer());
 
-        bytes4[] memory selectors = new bytes4[](7);
+        bytes4[] memory selectors = new bytes4[](8);
         selectors[0] = EscrowDirectDepositHandler.directDeposit.selector;
         selectors[1] = EscrowDirectDepositHandler.depositPermit2.selector;
         selectors[2] = EscrowDirectDepositHandler.reserve.selector;
@@ -317,6 +346,7 @@ contract EscrowDirectDepositInvariantTest is Test {
         selectors[4] = EscrowDirectDepositHandler.refund.selector;
         selectors[5] = EscrowDirectDepositHandler.withdrawFees.selector;
         selectors[6] = EscrowDirectDepositHandler.strayTransfer.selector;
+        selectors[7] = EscrowDirectDepositHandler.directDepositAndReserve.selector;
         targetSelector(FuzzSelector({addr: address(s_handler), selectors: selectors}));
         targetContract(address(s_handler));
     }
@@ -326,6 +356,7 @@ contract EscrowDirectDepositInvariantTest is Test {
         console.log("direct deposits:", s_handler.s_directDeposits());
         console.log("permit2 deposits:", s_handler.s_permit2Deposits());
         console.log("reserves:", s_handler.s_reserves());
+        console.log("direct deposits reserved atomically:", s_handler.s_atomicDeposits());
         console.log("releases:", s_handler.s_releases());
         console.log("refunds:", s_handler.s_refunds());
         console.log("unreserved refunds:", s_handler.s_unreservedRefunds());
@@ -342,6 +373,7 @@ contract EscrowDirectDepositInvariantTest is Test {
         assertGt(s_handler.s_directDeposits(), 0, "no direct deposit in this run");
         assertGt(s_handler.s_permit2Deposits(), 0, "no permit2 deposit in this run");
         assertGt(s_handler.s_reserves(), 0, "no reserve in this run");
+        assertGt(s_handler.s_atomicDeposits(), 0, "no atomic direct deposit and reserve in this run");
     }
 
     /// forge-config: default.invariant.runs = 64

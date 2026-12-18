@@ -579,6 +579,108 @@ export const ESCROW_ABI = [
   },
   {
     "type": "function",
+    "name": "directDepositAndReserve",
+    "inputs": [
+      {
+        "name": "input",
+        "type": "tuple",
+        "internalType": "struct IEscrow.DirectDepositAndReserveInput",
+        "components": [
+          {
+            "name": "deposit",
+            "type": "tuple",
+            "internalType": "struct IEscrow.DirectDepositInput",
+            "components": [
+              {
+                "name": "token",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "amount",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "nonce",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "depositWitness",
+                "type": "tuple",
+                "internalType": "struct IEscrow.DepositWitness",
+                "components": [
+                  {
+                    "name": "depositRequestHash",
+                    "type": "bytes32",
+                    "internalType": "bytes32"
+                  },
+                  {
+                    "name": "destination",
+                    "type": "string",
+                    "internalType": "string"
+                  },
+                  {
+                    "name": "reserver",
+                    "type": "address",
+                    "internalType": "address"
+                  },
+                  {
+                    "name": "releaser",
+                    "type": "address",
+                    "internalType": "address"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "reserveWitness",
+            "type": "tuple",
+            "internalType": "struct IEscrow.ReserveWitness",
+            "components": [
+              {
+                "name": "depositId",
+                "type": "bytes32",
+                "internalType": "bytes32"
+              },
+              {
+                "name": "quoteHash",
+                "type": "bytes32",
+                "internalType": "bytes32"
+              },
+              {
+                "name": "settler",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "sourceAmount",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          },
+          {
+            "name": "reserveSignature",
+            "type": "bytes",
+            "internalType": "bytes"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "depositId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "disallowToken",
     "inputs": [
       {
@@ -2495,6 +2597,22 @@ export const ESCROW_ABI = [
     "type": "error",
     "name": "ReleaserCannotBeZeroAddress",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ReserveDepositIdMismatch",
+    "inputs": [
+      {
+        "name": "depositId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "reserveDepositId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
   },
   {
     "type": "error",

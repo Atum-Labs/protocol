@@ -9,12 +9,13 @@ import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/Messa
 import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 
 /// @title EscrowReserveLib
-/// @notice `Escrow.reserve()`, as an external library the escrow delegatecalls (CORE-3048), and the
-///         fee formula both deposit paths share.
+/// @notice `Escrow.reserve()` and the reserve half of `Escrow.directDepositAndReserve()`, as an
+///         external library the escrow delegatecalls (CORE-3048), and the fee formula both deposit
+///         paths share.
 /// @dev Here and not in `Escrow` for one reason only: EIP-170. The repo's optimizer profile
 ///      inlines every private helper, and with `reserve()` in the contract body `Escrow` is over the
 ///      limit. The ABI encoder and decoder for `ReserveInput` are the expensive part, which is why
-///      the escrow hands over its RAW CALLDATA (`msg.data[4:]`) and this library decodes it:
+///      the escrow hands over its RAW CALLDATA (`msg.data`) and this library decodes it:
 ///      passing the struct through would cost the escrow a second encoder. The live figures and
 ///      margin are in ONCHAIN_SPEC.md, "Contract size and the reserve library".
 ///
@@ -29,6 +30,15 @@ library EscrowReserveLib {
     // keccak256("ReserveWitness(bytes32 depositId,bytes32 quoteHash,address settler,uint256 sourceAmount)")
     bytes32 internal constant RESERVE_WITNESS_TYPE_HASH =
         0x231586e09714868d376f25b00c3a8dc8e307d350b64e22fbeb6578bb7bc6fd87;
+
+    // Copies of `Escrow`'s private constants for `directDepositId`, tied to their source by
+    // test/EncodingExamples.verify.t.sol like the reserve typehash above.
+    // keccak256("DepositWitness(bytes32 depositRequestHash,string destination,address reserver,address releaser)")
+    bytes32 internal constant DEPOSIT_WITNESS_TYPE_HASH =
+        0x49bfb2c307c3a42001389497e5f5b9dc592052768c1f3cdf09aac3c58ec582b9;
+    // keccak256("Escrow:directDeposit:v1")
+    bytes32 internal constant DIRECT_DEPOSIT_DOMAIN_TAG =
+        0x1068ed79299dece4fd0180347a11cf387785d59a06e33eaa740cd341b3134c97;
 
     /// @notice Derives the permanent key from the reserver and quote hash.
     function quoteKey(address reserver, bytes32 quoteHash) internal pure returns (bytes32 key) {
@@ -132,13 +142,29 @@ library EscrowReserveLib {
     }
 
     /// @notice Sets settler and quote on an unreserved direct deposit and charges the winning quote:
-    ///         stores the charged amount and its fee and refunds the rest. See `IEscrow.reserve`.
+    ///         stores the charged amount and its fee and refunds the rest. See `IEscrow.reserve`, and
+    ///         `IEscrow.directDepositAndReserve` for the atomic path.
+    /// @dev One external entry for both escrow callers, so the escrow has one call site and keeps
+    ///      its EIP-170 margin (ONCHAIN_SPEC.md, "Contract size and the reserve library"). `data` is
+    ///      the escrow's whole calldata and its selector says which escrow function is running:
+    ///      - `reserve()`: the rest is a `ReserveInput`, used as is.
+    ///      - otherwise `directDepositAndReserve()`, the only other caller (an external library
+    ///        function that writes state can only be reached by delegatecall, and only the escrow
+    ///        links this library): the rest is a `DirectDepositAndReserveInput`, whose deposit the
+    ///        escrow stored a moment earlier in the same call. This builds the `ReserveInput` that a
+    ///        separate `reserve()` for that deposit would carry: depositor is the caller
+    ///        (`msg.sender` is preserved under delegatecall and is the depositor `directDeposit`
+    ///        recorded), token, amount and witness are the deposit's. The reserve witness must name
+    ///        that deposit: the id is re-derived here exactly as `Escrow._directDepositId` derives
+    ///        it, and a mismatch reverts `ReserveDepositIdMismatch`. Without it a caller holding an
+    ///        older unreserved deposit with the same tuple (another nonce) could fund a new deposit
+    ///        and reserve the older one, leaving the new one unreserved.
+    ///      Both then run the same body, `_reserve`.
     /// @param hashes The escrow's active-deposit hash mapping
     /// @param activeQuotes The escrow's (reserver, quoteHash) -> last depositId mapping
     /// @param configs The escrow's current token config mapping, used only for the live allowlist check
     /// @param depositFeeConfigs Fee terms snapshotted at direct deposit, consumed on successful reserve
-    /// @param data The ABI encoding of the `ReserveInput` argument, i.e. the escrow's calldata
-    ///        after the selector
+    /// @param data The escrow's calldata (`msg.data`), selector included
     /// @param domainSeparator The escrow's EIP-712 domain separator, for the reserver signature
     function reserve(
         mapping(bytes32 => bytes32) storage hashes,
@@ -148,7 +174,79 @@ library EscrowReserveLib {
         bytes calldata data,
         bytes32 domainSeparator
     ) external {
-        IEscrow.ReserveInput memory input = abi.decode(data, (IEscrow.ReserveInput));
+        if (bytes4(data) == IEscrow.reserve.selector) {
+            _reserve(
+                hashes,
+                activeQuotes,
+                configs,
+                depositFeeConfigs,
+                abi.decode(data[4:], (IEscrow.ReserveInput)),
+                domainSeparator
+            );
+        } else {
+            IEscrow.DirectDepositAndReserveInput memory atomic =
+                abi.decode(data[4:], (IEscrow.DirectDepositAndReserveInput));
+            bytes32 depositId = directDepositId(msg.sender, atomic.deposit);
+            require(
+                atomic.reserveWitness.depositId == depositId,
+                IEscrow.ReserveDepositIdMismatch(depositId, atomic.reserveWitness.depositId)
+            );
+            _reserve(
+                hashes,
+                activeQuotes,
+                configs,
+                depositFeeConfigs,
+                IEscrow.ReserveInput({
+                    depositor: msg.sender,
+                    token: atomic.deposit.token,
+                    amount: atomic.deposit.amount,
+                    depositWitness: atomic.deposit.depositWitness,
+                    reserveWitness: atomic.reserveWitness,
+                    reserveSignature: atomic.reserveSignature
+                }),
+                domainSeparator
+            );
+        }
+    }
+
+    /// @notice The id `Escrow.directDeposit` derives for `deposit` made by `owner`: the copy of
+    ///         `Escrow._directDepositId(owner, token, nonce, _depositWitnessHash(witness), amount)`
+    ///         that runs here. See the derivation documented on `IEscrow.directDeposit`. Under
+    ///         delegatecall `block.chainid` and `address(this)` are the escrow's, as in the original.
+    function directDepositId(address owner, IEscrow.DirectDepositInput memory deposit) internal view returns (bytes32) {
+        IEscrow.DepositWitness memory witness = deposit.depositWitness;
+        bytes32 depositWitnessHash = keccak256(
+            abi.encode(
+                DEPOSIT_WITNESS_TYPE_HASH,
+                witness.depositRequestHash,
+                keccak256(bytes(witness.destination)),
+                witness.reserver,
+                witness.releaser
+            )
+        );
+        return keccak256(
+            abi.encode(
+                DIRECT_DEPOSIT_DOMAIN_TAG,
+                block.chainid,
+                address(this),
+                owner,
+                deposit.token,
+                deposit.nonce,
+                depositWitnessHash,
+                deposit.amount
+            )
+        );
+    }
+
+    /// @dev The body of `reserve`, for both of its callers.
+    function _reserve(
+        mapping(bytes32 => bytes32) storage hashes,
+        mapping(bytes32 => bytes32) storage activeQuotes,
+        mapping(IERC20 => ITokenConfig.TokenConfig) storage configs,
+        mapping(bytes32 => ITokenConfig.TokenConfig) storage depositFeeConfigs,
+        IEscrow.ReserveInput memory input,
+        bytes32 domainSeparator
+    ) private {
         bytes32 depositId = input.reserveWitness.depositId;
         bytes32 activeDepositHash = hashes[depositId];
         require(activeDepositHash != bytes32(0), IEscrow.DepositNotFound(depositId));
