@@ -115,7 +115,8 @@ re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
 before making any deposit because it could no longer pay it out. Submit with a new
 \`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
-and \`idempotent_replay\` \`true\`.
+and \`idempotent_replay\` \`true\`. If you funded the escrow yourself (a direct deposit),
+take that deposit back first, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below.
 
 With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
 your direct deposit in the escrow with the request's \`max_source_amount\` and terms, and
@@ -680,7 +681,9 @@ account, then open a new quote request; re-sending the same award answers \`200\
 With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
 before making any deposit because it could no longer pay the chosen quote out. The quote
 request stays awarded, so open a new quote request; re-sending the same award answers
-\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`. If the payer funded the
+escrow itself (a direct deposit), it takes that deposit back first, as for
+\`DIRECT_DEPOSIT_NOT_PROVEN\` below.
 
 With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
 find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,

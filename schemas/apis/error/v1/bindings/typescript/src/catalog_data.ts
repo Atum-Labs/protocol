@@ -51,7 +51,7 @@ export const catalog = {
     },
     "DESTINATION_LIQUIDITY_REFUSED": {
       "public_code": "QUOTE_NOT_HONORED",
-      "public_message": "The settlement provider reported that it declined this payment before making any deposit, because it could no longer pay it out.",
+      "public_message": "The settlement provider reported that it declined this payment before making any deposit, because it could no longer pay it out. If you funded the escrow for this payment yourself, take that deposit back.",
       "http_status": 422,
       "docs_slug": "quote-not-honored",
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",

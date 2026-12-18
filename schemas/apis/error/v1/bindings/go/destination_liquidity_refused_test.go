@@ -102,6 +102,32 @@ func TestDestinationLiquidityRefused_MessageRelaysTheProviderReportAndNothingToR
 	}
 }
 
+// A settlement provider can decline an award for a payment the payer funded itself.
+// Nothing reserved that deposit, so only the payer can take it back, and the message
+// must say so.
+func TestDestinationLiquidityRefused_MessageTellsADirectDepositorToTakeTheDepositBack(t *testing.T) {
+	e, ok := catalog.Entries[destinationLiquidityRefused]
+	if !ok {
+		t.Fatalf("catalog has no entry for %s", destinationLiquidityRefused)
+	}
+	const takeBack = "If you funded the escrow for this payment yourself, take that deposit back."
+	if !strings.HasSuffix(e.PublicMessage, " "+takeBack) {
+		t.Errorf("public_message does not end with %q: %q", takeBack, e.PublicMessage)
+	}
+
+	const heading = "A settlement provider that declines an award"
+	lines, found := readmeSection(t, heading)
+	if !found {
+		t.Fatalf("README has no heading %q", heading)
+	}
+	section := strings.Join(lines, " ")
+	for _, want := range []string{"funded the escrow", "takes that deposit back", "`DIRECT_DEPOSIT_NOT_PROVEN`"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("README section %q does not say %q: %q", heading, want, section)
+		}
+	}
+}
+
 // readmeSection returns the trimmed lines between the heading whose text is
 // exactly heading and the next heading of any level, and whether it was found.
 func readmeSection(t *testing.T, heading string) ([]string, bool) {
