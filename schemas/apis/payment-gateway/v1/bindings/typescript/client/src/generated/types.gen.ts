@@ -1181,29 +1181,38 @@ export type PreparePaymentRequest = {
  * An unsigned PaymentRequest, its content hash, and the steps left to submit it.
  * Preparing a request submits nothing and moves no funds.
  *
+ * `payment_request` is the complete PaymentRequest, with every `signature` in
+ * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+ * signs each entry.
+ *
+ * `message_prehash` is EIP-712 typed data, the transfer the signature authorizes, and
+ * `message` is its EIP-712 hash. Check the typed data against your own request and
+ * `GET /v1/defaults` for the source chain, and check that `message` is its EIP-712 hash,
+ * before you sign. To compute that hash, use a copy of the typed data that keeps only the
+ * `domain` members `types.EIP712Domain` lists: every other member of `domain` is an empty
+ * string, and if one is not, do not sign. A library that refuses `EIP712Domain` in
+ * `types`, such as ethers, also needs that copy with `EIP712Domain` left out of `types`; a
+ * library that accepts it takes the copy as it is. Then sign `message`. A signer that signs
+ * only typed data must be given a form it hashes to `message`: a wallet's
+ * `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept in `types`. Submit the
+ * request with `message_prehash` exactly as returned and only `signature` filled in, since
+ * `request_hash` covers it.
+ *
+ * An account that signs with its own key signs the digest without a message prefix,
+ * since a signature over it as a personal message is refused, and writes it as `0x` and
+ * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+ * compact signature. Signing the typed data gives it the same signature, and before
+ * submitting it can check that the address recovered from `message` and its signature is
+ * `source.account`; recover from `message`, not from the typed data it signed. A smart
+ * contract account that is already deployed on the source chain puts the signature its
+ * `isValidSignature` (ERC-1271) accepts for the digest. An account with an EIP-7702
+ * delegation on the source chain has code there too, so it puts what its delegate's
+ * `isValidSignature` accepts for the digest. An account with no code there yet cannot sign
+ * this permit. Put each signature in its `signature`, then submit the request to
+ * `submit_endpoint`.
+ *
  */
 export type PreparePaymentResponse = {
-    /**
-     * The complete PaymentRequest, with every `signature` in
-     * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
-     * signs each entry.
-     *
-     * The EIP-712 typed data in `message_prehash` is the transfer the signature
-     * authorizes, so check it against your own request and `GET /v1/defaults` for the
-     * source chain before signing. Then sign the typed data, or sign the 32-byte digest in
-     * `message` once you have checked that it is the EIP-712 hash of that typed data.
-     *
-     * An account that signs with its own key signs the digest without a message prefix,
-     * since a signature over it as a personal message is refused, and writes it as `0x` and
-     * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
-     * compact signature. A smart contract account that is already deployed on the source
-     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest. An
-     * account with an EIP-7702 delegation on the source chain has code there too, so it puts
-     * what its delegate's `isValidSignature` accepts for the digest. An account with no code
-     * there yet cannot sign this permit. Put each signature in its `signature`, then submit
-     * the request to `submit_endpoint`.
-     *
-     */
     payment_request: PaymentRequest;
     /**
      * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
@@ -1220,7 +1229,7 @@ export type PreparePaymentResponse = {
     request_hash: string;
     /**
      * The steps left, in order. `sign_sender_auth`: the sender signs the entries of
-     * `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+     * `payment_request.sender_auth.signed_messages`, as this response's description says.
      * `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
      * (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
      * does not know must not submit the request.
