@@ -51,9 +51,40 @@ func TestDepositValidityRouteIsGatewayOnlyWithFourMembers(t *testing.T) {
 	if !strings.Contains(request, "      required:\n        - chain_id\n        - escrow\n        - deposit_id\n        - deposit_hash\n      properties:") {
 		t.Errorf("DepositValidityRequest does not require exactly chain_id, escrow, deposit_id and deposit_hash")
 	}
+	if got := propertyKeys(request); !slices.Equal(got, []string{"chain_id", "escrow", "deposit_id", "deposit_hash"}) {
+		t.Errorf("DepositValidityRequest has properties %v, want exactly chain_id, escrow, deposit_id and deposit_hash", got)
+	}
 	if n := strings.Count(request, "          pattern: '^0x[0-9a-fA-F]{64}$'\n"); n != 2 {
 		t.Errorf("DepositValidityRequest has %d 32-byte hex patterns, want 2 (deposit_id, deposit_hash)", n)
 	}
+}
+
+// A zero id or hash is refused before any read: an empty slot reads as zero, so a zero hash would
+// otherwise come back verified for every unfunded id.
+func TestDepositValiditySpecRefusesAZeroIDOrHash(t *testing.T) {
+	route := specBlock(t, "  /v1/deposit-validity:", "  /")
+	if !strings.Contains(route, "A zero `deposit_id` or\n        `deposit_hash` is answered with `malformed` and the chain is not read") {
+		t.Errorf("/v1/deposit-validity does not say that a zero deposit_id or deposit_hash is malformed")
+	}
+	reason := specBlock(t, "    DepositValidityReason:", "    ")
+	if !strings.Contains(reason, "`malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is\n        zero.") {
+		t.Errorf("DepositValidityReason's malformed does not cover a zero deposit_id or deposit_hash")
+	}
+}
+
+// propertyKeys lists the member names directly under a schema block's properties, in order.
+func propertyKeys(block string) []string {
+	_, props, ok := strings.Cut(block, "      properties:\n")
+	if !ok {
+		return nil
+	}
+	var keys []string
+	for _, line := range strings.SplitAfter(props, "\n") {
+		if strings.HasPrefix(line, "        ") && !strings.HasPrefix(line, "         ") && strings.HasSuffix(line, ":\n") {
+			keys = append(keys, strings.TrimSuffix(strings.TrimSpace(line), ":"))
+		}
+	}
+	return keys
 }
 
 // specBlock is openapi.yaml from the line start to the next line that begins with next at the same

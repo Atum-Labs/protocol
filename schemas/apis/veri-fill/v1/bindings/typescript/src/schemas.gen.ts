@@ -2170,7 +2170,11 @@ reserved, the hash of the tuple the escrow stored when the deposit was made.
 
 export const $DepositValidityResponse = {
     type: 'object',
-    description: 'The verdict on one direct deposit (`POST /v1/deposit-validity`).',
+    description: `The verdict on one direct deposit (\`POST /v1/deposit-validity\`). It is not a
+\`DepositVerdict\`: that one is signed, names the block it observed and judges a payment's
+deposit, while this answer is unsigned, is about the latest block, and only compares the
+stored hash with the unreserved hash the caller derived.
+`,
     required: ['valid', 'reason'],
     properties: {
         valid: {
@@ -2193,10 +2197,12 @@ export const $DepositValidityReason = {
 or it was already released or refunded.
 \`deposit_mismatch\`: the escrow stores another hash at \`deposit_id\`, for example because
 the deposit was reserved.
-\`deposit_unverifiable\`: the chain read failed. Nothing is known about the deposit.
+\`deposit_unverifiable\`: the chain was not read, or the read failed or ran out of time.
+Nothing is known about the deposit.
 \`unsupported_chain\`: \`chain_id\` is not an \`eip155\` chain this instance serves, or
 \`escrow\` is not one it is configured with.
-\`malformed\`: a member cannot be read as its type.
+\`malformed\`: a member cannot be read as its type, or \`deposit_id\` or \`deposit_hash\` is
+zero.
 
 A consumer that needs the deposit MUST treat every value but \`verified\`, including any
 value this enum does not list, as "not shown to be there".
