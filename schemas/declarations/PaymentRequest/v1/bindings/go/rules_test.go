@@ -109,24 +109,19 @@ func loadOriginatorFulfillVectors(t *testing.T) originatorFulfillVectors {
 // vectorRequest builds the smallest document the rule reads: the executor and the destinations.
 // ValidateRules does not run the schema, so the other required members are beside the point here
 // — TestValidateAppliesTheOriginatorFulfillRule covers the whole-document path.
+const conformanceRecipientKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
 func vectorRequest(t *testing.T, executor any, destinations []string) []byte {
 	t.Helper()
-	legs := make([]map[string]any, 0, len(destinations))
-	for _, assetIdentifier := range destinations {
-		legs = append(legs, map[string]any{
-			"asset_identifier": assetIdentifier,
-			"account":          "0x1234567890123456789012345678901234567890",
-		})
+	return vectorRequestWithRecipientKey(t, executor, destinations, recipientKeyForExecutor(executor))
+}
+
+func recipientKeyForExecutor(executor any) *string {
+	if !FulfillsAsOriginator(executor) {
+		return nil
 	}
-	doc := map[string]any{"destination": legs}
-	if executor != nil {
-		doc["executor"] = executor
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
+	key := conformanceRecipientKey
+	return &key
 }
 
 func TestValidateRules_OriginatorFulfillDestinations(t *testing.T) {
@@ -210,6 +205,7 @@ func TestValidateAppliesTheOriginatorFulfillRule(t *testing.T) {
 	// The same document to a listed destination validates, so the rule refuses the pairing rather
 	// than originator fulfill as such.
 	firstLeg["asset_identifier"] = "eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+	doc["fulfillment_recipient_key"] = conformanceRecipientKey
 	toListed, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +301,89 @@ func TestParseAssetIdentifier(t *testing.T) {
 
 // Being on the list is necessary but not sufficient: the list is keyed by chain and address, so
 // the namespace and a token-id suffix have to be judged separately.
+type fulfillmentRecipientVectors struct {
+	FulfillmentRecipientKey []struct {
+		Name                    string   `json:"name"`
+		Executor                any      `json:"executor"`
+		FulfillmentRecipientKey *string  `json:"fulfillment_recipient_key"`
+		Destinations            []string `json:"destinations"`
+		WantErr                 bool     `json:"wantErr"`
+		WantMissing             bool     `json:"wantMissing"`
+	} `json:"fulfillmentRecipientKey"`
+}
+
+func loadFulfillmentRecipientVectors(t *testing.T) fulfillmentRecipientVectors {
+	t.Helper()
+	raw, err := os.ReadFile("../../conformance/payment-request-fulfillment-recipient-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors fulfillmentRecipientVectors
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatalf("conformance vectors are not valid JSON: %v", err)
+	}
+	if len(vectors.FulfillmentRecipientKey) == 0 {
+		t.Fatal("conformance file carries no vectors")
+	}
+	return vectors
+}
+
+func vectorRequestWithRecipientKey(t *testing.T, executor any, destinations []string, key *string) []byte {
+	t.Helper()
+	if destinations == nil {
+		destinations = []string{"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"}
+	}
+	doc := map[string]any{"destination": makeDestinationLegs(destinations)}
+	if executor != nil {
+		doc["executor"] = executor
+	}
+	if key != nil {
+		doc["fulfillment_recipient_key"] = *key
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func makeDestinationLegs(destinations []string) []map[string]any {
+	legs := make([]map[string]any, 0, len(destinations))
+	for _, assetIdentifier := range destinations {
+		legs = append(legs, map[string]any{
+			"asset_identifier": assetIdentifier,
+			"account":          "0x1234567890123456789012345678901234567890",
+		})
+	}
+	return legs
+}
+
+func TestValidateRules_FulfillmentRecipientKey(t *testing.T) {
+	for _, vector := range loadFulfillmentRecipientVectors(t).FulfillmentRecipientKey {
+		t.Run(vector.Name, func(t *testing.T) {
+			err := ValidateRules(vectorRequestWithRecipientKey(t, vector.Executor, vector.Destinations, vector.FulfillmentRecipientKey))
+			if !vector.WantErr {
+				if err != nil {
+					t.Fatalf("want the request admitted, got %v", err)
+				}
+				return
+			}
+			if vector.WantMissing {
+				if !errors.Is(err, ErrMissingFulfillmentRecipientKey) {
+					t.Fatalf("want ErrMissingFulfillmentRecipientKey, got %#v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("want a refusal, got nil")
+			}
+			if errors.Is(err, ErrMissingFulfillmentRecipientKey) {
+				t.Fatal("want a format refusal, got ErrMissingFulfillmentRecipientKey")
+			}
+		})
+	}
+}
+
 func TestDeliverableByEIP3009(t *testing.T) {
 	const baseUSDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 	cases := []struct {

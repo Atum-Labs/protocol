@@ -11,4 +11,4 @@
  * The make verify-version target in schemas/Makefile asserts at CI
  * time that this constant matches the schema's `version` regex.
  */
-export const VERSION = "1.3";
+export const VERSION = "1.4";

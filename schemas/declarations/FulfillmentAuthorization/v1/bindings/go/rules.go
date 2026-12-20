@@ -115,6 +115,9 @@ func validateRules(jsonData []byte, opts options) error {
 	if err != nil {
 		return err
 	}
+	if err := validateBuyerAuthorizationForm(doc.Authorization, rawAuthorization, &paymentRequest); err != nil {
+		return err
+	}
 	transfer, err := parse(doc.Authorization, rawAuthorization, quote.Destination.Id, opts)
 	if err != nil {
 		return fmt.Errorf("fulfillment authorization: %w", err)

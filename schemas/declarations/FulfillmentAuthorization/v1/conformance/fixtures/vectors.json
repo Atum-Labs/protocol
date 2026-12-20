@@ -10,6 +10,11 @@
     "description": "The same document without @context, type and proof."
   },
   {
+    "file": "eoa-settler-signed.json",
+    "valid": true,
+    "description": "Settler fulfill with a plaintext signature; used by chain-reader tests that prove signature recovery."
+  },
+  {
     "file": "expiry-after-deadline.json",
     "valid": false,
     "description": "Signed by the settler with validBefore one second after the fulfillment deadline.",
