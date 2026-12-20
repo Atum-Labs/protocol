@@ -25,7 +25,7 @@ run-name: Publish ${{ github.event.inputs.package_name || 'mppx-atum-escrow' }} 
 #
 # Inputs:
 #   package_name  the name after the scope. A distinct name (for example
-#                 mppx-atum-escrow-visa) publishes a separate package with its own
+#                 mppx-atum-escrow-partner-a) publishes a separate package with its own
 #                 access list, so different partners can be granted different
 #                 packages. The code published is whatever is on the dispatched ref.
 #   access        npm visibility.
@@ -88,7 +88,7 @@ jobs:
       # Fail fast on a malformed package_name. This is format hygiene, not a
       # permission check (the scope is fixed and only maintainers can dispatch this): it
       # stops a typo from publishing an unremovable mis-named package. The pattern
-      # stays permissive so distinct names like mppx-atum-escrow-visa still pass.
+      # stays permissive so distinct names like mppx-atum-escrow-partner-a still pass.
       - name: Validate inputs
         run: |
           if ! [[ "$PACKAGE_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
