@@ -55,10 +55,19 @@ func checkSigningRule(t *testing.T, where, text string) {
 		"`types.EIP712Domain`",
 		"`message` is its EIP-712 hash",
 		"if one is not, do not sign",
-		"`message_prehash` exactly as returned",
+		"each entry's `message_prehash` and `message` exactly as returned",
 	} {
 		if !strings.Contains(text, part) {
 			t.Errorf("%s does not say %q", where, part)
+		}
+	}
+	// request_hash allows adding the request's proof and an identity presentation, so "only the
+	// signature" is about each signed-message entry, not the whole request.
+	for _, sentence := range splitSentences(text) {
+		if strings.Contains(sentence, "only `signature` filled in") || strings.Contains(sentence, "only its `signature` filled in") {
+			if !strings.Contains(sentence, "each entry's") {
+				t.Errorf("%s says only the signature may be filled in without scoping it to each entry: %q", where, sentence)
+			}
 		}
 	}
 	// The copy the hash is computed over is what the digest check needs too, so it is described

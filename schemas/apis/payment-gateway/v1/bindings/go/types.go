@@ -1564,9 +1564,9 @@ type PreparePaymentRequest struct {
 // `types`, such as ethers, also needs that copy with `EIP712Domain` left out of `types`; a
 // library that accepts it takes the copy as it is. Then sign `message`. A signer that signs
 // only typed data must be given a form it hashes to `message`: a wallet's
-// `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept in `types`. Submit the
-// request with `message_prehash` exactly as returned and only `signature` filled in, since
-// `request_hash` covers it.
+// `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept in `types`. Submit each
+// entry's `message_prehash` and `message` exactly as returned, with only its `signature`
+// filled in, since `request_hash` covers them.
 //
 // An account that signs with its own key signs the digest without a message prefix,
 // since a signature over it as a personal message is refused, and writes it as `0x` and
