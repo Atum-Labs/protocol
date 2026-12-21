@@ -2271,7 +2271,16 @@ export interface components {
     responses: never;
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        /**
+         * @description How many whole seconds to wait before asking again. veri-fill sends it on every 429
+         *     it answers itself. A 429 from the network edge in front of it may carry none; then
+         *     back off rather than asking again at once.
+         *
+         * @example 30
+         */
+        RetryAfterOptional: number;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -2310,6 +2319,26 @@ export interface operations {
             /** @description `VERDICT_ALREADY_FINAL`: veri-fill already signed this payment's refund, and a signed verdict is final, so no release will be signed for it. Terminal, with `retry_classification: ALREADY_DONE`. It is returned only while the escrow still holds the deposit, so the refund has not landed; it may or may not have been submitted. */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     It is never a verdict and never terminal: nothing was signed and nothing was
+             *     refused, so a caller MUST NOT read it as a final answer for the payment.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2361,6 +2390,26 @@ export interface operations {
             /** @description Bad request - invalid parameters */
             400: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     It is never a verdict and never terminal: nothing was signed and nothing was
+             *     refused, so a caller MUST NOT read it as a final answer for the payment.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2447,6 +2496,23 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Signing-backend failure while deriving the address */
             500: {
                 headers: {
@@ -2476,6 +2542,23 @@ export interface operations {
                     "application/json": components["schemas"]["PublicKeysResponse"];
                 };
             };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getFinalityConfig: {
@@ -2496,6 +2579,23 @@ export interface operations {
                     "application/json": components["schemas"]["FinalityConfigResponse"];
                 };
             };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getEscrows: {
@@ -2514,6 +2614,23 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EscrowsResponse"];
+                };
+            };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -2561,6 +2678,25 @@ export interface operations {
             /** @description The ID token verified but does not identify the payment gateway. */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     It is not an answer about the signature or the deposit: nothing was checked.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2627,6 +2763,25 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     It is not an answer about the signature or the deposit: nothing was checked.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -2681,6 +2836,25 @@ export interface operations {
             /** @description The ID token verified but does not identify the payment gateway. */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+             *     all callers together. The request was not served and no chain was read. Wait for
+             *     `Retry-After`, then ask again.
+             *
+             *     It is not an answer about the signature or the deposit: nothing was checked.
+             *
+             *     A 429 can also come from the network edge in front of this service, and that
+             *     response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+             *     the same way, whatever its body.
+             *      */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["RetryAfterOptional"];
                     [name: string]: unknown;
                 };
                 content: {

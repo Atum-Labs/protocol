@@ -164,7 +164,7 @@ const catalogJSON = `{
     },
     "RATE_LIMIT_EXCEEDED": {
       "public_code": "RATE_LIMIT_EXCEEDED",
-      "public_message": "Too many requests from this caller, or too many unused nonces outstanding. Wait before trying again.",
+      "public_message": "Too many requests from this caller or on this route, or too many unused nonces outstanding. Wait before trying again.",
       "http_status": 429,
       "docs_slug": "rate-limit-exceeded",
       "retry_classification": "RETRY_AFTER_DELAY",
