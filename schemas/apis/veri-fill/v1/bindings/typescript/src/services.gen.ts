@@ -42,6 +42,17 @@ export class FulfillmentService {
             errors: {
                 400: 'Bad request - invalid parameters',
                 409: `\`VERDICT_ALREADY_FINAL\`: veri-fill already signed this payment's refund, and a signed verdict is final, so no release will be signed for it. Terminal, with \`retry_classification: ALREADY_DONE\`. It is returned only while the escrow still holds the deposit, so the refund has not landed; it may or may not have been submitted.`,
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is never a verdict and never terminal: nothing was signed and nothing was
+refused, so a caller MUST NOT read it as a final answer for the payment.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error',
                 503: 'Signing is temporarily paused, a dependency is unavailable, or another request for this payment is being signed right now. No witness was returned, so the request is safe to retry. A signature may have been produced and then withheld because it could not be recorded; if it was in fact recorded, a retry is answered with that same witness, and otherwise nothing of it was kept.'
             }
@@ -75,6 +86,17 @@ export class RefundService {
             mediaType: 'application/json',
             errors: {
                 400: 'Bad request - invalid parameters',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is never a verdict and never terminal: nothing was signed and nothing was
+refused, so a caller MUST NOT read it as a final answer for the payment.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error',
                 503: `Signing is temporarily paused, a dependency is unavailable, another request for this payment is being signed right now, or the answer is not yet knowable. No witness was returned, so the request is safe to retry. A signature may have been produced and then withheld because it could not be recorded; if it was in fact recorded, a retry is answered with that same witness, and otherwise nothing of it was kept.
 
@@ -107,6 +129,14 @@ export class KeysService {
             },
             errors: {
                 404: 'Chain is not configured on this veri-fill instance',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Signing-backend failure while deriving the address'
             }
         });
@@ -121,7 +151,17 @@ export class KeysService {
     public getPublicKeys(): CancelablePromise<GetPublicKeysResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/public-keys'
+            url: '/v1/public-keys',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
+            }
         });
     }
     
@@ -144,7 +184,17 @@ export class FinalityService {
     public getFinalityConfig(): CancelablePromise<GetFinalityConfigResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/finality-config'
+            url: '/v1/finality-config',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
+            }
         });
     }
     
@@ -167,7 +217,17 @@ export class EscrowsService {
     public getEscrows(): CancelablePromise<GetEscrowsResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/escrows'
+            url: '/v1/escrows',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
+            }
         });
     }
     
@@ -239,6 +299,16 @@ export class SignaturesService {
                 400: 'Bad request: the body is not a JSON object carrying the four members as strings.',
                 401: 'No ID token was presented, or it did not verify.',
                 403: 'The ID token verified but does not identify the payment gateway.',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is not an answer about the signature or the deposit: nothing was checked.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error'
             }
         });
@@ -290,6 +360,16 @@ export class SignaturesService {
                 400: 'Bad request: the body is not a JSON object carrying the five members as strings.',
                 401: 'No ID token was presented, or it did not verify.',
                 403: 'The ID token verified but does not identify the payment gateway.',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is not an answer about the signature or the deposit: nothing was checked.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error'
             }
         });
@@ -348,6 +428,16 @@ export class DepositsService {
                 400: 'Bad request: the body is not a JSON object carrying the four members as strings.',
                 401: 'No ID token was presented, or it did not verify.',
                 403: 'The ID token verified but does not identify the payment gateway.',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is not an answer about the signature or the deposit: nothing was checked.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error'
             }
         });

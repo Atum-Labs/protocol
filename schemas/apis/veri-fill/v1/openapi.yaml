@@ -70,6 +70,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            It is never a verdict and never terminal: nothing was signed and nothing was
+            refused, so a caller MUST NOT read it as a final answer for the payment.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal server error
           content:
@@ -136,6 +155,25 @@ paths:
                 $ref: '#/components/schemas/RefundSignatureResponse'
         '400':
           description: Bad request - invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            It is never a verdict and never terminal: nothing was signed and nothing was
+            refused, so a caller MUST NOT read it as a final answer for the payment.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
           content:
             application/json:
               schema:
@@ -226,6 +264,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Signing-backend failure while deriving the address
           content:
@@ -247,6 +301,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicKeysResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /v1/finality-config:
     get:
@@ -267,6 +337,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FinalityConfigResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /v1/escrows:
     get:
@@ -287,6 +373,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EscrowsResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /v1/signature-validity:
     post:
@@ -378,6 +480,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            It is not an answer about the signature or the deposit: nothing was checked.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal server error
           content:
@@ -454,6 +574,24 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: The ID token verified but does not identify the payment gateway.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            It is not an answer about the signature or the deposit: nothing was checked.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
           content:
             application/json:
               schema:
@@ -540,6 +678,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: |
+            `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+            all callers together. The request was not served and no chain was read. Wait for
+            `Retry-After`, then ask again.
+
+            It is not an answer about the signature or the deposit: nothing was checked.
+
+            A 429 can also come from the network edge in front of this service, and that
+            response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+            the same way, whatever its body.
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfterOptional'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Internal server error
           content:
@@ -569,6 +725,17 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
 
 components:
+  headers:
+    RetryAfterOptional:
+      description: |
+        How many whole seconds to wait before asking again. veri-fill sends it on every 429
+        it answers itself. A 429 from the network edge in front of it may carry none; then
+        back off rather than asking again at once.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+      example: 30
   schemas:
     VerifyFulfillmentRequest:
       type: object

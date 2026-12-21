@@ -2285,6 +2285,20 @@ export type $OpenApiTs = {
                  */
                 409: ErrorResponse;
                 /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is never a verdict and never terminal: nothing was signed and nothing was
+                 * refused, so a caller MUST NOT read it as a final answer for the payment.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
+                /**
                  * Internal server error
                  */
                 500: ErrorResponse;
@@ -2307,6 +2321,20 @@ export type $OpenApiTs = {
                  * Bad request - invalid parameters
                  */
                 400: ErrorResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is never a verdict and never terminal: nothing was signed and nothing was
+                 * refused, so a caller MUST NOT read it as a final answer for the payment.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
                 /**
                  * Internal server error
                  */
@@ -2335,6 +2363,17 @@ export type $OpenApiTs = {
                  */
                 404: ErrorResponse;
                 /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
+                /**
                  * Signing-backend failure while deriving the address
                  */
                 500: ErrorResponse;
@@ -2348,6 +2387,17 @@ export type $OpenApiTs = {
                  * Resolved addresses
                  */
                 200: PublicKeysResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
             };
         };
     };
@@ -2358,6 +2408,17 @@ export type $OpenApiTs = {
                  * Per-chain finality configuration
                  */
                 200: FinalityConfigResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
             };
         };
     };
@@ -2368,6 +2429,17 @@ export type $OpenApiTs = {
                  * Per-chain escrow contracts
                  */
                 200: EscrowsResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
             };
         };
     };
@@ -2391,6 +2463,19 @@ export type $OpenApiTs = {
                  * The ID token verified but does not identify the payment gateway.
                  */
                 403: ErrorResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is not an answer about the signature or the deposit: nothing was checked.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
                 /**
                  * Internal server error
                  */
@@ -2419,6 +2504,19 @@ export type $OpenApiTs = {
                  */
                 403: ErrorResponse;
                 /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is not an answer about the signature or the deposit: nothing was checked.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
+                /**
                  * Internal server error
                  */
                 500: ErrorResponse;
@@ -2445,6 +2543,19 @@ export type $OpenApiTs = {
                  * The ID token verified but does not identify the payment gateway.
                  */
                 403: ErrorResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is not an answer about the signature or the deposit: nothing was checked.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
                 /**
                  * Internal server error
                  */
