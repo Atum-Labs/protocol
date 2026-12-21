@@ -19,7 +19,7 @@ import {TestHelpers} from "./helpers/TestHelpers.sol";
 
 /// @notice A contract depositor of the shape an integrating smart-contract wallet takes: it holds
 /// the tokens, it is the Permit2 owner, and an off-chain keeper signs on its behalf through
-/// ERC-1271. Mirrors the semantics of Credit Coop's AtumModule -- validate the keeper's authorship
+/// ERC-1271. Mirrors the semantics of a partner's wallet module -- validate the keeper's authorship
 /// of the hash, answer only Permit2 -- and NOTHING about the hash's contents, which ERC-1271 gives
 /// it no preimage to inspect.
 contract KeeperSignedWallet is IERC1271 {
