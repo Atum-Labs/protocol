@@ -6,6 +6,7 @@
 // token it earns is not permission to move money.
 
 import { createHash, randomBytes, webcrypto } from 'crypto';
+import type { TypedDataDomain, TypedDataField } from 'ethers';
 import nacl from 'tweetnacl';
 import type { DeclarationSigner } from './declaration-signing';
 import { parseEd25519Did } from './ed25519-did';
@@ -38,6 +39,25 @@ const SOLANA_HOLDER = /^did:pkh:solana:[-_a-zA-Z0-9]{1,32}:([1-9A-HJ-NP-Za-km-z]
  * holder's session and the requests the session vouches for.
  */
 export type SessionSigner = DeclarationSigner | Ed25519EnvelopeSigner;
+
+/**
+ * A secp256k1 signer that signs EIP-712 typed data rather than a raw digest: a browser wallet (an
+ * ethers `JsonRpcSigner`, whose signTypedData is eth_signTypedData_v4), an ethers `Wallet`, or a
+ * custodial key whose signing policy reads typed data, such as {@link createTurnkeySessionSigner}.
+ * It signs the presentation's typed form: an `AtumSessionPresentation` struct whose `domain` and
+ * `holder` fields a policy can pin, so the key can be allowed to sign in for one holder in one
+ * environment and nothing else.
+ */
+export interface SessionTypedDataSigner {
+  /** The 0x address of the key that signs. */
+  getAddress(): Promise<string> | string;
+  /** EIP-712 signature over (domain, types, message), types without EIP712Domain, as ethers takes them. */
+  signTypedData(
+    domain: TypedDataDomain,
+    types: Record<string, TypedDataField[]>,
+    message: Record<string, unknown>,
+  ): Promise<string>;
+}
 
 /** The `POST /v1/auth/nonce` answer a session presentation is signed against. */
 export interface SessionNonce {
@@ -83,13 +103,24 @@ export interface SignSessionPresentationOptions {
    * Signs for the account the credentials were issued to. For an EVM or Tron account, a
    * secp256k1 signer that can return its address and sign a digest: {@link signerFromEthersWallet}
    * covers a local key. For a Solana account, an ed25519 signer: `ed25519SignerFromSecretKey`
-   * covers a local key, and any signer with `keyType: 'ed25519'` and `signMessage` works.
+   * covers a local key, and any signer with `keyType: 'ed25519'` and `signMessage` works. A
+   * {@link SessionTypedDataSigner} signs the typed form instead, for a key whose signing policy
+   * reads typed data.
    */
-  signer: SessionSigner;
+  signer: SessionSigner | SessionTypedDataSigner;
   /** The nonce to answer, exactly as `POST /v1/auth/nonce` returned it. */
   nonce: SessionNonce;
   /** ISO timestamp for `proof.created`. Defaults to now; set it only to make output reproducible. */
   created?: string;
+  /**
+   * Set when the holder is a contract wallet (EIP-1271), such as a smart account or a module, and
+   * `signer` is the key the contract accepts signatures from. The value is the holder's
+   * `did:pkh:eip155:<chain>:<contract address>`, which must be the account the credentials are
+   * issued to, on a chain where the contract is deployed: the authorization service asks that
+   * contract whether it accepts the signature. The signer must sign typed data
+   * ({@link SessionTypedDataSigner}): the service offers the contract only the typed form's digest.
+   */
+  contractHolder?: string;
 }
 
 /**
@@ -105,7 +136,7 @@ export interface SignSessionPresentationOptions {
 export async function signSessionPresentation(
   options: SignSessionPresentationOptions,
 ): Promise<SignedSessionPresentation> {
-  const { credentials, signer, nonce, created } = options;
+  const { credentials, signer, nonce, created, contractHolder } = options;
 
   if (!Array.isArray(credentials) || credentials.length === 0) {
     throw new Error(
@@ -114,15 +145,20 @@ export async function signSessionPresentation(
     );
   }
   const ed25519 = isEd25519Signer(signer);
+  const typedData =
+    !ed25519 &&
+    isTypedDataSigner(signer) &&
+    (contractHolder !== undefined || !hasSignDigest(signer));
   if (
     !ed25519 &&
+    !typedData &&
     (!signer ||
-      typeof (signer as DeclarationSigner).signDigest !== 'function' ||
+      !hasSignDigest(signer) ||
       typeof (signer as DeclarationSigner).getAddress !== 'function')
   ) {
     throw new Error(
-      'signSessionPresentation: signer must implement getAddress and signDigest, or be an ' +
-        "ed25519 signer (keyType 'ed25519' and signMessage)",
+      'signSessionPresentation: signer must implement getAddress and signDigest, or getAddress and ' +
+        "signTypedData, or be an ed25519 signer (keyType 'ed25519' and signMessage)",
     );
   }
   if (!nonce || typeof nonce.nonce !== 'string' || nonce.nonce === '') {
@@ -167,7 +203,33 @@ export async function signSessionPresentation(
     );
   }
 
-  const secp256k1 = signer as DeclarationSigner;
+  if (contractHolder !== undefined) {
+    // A contract holder: the signer is the contract's key, not the holder's account, so the two are
+    // not compared. The authorization service asks the contract instead.
+    if (
+      typeof contractHolder !== 'string' ||
+      contractHolder.toLowerCase() !== holder.toLowerCase() ||
+      !evm
+    ) {
+      throw new Error(
+        `signSessionPresentation: contractHolder ${JSON.stringify(contractHolder)} must be the ` +
+          `did:pkh:eip155 account the credentials are issued to (${holder})`,
+      );
+    }
+    if (!typedData) {
+      throw new Error(
+        'signSessionPresentation: a contract holder signs in with the typed form, so the signer ' +
+          'must implement getAddress and signTypedData',
+      );
+    }
+    return vpSigning.signSessionPresentationWithTypedDataSigner(
+      [...credentials],
+      signer,
+      proofOptions,
+    );
+  }
+
+  const secp256k1 = signer as DeclarationSigner | SessionTypedDataSigner;
   const signerAddress = String(await secp256k1.getAddress());
   if (evm) {
     // Compared case-insensitively: an EVM address is the same account in any case, and the
@@ -187,7 +249,23 @@ export async function signSessionPresentation(
     );
   }
 
+  if (typedData) {
+    return vpSigning.signSessionPresentationWithTypedDataSigner(
+      [...credentials],
+      secp256k1,
+      proofOptions,
+    );
+  }
   return vpSigning.signVPWithSigner([...credentials], secp256k1, proofOptions);
+}
+
+function hasSignDigest(signer: unknown): boolean {
+  return typeof (signer as DeclarationSigner | undefined)?.signDigest === 'function';
+}
+
+function isTypedDataSigner(signer: unknown): signer is SessionTypedDataSigner {
+  const s = signer as SessionTypedDataSigner | undefined;
+  return typeof s?.signTypedData === 'function' && typeof s?.getAddress === 'function';
 }
 
 // The ed25519 signer, checked against the holder's key as it signs: a signature the holder's key
@@ -265,7 +343,9 @@ export interface RequestSessionTokenOptions {
   /** As for {@link signSessionPresentation}. */
   credentials: readonly unknown[];
   /** As for {@link signSessionPresentation}. */
-  signer: SessionSigner;
+  signer: SessionSigner | SessionTypedDataSigner;
+  /** As for {@link signSessionPresentation}: set when the holder is a contract wallet. */
+  contractHolder?: string;
   /** Defaults to the global `fetch`. */
   fetch?: SessionFetch;
   /**
@@ -364,6 +444,7 @@ export async function requestSessionToken(
     credentials,
     signer,
     nonce: nonce as SessionNonce,
+    ...(options.contractHolder !== undefined ? { contractHolder: options.contractHolder } : {}),
   });
 
   const form = new URLSearchParams({

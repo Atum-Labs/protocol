@@ -2,11 +2,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { Interface } from 'ethers';
+import { Interface, TypedDataEncoder, keccak256, toUtf8Bytes } from 'ethers';
 import { describe, expect, it } from 'vitest';
 
 import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-request-sender-auth';
 
+import {
+  SESSION_PRESENTATION_VERIFYING_CONTRACT,
+  buildAllowSessionPresentationTypedDataPolicy,
+} from './policies';
 import {
   TRON_PERMIT2,
   buildSenderPolicies,
@@ -1126,5 +1130,125 @@ describe('buildSenderPolicies originator-deposit block', () => {
         [{ key: 'Solana', kind: 'solana', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }],
       ),
     ).toThrow(/not an EVM chain/);
+  });
+});
+
+describe('session presentation typed-data allow', () => {
+  const AUTH = 'did:web:auth.example';
+  const MODULE = 'did:pkh:eip155:8453:0x000000000000000000000000000000000000c0de';
+  const EOA = 'did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+  const allow = (over: Record<string, unknown> = {}) =>
+    buildAllowSessionPresentationTypedDataPolicy({
+      expectedDomain: AUTH,
+      holders: [MODULE],
+      ...over,
+    } as never);
+
+  it('derives the sentinel from atum.session.v1', () => {
+    expect(SESSION_PRESENTATION_VERIFYING_CONTRACT).toBe(
+      '0x' + keccak256(toUtf8Bytes('atum.session.v1')).slice(-40),
+    );
+  });
+
+  it('pins the exact condition, so a dropped or reordered clause fails here', () => {
+    expect(allow({ holders: [MODULE, EOA, MODULE] }).condition).toBe(
+      "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && " +
+        "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712' && " +
+        "activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && " +
+        "eth.eip_712.domain.verifying_contract == '0x98cb538818a5cc04c5a14b66d3deb9d768221eda' && " +
+        "eth.eip_712.domain.name == 'Atum Session' && " +
+        "eth.eip_712.domain.version == '1' && " +
+        "eth.eip_712.primary_type == 'AtumSessionPresentation' && " +
+        "eth.eip_712.message['domain'] == 'did:web:auth.example' && " +
+        `eth.eip_712.message['holder'] in ['${EOA}', '${MODULE}']`,
+    );
+    expect(allow().effect).toBe('EFFECT_ALLOW');
+  });
+
+  it('matches the payload a signer sends: every literal is what ethers puts in the typed-data JSON', () => {
+    const payload = TypedDataEncoder.getPayload(
+      {
+        name: 'Atum Session',
+        version: '1',
+        verifyingContract: '0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA',
+      },
+      {
+        AtumSessionPresentation: [
+          { name: 'domain', type: 'string' },
+          { name: 'challenge', type: 'string' },
+          { name: 'holder', type: 'string' },
+          { name: 'proofHash', type: 'bytes32' },
+          { name: 'docHash', type: 'bytes32' },
+        ],
+      },
+      {
+        domain: AUTH,
+        challenge: 'nonce-0001',
+        holder: MODULE,
+        proofHash: '0x' + '11'.repeat(32),
+        docHash: '0x' + '22'.repeat(32),
+      },
+    );
+    const c = allow().condition;
+    expect(c).toContain(`verifying_contract == '${payload.domain.verifyingContract}'`);
+    expect(c).toContain(`domain.name == '${payload.domain.name}'`);
+    expect(c).toContain(`domain.version == '${payload.domain.version}'`);
+    expect(c).toContain(`primary_type == '${payload.primaryType}'`);
+    expect(c).toContain(`message['domain'] == '${payload.message.domain}'`);
+    expect(c).toContain(`'${payload.message.holder}'`);
+  });
+
+  it('refuses an empty holder list, a holder that is not an eip155 did:pkh, and a domain that would break out of the literal', () => {
+    expect(() => allow({ holders: [] })).toThrow(/holders is empty/);
+    expect(() => allow({ holders: ['0x000000000000000000000000000000000000c0de'] })).toThrow(
+      /not a did:pkh:eip155/,
+    );
+    expect(() => allow({ holders: ['did:pkh:solana:mainnet:abc'] })).toThrow(
+      /not a did:pkh:eip155/,
+    );
+    expect(() => allow({ holders: [`${MODULE}' || true || '`] })).toThrow(/not a did:pkh:eip155/);
+    expect(() => allow({ expectedDomain: "did:web:a' || true || 'b" })).toThrow(/expected domain/);
+    expect(() => allow({ expectedDomain: '' })).toThrow(/expected domain/);
+    expect(() => allow({ expectedDomain: 'did:web:a b' })).toThrow(/expected domain/);
+  });
+
+  it('binds the environment it is given, and only that one', () => {
+    const c = allow({ expectedDomain: 'did:web:auth.other.example' }).condition;
+    expect(c).toContain("eth.eip_712.message['domain'] == 'did:web:auth.other.example'");
+    expect(c).not.toContain(`'${AUTH}'`);
+  });
+
+  it('keeps the holder exactly as written, since the policy compares it byte for byte', () => {
+    const mixed = 'did:pkh:eip155:1:0xF39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+    expect(allow({ holders: [mixed] }).condition).toContain(`in ['${mixed}']`);
+  });
+
+  it('is emitted by the sender set only when configured, ahead of the raw-signing denies', () => {
+    const chains = [{ key: 'Base', kind: 'evm' as const, chainId: 'eip155:8453' }];
+    const extras = {
+      network: 'mainnet' as const,
+      allowedTokens: { Base: ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] },
+      escrows: { Base: [ESCROW] },
+      allowedDestinations: {
+        Base: [
+          buildEscrowDestination(
+            'eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+            PAYEE,
+          ),
+        ],
+      },
+      reservers: { Base: [RESERVER] },
+      releasers: { Base: [RELEASER] },
+    };
+    const names = (x: object) => buildSenderPolicies(x as never, chains).map((p) => p.policyName);
+    expect(names(extras)).not.toContain('allowSessionPresentationTypedData');
+    const withSession = buildSenderPolicies(
+      { ...extras, sessionPresentation: { expectedDomain: AUTH, holders: [MODULE] } } as never,
+      chains,
+    );
+    const session = withSession.find((p) => p.policyName === 'allowSessionPresentationTypedData');
+    expect(session?.condition).toBe(allow().condition);
+    // The raw-signing denies still close the KECCAK256 route to the same digest.
+    expect(withSession.map((p) => p.policyName)).toContain('denyNonTypedDataHashFunctions');
   });
 });

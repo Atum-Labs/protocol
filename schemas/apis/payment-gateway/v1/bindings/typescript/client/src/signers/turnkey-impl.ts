@@ -82,6 +82,64 @@ export async function turnkeySign(
   return signWithTurnkeyClient(client, chainPrefix, cfg, message, messagePrehash, svmMessageScheme);
 }
 
+/**
+ * A session signer over the Turnkey wallet's EVM account: it signs the session presentation's typed
+ * form as typed data (PAYLOAD_ENCODING_EIP712), so Turnkey's policy engine reads the struct and a
+ * policy can allow exactly the AtumSessionPresentation for one holder and one environment. The
+ * account is discovered (and checked against `pinnedAddress`, when set) before it is returned.
+ */
+export async function turnkeySessionSigner(cfg: TurnkeyImplConfig): Promise<{
+  address: string;
+  signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, { name: string; type: string }[]>,
+    message: Record<string, unknown>,
+  ): Promise<string>;
+}> {
+  const pinnedAddress = requirePinnedSender(cfg.pinnedAddress);
+  const client = getOrCreateTurnkeyClient({
+    organizationId: cfg.organizationId,
+    apiUrl: TURNKEY_API_URL,
+    apiPublicKey: cfg.apiPublicKey,
+    apiPrivateKey: cfg.apiPrivateKey,
+    concurrencyLimit: cfg.concurrencyLimit ?? DEFAULTS.concurrencyLimit,
+    requestTimeoutMs: cfg.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
+    log: cfg.logger ?? noopLogger,
+    meter: cfg.meter ?? noopMeter,
+  });
+  return turnkeySessionSignerWithClient(client, {
+    ...cfg,
+    ...(pinnedAddress ? { pinnedAddress } : {}),
+  });
+}
+
+/** turnkeySessionSigner with an injectable client (tests pass a fake). */
+export async function turnkeySessionSignerWithClient(
+  client: TurnkeyClient,
+  cfg: TurnkeyImplConfig,
+): Promise<{
+  address: string;
+  signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, { name: string; type: string }[]>,
+    message: Record<string, unknown>,
+  ): Promise<string>;
+}> {
+  const pinnedAddress = requirePinnedSender(cfg.pinnedAddress);
+  const signer = new TurnkeyEvmSigner(client, {
+    walletId: cfg.walletId,
+    log: cfg.logger ?? noopLogger,
+    discoveryTimeoutMs: cfg.discoveryTimeoutMs ?? DEFAULTS.discoveryTimeoutMs,
+    ...(pinnedAddress ? { pinnedAddress } : {}),
+  });
+  await signer.initialize();
+  return {
+    address: signer.identity.address,
+    signTypedData: (domain, types, message) =>
+      signer.signTypedData(domain as TypedDataDomain, types as TypedDataTypes, message),
+  };
+}
+
 /** A Turnkey wallet account address with the format tag Turnkey returns. */
 export interface TurnkeyWalletAddress {
   address: string;

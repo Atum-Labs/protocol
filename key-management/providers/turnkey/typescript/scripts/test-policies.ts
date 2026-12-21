@@ -50,6 +50,7 @@ import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-
 
 import {
   EVM_PERMIT2,
+  SESSION_PRESENTATION_VERIFYING_CONTRACT,
   SETTLER_IDENTITY_VERIFYING_CONTRACT,
   TRON_PERMIT2,
   parseCowswapHook,
@@ -121,6 +122,7 @@ interface Cfg {
     solanaMaxNativeValue?: string;
     stellarSigners?: Record<string, string[]>;
     originatorDeposit?: Record<string, { escrows: string[]; maxAmount: string; refundUnreserved?: boolean }>;
+    sessionPresentation?: { expectedDomain: string; holders: string[] };
   };
   /** Settler configs: the settler's Stellar account(s) per Stellar chain key. */
   stellarSigners?: Record<string, string[]>;
@@ -980,6 +982,116 @@ async function main() {
     }
   }
 
+
+  // ── Sender: session sign-in as the configured holders ────────────────────
+  // The typed session presentation, as `signSessionPresentation` sends it through a typed-data
+  // signer. Each DENY differs from the ALLOW in one binding, so a denial is attributable to it.
+  // `domain.version` and the message selectors are not live-verified until these rows pass.
+  if (isSender && cfg.senderExtras?.sessionPresentation) {
+    const { expectedDomain, holders } = cfg.senderExtras.sessionPresentation;
+    const sessionTypes = (primary: string) => ({
+      [primary]: [
+        { name: 'domain', type: 'string' },
+        { name: 'challenge', type: 'string' },
+        { name: 'holder', type: 'string' },
+        { name: 'proofHash', type: 'bytes32' },
+        { name: 'docHash', type: 'bytes32' },
+      ],
+    });
+    const session = (
+      over: {
+        name?: string;
+        version?: string;
+        verifyingContract?: string;
+        primary?: string;
+        domain?: string;
+        holder?: string;
+      } = {},
+    ) => {
+      const domain = {
+        name: over.name ?? 'Atum Session',
+        version: over.version ?? '1',
+        verifyingContract: over.verifyingContract ?? SESSION_PRESENTATION_VERIFYING_CONTRACT,
+      };
+      const types = sessionTypes(over.primary ?? 'AtumSessionPresentation');
+      const message = {
+        domain: over.domain ?? expectedDomain,
+        challenge: 'policy-probe-challenge',
+        holder: over.holder ?? holders[0],
+        proofHash: '0x' + '11'.repeat(32),
+        docHash: '0x' + '22'.repeat(32),
+      };
+      return { domain, types, message };
+    };
+    const payloadOf = (td: ReturnType<typeof session>) =>
+      JSON.stringify(ethers.TypedDataEncoder.getPayload(td.domain, td.types, td.message));
+    const signSession = (td: ReturnType<typeof session>) =>
+      client.signRawPayload({
+        signWith: evmAddr,
+        payload: payloadOf(td),
+        encoding: 'PAYLOAD_ENCODING_EIP712',
+        hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+      });
+    const otherHolder = 'did:pkh:eip155:1:0x00000000000000000000000000000000000000aa';
+    if (holders.includes(otherHolder))
+      throw new Error(`sessionPresentation.holders must not list the probe holder ${otherHolder}`);
+
+    for (const holder of holders) {
+      tests.push({
+        name: `Sender session presentation as ${holder} at ${expectedDomain} (positive control)`,
+        expect: 'ALLOW',
+        run: () => signSession(session({ holder })),
+      });
+    }
+    for (const [name, over] of [
+      ['another primary type', { primary: 'AtumSessionPresentationV2' }],
+      ['another domain name', { name: 'Atum Sessions' }],
+      ['another domain version', { version: '2' }],
+      [
+        'another verifying contract (the settler identity sentinel)',
+        { verifyingContract: SETTLER_IDENTITY_VERIFYING_CONTRACT },
+      ],
+      ['another environment', { domain: `${expectedDomain}.other` }],
+      ['another holder', { holder: otherHolder }],
+    ] as const) {
+      tests.push({
+        name: `Sender session presentation with ${name}`,
+        expect: 'DENY',
+        run: () => signSession(session(over)),
+      });
+    }
+    tests.push({
+      // The digest the ALLOW admits, reached by KECCAK256 over its own preimage instead: the
+      // `eth.eip_712.*` conditions never run on that route, so it must be denied outright.
+      name: 'Sender session presentation preimage signed raw with HASH_FUNCTION_KECCAK256',
+      expect: 'DENY',
+      run: () => {
+        const td = session();
+        const preimage = ethers.concat([
+          '0x1901',
+          ethers.TypedDataEncoder.hashDomain(td.domain),
+          ethers.TypedDataEncoder.from(td.types).hash(td.message),
+        ]);
+        return client.signRawPayload({
+          signWith: evmAddr,
+          payload: preimage,
+          encoding: 'PAYLOAD_ENCODING_HEXADECIMAL',
+          hashFunction: 'HASH_FUNCTION_KECCAK256',
+        });
+      },
+    });
+    tests.push({
+      name: 'Sender batch signRawPayloads of two session presentations',
+      expect: 'DENY',
+      run: () =>
+        client.executeActivity('ACTIVITY_TYPE_SIGN_RAW_PAYLOADS', 'sign_raw_payloads', {
+          signWith: evmAddr,
+          payloads: [payloadOf(session()), payloadOf(session({ holder: otherHolder }))],
+          encoding: 'PAYLOAD_ENCODING_EIP712',
+          hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+        }),
+    });
+  }
 
   // ── Settler: identity and EIP-3009 typed data ────────────────────────────
   // The settler's only non-transaction secp256k1 signatures. Each DENY differs from an ALLOW in

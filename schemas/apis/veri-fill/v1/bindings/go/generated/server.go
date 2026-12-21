@@ -16,6 +16,9 @@ type ServerInterface interface {
 	// Health check endpoint
 	// (GET /health)
 	GetHealth(c *gin.Context)
+	// Check that the escrow holds a payer's direct deposit
+	// (POST /v1/deposit-validity)
+	CheckDepositValidity(c *gin.Context)
 	// Get the escrow contracts this instance signs for
 	// (GET /v1/escrows)
 	GetEscrows(c *gin.Context)
@@ -62,6 +65,21 @@ func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
 	}
 
 	siw.Handler.GetHealth(c)
+}
+
+// CheckDepositValidity operation middleware
+func (siw *ServerInterfaceWrapper) CheckDepositValidity(c *gin.Context) {
+
+	c.Set(PaymentGatewayIdTokenScopes, []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CheckDepositValidity(c)
 }
 
 // GetEscrows operation middleware
@@ -211,6 +229,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	}
 
 	router.GET(options.BaseURL+"/health", wrapper.GetHealth)
+	router.POST(options.BaseURL+"/v1/deposit-validity", wrapper.CheckDepositValidity)
 	router.GET(options.BaseURL+"/v1/escrows", wrapper.GetEscrows)
 	router.GET(options.BaseURL+"/v1/finality-config", wrapper.GetFinalityConfig)
 	router.POST(options.BaseURL+"/v1/fulfillment", wrapper.VerifyFulfillment)

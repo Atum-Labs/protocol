@@ -2126,3 +2126,88 @@ if it grows.
     'x-enum-varnames': ['SignatureValidityReasonVerified', 'SignatureValidityReasonSignerMismatch', 'SignatureValidityReasonContractSignatureRejected', 'SignatureValidityReasonSignatureUnverifiable', 'SignatureValidityReasonUnsupportedChain', 'SignatureValidityReasonMalformed'],
     example: 'verified'
 } as const;
+
+export const $DepositValidityRequest = {
+    type: 'object',
+    description: `One direct deposit to check: the escrow and chain it was made on, its id, and the hash
+the escrow stores for it until it is reserved.
+`,
+    required: ['chain_id', 'escrow', 'deposit_id', 'deposit_hash'],
+    properties: {
+        chain_id: {
+            type: 'string',
+            description: `The source chain, using CAIP-2 format: \`eip155:<decimal chain id>\`. Any other
+namespace, or a chain this instance does not serve, is answered with
+\`unsupported_chain\`.
+`,
+            example: 'eip155:8453'
+        },
+        escrow: {
+            type: 'string',
+            description: `The escrow the deposit was made on, in any address spelling the chain accepts. It
+selects one of the escrows this service is configured with for \`chain_id\`: any other
+address is answered with \`unsupported_chain\`, and a value that is not an address with
+\`malformed\`.
+`,
+            example: '0x8f3e6b2a1c0d9e7f5a4b3c2d1e0f9a8b7c6d5e4f'
+        },
+        deposit_id: {
+            type: 'string',
+            description: "The 32-byte deposit id, the escrow's key for the deposit.",
+            pattern: '^0x[0-9a-fA-F]{64}$',
+            example: '0x4b1c9d2e3f405162738495a6b7c8d9eaf0b1c2d3e4f5061728394a5b6c7d8e9f'
+        },
+        deposit_hash: {
+            type: 'string',
+            description: `The 32-byte hash \`getDepositHash(deposit_id)\` must return: for a deposit nobody has
+reserved, the hash of the tuple the escrow stored when the deposit was made.
+`,
+            pattern: '^0x[0-9a-fA-F]{64}$',
+            example: '0x7a90e1f2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c'
+        }
+    }
+} as const;
+
+export const $DepositValidityResponse = {
+    type: 'object',
+    description: `The verdict on one direct deposit (\`POST /v1/deposit-validity\`). It is not a
+\`DepositVerdict\`: that one is signed, names the block it observed and judges a payment's
+deposit, while this answer is unsigned, is about the latest block, and only compares the
+stored hash with the unreserved hash the caller derived.
+`,
+    required: ['valid', 'reason'],
+    properties: {
+        valid: {
+            type: 'boolean',
+            description: 'True exactly when `reason` is `verified`.',
+            example: true
+        },
+        reason: {
+            '$ref': '#/components/schemas/DepositValidityReason'
+        }
+    }
+} as const;
+
+export const $DepositValidityReason = {
+    type: 'string',
+    description: `Why the deposit is, or is not, the one asked about. Only \`verified\` is valid.
+
+\`verified\`: the escrow stores \`deposit_hash\` at \`deposit_id\`.
+\`deposit_missing\`: the escrow stores nothing at \`deposit_id\`: no deposit was made there,
+or it was already released or refunded.
+\`deposit_mismatch\`: the escrow stores another hash at \`deposit_id\`, for example because
+the deposit was reserved.
+\`deposit_unverifiable\`: the chain was not read, or the read failed or ran out of time.
+Nothing is known about the deposit.
+\`unsupported_chain\`: \`chain_id\` is not an \`eip155\` chain this instance serves, or
+\`escrow\` is not one it is configured with.
+\`malformed\`: a member cannot be read as its type, or \`deposit_id\` or \`deposit_hash\` is
+zero.
+
+A consumer that needs the deposit MUST treat every value but \`verified\`, including any
+value this enum does not list, as "not shown to be there".
+`,
+    enum: ['verified', 'deposit_missing', 'deposit_mismatch', 'deposit_unverifiable', 'unsupported_chain', 'malformed'],
+    'x-enum-varnames': ['DepositValidityReasonVerified', 'DepositValidityReasonDepositMissing', 'DepositValidityReasonDepositMismatch', 'DepositValidityReasonDepositUnverifiable', 'DepositValidityReasonUnsupportedChain', 'DepositValidityReasonMalformed'],
+    example: 'verified'
+} as const;

@@ -70,6 +70,7 @@ import {
   signVP,
   signVPEd25519,
   signVPWithTypedDataSigner,
+  signSessionPresentationWithTypedDataSigner,
   signVCProofSecp256k1,
   signVCProofEd25519,
 } from "../dist/lib.js";
@@ -163,6 +164,8 @@ async function main() {
     await genSecp256k1VP(`secp256k1-ts-vp-${pf.name}.json`, PINNED_VC_ISSUANCE_DATE, partnerExtras(pf));
   }
   await genSecp256k1TypedPREVP();
+  await genSecp256k1TypedSessionVP(undefined, "secp256k1-typed-ts-session-vp.json");
+  await genSecp256k1TypedSessionVP(SESSION_CONTRACT_HOLDER, "secp256k1-typed-ts-session-vp-contract-holder.json");
   await genVCProofSecp256k1(buildPinnedVCBody(), "secp256k1-ts-vc-proof.json");
   await genVCProofEd25519(buildPinnedVCBody(), "ed25519-ts-vc-proof.json");
   for (const f of KNOWN_TO_ATUM_V2_FIXTURES) {
@@ -317,6 +320,34 @@ async function genSecp256k1TypedPREVP() {
     extraEnvelopeContexts: { [PRE_CONTEXT_URL]: PRE_CONTEXT },
   });
   writeFixture("secp256k1-typed-ts-pre-vp.json", signed);
+}
+
+// SESSION_CONTRACT_HOLDER is the contract wallet the contract-holder session fixture names as its
+// holder. No key derives to it: the conformance tests stand in for it with a verifier that accepts a
+// signature by Hardhat #0, as an EIP-1271 wallet whose authorised key that is would.
+const SESSION_CONTRACT_HOLDER = "did:pkh:eip155:1:0x000000000000000000000000000000000000c0de";
+
+// genSecp256k1TypedSessionVP signs an undeclared session presentation in the typed form a key
+// behind a typed-data policy signs, through ethers' Wallet.signTypedData: an EIP-712 signature by
+// Hardhat #0 over AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. The holder
+// is Hardhat #0's own account, or contractHolder when set. The Go verifier MUST accept it where it
+// accepts that form (and, for the contract holder, where its contract verifier accepts Hardhat #0's
+// signature), and refuse it otherwise.
+async function genSecp256k1TypedSessionVP(contractHolder, fileName) {
+  const wallet = new Wallet(HARDHAT_PRIVKEY);
+  const holder = contractHolder ?? `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
+  const signed = await signSessionPresentationWithTypedDataSigner(
+    pinnedVCsFor(holder, "EcdsaSecp256k1RecoverySignature2020", PINNED_VC_ISSUANCE_DATE),
+    wallet,
+    {
+      holder,
+      verificationMethod: `${holder}#blockchainAccountId`,
+      challenge: PINNED_VP_CHALLENGE,
+      domain: PINNED_VP_DOMAIN,
+      created: PINNED_CREATED,
+    }
+  );
+  writeFixture(fileName, signed);
 }
 
 // genEd25519PREVP signs a PaymentRequestEnvelope under Ed25519Signature2020.

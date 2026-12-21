@@ -18,6 +18,16 @@ const (
 	Finalized ChainFinalityConfigCommitment = "finalized"
 )
 
+// Defines values for DepositValidityReason.
+const (
+	DepositValidityReasonDepositMismatch     DepositValidityReason = "deposit_mismatch"
+	DepositValidityReasonDepositMissing      DepositValidityReason = "deposit_missing"
+	DepositValidityReasonDepositUnverifiable DepositValidityReason = "deposit_unverifiable"
+	DepositValidityReasonMalformed           DepositValidityReason = "malformed"
+	DepositValidityReasonUnsupportedChain    DepositValidityReason = "unsupported_chain"
+	DepositValidityReasonVerified            DepositValidityReason = "verified"
+)
+
 // Defines values for DepositVerdictOutcome.
 const (
 	DepositVerdictOutcomeHeld         DepositVerdictOutcome = "held"
@@ -159,6 +169,73 @@ type ChainFinalityConfig struct {
 // ChainFinalityConfigCommitment Solana read commitment the verifier confirms at before signing.
 // Omitted for block-depth chains (EVM/Tron).
 type ChainFinalityConfigCommitment string
+
+// DepositValidityReason Why the deposit is, or is not, the one asked about. Only `verified` is valid.
+//
+// `verified`: the escrow stores `deposit_hash` at `deposit_id`.
+// `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
+// or it was already released or refunded.
+// `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
+// the deposit was reserved.
+// `deposit_unverifiable`: the chain was not read, or the read failed or ran out of time.
+// Nothing is known about the deposit.
+// `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
+// `escrow` is not one it is configured with.
+// `malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is
+// zero.
+//
+// A consumer that needs the deposit MUST treat every value but `verified`, including any
+// value this enum does not list, as "not shown to be there".
+type DepositValidityReason string
+
+// DepositValidityRequest One direct deposit to check: the escrow and chain it was made on, its id, and the hash
+// the escrow stores for it until it is reserved.
+type DepositValidityRequest struct {
+	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>`. Any other
+	// namespace, or a chain this instance does not serve, is answered with
+	// `unsupported_chain`.
+	ChainId string `json:"chain_id"`
+
+	// DepositHash The 32-byte hash `getDepositHash(deposit_id)` must return: for a deposit nobody has
+	// reserved, the hash of the tuple the escrow stored when the deposit was made.
+	DepositHash string `json:"deposit_hash"`
+
+	// DepositId The 32-byte deposit id, the escrow's key for the deposit.
+	DepositId string `json:"deposit_id"`
+
+	// Escrow The escrow the deposit was made on, in any address spelling the chain accepts. It
+	// selects one of the escrows this service is configured with for `chain_id`: any other
+	// address is answered with `unsupported_chain`, and a value that is not an address with
+	// `malformed`.
+	Escrow string `json:"escrow"`
+}
+
+// DepositValidityResponse The verdict on one direct deposit (`POST /v1/deposit-validity`). It is not a
+// `DepositVerdict`: that one is signed, names the block it observed and judges a payment's
+// deposit, while this answer is unsigned, is about the latest block, and only compares the
+// stored hash with the unreserved hash the caller derived.
+type DepositValidityResponse struct {
+	// Reason Why the deposit is, or is not, the one asked about. Only `verified` is valid.
+	//
+	// `verified`: the escrow stores `deposit_hash` at `deposit_id`.
+	// `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
+	// or it was already released or refunded.
+	// `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
+	// the deposit was reserved.
+	// `deposit_unverifiable`: the chain was not read, or the read failed or ran out of time.
+	// Nothing is known about the deposit.
+	// `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
+	// `escrow` is not one it is configured with.
+	// `malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is
+	// zero.
+	//
+	// A consumer that needs the deposit MUST treat every value but `verified`, including any
+	// value this enum does not list, as "not shown to be there".
+	Reason DepositValidityReason `json:"reason"`
+
+	// Valid True exactly when `reason` is `verified`.
+	Valid bool `json:"valid"`
+}
 
 // DepositVerdict A signed attestation of what this service observed about a payment's escrow deposit
 // on the SOURCE chain, so a consumer can act on the signature instead of repeating the
@@ -2837,6 +2914,9 @@ type VerifyFulfillmentResponse struct {
 // has no code by that name. A consumer MUST resolve this member against this enum and
 // never against the catalog.
 type VerifyFulfillmentResponseError string
+
+// CheckDepositValidityJSONRequestBody defines body for CheckDepositValidity for application/json ContentType.
+type CheckDepositValidityJSONRequestBody = DepositValidityRequest
 
 // VerifyFulfillmentJSONRequestBody defines body for VerifyFulfillment for application/json ContentType.
 type VerifyFulfillmentJSONRequestBody = VerifyFulfillmentRequest

@@ -102,6 +102,39 @@ func TestDestinationLiquidityRefused_MessageRelaysTheProviderReportAndNothingToR
 	}
 }
 
+// A settlement provider can decline an award for a payment the payer funded itself.
+// Nothing reserved that deposit, so only the payer can take it back, and the message
+// must say so.
+func TestDestinationLiquidityRefused_MessageTellsThePayerToTakeBackItsDeposit(t *testing.T) {
+	e, ok := catalog.Entries[destinationLiquidityRefused]
+	if !ok {
+		t.Fatalf("catalog has no entry for %s", destinationLiquidityRefused)
+	}
+	if !strings.Contains(strings.ToLower(e.PublicMessage), "take back any deposit you made") {
+		t.Errorf("public_message does not tell the payer to take back its deposit: %q", e.PublicMessage)
+	}
+}
+
+// The README tells a payer that funded the escrow itself to take the deposit back
+// before it pays again, as for DIRECT_DEPOSIT_NOT_PROVEN.
+func TestDestinationLiquidityRefused_READMETakesTheDepositBackBeforeANewRequest(t *testing.T) {
+	const heading = "A settlement provider that declines an award"
+	lines, found := readmeSection(t, heading)
+	if !found {
+		t.Fatalf("README has no heading %q", heading)
+	}
+	section := strings.Join(lines, " ")
+	for _, want := range []string{"funded the escrow itself", "takes back the deposit", "`DIRECT_DEPOSIT_NOT_PROVEN`"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("README section %q does not say %q: %q", heading, want, section)
+		}
+	}
+	takeBack, retry := strings.Index(section, "takes back the deposit"), strings.Index(section, "new `request_id`")
+	if takeBack < 0 || retry < 0 || takeBack > retry {
+		t.Errorf("README section %q must tell the payer to take the deposit back before paying again: %q", heading, section)
+	}
+}
+
 // readmeSection returns the trimmed lines between the heading whose text is
 // exactly heading and the next heading of any level, and whether it was found.
 func readmeSection(t *testing.T, heading string) ([]string, bool) {

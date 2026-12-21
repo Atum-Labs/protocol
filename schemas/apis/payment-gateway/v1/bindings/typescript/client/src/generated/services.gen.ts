@@ -113,9 +113,10 @@ re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 \`idempotent_replay\` \`true\`.
 
 With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
-before making any deposit because it could no longer pay it out. Submit with a new
-\`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
-and \`idempotent_replay\` \`true\`.
+before making any deposit because it could no longer pay it out. If you funded the
+escrow yourself (a direct deposit), first take back the deposit you made, as for
+\`DIRECT_DEPOSIT_NOT_PROVEN\` below. Then submit with a new \`request_id\`; re-submitting
+the same \`request_id\` answers \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
 With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
 your direct deposit in the escrow with the request's \`max_source_amount\` and terms, and
@@ -560,10 +561,12 @@ delay.
      *
      * **Direct deposit.** When the quote request declares one (`executor.deposit` is
      * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
-     * `sender_auth`. Call it once the deposit is mined: a settler refuses an award whose deposit
-     * it cannot find, and the payment fails. You do not wait for finality; the settler decides how
-     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit is
-     * exactly the chosen quote's `source_amount`, so award only a quote with that `source_amount`.
+     * `sender_auth`. Call it once the deposit is mined: while the escrow does not hold it yet, the
+     * award is refused with `409` `DIRECT_DEPOSIT_NOT_FOUND` and nothing is created, and a settler
+     * that later cannot find the deposit refuses the award, so the payment fails. You do not wait
+     * for finality; the settler decides how long it waits before it pays out. The `payment_id` is
+     * the id of that deposit. The deposit is exactly the chosen quote's `source_amount`, so award
+     * only a quote with that `source_amount`.
      * If the chosen quote expires and no other open quote of the same quote request has it, or the
      * payment fails before the deposit is reserved, the payer takes the deposit back with the
      * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
@@ -658,6 +661,14 @@ this originator. \`QUOTE_NOT_FOUND\`: the quote request holds no quote with this
 awarded, and its payment is listed on the quote request's status.
 \`IDEMPOTENCY_TERMS_MISMATCH\`: this \`request_id\` was already used for a different
 award or payment.
+\`DIRECT_DEPOSIT_NOT_FOUND\`: the quote request declares a direct deposit, and the escrow
+holds no deposit at the award's \`payment_id\` yet. Nothing was created. If you have not
+funded it yet, fund the deposit of exactly the chosen quote's \`source_amount\`, wait until
+it is mined, and send the same award again. If you already funded a different amount
+under this quote request, or took the deposit back, do not fund again: the escrow takes
+one deposit per payer and \`deposit_nonce\`. Award another open quote whose
+\`source_amount\` is what you funded, or take the deposit back with \`refundUnreserved\`
+and open a new quote request with a new \`deposit_nonce\`.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
@@ -672,9 +683,11 @@ account, then open a new quote request; re-sending the same award answers \`200\
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
 With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
-before making any deposit because it could no longer pay the chosen quote out. The quote
-request stays awarded, so open a new quote request; re-sending the same award answers
-\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+before making any deposit because it could no longer pay the chosen quote out. If the
+payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+made, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below. The quote request stays awarded, so open
+a new quote request; re-sending the same award answers \`200\` with \`status\` \`failed\` and
+\`idempotent_replay\` \`true\`.
 
 With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
 find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,

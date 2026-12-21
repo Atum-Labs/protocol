@@ -2151,6 +2151,75 @@ export type SignatureValidityPath = 'eoa' | 'contract' | 'none';
  */
 export type SignatureValidityReason = 'verified' | 'signer_mismatch' | 'contract_signature_rejected' | 'signature_unverifiable' | 'unsupported_chain' | 'malformed';
 
+/**
+ * One direct deposit to check: the escrow and chain it was made on, its id, and the hash
+ * the escrow stores for it until it is reserved.
+ *
+ */
+export type DepositValidityRequest = {
+    /**
+     * The source chain, using CAIP-2 format: `eip155:<decimal chain id>`. Any other
+     * namespace, or a chain this instance does not serve, is answered with
+     * `unsupported_chain`.
+     *
+     */
+    chain_id: string;
+    /**
+     * The escrow the deposit was made on, in any address spelling the chain accepts. It
+     * selects one of the escrows this service is configured with for `chain_id`: any other
+     * address is answered with `unsupported_chain`, and a value that is not an address with
+     * `malformed`.
+     *
+     */
+    escrow: string;
+    /**
+     * The 32-byte deposit id, the escrow's key for the deposit.
+     */
+    deposit_id: string;
+    /**
+     * The 32-byte hash `getDepositHash(deposit_id)` must return: for a deposit nobody has
+     * reserved, the hash of the tuple the escrow stored when the deposit was made.
+     *
+     */
+    deposit_hash: string;
+};
+
+/**
+ * The verdict on one direct deposit (`POST /v1/deposit-validity`). It is not a
+ * `DepositVerdict`: that one is signed, names the block it observed and judges a payment's
+ * deposit, while this answer is unsigned, is about the latest block, and only compares the
+ * stored hash with the unreserved hash the caller derived.
+ *
+ */
+export type DepositValidityResponse = {
+    /**
+     * True exactly when `reason` is `verified`.
+     */
+    valid: boolean;
+    reason: DepositValidityReason;
+};
+
+/**
+ * Why the deposit is, or is not, the one asked about. Only `verified` is valid.
+ *
+ * `verified`: the escrow stores `deposit_hash` at `deposit_id`.
+ * `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
+ * or it was already released or refunded.
+ * `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
+ * the deposit was reserved.
+ * `deposit_unverifiable`: the chain was not read, or the read failed or ran out of time.
+ * Nothing is known about the deposit.
+ * `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
+ * `escrow` is not one it is configured with.
+ * `malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is
+ * zero.
+ *
+ * A consumer that needs the deposit MUST treat every value but `verified`, including any
+ * value this enum does not list, as "not shown to be there".
+ *
+ */
+export type DepositValidityReason = 'verified' | 'deposit_missing' | 'deposit_mismatch' | 'deposit_unverifiable' | 'unsupported_chain' | 'malformed';
+
 export type VerifyFulfillmentData = {
     requestBody: VerifyFulfillmentRequest;
 };
@@ -2189,6 +2258,12 @@ export type CheckReserveSignatureValidityData = {
 };
 
 export type CheckReserveSignatureValidityResponse = SignatureValidityResponse;
+
+export type CheckDepositValidityData = {
+    requestBody: DepositValidityRequest;
+};
+
+export type CheckDepositValidityResponse = DepositValidityResponse;
 
 export type GetHealthResponse = HealthResponse;
 
@@ -2333,6 +2408,33 @@ export type $OpenApiTs = {
                 200: SignatureValidityResponse;
                 /**
                  * Bad request: the body is not a JSON object carrying the five members as strings.
+                 */
+                400: ErrorResponse;
+                /**
+                 * No ID token was presented, or it did not verify.
+                 */
+                401: ErrorResponse;
+                /**
+                 * The ID token verified but does not identify the payment gateway.
+                 */
+                403: ErrorResponse;
+                /**
+                 * Internal server error
+                 */
+                500: ErrorResponse;
+            };
+        };
+    };
+    '/v1/deposit-validity': {
+        post: {
+            req: CheckDepositValidityData;
+            res: {
+                /**
+                 * The verdict, including `deposit_unverifiable` when the chain read failed and `unsupported_chain` when `escrow` is not one this service is configured with. A member that is present but cannot be read as its type is answered here with `malformed`.
+                 */
+                200: DepositValidityResponse;
+                /**
+                 * Bad request: the body is not a JSON object carrying the four members as strings.
                  */
                 400: ErrorResponse;
                 /**

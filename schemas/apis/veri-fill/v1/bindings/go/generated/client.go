@@ -92,6 +92,11 @@ type ClientInterface interface {
 	// GetHealth request
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckDepositValidityWithBody request with any body
+	CheckDepositValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CheckDepositValidity(ctx context.Context, body CheckDepositValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetEscrows request
 	GetEscrows(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -127,6 +132,30 @@ type ClientInterface interface {
 
 func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetHealthRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CheckDepositValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckDepositValidityRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CheckDepositValidity(ctx context.Context, body CheckDepositValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckDepositValidityRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +333,46 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewCheckDepositValidityRequest calls the generic CheckDepositValidity builder with application/json body
+func NewCheckDepositValidityRequest(server string, body CheckDepositValidityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckDepositValidityRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckDepositValidityRequestWithBody generates requests for CheckDepositValidity with any type of body
+func NewCheckDepositValidityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/deposit-validity")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -629,6 +698,11 @@ type ClientWithResponsesInterface interface {
 	// GetHealthWithResponse request
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthHTTPResponse, error)
 
+	// CheckDepositValidityWithBodyWithResponse request with any body
+	CheckDepositValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckDepositValidityHTTPResponse, error)
+
+	CheckDepositValidityWithResponse(ctx context.Context, body CheckDepositValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckDepositValidityHTTPResponse, error)
+
 	// GetEscrowsWithResponse request
 	GetEscrowsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetEscrowsHTTPResponse, error)
 
@@ -679,6 +753,32 @@ func (r GetHealthHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetHealthHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CheckDepositValidityHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *DepositValidityResponse
+	JSON400      *ErrorResponse
+	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
+	JSON500      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckDepositValidityHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckDepositValidityHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -887,6 +987,23 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 	return ParseGetHealthHTTPResponse(rsp)
 }
 
+// CheckDepositValidityWithBodyWithResponse request with arbitrary body returning *CheckDepositValidityHTTPResponse
+func (c *ClientWithResponses) CheckDepositValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckDepositValidityHTTPResponse, error) {
+	rsp, err := c.CheckDepositValidityWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckDepositValidityHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) CheckDepositValidityWithResponse(ctx context.Context, body CheckDepositValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckDepositValidityHTTPResponse, error) {
+	rsp, err := c.CheckDepositValidity(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckDepositValidityHTTPResponse(rsp)
+}
+
 // GetEscrowsWithResponse request returning *GetEscrowsHTTPResponse
 func (c *ClientWithResponses) GetEscrowsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetEscrowsHTTPResponse, error) {
 	rsp, err := c.GetEscrows(ctx, reqEditors...)
@@ -1018,6 +1135,60 @@ func ParseGetHealthHTTPResponse(rsp *http.Response) (*GetHealthHTTPResponse, err
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckDepositValidityHTTPResponse parses an HTTP response from a CheckDepositValidityWithResponse call
+func ParseCheckDepositValidityHTTPResponse(rsp *http.Response) (*CheckDepositValidityHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckDepositValidityHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DepositValidityResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	}
 

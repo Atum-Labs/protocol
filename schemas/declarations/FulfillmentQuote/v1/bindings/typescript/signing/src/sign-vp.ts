@@ -41,6 +41,7 @@ import { SigningKey, getBytes } from "ethers";
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedData,
+  sessionPresentationTypedData,
   signTypedProof,
   type TypedDataSigner,
 } from "@atum-labs/ld-data-integrity";
@@ -221,6 +222,43 @@ export async function signVPWithTypedDataSigner(
     const { signature } = await signTypedProof(
       signer,
       paymentRequestEnvelopeProofTypedData(hashes.proofHash, hashes.docHash)
+    );
+    return signature;
+  });
+}
+
+/**
+ * Signs a session presentation, the undeclared VerifiablePresentation an authorization service
+ * exchanges for a session token, in the typed form a key behind a typed-data policy signs: the
+ * signer is asked for an EIP-712 signature over AtumSessionPresentation{domain, challenge, holder,
+ * proofHash, docHash} (`sessionPresentationTypedData`), domain, challenge and holder being
+ * options.domain, options.challenge and options.holder. proofHash and docHash are the two hashes
+ * whose keccak256(proofHash || docHash) the raw form signs, so it binds exactly what the raw form
+ * binds. The proof options and the wire shape are the raw form's. verifyVP accepts it under
+ * `acceptSessionPresentationTypedProof`.
+ *
+ * The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
+ * accepts signatures from (verifyVP's `contractHolderSignature`); this function does not compare
+ * the two. A session presentation declares no type, so `options.declarationType` must be unset.
+ * Mirrors the Go half's SignSessionPresentationTyped.
+ */
+export async function signSessionPresentationWithTypedDataSigner(
+  verifiableCredentials: VerifiableCredential[],
+  signer: TypedDataSigner,
+  options: SignVPOptions
+): Promise<SignedFulfillmentQuoteEnvelope> {
+  if (!signer || typeof signer.signTypedData !== "function" || typeof signer.getAddress !== "function") {
+    throw new Error("signSessionPresentationWithTypedDataSigner: signer must implement getAddress and signTypedData");
+  }
+  if (options.declarationType !== undefined && options.declarationType !== "") {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation declares no type; declarationType is ${JSON.stringify(options.declarationType)}`
+    );
+  }
+  return signVPWith(verifiableCredentials, options, async (hashes) => {
+    const { signature } = await signTypedProof(
+      signer,
+      sessionPresentationTypedData(options.domain, options.challenge, options.holder, hashes.proofHash, hashes.docHash)
     );
     return signature;
   });

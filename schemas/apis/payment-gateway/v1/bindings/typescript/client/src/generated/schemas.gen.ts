@@ -1304,7 +1304,7 @@ rather than on \`message\`, which is written for a person and may be reworded.
 - \`SERVICE_BUSY\`: no capacity was available to start an auction
 - \`INSUFFICIENT_FUNDS\`: the paying account held too little of the source token to fund the deposit
 - \`MISSING_TOKEN_APPROVAL\`: the paying account had not approved Permit2 for enough of the source token
-- \`QUOTE_NOT_HONORED\`: the settler reported declining the payment before making any deposit
+- \`QUOTE_NOT_HONORED\`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes back the deposit it made
 - \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
 - \`INTERNAL_ERROR\`: an unexpected error occurred
 
