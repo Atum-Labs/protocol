@@ -1,0 +1,69 @@
+{
+  "_maintained_by": "Hand-authored. Go (bindings/go/rules_test.go) and TypeScript (bindings/typescript/validate.test.ts) both read this file.",
+  "_rule": "Originator fulfill requires fulfillment_recipient_key as base64url-encoded 32-byte X25519 public key. Settler fulfill does not check this field.",
+  "fulfillmentRecipientKey": [
+    {
+      "name": "settler fulfill omits fulfillment_recipient_key",
+      "executor": null,
+      "fulfillment_recipient_key": null,
+      "wantErr": false,
+      "wantMissing": false
+    },
+    {
+      "name": "originator fulfill with valid X25519 key",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "fulfillment_recipient_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": false,
+      "wantMissing": false
+    },
+    {
+      "name": "object executor originator fulfill with valid key",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "fulfillment_recipient_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": false,
+      "wantMissing": false
+    },
+    {
+      "name": "originator fulfill without fulfillment_recipient_key",
+      "executor": "originator",
+      "fulfillment_recipient_key": null,
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": true,
+      "wantMissing": true
+    },
+    {
+      "name": "originator fulfill with empty fulfillment_recipient_key",
+      "executor": "originator",
+      "fulfillment_recipient_key": "",
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": true,
+      "wantMissing": true
+    },
+    {
+      "name": "originator fulfill with key decoding to 31 bytes",
+      "executor": "originator",
+      "fulfillment_recipient_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw",
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": true,
+      "wantMissing": false
+    },
+    {
+      "name": "originator fulfill with invalid base64url",
+      "executor": "originator",
+      "fulfillment_recipient_key": "not!!!valid",
+      "destinations": ["eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831"],
+      "wantErr": true,
+      "wantMissing": false
+    }
+  ]
+}

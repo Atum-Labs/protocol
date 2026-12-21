@@ -1,6 +1,7 @@
 package paymentrequest
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,10 @@ func (e *UnsupportedDestinationAssetError) Error() string {
 
 // Unwrap reports the sentinel, so errors.Is matches this refusal wherever it is wrapped.
 func (e *UnsupportedDestinationAssetError) Unwrap() error { return ErrUnsupportedOriginatorDestination }
+
+// ErrMissingFulfillmentRecipientKey is returned when an originator-fulfilled payment omits
+// fulfillment_recipient_key or names an empty value.
+var ErrMissingFulfillmentRecipientKey = errors.New("originator fulfill requires fulfillment_recipient_key")
 
 // ValidateRules applies the PaymentRequest checks that live above the JSON Schema: the schema
 // fixes the shape of a request, these decide whether the request can actually be settled as
@@ -89,6 +94,9 @@ func validateRules(jsonData []byte, capOptional bool) error {
 	if err := validateOriginatorFulfillDestinations(&doc); err != nil {
 		return err
 	}
+	if err := validateFulfillmentRecipientKey(&doc); err != nil {
+		return err
+	}
 	return validateDirectDeposit(doc.Executor, root, capOptional)
 }
 
@@ -96,14 +104,15 @@ func validateRules(jsonData []byte, capOptional bool) error {
 // ambiguous-member scan inspects. It must list every member ruleDocument.read decodes and every
 // member validateDirectDeposit reads. sender_auth is read only for its presence, and a twin of a root
 // name is refused whatever the member, so its value is left to the readers that act on it.
-var ruleMembers = append([]string{"executor", "destination"}, directDepositMembers...)
+var ruleMembers = append([]string{"executor", "destination", "fulfillment_recipient_key"}, directDepositMembers...)
 
 // ruleDocument is the slice of a PaymentRequest the rules below read.
 type ruleDocument struct {
-	Executor    any
-	Destination []struct {
+	Executor                  any
+	Destination               []struct {
 		AssetIdentifier string `json:"asset_identifier"`
 	}
+	FulfillmentRecipientKey string
 }
 
 // read decodes the members the rules read from the root members with exactly those names.
@@ -117,6 +126,38 @@ func (d *ruleDocument) read(root map[string]json.RawMessage) error {
 		if err := json.Unmarshal(raw, &d.Destination); err != nil {
 			return err
 		}
+	}
+	if raw, ok := root["fulfillment_recipient_key"]; ok {
+		if err := json.Unmarshal(raw, &d.FulfillmentRecipientKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateFulfillmentRecipientKey requires a well-formed X25519 public key when the fulfill leg
+// is executed by the originator, so the settler can encrypt the fulfillment authorization.
+func validateFulfillmentRecipientKey(doc *ruleDocument) error {
+	if !FulfillsAsOriginator(doc.Executor) {
+		return nil
+	}
+	if doc.FulfillmentRecipientKey == "" {
+		return ErrMissingFulfillmentRecipientKey
+	}
+	if err := validateFulfillmentRecipientKeyBytes(doc.FulfillmentRecipientKey); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateFulfillmentRecipientKeyBytes checks that raw is base64url (no padding) decoding to 32 bytes.
+func validateFulfillmentRecipientKeyBytes(raw string) error {
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return fmt.Errorf("fulfillment_recipient_key is not valid base64url: %w", err)
+	}
+	if len(decoded) != 32 {
+		return fmt.Errorf("fulfillment_recipient_key must decode to 32 bytes, got %d", len(decoded))
 	}
 	return nil
 }

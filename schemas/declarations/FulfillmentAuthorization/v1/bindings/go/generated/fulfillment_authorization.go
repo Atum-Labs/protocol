@@ -141,8 +141,16 @@ func (j *SchemaJson) UnmarshalJSON(value []byte) error {
 }
 
 // A message that has been cryptographically signed to prove authorization. The
-// signature proves you control the wallet that's sending funds.
+// signature proves you control the wallet that's sending funds. When the payment
+// request fulfills as originator, the settler's signature is carried in
+// encrypted_signature instead.
 type SignedMessage struct {
+	// JWE compact serialization (ECDH-ES+A256KW, A256GCM) of the settler's EIP-3009
+	// signature, encrypted to the payment request's fulfillment_recipient_key.
+	// Required when the embedded payment request fulfills as originator; must be
+	// absent when signature is present.
+	EncryptedSignature *string `json:"encrypted_signature,omitempty" yaml:"encrypted_signature,omitempty" mapstructure:"encrypted_signature,omitempty"`
+
 	// The data that was signed. Format depends on the blockchain:
 	// - EVM: Hex-encoded message hash (with 0x prefix)
 	// - Solana: Hex-encoded message hash (with 0x prefix)
@@ -160,8 +168,9 @@ type SignedMessage struct {
 
 	// The cryptographic signature proving you authorized this message. Hex-encoded
 	// with a 0x prefix on every supported chain. The signer's own public key is
-	// base58 on Solana, but the signature itself is not.
-	Signature string `json:"signature" yaml:"signature" mapstructure:"signature"`
+	// base58 on Solana, but the signature itself is not. Absent when
+	// encrypted_signature carries the settler's authorization for originator fulfill.
+	Signature *string `json:"signature,omitempty" yaml:"signature,omitempty" mapstructure:"signature,omitempty"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -172,9 +181,6 @@ func (j *SignedMessage) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["message"]; raw != nil && !ok {
 		return fmt.Errorf("field message in SignedMessage: required")
-	}
-	if _, ok := raw["signature"]; raw != nil && !ok {
-		return fmt.Errorf("field signature in SignedMessage: required")
 	}
 	type Plain SignedMessage
 	var plain Plain

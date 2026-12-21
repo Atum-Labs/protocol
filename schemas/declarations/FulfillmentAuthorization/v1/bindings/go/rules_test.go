@@ -142,7 +142,7 @@ func TestSorobanAuthSchemeIsNamedButNotImplemented(t *testing.T) {
 // the rule, not the digest or the signature, is what refuses it. (Deleting a required member would
 // not do: the schema refuses that before the scheme lookup, and never reaches the rules.)
 func TestRuleFailureOfAnImplementedSchemeIsNotSchemeNotImplemented(t *testing.T) {
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	typed := typedData(t, doc)
 	message(typed)["value"] = "99999"
 	resign(t, doc, typed)
@@ -203,7 +203,7 @@ func TestValidateEIP3009Rules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := settlerSigned(t)
+			doc := eoaSettlerSigned(t)
 			typed := typedData(t, doc)
 			tc.edit(doc, typed)
 			resign(t, doc, typed)
@@ -223,7 +223,7 @@ func TestValidateEIP3009Rules(t *testing.T) {
 // refuses them first.)
 func TestValidateAcceptsAsciiPaddedDestination(t *testing.T) {
 	for _, pad := range []string{" ", "   "} {
-		doc := settlerSigned(t)
+		doc := eoaSettlerSigned(t)
 		padDestination(doc, pad, pad)
 		resign(t, doc, typedData(t, doc))
 		if err := validate(t, doc); err != nil {
@@ -248,7 +248,7 @@ func padDestination(doc map[string]any, prefix, suffix string) {
 }
 
 func TestValidateRejectsHighS(t *testing.T) {
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	authorization := doc["authorization"].(map[string]any)
 	sig := common.FromHex(authorization["signature"].(string))
 	s := new(big.Int).SetBytes(sig[32:64])
@@ -261,7 +261,7 @@ func TestValidateRejectsHighS(t *testing.T) {
 }
 
 func TestValidateAcceptsResignedDocument(t *testing.T) {
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	resign(t, doc, typedData(t, doc))
 	if err := validate(t, doc); err != nil {
 		t.Fatalf("re-signing the unchanged typed data should still validate: %v", err)
@@ -285,6 +285,17 @@ func settlerSigned(t *testing.T) map[string]any {
 	t.Helper()
 	var doc map[string]any
 	if err := json.Unmarshal(readConformance(t, "settler-signed.json"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// eoaSettlerSigned loads a settler-fulfill document with a plaintext signature for tests that
+// mutate or verify the signature bytes.
+func eoaSettlerSigned(t *testing.T) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(readConformance(t, "eoa-settler-signed.json"), &doc); err != nil {
 		t.Fatal(err)
 	}
 	return doc
@@ -359,7 +370,7 @@ func TestNonEOASignatureRefusedByDefault(t *testing.T) {
 	}
 	for name, signature := range cases {
 		t.Run(name, func(t *testing.T) {
-			doc := settlerSigned(t)
+			doc := eoaSettlerSigned(t)
 			doc["authorization"].(map[string]any)["signature"] = signature
 			raw, err := json.Marshal(doc)
 			if err != nil {

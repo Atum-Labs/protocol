@@ -425,6 +425,22 @@ const catalogJSON = `{
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": true
     },
+    "MISSING_FULFILLMENT_RECIPIENT_KEY": {
+      "public_code": "MISSING_FULFILLMENT_RECIPIENT_KEY",
+      "public_message": "originator fulfill requires fulfillment_recipient_key: a base64url-encoded 32-byte X25519 public key so the settler can encrypt the fulfillment authorization.",
+      "http_status": 400,
+      "docs_slug": "missing-fulfillment-recipient-key",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "CONTRACT_WALLET_NOT_SUPPORTED": {
+      "public_code": "CONTRACT_WALLET_NOT_SUPPORTED",
+      "public_message": "originator fulfill with buyer authorization protection requires an EOA source account; smart-contract wallets are not supported.",
+      "http_status": 400,
+      "docs_slug": "contract-wallet-not-supported",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
     "INVALID_DESTINATION_ACCOUNT": {
       "public_code": "INVALID_DESTINATION_ACCOUNT",
       "public_message": "A destination account is not a payable address on its destination chain. It must parse for that chain, carry a valid EIP-55 checksum when mixed-case, have no surrounding whitespace, and not be the zero address.",
