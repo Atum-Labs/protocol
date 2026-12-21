@@ -1201,15 +1201,16 @@ export type PreparePaymentRequest = {
  * An account that signs with its own key signs the digest without a message prefix,
  * since a signature over it as a personal message is refused, and writes it as `0x` and
  * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
- * compact signature. Signing the typed data gives it the same signature, and before
- * submitting it can check that the address recovered from `message` and its signature is
- * `source.account`; recover from `message`, not from the typed data it signed. A smart
- * contract account that is already deployed on the source chain puts the signature its
- * `isValidSignature` (ERC-1271) accepts for the digest. An account with an EIP-7702
- * delegation on the source chain has code there too, so it puts what its delegate's
- * `isValidSignature` accepts for the digest. An account with no code there yet cannot sign
- * this permit. Put each signature in its `signature`, then submit the request to
- * `submit_endpoint`.
+ * compact signature. Signing the typed data gives a signature over the same digest. An
+ * account with no code on the source chain can check before submitting that the address
+ * recovered from `message` and its signature is `source.account`; recover from `message`,
+ * not from the typed data it signed. A smart contract account that is already deployed on
+ * the source chain puts the signature its `isValidSignature` (ERC-1271) accepts for the
+ * digest. An account with an EIP-7702 delegation on the source chain has code there too,
+ * so it puts what its delegate's `isValidSignature` accepts for the digest, and recovering
+ * the signer from `message` does not show that its delegate accepts the signature. A smart
+ * contract account that is not yet deployed there cannot sign this permit. Put each
+ * signature in its `signature`, then submit the request to `submit_endpoint`.
  *
  */
 export type PreparePaymentResponse = {

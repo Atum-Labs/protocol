@@ -97,6 +97,23 @@ func checkSigningRule(t *testing.T, where, text string) {
 	if !strings.Contains(text, "recover from `message`, not from the typed data") {
 		t.Errorf("%s does not say to recover the signer from `message` rather than from the typed data", where)
 	}
+	// A signer with a random nonce (a cloud KMS key, an MPC custodian) gives a different, equally
+	// valid signature over the same digest, so the text promises the digest, not the bytes.
+	if !strings.Contains(text, "a signature over the same digest") || strings.Contains(text, "gives it the same signature") {
+		t.Errorf("%s does not say signing the typed data gives a signature over the same digest", where)
+	}
+	// Permit2 recovers with ecrecover only when the signer has no code; otherwise it calls
+	// isValidSignature, which an EIP-7702 delegate may refuse for a bare signature. So the
+	// recover check proves the signature only for an account with no code on the source chain.
+	for _, sentence := range splitSentences(text) {
+		if strings.Contains(sentence, "recovered from `message`") && !strings.Contains(sentence, "no code") {
+			t.Errorf("%s offers the recover check without scoping it to an account with no code: %q", where, sentence)
+		}
+	}
+	// An EOA has no code either, so "no code there yet cannot sign" would contradict that scope.
+	if strings.Contains(text, "An account with no code there yet cannot sign") {
+		t.Errorf("%s says an account with no code cannot sign, which an EOA can", where)
+	}
 }
 
 // How to check and sign a prepared request has to be where readers of the API reference see it.

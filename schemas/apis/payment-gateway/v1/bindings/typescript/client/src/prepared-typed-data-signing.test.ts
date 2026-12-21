@@ -73,7 +73,7 @@ describe.each(['v1', 'v2'] as const)('a prepared %s request', (version) => {
     expect(hashPermitWitnessTransferFrom(typed)).toBe(message);
   });
 
-  it('gives the same signature signed as typed data or as the digest, recovering the depositor', async () => {
+  it("gives ethers' deterministic Wallet the same signature signed as typed data or as the digest, recovering the depositor", async () => {
     const wallet = new Wallet(FIXTURE_DEPOSITOR_KEY);
     const copy = documentedCopy(typed);
     const overTypedData = await wallet.signTypedData(copy.domain, copy.types, copy.message);
