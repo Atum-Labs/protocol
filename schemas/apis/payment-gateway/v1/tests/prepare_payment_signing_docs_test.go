@@ -43,6 +43,13 @@ func TestPreparePayment_PointsAtTheSigningRule(t *testing.T) {
 	if strings.Contains(op, "ready for signing") {
 		t.Errorf("the prepare operation still calls the typed data ready for signing: %q", op)
 	}
+	// The operation leaves room for source chains that are not EVM, so the typed data it promises
+	// is scoped to an EVM source.
+	for _, sentence := range splitSentences(op) {
+		if strings.Contains(sentence, "EIP-712") && !strings.Contains(sentence, "EVM") {
+			t.Errorf("the prepare operation promises EIP-712 typed data without scoping it to an EVM source: %q", sentence)
+		}
+	}
 	steps := mustSchema(t, loadSpecSchemas(t), "PreparePaymentResponse").Properties["next_steps"].Description
 	if strings.Contains(steps, "as `payment_request` describes") {
 		t.Errorf("next_steps defers to text beside payment_request's $ref: %q", steps)
@@ -60,6 +67,20 @@ func checkSigningRule(t *testing.T, where, text string) {
 		if !strings.Contains(text, part) {
 			t.Errorf("%s does not say %q", where, part)
 		}
+	}
+	// SenderAuthMessageScheme lists schemes that are not EVM, so the typed-data rule is keyed to
+	// the scheme the response carries, not to what today's gateways happen to prepare.
+	var saysTypedData bool
+	for _, sentence := range splitSentences(text) {
+		if strings.Contains(sentence, "is EIP-712 typed data") {
+			saysTypedData = true
+			if !strings.Contains(sentence, "`EVM_PERMIT2`") {
+				t.Errorf("%s says `message_prehash` is EIP-712 typed data without scoping it to `EVM_PERMIT2`: %q", where, sentence)
+			}
+		}
+	}
+	if !saysTypedData {
+		t.Errorf("%s does not say when `message_prehash` is EIP-712 typed data", where)
 	}
 	// request_hash allows adding the request's proof and an identity presentation, so "only the
 	// signature" is about each signed-message entry, not the whole request.

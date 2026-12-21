@@ -224,7 +224,7 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
      * This endpoint allows clients to:
      * 1. Use friendly asset identifiers (e.g., "ethereum/usdc" instead of full CAIP-19)
      * 2. Specify amounts in decimal format
-     * 3. Get back a complete PaymentRequest, with the message to sign and the EIP-712 typed data it is the hash of
+     * 3. Get back a complete PaymentRequest, with the message to sign and, for an EVM source, the EIP-712 typed data it is the hash of
      *
      * The response includes everything needed to sign and submit a payment, except the signature itself.
      *

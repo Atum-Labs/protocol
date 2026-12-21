@@ -1555,10 +1555,10 @@ type PreparePaymentRequest struct {
 // `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
 // signs each entry.
 //
-// `message_prehash` is EIP-712 typed data, the transfer the signature authorizes, and
-// `message` is its EIP-712 hash. Check the typed data against your own request and
-// `GET /v1/defaults` for the source chain, and check that `message` is its EIP-712 hash,
-// before you sign. To compute that hash, use a copy of the typed data that keeps only the
+// When `sender_auth.message_scheme` is `EVM_PERMIT2`, `message_prehash` is EIP-712 typed
+// data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Check the
+// typed data against your own request and `GET /v1/defaults` for the source chain, and
+// check that `message` is its EIP-712 hash, before you sign. To compute that hash, use a copy of the typed data that keeps only the
 // `domain` members `types.EIP712Domain` lists: every other member of `domain` is an empty
 // string, and if one is not, do not sign. A library that refuses `EIP712Domain` in
 // `types`, such as ethers, also needs that copy with `EIP712Domain` left out of `types`; a
