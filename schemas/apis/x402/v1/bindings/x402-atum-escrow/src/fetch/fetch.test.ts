@@ -393,7 +393,7 @@ describe("toPaymentIdentifier — mapping a caller's reference", () => {
   });
 
   it('maps a non-conforming reference onto a conforming identifier', () => {
-    for (const reference of ['order-4711', 'visa/order:88213', 'cart #7', 'ünïcodé-order']) {
+    for (const reference of ['order-4711', 'partner/order:88213', 'cart #7', 'ünïcodé-order']) {
       const identifier = toPaymentIdentifier(reference);
       expect(identifier).toMatch(/^pay_[0-9a-f]{64}$/);
       expect(identifier.length).toBe(68);
