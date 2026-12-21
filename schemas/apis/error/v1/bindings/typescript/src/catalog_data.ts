@@ -51,7 +51,7 @@ export const catalog = {
     },
     "DESTINATION_LIQUIDITY_REFUSED": {
       "public_code": "QUOTE_NOT_HONORED",
-      "public_message": "The settlement provider reported that it declined this payment before making any deposit, because it could no longer pay it out. If you funded the escrow for this payment yourself, take that deposit back.",
+      "public_message": "The settlement provider reported that it declined this payment before making any deposit, because it could no longer pay it out. Take back any deposit you made for it.",
       "http_status": 422,
       "docs_slug": "quote-not-honored",
       "retry_classification": "RETRY_WITH_NEW_IDENTIFIER",
@@ -67,7 +67,7 @@ export const catalog = {
     },
     "DIRECT_DEPOSIT_NOT_FOUND": {
       "public_code": "DIRECT_DEPOSIT_NOT_FOUND",
-      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. Fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined.",
+      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not funded it yet, fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined. If you already funded a deposit under this quote request, do not fund again: a quote request takes one deposit.",
       "http_status": 409,
       "docs_slug": "direct-deposit-not-found",
       "retry_classification": "RETRY_AFTER_DELAY",

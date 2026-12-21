@@ -128,11 +128,11 @@ the one mistake this code exists to prevent.
 
 `QUOTE_NOT_HONORED` means the settlement provider chosen for the payment reported
 that it declined the payment before making any deposit, because it could no longer
-pay it out. The payment is spent: a quote award starts again from a new quote
-request, and a payment from a new `request_id`. If the payer funded the escrow
-itself (a direct deposit), it takes that deposit back first, as for
-`DIRECT_DEPOSIT_NOT_PROVEN` below. Otherwise, if a deposit for the payment ever
-appears, contact support with the `payment_id`.
+pay it out. If the payer funded the escrow itself (a direct deposit), it first
+takes back the deposit it made, as for `DIRECT_DEPOSIT_NOT_PROVEN` below. The
+payment is spent: a quote award starts again from a new quote request, and a
+payment from a new `request_id`. If the payer made no deposit and one for the
+payment ever appears, contact support with the `payment_id`.
 
 ### A direct deposit the settlement provider could not find
 
@@ -148,12 +148,19 @@ reserved the deposit, do not fund again: contact support with the `payment_id`.
 ### An award whose direct deposit is not in the escrow yet
 
 `DIRECT_DEPOSIT_NOT_FOUND` answers an award of a quote request that declares a
-direct deposit when the escrow holds no deposit at the award's `payment_id` yet:
-the payer has not funded it, funded a different amount (which gives a different
-deposit id), or funded it a moment ago and the deposit is not visible yet. Nothing
-was awarded or charged, and the `request_id` can be used again. Fund the deposit of
-exactly the chosen quote's `source_amount`, wait until it is mined, and send the
-same award again.
+direct deposit when the escrow holds no deposit at the award's `payment_id` yet.
+Nothing was awarded or charged, and the `request_id` can be used again. What to do
+depends on whether the payer funded under this quote request:
+
+- **Not funded yet, or funded a moment ago:** fund the deposit of exactly the chosen
+  quote's `source_amount` (if not done yet), wait until it is mined, and send the
+  same award again.
+- **Already funded a different amount, or took the deposit back:** do not fund
+  again. The escrow takes one deposit per payer and `deposit_nonce`, so a second
+  one reverts with `NonceAlreadyUsed`. If another open quote of this quote request
+  has exactly the `source_amount` you funded, award that quote. Otherwise take the
+  deposit back with `refundUnreserved` (if you have not yet) and open a new quote
+  request with a new `deposit_nonce`.
 
 ### Limit refusals
 

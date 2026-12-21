@@ -1007,7 +1007,7 @@ export type PaymentFailure = {
      * - `SERVICE_BUSY`: no capacity was available to start an auction
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
-     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes that deposit back
+     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes back the deposit it made
      * - `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
@@ -2616,10 +2616,10 @@ export type $OpenApiTs = {
                  * `idempotent_replay` `true`.
                  *
                  * With `code` `QUOTE_NOT_HONORED`, the settler reported that it declined the payment
-                 * before making any deposit because it could no longer pay it out. Submit with a new
-                 * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
-                 * and `idempotent_replay` `true`. If you funded the escrow yourself (a direct deposit),
-                 * take that deposit back first, as for `DIRECT_DEPOSIT_NOT_PROVEN` below.
+                 * before making any deposit because it could no longer pay it out. If you funded the
+                 * escrow yourself (a direct deposit), first take back the deposit you made, as for
+                 * `DIRECT_DEPOSIT_NOT_PROVEN` below. Then submit with a new `request_id`; re-submitting
+                 * the same `request_id` answers `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  * With `code` `DIRECT_DEPOSIT_NOT_PROVEN`, the settler reported that it could not find
                  * your direct deposit in the escrow with the request's `max_source_amount` and terms, and
@@ -2995,9 +2995,13 @@ export type $OpenApiTs = {
                  * `IDEMPOTENCY_TERMS_MISMATCH`: this `request_id` was already used for a different
                  * award or payment.
                  * `DIRECT_DEPOSIT_NOT_FOUND`: the quote request declares a direct deposit, and the escrow
-                 * holds no deposit at the award's `payment_id` yet. Nothing was created. Fund the deposit
-                 * of exactly the chosen quote's `source_amount`, wait until it is mined, and send the same
-                 * award again.
+                 * holds no deposit at the award's `payment_id` yet. Nothing was created. If you have not
+                 * funded it yet, fund the deposit of exactly the chosen quote's `source_amount`, wait until
+                 * it is mined, and send the same award again. If you already funded a different amount
+                 * under this quote request, or took the deposit back, do not fund again: the escrow takes
+                 * one deposit per payer and `deposit_nonce`. Award another open quote whose
+                 * `source_amount` is what you funded, or take the deposit back with `refundUnreserved`
+                 * and open a new quote request with a new `deposit_nonce`.
                  *
                  */
                 409: ErrorResponse;
@@ -3015,11 +3019,11 @@ export type $OpenApiTs = {
                  * `status` `failed` and `idempotent_replay` `true`.
                  *
                  * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
-                 * before making any deposit because it could no longer pay the chosen quote out. The quote
-                 * request stays awarded, so open a new quote request; re-sending the same award answers
-                 * `200` with `status` `failed` and `idempotent_replay` `true`. If the payer funded the
-                 * escrow itself (a direct deposit), it takes that deposit back first, as for
-                 * `DIRECT_DEPOSIT_NOT_PROVEN` below.
+                 * before making any deposit because it could no longer pay the chosen quote out. If the
+                 * payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+                 * made, as for `DIRECT_DEPOSIT_NOT_PROVEN` below. The quote request stays awarded, so open
+                 * a new quote request; re-sending the same award answers `200` with `status` `failed` and
+                 * `idempotent_replay` `true`.
                  *
                  * With `wait=true`, `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not
                  * find the direct deposit in the escrow with the chosen quote's `source_amount` and terms,
