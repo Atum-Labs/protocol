@@ -1186,17 +1186,39 @@ export type PreparePaymentRequest = {
  * signs each entry.
  *
  * When `sender_auth.message_scheme` is `EVM_PERMIT2`, `message_prehash` is EIP-712 typed
- * data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Check the
- * typed data against your own request and `GET /v1/defaults` for the source chain, and
- * check that `message` is its EIP-712 hash, before you sign. To compute that hash, use a copy of the typed data that keeps only the
- * `domain` members `types.EIP712Domain` lists: every other member of `domain` is an empty
- * string, and if one is not, do not sign. A library that refuses `EIP712Domain` in
- * `types`, such as ethers, also needs that copy with `EIP712Domain` left out of `types`; a
- * library that accepts it takes the copy as it is. Then sign `message`. A signer that signs
- * only typed data must be given a form it hashes to `message`: a wallet's
- * `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept in `types`. Submit each
- * entry's `message_prehash` and `message` exactly as returned, with only its `signature`
- * filled in, since `request_hash` covers them.
+ * data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Before
+ * you sign, check the typed data against your own request and `GET /v1/defaults` for the
+ * source chain, not against the copies in `payment_request`, which come from this same
+ * response. Compare addresses, and `message.witness.destination`, in any letter case:
+ *
+ * - `domain.name` is `Permit2`, and `domain.chainId` is the source chain's numeric id.
+ * - `domain.verifyingContract` is `permit2_contract`, or the canonical Permit2 when that
+ * is absent.
+ * - `message.permitted` is your source token and `max_source_amount` in its base units.
+ * - `message.spender` is `escrow_contract`.
+ * - `message.deadline` is `fulfillment_deadline` in whole Unix seconds, or up to 60
+ * seconds after it.
+ * - `message.witness.reserver` is `quote_selector`, and `message.witness.releaser` is
+ * `fulfillment_verifier.account`.
+ * - `message.witness.destination` is your destination asset and account, as
+ * `<asset_identifier>@<account>`.
+ * - `message.witness.depositRequestHash` is the depositRequestHash of the request you
+ * post, at a version `deposit_request_hash_versions` lists: version 1 is keccak256 of
+ * `request_id`.
+ *
+ * The TypeScript client's `verifyPreparedPayment` makes all of these checks.
+ *
+ * Also check that `message` is the typed data's EIP-712 hash. That check proves only that
+ * `message` is the hash of this typed data, not that the typed data is the transfer you
+ * asked for, so it does not replace the checks above. To compute that hash, use a copy of
+ * the typed data that keeps only the `domain` members `types.EIP712Domain` lists: every
+ * other member of `domain` is an empty string, and if one is not, do not sign. A library
+ * that refuses `EIP712Domain` in `types`, such as ethers, also needs that copy with
+ * `EIP712Domain` left out of `types`; a library that accepts it takes the copy as it is.
+ * Then sign `message`. A signer that signs only typed data must be given a form it hashes
+ * to `message`: a wallet's `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept
+ * in `types`. Submit each entry's `message_prehash` and `message` exactly as returned,
+ * with only its `signature` filled in, since `request_hash` covers them.
  *
  * An account that signs with its own key signs the digest without a message prefix,
  * since a signature over it as a personal message is refused, and writes it as `0x` and

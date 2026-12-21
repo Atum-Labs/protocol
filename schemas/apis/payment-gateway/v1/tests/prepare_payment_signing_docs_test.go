@@ -82,6 +82,29 @@ func checkSigningRule(t *testing.T, where, text string) {
 	if !saysTypedData {
 		t.Errorf("%s does not say when `message_prehash` is EIP-712 typed data", where)
 	}
+	// Typed data that names another chain or spender hashes to its own `message` just as well, so
+	// the hash check alone protects nothing. The text names each field and what to compare it
+	// with, from GET /v1/defaults and the caller's own request, not from this same response.
+	for _, part := range []string{
+		"not against the copies in `payment_request`",
+		"`domain.name` is `Permit2`",
+		"`domain.chainId`",
+		"`domain.verifyingContract` is `permit2_contract`",
+		"`message.permitted`",
+		"`message.spender` is `escrow_contract`",
+		"`message.deadline` is `fulfillment_deadline` in whole Unix seconds",
+		"`message.witness.reserver` is `quote_selector`",
+		"`message.witness.releaser` is `fulfillment_verifier.account`",
+		"`message.witness.destination`",
+		"`message.witness.depositRequestHash`",
+		"`deposit_request_hash_versions`",
+		"in any letter case",
+		"proves only that `message` is the hash of this typed data",
+	} {
+		if !strings.Contains(text, part) {
+			t.Errorf("%s does not name the check %q", where, part)
+		}
+	}
 	// request_hash allows adding the request's proof and an identity presentation, so "only the
 	// signature" is about each signed-message entry, not the whole request.
 	for _, sentence := range splitSentences(text) {

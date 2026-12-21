@@ -1,10 +1,20 @@
 // What the PreparePaymentResponse description tells a caller to do with message_prehash, checked
 // against the prepared responses captured from a gateway: hash a copy that keeps only the domain
 // members types.EIP712Domain lists (refusing a non-empty other member), leave EIP712Domain out of
-// types for a library that refuses it (ethers), check the hash is `message`, then sign either.
-import { TypedDataEncoder, Wallet, recoverAddress } from 'ethers';
-import { hashPermitWitnessTransferFrom } from './index';
-import { fixtureCase, FIXTURE_DEPOSITOR_KEY } from './test-support/server-prepare-fixtures';
+// types for a library that refuses it (ethers), check the hash is `message`, then sign either. The
+// hash check proves only that `message` is this typed data's hash, so each field is also checked
+// against the caller's own terms and GET /v1/defaults.
+import { TypedDataEncoder, Wallet, keccak256, recoverAddress, toUtf8Bytes } from 'ethers';
+import {
+  hashPermitWitnessTransferFrom,
+  PERMIT2_CONTRACT_ADDRESS,
+  type ChainDefaults,
+} from './index';
+import {
+  fixtureCase,
+  FIXTURE_DEPOSITOR_KEY,
+  type FixtureTerms,
+} from './test-support/server-prepare-fixtures';
 
 interface TypedData {
   domain: Record<string, unknown>;
@@ -30,6 +40,63 @@ function documentedCopy(typed: TypedData): {
   return { domain, types, message: typed.message };
 }
 
+/** What the caller compares the typed data with: its own terms and GET /v1/defaults. */
+interface Expected {
+  terms: FixtureTerms;
+  defaults: ChainDefaults;
+  fulfillmentDeadline: string;
+  depositRequestHashV2: string;
+}
+
+/**
+ * The checks the description names before signing, one field at a time, against the caller's own
+ * terms and GET /v1/defaults for the source chain. Throws on the first field that differs.
+ */
+function documentedMapping(typed: TypedData, { terms, defaults, ...expected }: Expected): void {
+  const check = (field: string, ok: boolean) => {
+    if (!ok) throw new Error(`${field} does not match: do not sign`);
+  };
+  const message = typed.message as {
+    permitted: { token: string; amount: string };
+    spender: string;
+    deadline: string;
+    witness: Record<string, string>;
+  };
+  const [chain, token] = terms.sourceAsset.split('/erc20:');
+  check('domain.name', typed.domain.name === 'Permit2');
+  check('domain.chainId', BigInt(String(typed.domain.chainId)).toString() === chain!.split(':')[1]);
+  check(
+    'domain.verifyingContract',
+    same(typed.domain.verifyingContract, defaults.permit2Contract ?? PERMIT2_CONTRACT_ADDRESS),
+  );
+  check('message.permitted.token', same(message.permitted.token, token!));
+  check('message.permitted.amount', message.permitted.amount === terms.maxSourceAmount);
+  check('message.spender', same(message.spender, defaults.escrowContract));
+  const second = Math.floor(Date.parse(expected.fulfillmentDeadline) / 1000);
+  const deadline = Number(message.deadline);
+  check('message.deadline', deadline >= second && deadline <= second + 60);
+  check('message.witness.reserver', same(message.witness.reserver, defaults.quoteSelector));
+  check(
+    'message.witness.releaser',
+    same(message.witness.releaser, defaults.fulfillmentVerifierAccount),
+  );
+  check(
+    'message.witness.destination',
+    same(message.witness.destination, `${terms.destinationAsset}@${terms.destinationAccount}`),
+  );
+  const versions = defaults.depositRequestHashVersions ?? [1];
+  const hash = message.witness.depositRequestHash!;
+  check(
+    'message.witness.depositRequestHash',
+    (versions.includes(1) && same(hash, keccak256(toUtf8Bytes(terms.requestId)))) ||
+      (versions.includes(2) && same(hash, expected.depositRequestHashV2)),
+  );
+}
+
+/** EVM addresses, hex hashes and `witness.destination` compare in any letter case. */
+const same = (actual: unknown, expected: string) =>
+  String(actual).toLowerCase() === expected.toLowerCase();
+
 const withoutDomainType = (typed: TypedData) => {
   const { EIP712Domain: _declared, ...types } = typed.types;
   return types;
@@ -39,13 +106,34 @@ describe.each(['v1', 'v2'] as const)('a prepared %s request', (version) => {
   let typed: TypedData;
   let message: string;
   let depositor: string;
+  let expected: Expected;
 
   beforeAll(async () => {
-    const { response, terms } = await fixtureCase(version);
+    const { response, terms, sourceDefaults, depositRequestHashV2Header } =
+      await fixtureCase(version);
     const signed = response.payment_request.sender_auth.signed_messages[0];
     typed = JSON.parse(signed.message_prehash as string) as TypedData;
     message = signed.message;
     depositor = terms.depositor;
+    expected = {
+      terms,
+      defaults: sourceDefaults,
+      fulfillmentDeadline: response.payment_request.fulfillment_deadline,
+      depositRequestHashV2: depositRequestHashV2Header,
+    };
+  });
+
+  it("matches every field the description names, from the caller's terms and GET /v1/defaults", () => {
+    expect(() => documentedMapping(typed, expected)).not.toThrow();
+  });
+
+  it('hashes a swapped spender to its own message, which only the field checks refuse', () => {
+    const swapped = { ...typed, message: { ...typed.message, spender: `0x${'5'.repeat(40)}` } };
+    const copy = documentedCopy(swapped);
+    const swappedMessage = TypedDataEncoder.hash(copy.domain, copy.types, copy.message);
+    expect(swappedMessage).not.toBe(message);
+    expect(hashPermitWitnessTransferFrom(swapped)).toBe(swappedMessage);
+    expect(() => documentedMapping(swapped, expected)).toThrow(/message\.spender/);
   });
 
   it('carries empty domain members that types.EIP712Domain does not list', () => {
