@@ -1,0 +1,94 @@
+package ldverification
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+
+	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
+)
+
+// PreparedPaymentRequest is a payment request and its proof, complete but for the signature. It
+// lets the party that builds the proof be another than the one holding the key. Make one with
+// PreparePaymentRequestProof.
+type PreparedPaymentRequest struct {
+	doc   map[string]any
+	proof map[string]any
+	hash  HashResult
+}
+
+// PreparePaymentRequestProof builds the proof SignPaymentRequest would sign for the same document
+// and options, without a key. The payer signs SigningInput, and Assemble puts that signature in
+// the proof.
+//
+// The proof covers sender_auth, its signatures included, so doc must already carry them: a proof
+// prepared before sender_auth is signed doesn't verify after. doc must not change until Assemble
+// returns.
+func PreparePaymentRequestProof(doc map[string]any, opts SignOptions) (*PreparedPaymentRequest, error) {
+	return preparePaymentRequestProof(doc, opts, opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00"))
+}
+
+// preparePaymentRequestProof is PreparePaymentRequestProof with proof.created forwarded verbatim.
+// opts.Created is ignored.
+func preparePaymentRequestProof(doc map[string]any, opts SignOptions, createdStr string) (*PreparedPaymentRequest, error) {
+	if err := validateSignOptions(opts.VerificationMethod, opts.ProofPurpose); err != nil {
+		return nil, err
+	}
+
+	// Build the doc with the canonical @context array. The caller-supplied
+	// doc may carry its own @context; we replace it deterministically so
+	// the signing input is reconstructable on the verifier side without
+	// re-deriving the context list from the cryptosuite.
+	docForHash := stripDocForHash(doc)
+	docForHash["@context"] = []any{paymentRequestContextURL, secp256k1Recovery2020V2CtxURL}
+
+	hash, err := HashPaymentRequest(docForHash, HashPaymentRequestOptions{
+		Cryptosuite: ProofTypeSecp256k1Recovery2020,
+		ProofOptions: HashableProofOptions{
+			Type:               ProofTypeSecp256k1Recovery2020,
+			Created:            createdStr,
+			VerificationMethod: opts.VerificationMethod,
+			ProofPurpose:       opts.ProofPurpose,
+			Context:            secp256k1Recovery2020V2CtxURL,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sign: hash: %w", err)
+	}
+
+	return &PreparedPaymentRequest{
+		doc: docForHash,
+		proof: map[string]any{
+			"type":               ProofTypeSecp256k1Recovery2020,
+			"created":            createdStr,
+			"verificationMethod": opts.VerificationMethod,
+			"proofPurpose":       opts.ProofPurpose,
+		},
+		hash: hash,
+	}, nil
+}
+
+// SigningInput is the 32-byte digest the payer signs: keccak256(proofHash || docHash). It is
+// signed as is, without hashing it again or adding a message prefix.
+func (p *PreparedPaymentRequest) SigningInput() []byte { return slices.Clone(p.hash.SigningInput) }
+
+// UnsignedProof is the proof without jws, the one member the payer's signature adds. Set as the
+// request's proof member once it has its jws, it completes the request without Assemble.
+func (p *PreparedPaymentRequest) UnsignedProof() map[string]any { return maps.Clone(p.proof) }
+
+// Assemble returns the signed payment request: the prepared one with proof.jws made from
+// signature, the payer's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28.
+func (p *PreparedPaymentRequest) Assemble(signature []byte) ([]byte, error) {
+	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	proof := maps.Clone(p.proof)
+	proof["jws"] = jws
+	out, err := json.Marshal(assembleSignedRequest(p.doc, proof))
+	if err != nil {
+		return nil, fmt.Errorf("sign: marshal: %w", err)
+	}
+	return out, nil
+}

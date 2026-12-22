@@ -2,7 +2,6 @@ package ldverification
 
 import (
 	"crypto/ecdsa"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -130,38 +129,18 @@ func SignPaymentRequestTypedWithSignerAndCreatedString(doc map[string]any, signe
 // rawSigningInput is the digest the raw form signs: keccak256(proofHash || docHash).
 func rawSigningInput(hash HashResult) ([]byte, error) { return hash.SigningInput, nil }
 
-// signPaymentRequest is the core both forms share; digestOf picks the 32-byte digest the signer
-// signs from the document's hashes.
+// signPaymentRequest is the core both forms share: it prepares the proof and signs the 32-byte
+// digest digestOf picks from its hashes.
 func signPaymentRequest(doc map[string]any, signer lddataintegrity.Secp256k1Signer, opts SignOptions, createdStr string, digestOf func(HashResult) ([]byte, error)) ([]byte, error) {
 	if signer == nil {
 		return nil, errors.New("sign: nil signer")
 	}
-	if err := validateSignOptions(opts.VerificationMethod, opts.ProofPurpose); err != nil {
+	prepared, err := preparePaymentRequestProof(doc, opts, createdStr)
+	if err != nil {
 		return nil, err
 	}
 
-	// Build the doc with the canonical @context array. The caller-supplied
-	// doc may carry its own @context; we replace it deterministically so
-	// the signing input is reconstructable on the verifier side without
-	// re-deriving the context list from the cryptosuite.
-	docForHash := stripDocForHash(doc)
-	docForHash["@context"] = []any{paymentRequestContextURL, secp256k1Recovery2020V2CtxURL}
-
-	hash, err := HashPaymentRequest(docForHash, HashPaymentRequestOptions{
-		Cryptosuite: ProofTypeSecp256k1Recovery2020,
-		ProofOptions: HashableProofOptions{
-			Type:               ProofTypeSecp256k1Recovery2020,
-			Created:            createdStr,
-			VerificationMethod: opts.VerificationMethod,
-			ProofPurpose:       opts.ProofPurpose,
-			Context:            secp256k1Recovery2020V2CtxURL,
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("sign: hash: %w", err)
-	}
-
-	digest, err := digestOf(hash)
+	digest, err := digestOf(prepared.hash)
 	if err != nil {
 		return nil, fmt.Errorf("sign: digest: %w", err)
 	}
@@ -173,37 +152,11 @@ func signPaymentRequest(doc map[string]any, signer lddataintegrity.Secp256k1Sign
 		return nil, fmt.Errorf("sign: signer returned %d-byte signature, want 65 (r||s||v)", len(sig))
 	}
 	if sig[64] > 1 {
-		// Contract: Secp256k1Signer returns v ∈ {0,1}. A larger v means the
-		// signer already applied the +27 alignment; double-adding would
-		// corrupt the recovery id, so fail closed rather than emit it.
+		// Contract: Secp256k1Signer returns v ∈ {0,1}. A signer that applies the +27 itself is
+		// broken, so fail closed on it here; Assemble takes either form.
 		return nil, fmt.Errorf("sign: signer returned v=%d, want 0 or 1 (must not pre-apply +27)", sig[64])
 	}
-	// Align v with ethers.js / W3C secp256k1recovery: v ∈ {27,28}.
-	// The Secp256k1Signer contract returns v ∈ {0,1}; the verifier expects
-	// the W3C form. (The lib's RecoverSecp256k1Signer accepts either, but the
-	// wire format we emit pins to the EIP-191 convention for ecosystem
-	// compatibility — JS/ethers and the cross-language conformance fixtures
-	// both assume v >= 27.)
-	sig[64] += 27
-
-	jws, err := lddataintegrity.BuildSecp256k1JWS(sig)
-	if err != nil {
-		return nil, fmt.Errorf("sign: build JWS: %w", err)
-	}
-
-	signed := assembleSignedRequest(docForHash, map[string]any{
-		"type":               ProofTypeSecp256k1Recovery2020,
-		"created":            createdStr,
-		"verificationMethod": opts.VerificationMethod,
-		"proofPurpose":       opts.ProofPurpose,
-		"jws":                jws,
-	})
-
-	out, err := json.Marshal(signed)
-	if err != nil {
-		return nil, fmt.Errorf("sign: marshal: %w", err)
-	}
-	return out, nil
+	return prepared.Assemble(sig)
 }
 
 // stripDocForHash returns a copy of doc with the signing artifacts (proof,

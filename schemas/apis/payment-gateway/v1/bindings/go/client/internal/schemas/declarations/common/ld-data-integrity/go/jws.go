@@ -65,6 +65,24 @@ func BuildSecp256k1JWS(signature []byte) (string, error) {
 		base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
+// Secp256k1ProofJWS is BuildSecp256k1JWS for a signature made outside this library. Signers write
+// the recovery id as 0 or 1, or as 27 or 28; a proof carries 27 or 28, so either is accepted and
+// that form is written. Anything else is refused with ErrMalformedProof.
+func Secp256k1ProofJWS(signature []byte) (string, error) {
+	if len(signature) != 65 {
+		return "", fmt.Errorf("%w: signature must be 65 bytes (r || s || v), got %d", ErrMalformedProof, len(signature))
+	}
+	aligned := slices.Clone(signature)
+	switch v := aligned[64]; v {
+	case 0, 1:
+		aligned[64] += 27
+	case 27, 28:
+	default:
+		return "", fmt.Errorf("%w: signature recovery id must be 0, 1, 27 or 28, got %d", ErrMalformedProof, v)
+	}
+	return BuildSecp256k1JWS(aligned)
+}
+
 // ParseSecp256k1JWS parses a detached ES256K-R JWS (header..signature
 // format) and returns the parsed header + 65-byte signature. Enforces
 // RFC 7797 / W3C Data Integrity invariants:

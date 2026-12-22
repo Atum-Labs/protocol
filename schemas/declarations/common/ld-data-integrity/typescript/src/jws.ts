@@ -45,6 +45,25 @@ export function buildSecp256k1JWS(signature: Uint8Array): string {
   return `${ES256KR_HEADER_B64}..${Buffer.from(signature).toString("base64url")}`;
 }
 
+// secp256k1ProofJWS is buildSecp256k1JWS for a signature made outside this library. Signers write
+// the recovery id as 0 or 1, or as 27 or 28; a proof carries 27 or 28, so either is accepted and
+// that form is written. Anything else throws MalformedProofError. Mirror of the Go
+// Secp256k1ProofJWS.
+export function secp256k1ProofJWS(signature: Uint8Array): string {
+  if (!(signature instanceof Uint8Array) || signature.length !== 65) {
+    throw new MalformedProofError(
+      `signature must be 65 bytes (r || s || v), got ${signature instanceof Uint8Array ? signature.length : typeof signature}`
+    );
+  }
+  const v = signature[64];
+  if (v !== 0 && v !== 1 && v !== 27 && v !== 28) {
+    throw new MalformedProofError(`signature recovery id must be 0, 1, 27 or 28, got ${v}`);
+  }
+  const aligned = Uint8Array.from(signature);
+  if (v < 27) aligned[64] = v + 27;
+  return buildSecp256k1JWS(aligned);
+}
+
 // parseSecp256k1JWS parses a detached ES256K-R JWS and returns the
 // parsed header + 65-byte signature. Enforces RFC 7797 / W3C Data
 // Integrity invariants:

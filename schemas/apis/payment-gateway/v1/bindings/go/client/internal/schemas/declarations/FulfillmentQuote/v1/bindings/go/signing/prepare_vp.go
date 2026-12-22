@@ -1,0 +1,115 @@
+package ldverification
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+
+	lddataintegrity "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/common/ld-data-integrity/go"
+)
+
+// PreparedVP is a holder's envelope complete but for the signature: the document, the proof
+// options and the hashes the holder signs. It lets the party that builds the envelope be another
+// than the one holding the key. Make one with PrepareVP.
+type PreparedVP struct {
+	body  map[string]any
+	vcs   []any
+	proof map[string]any
+	hash  HashResult
+}
+
+// PrepareVP builds the envelope SignVP would sign for the same credentials and options, without a
+// key. The holder signs SigningInput, and Assemble puts that signature in the proof.
+func PrepareVP(vcs []json.RawMessage, opts SignVPOptions) (*PreparedVP, error) {
+	return prepareVP(vcs, opts, opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00"))
+}
+
+// prepareVP is PrepareVP with proof.created forwarded verbatim. opts.Created is ignored.
+func prepareVP(vcs []json.RawMessage, opts SignVPOptions, createdStr string) (*PreparedVP, error) {
+	if err := validateSignVPOptions(opts); err != nil {
+		return nil, err
+	}
+
+	// The declaration context URL defaults to FQE; PRE producers
+	// override it via EnvelopeContextURL + ExtraEnvelopeContexts so the
+	// originator envelope carries its own declaration context.
+	envCtxURL := opts.EnvelopeContextURL
+	if envCtxURL == "" {
+		envCtxURL = fulfillmentQuoteEnvelopeContextURL
+	}
+
+	vpBody, vcsAny, err := buildVPBody(vcs, opts, []any{
+		w3cVCV1ContextURL,
+		envCtxURL,
+		secp256k1Recovery2020V2CtxURL,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	hash, err := HashQuote(vpBody, HashQuoteOptions{
+		Cryptosuite:              ProofTypeSecp256k1Recovery2020,
+		KeepVerifiableCredential: true,
+		ProofOptions: HashableProofOptions{
+			Type:               ProofTypeSecp256k1Recovery2020,
+			Created:            createdStr,
+			VerificationMethod: opts.VerificationMethod,
+			ProofPurpose:       expectedVPProofPurpose,
+			Challenge:          opts.Challenge,
+			Domain:             opts.Domain,
+			// Multi-context proof block. This is load-bearing:
+			// the cryptosuite alone doesn't bind challenge and
+			// domain; the envelope context provides those terms.
+			Context: []any{envCtxURL, secp256k1Recovery2020V2CtxURL},
+		},
+		// Overlay the declaration context (PRE) for the sign-time
+		// canonicalization. Nil/empty extras use the process-global
+		// fqLoader (FQE-only default).
+		Loader: loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: hash: %w", err)
+	}
+
+	return &PreparedVP{
+		body: vpBody,
+		vcs:  vcsAny,
+		proof: map[string]any{
+			"type":               ProofTypeSecp256k1Recovery2020,
+			"created":            createdStr,
+			"verificationMethod": opts.VerificationMethod,
+			"proofPurpose":       expectedVPProofPurpose,
+			"challenge":          opts.Challenge,
+			"domain":             opts.Domain,
+		},
+		hash: hash,
+	}, nil
+}
+
+// SigningInput is the 32-byte digest the holder signs: keccak256(proofHash || docHash). It is
+// signed as is, without hashing it again or adding a message prefix.
+func (p *PreparedVP) SigningInput() []byte { return slices.Clone(p.hash.SigningInput) }
+
+// UnsignedEnvelope is the envelope without proof.jws, the one member the holder's signature adds.
+func (p *PreparedVP) UnsignedEnvelope() ([]byte, error) { return p.marshal(p.proof) }
+
+// Assemble returns the signed envelope: the prepared one with proof.jws made from signature, the
+// holder's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28.
+func (p *PreparedVP) Assemble(signature []byte) ([]byte, error) {
+	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
+	}
+	proof := maps.Clone(p.proof)
+	proof["jws"] = jws
+	return p.marshal(proof)
+}
+
+func (p *PreparedVP) marshal(proof map[string]any) ([]byte, error) {
+	out, err := json.Marshal(assembleSignedVP(p.body, p.vcs, proof))
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: marshal: %w", err)
+	}
+	return out, nil
+}
