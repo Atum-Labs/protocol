@@ -538,10 +538,11 @@ export const DEFAULT_FULFILLMENT_DEADLINE_SECONDS =
  * {@link DEFAULT_FULFILLMENT_DEADLINE_SECONDS | fulfillment window}, which settlers need after the
  * quote deadline to take the deposit and pay out.
  *
- * The same value is the API description's default for `quote_deadline_seconds`.
+ * {@link PaymentGatewayClient.preparePaymentOnServer} sends this value too. It is shorter than the
+ * default `POST /v1/payments/prepare` applies to a request without `quote_deadline_seconds`, which
+ * leaves time for a person to approve the signature.
  */
-export const DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS =
-  $PreparePaymentRequest.properties.quote_deadline_seconds.default;
+export const DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS = 3;
 
 /**
  * The depositRequestHash version a deposit from a chain with these defaults signs: v2 when the

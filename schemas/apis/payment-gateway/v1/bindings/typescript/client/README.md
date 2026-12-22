@@ -856,6 +856,11 @@ await client.payments.submitPayment({
 });
 ```
 
+`quoteDeadlineSeconds` defaults to 3 seconds here, as in `preparePaymentRequest`, and signing comes
+out of it. When a person approves the signature in a wallet, pass a larger value, for example 30, and
+raise `fulfillmentDeadlineSeconds` by the same amount. Otherwise the submit can come after the
+deadline and be refused with `QUOTE_DEADLINE_NOT_FUTURE`.
+
 `serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
 gateway returned with the prepared request, so the gateway can compare what it prepared with what
 it receives. On a transport that does not run response interceptors the response is not seen, and it
