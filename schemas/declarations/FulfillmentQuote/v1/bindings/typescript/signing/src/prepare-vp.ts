@@ -77,7 +77,10 @@ export async function prepareVPHashes(
   verifiableCredentials: VerifiableCredential[],
   options: SignVPOptions
 ): Promise<Omit<PreparedVP, "signingInput"> & { hashes: HashResult }> {
-  if (verifiableCredentials.length === 0) {
+  // A copy, because the signature may take a while: a credential edited before it comes back would
+  // no longer be the one it covers. Each document returned below gets its own copy too.
+  const credentials = structuredClone(verifiableCredentials);
+  if (credentials.length === 0) {
     throw new Error(
       "signVP: verifiableCredentials must contain at least one credential"
     );
@@ -94,7 +97,7 @@ export async function prepareVPHashes(
   if (!options.domain) {
     throw new Error("SignVPOptions.domain is required");
   }
-  assertCredentialProofsDefined(verifiableCredentials, SECP256K1_RECOVERY_CONTEXT_URL);
+  assertCredentialProofsDefined(credentials, SECP256K1_RECOVERY_CONTEXT_URL);
 
   const proofOptions: VPProofOptions = {
     type: "EcdsaSecp256k1RecoverySignature2020",
@@ -130,7 +133,7 @@ export async function prepareVPHashes(
       ? ["VerifiablePresentation", options.declarationType]
       : ["VerifiablePresentation"],
     holder: options.holder,
-    verifiableCredential: verifiableCredentials,
+    verifiableCredential: credentials,
   };
 
   const hashes = await hashQuote(vpBody as Record<string, unknown>, {
@@ -150,9 +153,9 @@ export async function prepareVPHashes(
 
   return {
     hashes,
-    unsigned: { ...vpBody, proof: { ...proofOptions } },
+    unsigned: { ...structuredClone(vpBody), proof: { ...proofOptions } },
     assemble: (signature) => ({
-      ...vpBody,
+      ...structuredClone(vpBody),
       proof: { ...proofOptions, jws: secp256k1ProofJWS(signature) },
     }),
   };

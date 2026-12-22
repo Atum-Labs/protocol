@@ -134,6 +134,27 @@ describe("prepareVP", () => {
     expect(() => assemble(getBytes(stranger.serialized))).toThrow(/signer\/holder mismatch/);
   });
 
+  // The signature may take a while to come back, so nothing the caller does meanwhile may change
+  // what it covers.
+  it("keeps its own copy of the credentials", async () => {
+    const want = structuredClone(await signVP(credentials, KEY, options));
+    const mine = structuredClone(credentials);
+    const { signingInput, unsigned, assemble } = await prepareVP(mine, options);
+    mine[0].id = "urn:uuid:changed";
+    mine.push(credential("urn:uuid:added", "2026-01-03T00:00:00Z"));
+    expect(unsigned.verifiableCredential).toEqual(credentials);
+    expect(assemble(sign(signingInput))).toEqual(want);
+  });
+
+  it("assembles the same envelope after the unsigned or an assembled one is edited", async () => {
+    const want = structuredClone(await signVP(credentials, KEY, options));
+    const { signingInput, unsigned, assemble } = await prepareVP(structuredClone(credentials), options);
+    for (const returned of [unsigned, assemble(sign(signingInput))]) {
+      (returned.verifiableCredential as VerifiableCredential[])[0].id = "urn:uuid:changed";
+      expect(assemble(sign(signingInput))).toEqual(want);
+    }
+  });
+
   it("stamps the current time when created is left out", async () => {
     const before = Date.now();
     const { unsigned } = await prepareVP(credentials, { ...options, created: undefined });
