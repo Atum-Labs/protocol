@@ -15,7 +15,8 @@ type PreparedProofs struct {
 }
 
 // PrepareProofs builds what SignInnerPaymentRequest and BuildEnvelope would sign for the same
-// options, without the holder's key. It reads every option but Signer.
+// options, without the holder's key. It reads every option but Signer. The holder must be able to
+// sign a raw 32-byte digest, which a browser wallet can't.
 //
 // opts.PaymentRequestDoc must already carry the sender_auth signatures, which its proof covers.
 func PrepareProofs(opts Options) (*PreparedProofs, error) {

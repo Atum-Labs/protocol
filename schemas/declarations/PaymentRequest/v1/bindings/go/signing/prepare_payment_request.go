@@ -31,6 +31,10 @@ type PreparedPaymentRequest struct {
 // and options, without a key. The payer signs SigningInput, and Assemble puts that signature in
 // the proof.
 //
+// It is for a payer that can sign a raw 32-byte digest, such as a local key, a KMS or a custodian.
+// A browser wallet can't: it signs the typed form instead, which SignPaymentRequestTypedWithSigner
+// makes and Assemble refuses.
+//
 // The proof covers sender_auth, its signatures included, so doc must already carry them: a proof
 // prepared before sender_auth is signed doesn't verify after. doc must not change until Assemble
 // returns.

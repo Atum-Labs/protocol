@@ -56,6 +56,10 @@ export interface PreparedPaymentRequest {
 /**
  * Builds the proof signPaymentRequest would sign for the same request, without a key.
  *
+ * It is for a payer that can sign a raw 32-byte digest, such as a local key, a KMS or a custodian.
+ * A browser wallet can't: it signs the typed form instead, with
+ * signPaymentRequestWithTypedDataSigner, and `assemble` refuses that form.
+ *
  * The proof covers `sender_auth`, its signatures included, so `request` must already carry them: a
  * proof prepared before `sender_auth` is signed doesn't verify after. `request` must not change
  * until `assemble` returns.

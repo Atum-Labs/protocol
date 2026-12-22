@@ -29,6 +29,10 @@ type PreparedVP struct {
 
 // PrepareVP builds the envelope SignVP would sign for the same credentials and options, without a
 // key. The holder signs SigningInput, and Assemble puts that signature in the proof.
+//
+// It is for a holder that can sign a raw 32-byte digest, such as a local key, a KMS or a custodian.
+// A browser wallet can't: it signs the typed form instead, which SignVPTypedWithSigner makes and
+// Assemble refuses.
 func PrepareVP(vcs []json.RawMessage, opts SignVPOptions) (*PreparedVP, error) {
 	return prepareVP(vcs, opts, opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00"))
 }

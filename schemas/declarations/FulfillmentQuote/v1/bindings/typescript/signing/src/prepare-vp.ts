@@ -36,7 +36,10 @@ export interface PreparedVP {
    * without hashing it again or adding a message prefix.
    */
   signingInput: Uint8Array;
-  /** The envelope without `proof.jws`, the one member the holder's signature adds. */
+  /**
+   * The envelope without `proof.jws`, the one member the holder's signature adds. Finishing it
+   * without `assemble` skips the signer check, so verify the result with verifyVP.
+   */
   unsigned: Omit<SignedFulfillmentQuoteEnvelope, "proof"> & { proof: VPProofOptions };
   /**
    * The signed envelope, from the holder's 65-byte `r || s || v` over `signingInput`, with v as 0
@@ -46,7 +49,13 @@ export interface PreparedVP {
   assemble(signature: Uint8Array): SignedFulfillmentQuoteEnvelope;
 }
 
-/** Builds the envelope signVP would sign for the same credentials and options, without a key. */
+/**
+ * Builds the envelope signVP would sign for the same credentials and options, without a key.
+ *
+ * It is for a holder that can sign a raw 32-byte digest, such as a local key, a KMS or a custodian.
+ * A browser wallet can't: it signs the typed form instead, with signVPWithTypedDataSigner, and
+ * `assemble` refuses that form.
+ */
 export async function prepareVP(
   verifiableCredentials: VerifiableCredential[],
   options: SignVPOptions
