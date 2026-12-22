@@ -1327,10 +1327,10 @@ await (
 Every write request carries a `request_id`. Pass a stable value and reuse the
 exact same one on every retry (a timeout, a network blip, a restart) and you end
 up with one payment, not two — and you get the same answer each time. One contract
-covers `submitPayment` and `createQuoteRequest` alike.
+covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
 
-- Using this SDK, `request_id` is **required** on both builders
-  (`preparePaymentRequest`, `prepareQuoteRequest`) and neither invents one — an id
+- Using this SDK, `request_id` is **required** on `preparePaymentRequest`,
+  `prepareQuoteRequest` and `awardQuote`, and none invents one — an id
   the library chose is an id you cannot reuse on a retry. On the payment path it is
   the only thing you manage: the SDK derives the on-chain deposit nonce
   deterministically from it, so retries line up on their own.
