@@ -2,6 +2,7 @@ import { SigningKey, Wallet, getBytes, hashMessage } from "ethers";
 import { describe, expect, it } from "vitest";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
+import { PAYMENT_REQUEST_CONTEXT_URL, SECP256K1_RECOVERY_CONTEXT_URL } from "./canonicalize.js";
 import { preparePaymentRequestProof } from "./prepare-payment-request.js";
 import { computeRequestHash } from "./request-hash.js";
 import { signPaymentRequest } from "./sign.js";
@@ -53,6 +54,17 @@ describe("preparePaymentRequestProof", () => {
       Buffer.from(sign(signingInput)).toString("base64url");
     const signed = { ...request(), proof: { ...unsignedProof, jws } } as unknown as Record<string, unknown>;
     expect((await verifyPaymentRequest(signed)).signerAddress.toLowerCase()).toBe(account);
+  });
+
+  // The digest covers the canonical @context, and a verifier hashes the one the request carries.
+  it("gives a proof that completes a request with the canonical @context, not another", async () => {
+    const { signingInput, unsignedProof, assemble } = await preparePaymentRequestProof(request(), options);
+    const { jws } = assemble(sign(signingInput)).proof as { jws: string };
+    const withContext = (context: unknown) =>
+      ({ "@context": context, ...request(), proof: { ...unsignedProof, jws } }) as unknown as Record<string, unknown>;
+    const canonical = withContext([PAYMENT_REQUEST_CONTEXT_URL, SECP256K1_RECOVERY_CONTEXT_URL]);
+    expect((await verifyPaymentRequest(canonical)).signerAddress.toLowerCase()).toBe(account);
+    await expect(verifyPaymentRequest(withContext(SECP256K1_RECOVERY_CONTEXT_URL))).rejects.toThrow();
   });
 
   it("covers the sender_auth signature, which request_hash leaves out", async () => {

@@ -92,7 +92,8 @@ func (p PreparedPaymentRequest) MarshalJSON() ([]byte, error) {
 func (p *PreparedPaymentRequest) SigningInput() []byte { return slices.Clone(p.hash.SigningInput) }
 
 // UnsignedProof is the proof without jws, the one member the payer's signature adds. Set as the
-// request's proof member once it has its jws, it completes the request without Assemble.
+// request's proof member once it has its jws, it completes the request without Assemble, provided
+// the request has no @context of its own or carries the canonical one.
 func (p *PreparedPaymentRequest) UnsignedProof() map[string]any { return maps.Clone(p.proof) }
 
 // Assemble returns the signed payment request: the prepared one with proof.jws made from

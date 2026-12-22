@@ -41,7 +41,9 @@ export interface PreparedPaymentRequest {
   signingInput: Uint8Array;
   /**
    * The proof without `jws`, the one member the payer's signature adds. Set as the request's
-   * `proof` once it has its `jws`, it completes the request without `assemble`.
+   * `proof` once it has its `jws`, it completes the request without `assemble`, provided
+   * the request has no `@context` of its own or carries the canonical one. That skips the signer
+   * check, so verify the result with verifyPaymentRequest.
    */
   unsignedProof: ProofOptions;
   /**

@@ -238,3 +238,40 @@ func TestPreparedPaymentRequest_ZeroValueReturnsAnError(t *testing.T) {
 		t.Errorf("Assemble: got %s, %v; want errNotPrepared", out, err)
 	}
 }
+
+// The digest covers the canonical @context, and a verifier hashes the one the request carries.
+func TestPreparedPaymentRequest_UnsignedProofNeedsTheCanonicalContext(t *testing.T) {
+	signer, doc, opts := prepareFixture(t)
+	prepared, err := PreparePaymentRequestProof(doc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := signer.SignDigest(prepared.SigningInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := prepared.UnsignedProof()
+	if proof["jws"], err = lddataintegrity.Secp256k1ProofJWS(sig); err != nil {
+		t.Fatal(err)
+	}
+	doc["proof"] = proof
+	for _, tc := range []struct {
+		name     string
+		context  any
+		recovers bool
+	}{
+		{"the canonical context", []any{paymentRequestContextURL, secp256k1Recovery2020V2CtxURL}, true},
+		{"only the suite context", secp256k1Recovery2020V2CtxURL, false},
+	} {
+		doc["@context"] = tc.context
+		body, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := RecoverSignerIdentity(body, "eip155:1")
+		payer := doc["source"].(map[string]any)["account"].(string)
+		if recovers := err == nil && strings.EqualFold(got, payer); recovers != tc.recovers {
+			t.Errorf("%s: recovered %s, %v; recovers the payer = %v, want %v", tc.name, got, err, recovers, tc.recovers)
+		}
+	}
+}
