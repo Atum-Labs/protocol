@@ -171,8 +171,8 @@ deposit and does not need this.
 |---|---|---|
 | 1. Open the quote request | `prepareQuoteRequest` with `directDeposit`, then `createQuoteRequest` | you |
 | 2. Choose a quote | as above | you |
-| 3. Get the deposit to fund | `prepareQuoteDeposit` | you |
-| 4. Fund it | `approve`, then `directDeposit` | the payer's wallet |
+| 3. Get the deposit to fund, create the selector signer | `prepareQuoteDeposit`, `createSenderSigner` with `pinnedAddress` | you |
+| 4. Fund it | `prepareQuoteDeposit` again, then `approve` and `directDeposit`, in one transaction where the wallet can | the payer's wallet |
 | 5. Check that the escrow holds the deposit | your RPC | you |
 | 6. Award the quote | `awardQuote` with `selectorSigner` | the `quote_selector` |
 
@@ -203,23 +203,33 @@ const opened = await client.quoteRequests.createQuoteRequest({
 });
 
 // 2. Choose a quote as above, then check it and get the deposit, exactly its source_amount.
-//    Store the quote as well. Nothing has moved yet.
-const { deposit } = await client.prepareQuoteDeposit({
+//    Store the quote as well, and create the award's signer: a key that does not derive
+//    selectorAddress throws here. Nothing has moved yet.
+const depositParams = {
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
   now: () => Date.now() + 30_000, // example; the time you need to fund and award
-});
+};
+const { deposit } = await client.prepareQuoteDeposit(depositParams);
 const storedQuote = JSON.stringify(chosen);
-
-// 3. Fund it from the payer's account, and check that the escrow holds it.
-//    sendFromContractAccount is your wallet's own call; it resolves once the call is mined.
-const escrow = quoteRequest.escrow_contract_address;
-await sendFromContractAccount({
-  to: deposit.input.token,
-  data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+const selectorSigner = createSenderSigner('eip155:4217', {
+  privateKey: process.env.SELECTOR_KEY!,
+  pinnedAddress: selectorAddress,
 });
-await sendFromContractAccount({ to: escrow, data: encodeDirectDepositCalldata(deposit.input) });
+
+// 3. Check the quote again right before funding, then fund it from the payer's account in one
+//    transaction, and check that the escrow holds it. sendFromContractAccount is your wallet's
+//    own call; it sends the calls as one batch and resolves once the batch is mined.
+await client.prepareQuoteDeposit(depositParams); // throws if, by now(), the quote has expired
+const escrow = quoteRequest.escrow_contract_address;
+await sendFromContractAccount([
+  {
+    to: deposit.input.token,
+    data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+  },
+  { to: escrow, data: encodeDirectDepositCalldata(deposit.input) },
+]);
 const escrowContract = new Contract(
   escrow,
   ['function getDepositHash(bytes32 depositId) view returns (bytes32)'],
@@ -243,7 +253,7 @@ const { response } = await client.awardQuote({
   quoteRequest,
   quote: chosen,
   depositId: deposit.depositId, // refuses a quote that names another deposit
-  selectorSigner: createSenderSigner('eip155:4217', { privateKey: process.env.SELECTOR_KEY! }),
+  selectorSigner,
 });
 if (response.payment_id !== deposit.depositId) {
   throw new Error(
@@ -256,10 +266,20 @@ console.log(response.status);
 - **Check the quote's signature before you fund.** `prepareQuoteDeposit` does not check who signed the
   quote: run `verifyFulfillmentQuote` first, as above. Set `maxSourceAmount` to bound what you can be
   asked to deposit.
+- **Check that the paying account can call `refundUnreserved`.** Only the account that funded a
+  deposit can take it back. A contract account that can only approve and deposit leaves a deposit
+  no payment uses locked in the escrow.
+- **Account limits are checked at the award, not when you open the quote request.** The per-payment
+  limit is checked against the quote request's `max_source_amount` (its `fulfillment_amount` when it
+  has none), not the quote's `source_amount`. Keep `max_source_amount` within the paying account's
+  limits: an award refused with `403` leaves the funded deposit in the escrow.
 - **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
   the quote and the deposit, except the `depositId` comparison, and returns no deposit when one
   fails. It also refuses a quote already awarded and a passed `fulfillment_deadline`. It does not
-  see the award's `requestId`, signer or `originator`, so have those ready before you fund.
+  see the award's `requestId`, signer or `originator`, so have those ready before you fund. Call it
+  again right before you fund, as above, because a wallet confirmation can outlast the quote. Send
+  `approve` and `directDeposit` in one transaction where the wallet can; otherwise call it again
+  between the two.
 - **Leave time before you fund.** A quote can expire seconds after you choose it. Pass `now` as a
   later time, as above, to refuse a quote without enough time left to fund and award.
 - **Check that the escrow holds the deposit, not only that your transaction was mined.** A contract
@@ -277,7 +297,9 @@ console.log(response.status);
   `source_amount` you deposited: another amount names another deposit, which you did not fund. Pass
   `depositId` to `awardQuote`, as above, and it refuses such a quote before it signs anything.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
-  ERC-1271, name a key account of yours. A depositor that can sign can name itself.
+  ERC-1271, name a key account of yours. A depositor that can sign can name itself. Create its
+  signer before you fund, with `pinnedAddress` set to the `quoteSelector` address, as above, so a
+  wrong key throws before any money moves.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
   request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
 - **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
@@ -305,7 +327,9 @@ escrow's `refundUnreserved`, then open a new quote request with a new `depositNo
 [Getting the deposit back](../README.md#funding-the-deposit-yourself) shows. Nothing returns it on
 its own. A refund races a settler's reservation, and whichever lands first wins.
 
-**Once an award was accepted**, refund only after its payment has failed. The quote request stays
+**Once an award was accepted**, take the deposit back only after its payment has failed, or once
+the quote request's `fulfillment_deadline` has passed and no settler has reserved the deposit
+(`getDepositHash` still returns `deposit.unreservedHash`). The quote request stays
 awarded, so the deposit cannot pay another of its quotes: take it back, then open a new quote request
 with a new `depositNonce`. If `refundUnreserved` reverts because a settler reserved the deposit, do
 not fund again: contact support with the `payment_id`. See

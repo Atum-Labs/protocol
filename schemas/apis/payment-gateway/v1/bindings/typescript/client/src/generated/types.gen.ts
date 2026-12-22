@@ -3001,6 +3001,10 @@ export type $OpenApiTs = {
                  * verify, as on POST /v1/payments. `AWARD_SIGNER_MISMATCH` when `reserve_auth` is not
                  * signed by the quote request's `quote_selector`.
                  *
+                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+                 * award again before the quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
+                 *
                  */
                 401: ErrorResponse;
                 /**
@@ -3011,6 +3015,10 @@ export type $OpenApiTs = {
                  * 00:00 UTC.
                  *
                  * Neither limit code states the limit's amount.
+                 *
+                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+                 * award again before the quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
                  *
                  */
                 403: ErrorResponse;
@@ -3092,7 +3100,7 @@ export type $OpenApiTs = {
                  */
                 502: ErrorResponse;
                 /**
-                 * The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.
+                 * The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry. If you funded a direct deposit, it is still in the escrow. Fix the cause and send the award again before the quote's `award_deadline`, or take the deposit back with `refundUnreserved`. Do not fund again.
                  */
                 503: ErrorResponse;
             };

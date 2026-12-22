@@ -572,7 +572,8 @@ delay.
      * If the chosen quote expires and no other open quote of the same quote request has it, or the
      * payment fails before the deposit is reserved, the payer takes the deposit back with the
      * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
-     * failed. A new quote request needs a new `deposit_nonce` and a new deposit.
+     * failed, or once the quote request's `fulfillment_deadline` has passed and no settler has
+     * reserved the deposit. A new quote request needs a new `deposit_nonce` and a new deposit.
      *
      * **Award deadline.** Each quote carries an `award_deadline`, the time until which its
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
@@ -646,6 +647,10 @@ the body is fixed. The award-specific codes:
                 401: `A signature could not be verified. \`UNAUTHENTICATED\` when \`sender_auth\` does not
 verify, as on POST /v1/payments. \`AWARD_SIGNER_MISMATCH\` when \`reserve_auth\` is not
 signed by the quote request's \`quote_selector\`.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
@@ -654,6 +659,10 @@ signed by the quote request's \`quote_selector\`.
   00:00 UTC.
 
 Neither limit code states the limit's amount.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 404: `\`QUOTE_REQUEST_NOT_FOUND\`: no quote request with this \`quote_request_id\` exists for
 this originator. \`QUOTE_NOT_FOUND\`: the quote request holds no quote with this
@@ -717,7 +726,7 @@ quote request: the payer takes it back with \`refundUnreserved\`. If that revert
 a settler reserved the deposit, do not fund again: contact support with the
 \`payment_id\`.
 `,
-                503: 'The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
+                503: "The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry. If you funded a direct deposit, it is still in the escrow. Fix the cause and send the award again before the quote's `award_deadline`, or take the deposit back with `refundUnreserved`. Do not fund again."
             }
         });
     }
