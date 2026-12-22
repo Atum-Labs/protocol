@@ -11,6 +11,7 @@ import (
 
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -158,5 +159,60 @@ func TestPreparedPaymentRequest_AssembleRefusesAMalformedSignature(t *testing.T)
 	}
 	if out, err := prepared.Assemble(make([]byte, 64)); !errors.Is(err, lddataintegrity.ErrMalformedProof) {
 		t.Fatalf("got %s, %v; want ErrMalformedProof", out, err)
+	}
+}
+
+// strangerSignature signs digest with a key that is not the fixture's.
+func strangerSignature(t *testing.T, digest []byte) []byte {
+	t.Helper()
+	priv, err := crypto.HexToECDSA(strings.Repeat("42", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := crypto.Sign(digest, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+func TestPreparedPaymentRequest_AssembleRefusesASignatureThePayerDidNotMakeOverSigningInput(t *testing.T) {
+	signer, doc, opts := prepareFixture(t)
+	prepared, err := PreparePaymentRequestProof(doc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := prepared.SigningInput()
+	prefixed, err := signer.SignDigest(crypto.Keccak256([]byte("\x19Ethereum Signed Message:\n32"), digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, sig := range map[string][]byte{
+		"another key":        strangerSignature(t, digest),
+		"a prefixed message": prefixed,
+	} {
+		if out, err := prepared.Assemble(sig); !errors.Is(err, ErrProofSignerMismatch) {
+			t.Errorf("%s: got %s, %v; want ErrProofSignerMismatch", name, out, err)
+		}
+	}
+}
+
+func TestPreparedPaymentRequest_AssembleChecksATronPayer(t *testing.T) {
+	signer, doc, opts := prepareFixture(t)
+	account := common.HexToAddress(doc["source"].(map[string]any)["account"].(string))
+	opts.VerificationMethod = "did:pkh:tron:0x2b6653dc:" + evmHashToTronBase58(account) + "#blockchainAccountId"
+	prepared, err := PreparePaymentRequestProof(doc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := signer.SignDigest(prepared.SigningInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Assemble(sig); err != nil {
+		t.Errorf("the payer's signature: %v", err)
+	}
+	if _, err := prepared.Assemble(strangerSignature(t, prepared.SigningInput())); !errors.Is(err, ErrProofSignerMismatch) {
+		t.Errorf("another key: %v, want ErrProofSignerMismatch", err)
 	}
 }

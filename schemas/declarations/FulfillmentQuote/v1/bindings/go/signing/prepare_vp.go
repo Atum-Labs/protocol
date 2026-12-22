@@ -95,12 +95,39 @@ func (p *PreparedVP) SigningInput() []byte { return slices.Clone(p.hash.SigningI
 func (p *PreparedVP) UnsignedEnvelope() ([]byte, error) { return p.marshal(p.proof) }
 
 // Assemble returns the signed envelope: the prepared one with proof.jws made from signature, the
-// holder's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28.
+// holder's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28. A signature the
+// holder didn't make over SigningInput is refused with ErrVPSignerHolderMismatch: one by another
+// key, over another digest, or over a prefixed message.
 func (p *PreparedVP) Assemble(signature []byte) ([]byte, error) {
 	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
 	if err != nil {
 		return nil, fmt.Errorf("SignVP: %w", err)
 	}
+	// Recover from the JWS, as a verifier will: it carries the signature in its low-s form.
+	_, written, err := lddataintegrity.ParseSecp256k1JWS(jws)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
+	}
+	signer, err := lddataintegrity.RecoverSecp256k1Signer(p.hash.SigningInput, written)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
+	}
+	if err := signerMatchesHolderSecp256k1(signer, p.body["holder"].(string)); err != nil {
+		return nil, fmt.Errorf("SignVP: the signature must be the holder's over SigningInput, with no message prefix: %w", err)
+	}
+	return p.withJWS(jws)
+}
+
+// assemble is Assemble without the signer check, for the forms that sign another digest.
+func (p *PreparedVP) assemble(signature []byte) ([]byte, error) {
+	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
+	}
+	return p.withJWS(jws)
+}
+
+func (p *PreparedVP) withJWS(jws string) ([]byte, error) {
 	proof := maps.Clone(p.proof)
 	proof["jws"] = jws
 	return p.marshal(proof)

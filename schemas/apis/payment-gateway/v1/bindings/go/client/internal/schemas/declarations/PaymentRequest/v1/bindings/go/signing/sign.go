@@ -153,10 +153,10 @@ func signPaymentRequest(doc map[string]any, signer lddataintegrity.Secp256k1Sign
 	}
 	if sig[64] > 1 {
 		// Contract: Secp256k1Signer returns v ∈ {0,1}. A signer that applies the +27 itself is
-		// broken, so fail closed on it here; Assemble takes either form.
+		// broken, so fail closed on it here; assemble takes either form.
 		return nil, fmt.Errorf("sign: signer returned v=%d, want 0 or 1 (must not pre-apply +27)", sig[64])
 	}
-	return prepared.Assemble(sig)
+	return prepared.assemble(sig)
 }
 
 // stripDocForHash returns a copy of doc with the signing artifacts (proof,

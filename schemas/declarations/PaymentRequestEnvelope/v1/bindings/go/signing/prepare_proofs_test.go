@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	fqsigning "github.com/atum-labs/protocol/schemas/declarations/FulfillmentQuote/v1/bindings/go/signing"
+	prsigning "github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/signing"
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 	"github.com/stretchr/testify/require"
 )
@@ -35,6 +37,22 @@ func TestPrepareProofs_AssembleWhatTheSignersProduce(t *testing.T) {
 	envelope, err := proofs.Envelope.Assemble(envelopeSignature)
 	require.NoError(t, err)
 	require.Equal(t, string(wantEnvelope), string(envelope))
+}
+
+// The holder signs two digests, so returning the signatures in the wrong order is an easy mistake.
+func TestPrepareProofs_AssembleRefusesSwappedSignatures(t *testing.T) {
+	opts := partnerOptions(t)
+	proofs, err := PrepareProofs(opts)
+	require.NoError(t, err)
+	requestSignature, err := opts.Signer.SignDigest(proofs.PaymentRequest.SigningInput())
+	require.NoError(t, err)
+	envelopeSignature, err := opts.Signer.SignDigest(proofs.Envelope.SigningInput())
+	require.NoError(t, err)
+
+	_, err = proofs.PaymentRequest.Assemble(envelopeSignature)
+	require.ErrorIs(t, err, prsigning.ErrProofSignerMismatch)
+	_, err = proofs.Envelope.Assemble(requestSignature)
+	require.ErrorIs(t, err, fqsigning.ErrVPSignerHolderMismatch)
 }
 
 func TestPrepareProofs_Rejects(t *testing.T) {

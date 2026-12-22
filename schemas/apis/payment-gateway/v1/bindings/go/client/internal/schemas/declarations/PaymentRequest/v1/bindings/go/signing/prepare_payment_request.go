@@ -78,12 +78,40 @@ func (p *PreparedPaymentRequest) SigningInput() []byte { return slices.Clone(p.h
 func (p *PreparedPaymentRequest) UnsignedProof() map[string]any { return maps.Clone(p.proof) }
 
 // Assemble returns the signed payment request: the prepared one with proof.jws made from
-// signature, the payer's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28.
+// signature, the payer's 65-byte r || s || v over SigningInput, with v as 0 or 1 or as 27 or 28. A
+// signature that the account verificationMethod names didn't make over SigningInput is refused with
+// ErrProofSignerMismatch: one by another key, over another digest, or over a prefixed message.
 func (p *PreparedPaymentRequest) Assemble(signature []byte) ([]byte, error) {
 	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)
 	}
+	// Recover from the JWS, as a verifier will: it carries the signature in its low-s form.
+	_, written, err := lddataintegrity.ParseSecp256k1JWS(jws)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	signer, err := lddataintegrity.RecoverSecp256k1Signer(p.hash.SigningInput, written)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	if method := p.proof["verificationMethod"].(string); !verificationMethodNamesSecp256k1Signer(method, signer) {
+		return nil, fmt.Errorf("sign: the signature must be the payer's over SigningInput, with no message prefix: "+
+			"recovered %s, which verificationMethod %q does not name on eip155 or tron: %w", signer, method, ErrProofSignerMismatch)
+	}
+	return p.withJWS(jws)
+}
+
+// assemble is Assemble without the signer check, for the forms that sign another digest.
+func (p *PreparedPaymentRequest) assemble(signature []byte) ([]byte, error) {
+	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	return p.withJWS(jws)
+}
+
+func (p *PreparedPaymentRequest) withJWS(jws string) ([]byte, error) {
 	proof := maps.Clone(p.proof)
 	proof["jws"] = jws
 	out, err := json.Marshal(assembleSignedRequest(p.doc, proof))

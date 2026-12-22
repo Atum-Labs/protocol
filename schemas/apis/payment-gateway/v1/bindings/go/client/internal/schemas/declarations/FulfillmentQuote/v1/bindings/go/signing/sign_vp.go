@@ -208,10 +208,10 @@ func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts 
 	}
 	if sig[64] > 1 {
 		// Contract: Secp256k1Signer returns v ∈ {0,1}. A signer that applies the +27 itself is
-		// broken, so fail closed on it here; Assemble takes either form.
+		// broken, so fail closed on it here; assemble takes either form.
 		return nil, fmt.Errorf("SignVP: signer returned v=%d, want 0 or 1 (must not pre-apply +27)", sig[64])
 	}
-	return prepared.Assemble(sig)
+	return prepared.assemble(sig)
 }
 
 // buildVPBody composes the canonical VP doc (sans proof) the signer feeds

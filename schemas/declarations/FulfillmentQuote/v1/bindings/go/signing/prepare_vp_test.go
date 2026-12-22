@@ -10,6 +10,7 @@ import (
 
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
@@ -150,5 +151,61 @@ func TestPrepareVP_PresentsItsInputsAndVerifiesForTheHolder(t *testing.T) {
 	}
 	if !strings.HasSuffix(opts.Holder, strings.ToLower(res.SignerAddress.Hex())) {
 		t.Fatalf("recovered %s, want %s", res.SignerAddress.Hex(), opts.Holder)
+	}
+}
+
+// strangerSignature signs digest with a key that is not the fixture's.
+func strangerSignature(t *testing.T, digest []byte) []byte {
+	t.Helper()
+	priv, err := crypto.HexToECDSA(strings.Repeat("42", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := crypto.Sign(digest, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+func TestPreparedVP_AssembleRefusesASignatureTheHolderDidNotMakeOverSigningInput(t *testing.T) {
+	signer, vcs, opts := prepareFixture(t)
+	prepared, err := PrepareVP(vcs, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := prepared.SigningInput()
+	prefixed, err := signer.SignDigest(crypto.Keccak256([]byte("\x19Ethereum Signed Message:\n32"), digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, sig := range map[string][]byte{
+		"another key":        strangerSignature(t, digest),
+		"a prefixed message": prefixed,
+	} {
+		if out, err := prepared.Assemble(sig); !errors.Is(err, ErrVPSignerHolderMismatch) {
+			t.Errorf("%s: got %s, %v; want ErrVPSignerHolderMismatch", name, out, err)
+		}
+	}
+}
+
+func TestPreparedVP_AssembleChecksATronHolder(t *testing.T) {
+	signer, vcs, opts := prepareFixture(t)
+	evm := opts.Holder[strings.LastIndex(opts.Holder, ":")+1:]
+	opts.Holder = "did:pkh:tron:0x2b6653dc:" + evmHashToTronBase58(common.HexToAddress(evm))
+	opts.VerificationMethod = opts.Holder + "#blockchainAccountId"
+	prepared, err := PrepareVP(vcs, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := signer.SignDigest(prepared.SigningInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Assemble(sig); err != nil {
+		t.Errorf("the holder's signature: %v", err)
+	}
+	if _, err := prepared.Assemble(strangerSignature(t, prepared.SigningInput())); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Errorf("another key: %v, want ErrVPSignerHolderMismatch", err)
 	}
 }
