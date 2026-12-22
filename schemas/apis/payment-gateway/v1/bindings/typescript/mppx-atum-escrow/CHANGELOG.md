@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.
 - The bundled payment gateway client gains `executor` on `prepareQuoteRequest`, refuses in `preparePaymentRequest` an `executor` whose originator fulfill names a destination token without EIP-3009 or whose reserve is not the settler's, and knows the `DIRECT_DEPOSIT_NOT_PROVEN` and `DIRECT_DEPOSIT_NOT_FOUND` codes. This package makes no quote requests, names no `executor` and makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client's `QUOTE_NOT_HONORED` message and descriptions also tell a payer that funded the escrow itself to take back the deposit it made. This package makes no direct deposits, so its payments are unchanged.
-- The bundled payment-gateway client's `awardQuote` description and its `401`, `403` and `503` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
+- The bundled payment gateway client's `awardQuote` description and its `400`, `401`, `403`, `404` and `503` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
 
 ## [0.9.0] - 2026-12-15
 

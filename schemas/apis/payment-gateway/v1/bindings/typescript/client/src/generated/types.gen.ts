@@ -2994,6 +2994,10 @@ export type $OpenApiTs = {
                  * - `RESERVE_AUTH_INVALID`: `reserve_auth` is malformed, or does not name this deposit
                  * and the chosen quote's hash, settler and `source_amount`.
                  *
+                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+                 * award again before the quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
+                 *
                  */
                 400: ErrorResponse;
                 /**
@@ -3016,9 +3020,11 @@ export type $OpenApiTs = {
                  *
                  * Neither limit code states the limit's amount.
                  *
-                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
-                 * award again before the quote's `award_deadline`, or take the deposit back with
-                 * `refundUnreserved`. Do not fund again.
+                 * If you funded a direct deposit, it is still in the escrow, and sending the same award
+                 * again does not help. Take the deposit back with `refundUnreserved`, then open a new
+                 * quote request: after `AMOUNT_LIMIT_EXCEEDED` with a lower `max_source_amount`, after
+                 * `VOLUME_LIMIT_EXCEEDED` once the daily limit allows the amount. Do not fund again until
+                 * the refund lands.
                  *
                  */
                 403: ErrorResponse;
@@ -3026,6 +3032,10 @@ export type $OpenApiTs = {
                  * `QUOTE_REQUEST_NOT_FOUND`: no quote request with this `quote_request_id` exists for
                  * this originator. `QUOTE_NOT_FOUND`: the quote request holds no quote with this
                  * `quote_id`.
+                 *
+                 * If you funded a direct deposit, it is still in the escrow. Correct the ids and send the
+                 * award again before the chosen quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
                  *
                  */
                 404: ErrorResponse;

@@ -272,7 +272,8 @@ console.log(response.status);
 - **Account limits are checked at the award, not when you open the quote request.** The per-payment
   limit is checked against the quote request's `max_source_amount` (its `fulfillment_amount` when it
   has none), not the quote's `source_amount`. Keep `max_source_amount` within the paying account's
-  limits: an award refused with `403` leaves the funded deposit in the escrow.
+  limits: an award refused with `403` leaves the funded deposit in the escrow, and sending it again
+  does not help.
 - **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
   the quote and the deposit, except the `depositId` comparison, and returns no deposit when one
   fails. It also refuses a quote already awarded and a passed `fulfillment_deadline`. It does not
