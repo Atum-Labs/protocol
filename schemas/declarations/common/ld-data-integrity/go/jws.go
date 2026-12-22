@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 )
@@ -67,7 +68,9 @@ func BuildSecp256k1JWS(signature []byte) (string, error) {
 
 // Secp256k1ProofJWS is BuildSecp256k1JWS for a signature made outside this library. Signers write
 // the recovery id as 0 or 1, or as 27 or 28; a proof carries 27 or 28, so either is accepted and
-// that form is written. Anything else is refused with ErrMalformedProof.
+// that form is written. Cloud KMS backends and some HSMs also return a high s, which the verifiers
+// refuse, so it is written as the low-s signature that is equally valid for the same key and
+// digest. Anything else is refused with ErrMalformedProof.
 func Secp256k1ProofJWS(signature []byte) (string, error) {
 	if len(signature) != 65 {
 		return "", fmt.Errorf("%w: signature must be 65 bytes (r || s || v), got %d", ErrMalformedProof, len(signature))
@@ -79,6 +82,16 @@ func Secp256k1ProofJWS(signature []byte) (string, error) {
 	case 27, 28:
 	default:
 		return "", fmt.Errorf("%w: signature recovery id must be 0, 1, 27 or 28, got %d", ErrMalformedProof, v)
+	}
+	r, s := new(big.Int).SetBytes(aligned[:32]), new(big.Int).SetBytes(aligned[32:64])
+	for _, scalar := range []*big.Int{r, s} {
+		if scalar.Sign() == 0 || scalar.Cmp(secp256k1N) >= 0 {
+			return "", fmt.Errorf("%w: signature r and s must be from 1 to N-1", ErrMalformedProof)
+		}
+	}
+	if s.Cmp(secp256k1HalfN) > 0 {
+		s.Sub(secp256k1N, s).FillBytes(aligned[32:64])
+		aligned[64] = 27 + 28 - aligned[64]
 	}
 	return BuildSecp256k1JWS(aligned)
 }
