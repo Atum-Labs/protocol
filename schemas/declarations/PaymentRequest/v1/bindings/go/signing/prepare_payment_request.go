@@ -2,6 +2,7 @@ package ldverification
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,9 +10,17 @@ import (
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
 )
 
+// errNotPrepared: the value is not one PreparePaymentRequestProof returned.
+var errNotPrepared = errors.New("PreparedPaymentRequest was not made by PreparePaymentRequestProof")
+
 // PreparedPaymentRequest is a payment request and its proof, complete but for the signature. It
 // lets the party that builds the proof be another than the one holding the key. Make one with
 // PreparePaymentRequestProof.
+//
+// It can't be stored. To wait for the signature elsewhere, store the request, UnsignedProof and
+// SigningInput, then set the proof's jws to what lddataintegrity.Secp256k1ProofJWS makes of the
+// signature. That skips Assemble's signer check, so verify the finished request, and compare the
+// signer VerifyPaymentRequest returns with the payer: it returns no error for another account.
 type PreparedPaymentRequest struct {
 	doc   map[string]any
 	proof map[string]any
@@ -69,6 +78,11 @@ func preparePaymentRequestProof(doc map[string]any, opts SignOptions, createdStr
 	}, nil
 }
 
+// MarshalJSON always fails. The fields are unexported, so without it a stored value would be {}.
+func (p PreparedPaymentRequest) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("PreparedPaymentRequest can't be stored: store the request, UnsignedProof and SigningInput instead")
+}
+
 // SigningInput is the 32-byte digest the payer signs: keccak256(proofHash || docHash). It is
 // signed as is, without hashing it again or adding a message prefix.
 func (p *PreparedPaymentRequest) SigningInput() []byte { return slices.Clone(p.hash.SigningInput) }
@@ -82,6 +96,9 @@ func (p *PreparedPaymentRequest) UnsignedProof() map[string]any { return maps.Cl
 // signature that the account verificationMethod names didn't make over SigningInput is refused with
 // ErrProofSignerMismatch: one by another key, over another digest, or over a prefixed message.
 func (p *PreparedPaymentRequest) Assemble(signature []byte) ([]byte, error) {
+	if p.proof == nil {
+		return nil, errNotPrepared
+	}
 	jws, err := lddataintegrity.Secp256k1ProofJWS(signature)
 	if err != nil {
 		return nil, fmt.Errorf("sign: %w", err)

@@ -55,6 +55,13 @@ func TestPrepareProofs_AssembleRefusesSwappedSignatures(t *testing.T) {
 	require.ErrorIs(t, err, fqsigning.ErrVPSignerHolderMismatch)
 }
 
+func TestPreparedProofs_RefusesToBeMarshaled(t *testing.T) {
+	proofs, err := PrepareProofs(partnerOptions(t))
+	require.NoError(t, err)
+	_, err = json.Marshal(proofs)
+	require.ErrorContains(t, err, "can't be stored")
+}
+
 func TestPrepareProofs_Rejects(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

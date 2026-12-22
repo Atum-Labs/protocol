@@ -209,3 +209,28 @@ func TestPreparedVP_AssembleChecksATronHolder(t *testing.T) {
 		t.Errorf("another key: %v, want ErrVPSignerHolderMismatch", err)
 	}
 }
+
+// Whoever waits for a remote signature may try to store the prepared value. Without an error it
+// would store {} and find out when the signature arrives.
+func TestPreparedVP_RefusesToBeMarshaled(t *testing.T) {
+	_, vcs, opts := prepareFixture(t)
+	prepared, err := PrepareVP(vcs, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]any{"pointer": prepared, "value": *prepared} {
+		if out, err := json.Marshal(v); err == nil || !strings.Contains(err.Error(), "UnsignedEnvelope") {
+			t.Errorf("%s: got %s, %v; want an error naming what to store", name, out, err)
+		}
+	}
+}
+
+func TestPreparedVP_ZeroValueReturnsErrors(t *testing.T) {
+	var zero PreparedVP
+	if out, err := zero.Assemble(strangerSignature(t, make([]byte, 32))); !errors.Is(err, errNotPrepared) {
+		t.Errorf("Assemble: got %s, %v; want errNotPrepared", out, err)
+	}
+	if out, err := zero.UnsignedEnvelope(); !errors.Is(err, errNotPrepared) {
+		t.Errorf("UnsignedEnvelope: got %s, %v; want errNotPrepared", out, err)
+	}
+}

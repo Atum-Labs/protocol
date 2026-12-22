@@ -216,3 +216,25 @@ func TestPreparedPaymentRequest_AssembleChecksATronPayer(t *testing.T) {
 		t.Errorf("another key: %v, want ErrProofSignerMismatch", err)
 	}
 }
+
+// Whoever waits for a remote signature may try to store the prepared value. Without an error it
+// would store {} and find out when the signature arrives.
+func TestPreparedPaymentRequest_RefusesToBeMarshaled(t *testing.T) {
+	_, doc, opts := prepareFixture(t)
+	prepared, err := PreparePaymentRequestProof(doc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]any{"pointer": prepared, "value": *prepared} {
+		if out, err := json.Marshal(v); err == nil || !strings.Contains(err.Error(), "UnsignedProof") {
+			t.Errorf("%s: got %s, %v; want an error naming what to store", name, out, err)
+		}
+	}
+}
+
+func TestPreparedPaymentRequest_ZeroValueReturnsAnError(t *testing.T) {
+	var zero PreparedPaymentRequest
+	if out, err := zero.Assemble(strangerSignature(t, make([]byte, 32))); !errors.Is(err, errNotPrepared) {
+		t.Errorf("Assemble: got %s, %v; want errNotPrepared", out, err)
+	}
+}
