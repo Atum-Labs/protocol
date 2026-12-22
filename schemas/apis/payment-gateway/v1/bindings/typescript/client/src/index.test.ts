@@ -553,7 +553,7 @@ describe('published OpenAPI request-layer defaults', () => {
 
 describe('default deadlines', () => {
   // Pinned as literals so that changing a default is a deliberate edit here, not a side effect.
-  // The payment defaults are read from the API description, so this also catches an edit there.
+  // The fulfillment default is read from the API description, so this also catches an edit there.
   it('defaults both builders to a 3s quote deadline', () => {
     expect(DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS).toBe(3);
     expect(DEFAULT_QUOTE_DEADLINE_SECONDS).toBe(3);

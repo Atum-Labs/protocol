@@ -1464,22 +1464,31 @@ Cannot be used together with amount field.
         quote_deadline_seconds: {
             type: 'integer',
             description: `Seconds until quote deadline (from now).
-How long to wait for settlement provider quotes. A settler that must source the
-payout first, such as through a swap, may need longer than the default and declines
-a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
-failed, reissue it with a larger value. See quote_deadline.
+How long the request can be submitted and settlement providers can quote. The default
+leaves time for a person to approve the signature in a wallet. When you send only
+\`fulfillment_deadline_seconds\` and it is below 300, this defaults to 3, so that most of
+that time is left for the payout. The default can change: if signing needs a certain
+time, send this field.
 
 The deadline is stamped when the request is prepared, and settlers get only what is
-left of the window when the request is submitted. That window still has to respect
-both of quote_deadline's bounds, so add only the time you expect to spend signing,
-and submit promptly. A request
-submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
-needs a fresh prepare and a new signature.
+left of the window when the request is submitted, so allow for them to quote as well as
+for signing, and submit promptly. A request submitted after its quote_deadline is
+refused with QUOTE_DEADLINE_NOT_FUTURE. Prepare it again with a larger value and sign
+the new request.
+
+A settler is picked at the quote deadline, even when the request is submitted at once.
+If you sign without waiting for a person, submit with \`auto_accept=true\` to award the
+first valid quote at or under \`max_source_amount\`, or send a smaller value here.
+
+A settler that must source the payout first, such as through a swap, may need longer
+than what is left and declines a window too short for that work with
+QUOTE_WINDOW_TOO_SHORT. Once the payment has failed, reissue it with a larger value.
+Settlers also decline a window longer than they hold quotes for. See quote_deadline.
 
 Must be a whole number from 1 to 2592000 (30 days).
 `,
-            default: 3,
-            example: 3
+            default: 30,
+            example: 30
         },
         fulfillment_deadline_seconds: {
             type: 'integer',
@@ -1491,8 +1500,12 @@ payment sizes. For a large payment a settler may wait until the source chain fin
 the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 value, for example 3600.
 
+The quote window comes out of this time. If settlers decline with QUOTE_WINDOW_TOO_LONG,
+too little time is left after the quote deadline or the quote window is longer than they
+hold quotes for: send a larger value here or a smaller \`quote_deadline_seconds\`.
+
 Must be a whole number from 1 to 2592000 (30 days), and greater than
-quote_deadline_seconds.
+quote_deadline_seconds, or than its default when you leave it out.
 `,
             default: 300,
             example: 300

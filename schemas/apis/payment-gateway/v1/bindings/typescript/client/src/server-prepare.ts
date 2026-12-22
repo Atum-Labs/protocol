@@ -71,7 +71,12 @@ export interface ServerPreparePaymentParams extends Omit<
   PreparedPaymentTerms,
   'quoteDeadlineSeconds' | 'fulfillmentDeadlineSeconds'
 > {
-  /** How long the auction stays open, in whole seconds. Defaults to the local builder's. */
+  /**
+   * How long the auction stays open, in whole seconds. Defaults to the local builder's
+   * (`DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS`), not to the gateway's. Signing comes out of it,
+   * so pass a larger value when the signer waits for a person to approve, and raise
+   * `fulfillmentDeadlineSeconds` by the same amount.
+   */
   quoteDeadlineSeconds?: number;
   /** Seconds by which the payout must be mined, whole. Defaults to the local builder's. */
   fulfillmentDeadlineSeconds?: number;

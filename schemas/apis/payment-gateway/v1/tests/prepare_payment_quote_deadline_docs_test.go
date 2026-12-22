@@ -1,13 +1,18 @@
 package paymentgateway
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
-// quote_deadline_seconds is the SDK's default quote window and is short. A settler that has
-// to source the payout before it can bid declines a window that short, so a reader of the
-// default needs the decline code that signals it and the fix: a longer window.
+// Signing comes out of the quote window, so settlers can be left with little of it. A settler
+// that has to source the payout before it can bid declines a window too short for that, so the
+// reader needs the decline code that signals it and the fix: a longer window.
 func TestPreparePaymentQuoteDeadlineSecondsDocumentsTooShortDecline(t *testing.T) {
 	const schema, property = "PreparePaymentRequest", "quote_deadline_seconds"
 	found := openapiPropertyDescriptions(t, map[string]bool{schema: true}, property)
@@ -49,5 +54,56 @@ func TestPreparePaymentQuoteDeadlineSecondsDocumentsTooShortDecline(t *testing.T
 	}
 	if !named {
 		t.Errorf("openapi %s.%s description does not name QUOTE_WINDOW_TOO_SHORT: %q", schema, property, text)
+	}
+}
+
+// Preparing again with the same members stamps the same window, so a caller whose signer was too
+// slow has to be told to ask for a larger one.
+func TestPreparePaymentQuoteDeadlineSecondsDocumentsLateSubmitRecovery(t *testing.T) {
+	const schema, property = "PreparePaymentRequest", "quote_deadline_seconds"
+	desc := openapiPropertyDescriptions(t, map[string]bool{schema: true}, property)[schema]
+	sentences := splitSentences(strings.Join(strings.Fields(desc), " "))
+	for i, sentence := range sentences {
+		if !strings.Contains(sentence, "QUOTE_DEADLINE_NOT_FUTURE") {
+			continue
+		}
+		near := sentence
+		if i+1 < len(sentences) {
+			near += " " + sentences[i+1]
+		}
+		if !strings.Contains(near, "larger value") {
+			t.Errorf("sentence naming QUOTE_DEADLINE_NOT_FUTURE, and the one after it, do not say to prepare again with a larger value: %q", near)
+		}
+		return
+	}
+	t.Errorf("openapi %s.%s description does not name QUOTE_DEADLINE_NOT_FUTURE: %q", schema, property, desc)
+}
+
+// The schema's default does not apply when only a short fulfillment deadline is sent. Nothing but
+// the description says so, and it has to name the same threshold as the fulfillment default.
+func TestPreparePaymentQuoteDeadlineSecondsDocumentsShortFulfillmentException(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Description string `yaml:"description"`
+					Default     int    `yaml:"default"`
+				} `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	props := doc.Components.Schemas["PreparePaymentRequest"].Properties
+	text := strings.Join(strings.Fields(props["quote_deadline_seconds"].Description), " ")
+	want := fmt.Sprintf("When you send only `fulfillment_deadline_seconds` and it is below %d, this defaults to 3",
+		props["fulfillment_deadline_seconds"].Default)
+	if !strings.Contains(text, want) {
+		t.Errorf("quote_deadline_seconds description does not say %q: %q", want, text)
 	}
 }
