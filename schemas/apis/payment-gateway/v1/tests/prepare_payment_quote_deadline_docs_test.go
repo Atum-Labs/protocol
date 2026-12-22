@@ -107,3 +107,27 @@ func TestPreparePaymentQuoteDeadlineSecondsDocumentsShortFulfillmentException(t 
 		t.Errorf("quote_deadline_seconds description does not say %q: %q", want, text)
 	}
 }
+
+// With the default window, a request submitted at once can still be unpaid when the submit call
+// returns, so the field that sets the window has to say to expect `pending` and where to look next.
+func TestPreparePaymentQuoteDeadlineSecondsDocumentsPendingAnswer(t *testing.T) {
+	const schema, property = "PreparePaymentRequest", "quote_deadline_seconds"
+	desc := openapiPropertyDescriptions(t, map[string]bool{schema: true}, property)[schema]
+	sentences := splitSentences(strings.Join(strings.Fields(desc), " "))
+	for i, sentence := range sentences {
+		if !strings.Contains(sentence, "picked at the quote deadline") {
+			continue
+		}
+		near := sentence
+		if i+1 < len(sentences) {
+			near += " " + sentences[i+1]
+		}
+		for _, want := range []string{"`pending`", "`GET /v1/payments/{paymentId}/status`"} {
+			if !strings.Contains(near, want) {
+				t.Errorf("sentence saying a settler is picked at the quote deadline, and the one after it, do not name %s: %q", want, near)
+			}
+		}
+		return
+	}
+	t.Errorf("openapi %s.%s description does not say when a settler is picked: %q", schema, property, desc)
+}

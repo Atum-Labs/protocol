@@ -1536,6 +1536,8 @@ type PreparePaymentRequest struct {
 	// the new request.
 	//
 	// A settler is picked at the quote deadline, even when the request is submitted at once.
+	// With a window this long, `POST /v1/payments` can answer `pending` before the payout, so
+	// follow the payment with `GET /v1/payments/{paymentId}/status`.
 	// If you sign without waiting for a person, submit with `auto_accept=true` to award the
 	// first valid quote at or under `max_source_amount`, or send a smaller value here.
 	//
