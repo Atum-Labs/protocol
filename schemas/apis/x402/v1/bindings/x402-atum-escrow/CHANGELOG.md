@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1
-  with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap
-  against another token with `ASSETS_NOT_COMPARABLE`.
 - Support for `@x402/core` up to 2.34. `AtumEscrowServerScheme` declares the
   `defaultAssetTransferMethod` and `paymentFlows` that `@x402/core` requires from 2.22: the
   `authorization` flow, which verifies the payment, runs your handler, then settles once. The 402 and
@@ -44,16 +41,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The workspace declarations package gains conformance vectors for the typed (EIP-712) session presentation and for contract-wallet (EIP-1271) holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The workspace declarations package gains conformance vectors for awarding a quote funded by a direct deposit. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
-- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
 - The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.
-- The bundled Solana escrow encoding's v5 escrow IDL derives the deposit hash on-chain and takes the reserver and releaser as read-only deposit accounts. It adds `quote_lock`, `payer` and `system_program` to `reserve` (the lock is the PDA `["quote_lock", reserver, quote_hash]`) and the `QuoteHashAlreadyActive` error (6054). This package builds no escrow instructions, so its payments are unchanged.
-- The workspace declarations package gains conformance vectors for the presentations and requests the payment gateway client signs for Tron and Solana holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 
 ### Deprecated
 
 - Calling the facilitator's `registerAtumEscrowScheme` without a list of networks. The default,
   `eip155:*`, matches no concrete network, so a resource server cannot use a facilitator that advertises
   it. Pass every network you serve.
+
+## [0.8.0] - 2026-12-15
+
+### Added
+- `DEFAULT_PEG_GROUPS` includes USAT, so the payer client and the merchant server treat USAT as 1:1
+  with the other US dollar stablecoins. A payer on an earlier version still refuses a USAT cap
+  against another token with `ASSETS_NOT_COMPARABLE`.
+
+### Changed
+- The bundled EVM escrow encoding's ABI gains the `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)` error, which an escrow returns when a deposit reuses a consumed `(reserver, quote hash)` pair. No function, event or signature changed, so payments made through this package are unchanged.
+- The bundled Solana escrow encoding's v5 escrow IDL derives the deposit hash on-chain and takes the reserver and releaser as read-only deposit accounts. It adds `quote_lock`, `payer` and `system_program` to `reserve` (the lock is the PDA `["quote_lock", reserver, quote_hash]`) and the `QuoteHashAlreadyActive` error (6054). This package builds no escrow instructions, so its payments are unchanged.
+- The workspace declarations package gains conformance vectors for the presentations and requests the payment gateway client signs for Tron and Solana holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 
 ## [0.7.0] - 2026-12-10
 
