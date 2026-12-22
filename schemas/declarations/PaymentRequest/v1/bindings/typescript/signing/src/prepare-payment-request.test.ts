@@ -1,10 +1,11 @@
-import { SigningKey, Wallet, getBytes } from "ethers";
+import { SigningKey, Wallet, getBytes, hashMessage } from "ethers";
 import { describe, expect, it } from "vitest";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
 import { preparePaymentRequestProof } from "./prepare-payment-request.js";
 import { computeRequestHash } from "./request-hash.js";
 import { signPaymentRequest } from "./sign.js";
+import { tronAddressOf } from "./tron.js";
 import { verifyPaymentRequest } from "./verify.js";
 
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -61,6 +62,25 @@ describe("preparePaymentRequestProof", () => {
     );
     expect(digests[0]).not.toEqual(digests[1]);
     expect(await computeRequestHash(first)).toBe(await computeRequestHash(second));
+  });
+
+  it.each([
+    ["another key", (digest: Uint8Array) => getBytes(new SigningKey("0x" + "42".repeat(32)).sign(digest).serialized)],
+    ["a prefixed message", (digest: Uint8Array) => sign(getBytes(hashMessage(digest)))],
+    ["another digest", () => sign(new Uint8Array(32).fill(7))],
+  ])("refuses to assemble a signature from %s", async (_name, signature) => {
+    const { signingInput, assemble } = await preparePaymentRequestProof(request(), options);
+    expect(() => assemble(signature(signingInput))).toThrow(/over signingInput.*verificationMethod/);
+  });
+
+  it("checks a Tron payer's account", async () => {
+    const { signingInput, assemble } = await preparePaymentRequestProof(request(), {
+      ...options,
+      verificationMethod: `did:pkh:tron:0x2b6653dc:${tronAddressOf(account)}#blockchainAccountId`,
+    });
+    expect(assemble(sign(signingInput)).proof).toHaveProperty("jws");
+    const stranger = new SigningKey("0x" + "42".repeat(32)).sign(signingInput);
+    expect(() => assemble(getBytes(stranger.serialized))).toThrow(/verificationMethod/);
   });
 
   it("refuses to prepare without a verificationMethod", async () => {

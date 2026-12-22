@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SigningKey, Wallet, getBytes } from "ethers";
+import { SigningKey, Wallet, getBytes, hashMessage } from "ethers";
 import { describe, expect, it } from "vitest";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
@@ -97,8 +97,8 @@ describe("prepareVP", () => {
 
   it("assembles an envelope the verifier accepts for the holder", async () => {
     const { signingInput, assemble } = await prepareVP(credentials, options);
-    const verify = (signature: Uint8Array) =>
-      verifyVP(JSON.stringify(assemble(signature)), {
+    const verify = (envelope: unknown) =>
+      verifyVP(JSON.stringify(envelope), {
         expectedChallenge: options.challenge,
         expectedDomain: options.domain,
         expectedHolder: holder,
@@ -108,9 +108,30 @@ describe("prepareVP", () => {
         envelopeContextUrl: PRE_CONTEXT_URL,
         extraEnvelopeContexts: { [PRE_CONTEXT_URL]: PRE_CONTEXT },
       });
-    await expect(verify(sign(signingInput))).resolves.toBeDefined();
+    const signed = assemble(sign(signingInput));
+    await expect(verify(signed)).resolves.toBeDefined();
+    await expect(verify({ ...signed, holder: holder.replace(/.$/, "0") })).rejects.toThrow();
+  });
+
+  it.each([
+    ["another key", (digest: Uint8Array) => getBytes(new SigningKey("0x" + "42".repeat(32)).sign(digest).serialized)],
+    ["a prefixed message", (digest: Uint8Array) => sign(getBytes(hashMessage(digest)))],
+    ["another digest", () => sign(new Uint8Array(32).fill(7))],
+  ])("refuses to assemble a signature from %s", async (_name, signature) => {
+    const { signingInput, assemble } = await prepareVP(credentials, options);
+    expect(() => assemble(signature(signingInput))).toThrow(/over signingInput.*signer\/holder mismatch/);
+  });
+
+  it("checks a Tron holder's account", async () => {
+    const tron = "did:pkh:tron:0x2b6653dc:TYBNgWfhGuNzdLtjKtxXTfskAhTbMcqbaG";
+    const { signingInput, assemble } = await prepareVP(credentials, {
+      ...options,
+      holder: tron,
+      verificationMethod: `${tron}#blockchainAccountId`,
+    });
+    expect(assemble(sign(signingInput)).holder).toBe(tron);
     const stranger = new SigningKey("0x" + "42".repeat(32)).sign(signingInput);
-    await expect(verify(getBytes(stranger.serialized))).rejects.toThrow();
+    expect(() => assemble(getBytes(stranger.serialized))).toThrow(/signer\/holder mismatch/);
   });
 
   it("stamps the current time when created is left out", async () => {

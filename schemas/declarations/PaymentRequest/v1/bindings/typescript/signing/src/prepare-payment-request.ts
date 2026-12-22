@@ -3,13 +3,19 @@
 // writes proof.jws. sign.ts is built on it, so the two can't drift. Mirror of the Go half's
 // prepare_payment_request.go.
 
-import { secp256k1ProofJWS } from "@atum-labs/ld-data-integrity";
+import {
+  MalformedProofError,
+  parseSecp256k1JWS,
+  recoverSecp256k1Signer,
+  secp256k1ProofJWS,
+} from "@atum-labs/ld-data-integrity";
 import {
   PAYMENT_REQUEST_CONTEXT_URL,
   SECP256K1_RECOVERY_CONTEXT_URL,
 } from "./canonicalize.js";
 import { hashPaymentRequest, type HashResult } from "./hash.js";
 import type { SignedPaymentRequest } from "./sign.js";
+import { verificationMethodNamesSecp256k1Signer } from "./tron.js";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
 export interface ProofOptions {
@@ -40,7 +46,9 @@ export interface PreparedPaymentRequest {
   unsignedProof: ProofOptions;
   /**
    * The signed payment request, from the payer's 65-byte `r || s || v` over `signingInput`, with v
-   * as 0 or 1 or as 27 or 28.
+   * as 0 or 1 or as 27 or 28. A signature that the account `verificationMethod` names didn't make
+   * over `signingInput` is refused: one by another key, over another digest, or over a prefixed
+   * message.
    */
   assemble(signature: Uint8Array): SignedPaymentRequest;
 }
@@ -59,11 +67,28 @@ export async function preparePaymentRequestProof(
   if (!options.verificationMethod) {
     throw new Error("preparePaymentRequestProof: verificationMethod is required");
   }
+  const { verificationMethod } = options;
   const { hashes, unsignedProof, assemble } = await prepareProofHashes(request, options);
-  return { signingInput: hashes.signingInput, unsignedProof, assemble };
+  return {
+    signingInput: Uint8Array.from(hashes.signingInput),
+    unsignedProof,
+    assemble: (signature) => {
+      // Recover from the JWS, as a verifier will: it carries the signature in its low-s form.
+      const written = parseSecp256k1JWS(secp256k1ProofJWS(signature)).signature;
+      const signer = recoverSecp256k1Signer(hashes.signingInput, written);
+      if (!verificationMethodNamesSecp256k1Signer(verificationMethod, signer)) {
+        throw new MalformedProofError(
+          `preparePaymentRequestProof: the signature must be the payer's over signingInput, with no message prefix: ` +
+            `recovered ${signer}, which verificationMethod ${JSON.stringify(verificationMethod)} does not name on eip155 or tron`
+        );
+      }
+      return assemble(signature);
+    },
+  };
 }
 
-// prepareProofHashes also gives the two hashes, which the typed form signs another digest of.
+// prepareProofHashes also gives the two hashes, which the typed form signs another digest of. That
+// is why its assemble doesn't check the signer.
 export async function prepareProofHashes(
   request: PaymentRequest,
   options: PreparePaymentRequestProofOptions

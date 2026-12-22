@@ -2,7 +2,12 @@
 // sign, whoever holds the holder's key signs the digest, and assemble writes proof.jws. sign-vp.ts
 // is built on it, so the two can't drift. Mirror of the Go half's prepare_vp.go.
 
-import { secp256k1ProofJWS } from "@atum-labs/ld-data-integrity";
+import {
+  MalformedProofError,
+  parseSecp256k1JWS,
+  recoverSecp256k1Signer,
+  secp256k1ProofJWS,
+} from "@atum-labs/ld-data-integrity";
 import {
   assertDeclarationContextSupplied,
   FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL,
@@ -12,6 +17,7 @@ import {
 import { hashQuote, type HashResult } from "./hash.js";
 import { assertCredentialProofsDefined } from "./sign-guards.js";
 import type { SignedFulfillmentQuoteEnvelope, SignVPOptions } from "./sign-vp.js";
+import { matchesSecp256k1DID } from "./verify-vp.js";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
 export interface VPProofOptions {
@@ -34,7 +40,8 @@ export interface PreparedVP {
   unsigned: Omit<SignedFulfillmentQuoteEnvelope, "proof"> & { proof: VPProofOptions };
   /**
    * The signed envelope, from the holder's 65-byte `r || s || v` over `signingInput`, with v as 0
-   * or 1 or as 27 or 28.
+   * or 1 or as 27 or 28. A signature the holder didn't make over `signingInput` is refused: one by
+   * another key, over another digest, or over a prefixed message.
    */
   assemble(signature: Uint8Array): SignedFulfillmentQuoteEnvelope;
 }
@@ -44,11 +51,28 @@ export async function prepareVP(
   verifiableCredentials: VerifiableCredential[],
   options: SignVPOptions
 ): Promise<PreparedVP> {
+  const { holder } = options;
   const { hashes, unsigned, assemble } = await prepareVPHashes(verifiableCredentials, options);
-  return { signingInput: hashes.signingInput, unsigned, assemble };
+  return {
+    signingInput: Uint8Array.from(hashes.signingInput),
+    unsigned,
+    assemble: (signature) => {
+      // Recover from the JWS, as a verifier will: it carries the signature in its low-s form.
+      const written = parseSecp256k1JWS(secp256k1ProofJWS(signature)).signature;
+      const signer = recoverSecp256k1Signer(hashes.signingInput, written);
+      if (!matchesSecp256k1DID(signer, holder)) {
+        throw new MalformedProofError(
+          `prepareVP: the signature must be the holder's over signingInput, with no message prefix: ` +
+            `recovered ${signer}, holder ${holder} (VP signer/holder mismatch)`
+        );
+      }
+      return assemble(signature);
+    },
+  };
 }
 
-// prepareVPHashes also gives the two hashes, which the typed forms sign another digest of.
+// prepareVPHashes also gives the two hashes, which the typed forms sign another digest of. That is
+// why its assemble doesn't check the signer.
 export async function prepareVPHashes(
   verifiableCredentials: VerifiableCredential[],
   options: SignVPOptions
