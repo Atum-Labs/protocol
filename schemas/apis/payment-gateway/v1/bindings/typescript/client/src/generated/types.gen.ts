@@ -1182,8 +1182,9 @@ export type PreparePaymentRequest = {
      * value, for example 3600.
      *
      * The quote window comes out of this time. If settlers decline with QUOTE_WINDOW_TOO_LONG,
-     * too little time is left after the quote deadline or the quote window is longer than they
-     * hold quotes for: send a larger value here or a smaller `quote_deadline_seconds`.
+     * the quote window is longer than they hold quotes for, or too little time is left after
+     * it: send a smaller `quote_deadline_seconds`. If signing needs that window, a larger
+     * value here helps only when too little time is left after the quote deadline.
      *
      * Must be a whole number from 1 to 2592000 (30 days), and greater than
      * quote_deadline_seconds, or than its default when you leave it out.

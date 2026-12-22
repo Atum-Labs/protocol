@@ -131,3 +131,26 @@ func TestPreparePaymentQuoteDeadlineSecondsDocumentsPendingAnswer(t *testing.T) 
 	}
 	t.Errorf("openapi %s.%s description does not say when a settler is picked: %q", schema, property, desc)
 }
+
+// A settler declines with QUOTE_WINDOW_TOO_LONG for two causes the caller cannot tell apart. Only a
+// smaller quote window fixes both, so it has to come first, and the larger fulfillment deadline has
+// to say which cause it is for.
+func TestPreparePaymentFulfillmentDeadlineSecondsDocumentsTooLongRecovery(t *testing.T) {
+	const schema, property = "PreparePaymentRequest", "fulfillment_deadline_seconds"
+	desc := openapiPropertyDescriptions(t, map[string]bool{schema: true}, property)[schema]
+	text := strings.Join(strings.Fields(desc), " ")
+	_, recovery, ok := strings.Cut(text, "QUOTE_WINDOW_TOO_LONG")
+	if !ok {
+		t.Fatalf("openapi %s.%s description does not name QUOTE_WINDOW_TOO_LONG: %q", schema, property, text)
+	}
+	smaller := strings.Index(recovery, "smaller `quote_deadline_seconds`")
+	larger := strings.Index(recovery, "larger value here")
+	if smaller < 0 || larger < 0 || smaller > larger {
+		t.Errorf("description does not suggest a smaller `quote_deadline_seconds` before a larger value here: %q", recovery)
+	}
+	for _, sentence := range splitSentences(recovery) {
+		if strings.Contains(sentence, "larger value here") && !strings.Contains(sentence, "only when too little time is left") {
+			t.Errorf("sentence suggesting a larger value here does not limit it to too little time being left: %q", sentence)
+		}
+	}
+}
