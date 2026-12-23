@@ -827,6 +827,9 @@ describe('AtumEscrowFacilitatorScheme', () => {
       expect(res.errorReason).toBe(SETTLEMENT_FAILED);
       expect(res.errorReason).not.toBe(SETTLEMENT_PENDING);
       expect(res.errorMessage).toMatch(/NEW idempotency key/);
+      expect(res.errorMessage?.includes('confirm the recipient was not paid')).toBe(
+        state === 'refunded',
+      );
       expect(atumExtension(res)).toMatchObject({ paymentId, state });
     },
   );

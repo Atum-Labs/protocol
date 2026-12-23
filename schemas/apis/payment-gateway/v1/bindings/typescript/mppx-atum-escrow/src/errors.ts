@@ -166,7 +166,8 @@ export class SettlementPendingError
  * The payment reached a terminal failure state and will not settle.
  *
  * A retry of the same purchase cannot recover it: that purchase's identifier now resolves to
- * this failed payment. Recovering means a new purchase under a new identifier.
+ * this failed payment. Recovering means a new purchase under a new identifier. After `refunded`,
+ * the payer first confirms the recipient was not paid, because a late delivery may have reached them.
  */
 export class SettlementFailedError
   extends Errors.VerificationFailedError
@@ -184,7 +185,10 @@ export class SettlementFailedError
         `the payment ${options.state}` +
         (options.paymentId ? ` (payment ${options.paymentId})` : '') +
         '; retrying this purchase resolves to the same payment, so recovering requires a ' +
-        'new purchase under a new identifier',
+        'new purchase under a new identifier' +
+        (options.state === 'refunded'
+          ? '. Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them'
+          : ''),
     });
     this.paymentId = options.paymentId;
     this.state = options.state;

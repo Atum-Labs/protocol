@@ -72,13 +72,16 @@ describe('describePaymentOutcome', () => {
     const { summary } = describePaymentOutcome({ ...base, status: 'failed' });
     expect(summary).toMatch(/NEW request id/);
     expect(summary).toContain('order-4711');
+    expect(summary).not.toMatch(/confirm the recipient was not paid/);
   });
 
   it('tells a refunded caller the payment is final and needs a NEW request id', () => {
     const { summary } = describePaymentOutcome({ ...base, status: 'refunded' });
     expect(summary).toMatch(/NEW request id/);
     expect(summary).not.toMatch(/still settling/);
-    expect(summary).toMatch(/recipient may have been paid as well/);
+    expect(summary).toMatch(
+      /confirm the recipient was not paid: a late delivery may have reached them/,
+    );
   });
 
   it('gives refund_available its own exit code and points at the refund signature', () => {

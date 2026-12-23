@@ -126,8 +126,8 @@ export function describePaymentOutcome(input: PaymentOutcomeInput): PaymentOutco
       summary:
         `${status}: ${payment} was not delivered in time and your funds were returned from escrow. This ` +
         `is final — re-submitting ${requestId ? `request id ${requestId}` : 'the same request id'} ` +
-        `returns this same payment, so a fresh attempt needs a NEW request id. If the settler ` +
-        `delivered after the refund was authorized, the recipient may have been paid as well.`,
+        `returns this same payment, so a fresh attempt needs a NEW request id. Before you pay ` +
+        `again under a new request id, confirm the recipient was not paid: a late delivery may have reached them.`,
     };
   }
 

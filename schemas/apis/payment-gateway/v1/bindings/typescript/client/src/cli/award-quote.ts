@@ -116,6 +116,8 @@ Exit codes (as send-payment):
   0  completed  — settled and final
   2  pending    — accepted, no result yet; follow it with payment-status <payment_id>, or use --wait
   3  failed     — failed or refunded, terminal; the quote request is spent, so open a new one
+                  (after refunded, first confirm the recipient was not paid: a late
+                  delivery may have reached them)
   4  refund_available — not delivered in time, funds still in escrow; submit refund_signature
   5  finalizing — paid on chain, not yet final; normally becomes completed
   1  no outcome obtained (refused, declined, unreachable gateway, bad arguments)

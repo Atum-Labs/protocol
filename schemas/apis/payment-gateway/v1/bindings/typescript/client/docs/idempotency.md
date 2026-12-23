@@ -162,7 +162,7 @@ altogether is from a gateway predating it.
 | `failed`               | Terminal — it can never complete. | A fresh attempt needs a **new** `request_id`.          |
 | `refunding`            | Not delivered, the escrowed funds are being returned. Not final. | As `pending`. |
 | `refund_available`     | Not delivered in time, funds still in escrow. The status endpoint returns `refund_signature`. Not final. | Submit `refund_signature` to the source escrow to return the funds. Do not start a new payment until the refund has landed: the refund transaction is final on the source chain, or the status is `refunded`. |
-| `refunded`             | Terminal, not delivered in time. The funds were returned; a late delivery may have paid the recipient as well. | A fresh attempt needs a **new** `request_id`. |
+| `refunded`             | Terminal, not delivered in time. The funds were returned. | Before you pay again under a new `request_id`, confirm the recipient was not paid: a late delivery may have reached them. |
 
 `pending` is not success. Cross-chain settlement can outrun the gateway's
 synchronous window, so a payment that has been accepted may still have no result

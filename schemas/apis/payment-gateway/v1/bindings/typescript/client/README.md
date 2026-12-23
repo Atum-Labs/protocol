@@ -199,7 +199,7 @@ treat `5` as success too:
 | ---- | -------------------------------------------------------------------------------------------------------------- |
 | `0`  | `completed` — settled and final                                                                                |
 | `2`  | `pending` or `refunding` — accepted, no result yet                                                             |
-| `3`  | `failed` or `refunded` — terminal; a fresh attempt needs a new `--request-id`                                  |
+| `3`  | `failed` or `refunded` — terminal; a fresh attempt needs a new `--request-id` (after `refunded`, first confirm the recipient was not paid: a late delivery may have reached them) |
 | `4`  | `refund_available` — not delivered in time, funds still in escrow; submit `refund_signature`, do not pay again |
 | `5`  | `finalizing` — paid on chain, not yet final; normally becomes `completed`                                      |
 | `1`  | no outcome obtained (rejected, gateway unreachable, bad arguments)                                             |
@@ -604,7 +604,8 @@ async function sendPayment() {
         console.error('Failed:', response.error?.code, response.error?.message);
         break;
       case 'refunded':
-        // Terminal: the funds were returned, so a fresh attempt needs a NEW id.
+        // Terminal: the funds were returned. Before you pay again under a new id,
+        // confirm the recipient was not paid: a late delivery may have reached them.
         console.error('Refunded:', response.payment_id);
         break;
       case 'refund_available':
@@ -655,14 +656,15 @@ it is what you need to find the payment again.
 | `failed`           | Did not settle                                                                                                                                                                                                               |
 | `refunding`        | Not delivered, the escrowed funds are being returned. Not final                                                                                                                                                              |
 | `refund_available` | Not delivered in time, funds still in escrow. `getPaymentStatus` returns `refund_signature`, which you submit to the source escrow to return them. Not final: it becomes `refunded` once the refund lands, never `completed` |
-| `refunded`         | Not delivered in time, your funds were returned. A late delivery may have paid the recipient as well                                                                                                                         |
+| `refunded` | Not delivered in time, your funds were returned. Before you pay again under a new `request_id`, confirm the recipient was not paid: a late delivery may have reached them |
 
 On the three refund statuses `refund_reason` says why the settler gave up, when it said. Act on
 `status`, not on `refund_reason.retry_classification`.
 
 `completed`, `failed` and `refunded` are final. A payment that reaches one of them keeps
 its `request_id` for good, so re-submitting that id returns the same finished payment
-rather than trying again — a genuine new attempt needs a **new** `request_id`. Any status
+rather than trying again — a genuine new attempt needs a **new** `request_id`. After `refunded`,
+first confirm the recipient was not paid: a late delivery may have reached them. Any status
 this client does not recognise is treated as still in flight. `isTerminalStatus` is exported
 so you can ask that question without keeping your own copy of the list: a value added to the
 contract then cannot silently read as finished in your code.

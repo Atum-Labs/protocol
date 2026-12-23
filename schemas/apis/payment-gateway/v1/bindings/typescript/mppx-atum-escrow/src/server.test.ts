@@ -617,6 +617,7 @@ describe('verify — settlement did not produce a receipt', () => {
     expect((err as SettlementFailedError).paymentId).toBe('pay_2');
     expect((err as SettlementFailedError).state).toBe('failed');
     expect((err as Error).message).toMatch(/new purchase under a new identifier/);
+    expect((err as Error).message).not.toMatch(/confirm the recipient was not paid/);
   });
 
   const PAYOUT = { transaction_hash: '0xpayout', chain_id: 'eip155:42161', block_number: 7 };
@@ -785,6 +786,7 @@ describe('verify — settlement did not produce a receipt', () => {
     expect(isSettlementFailed(err)).toBe(true);
     expect((err as SettlementFailedError).state).toBe('refunded');
     expect((err as Error).message).toMatch(/new purchase under a new identifier/);
+    expect((err as Error).message).toMatch(/confirm the recipient was not paid/);
   });
 
   it.each(['refunding', 'refund_available'] as const)(

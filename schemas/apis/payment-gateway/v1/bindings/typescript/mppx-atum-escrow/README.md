@@ -536,7 +536,8 @@ for opposite responses:
 | receipt, `state: "completed"`                           | payout final                                                                                                                             | nothing — the resource is served                                                                                                                                                                                                                                |
 | `SettlementPendingError`                                | accepted, still settling                                                                                                                 | re-attempt the **same** purchase; it resolves to this payment and returns its result                                                                                                                                                                            |
 | `SettlementPendingError`, `state` is `refund_available` | not delivered in time; the deposit is still in escrow                                                                                    | read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier until the refund has landed: the refund transaction is final on the source chain, or the status is `refunded` |
-| `SettlementFailedError`                                 | terminal failure, or `refunded`: not delivered in time and the funds were returned (a late delivery may have paid the recipient as well) | start a **new** purchase under a new identifier — this one can never settle                                                                                                                                                                                     |
+| `SettlementFailedError` | terminal failure | start a **new** purchase under a new identifier — this one can never settle |
+| `SettlementFailedError`, `state` is `refunded` | not delivered in time and the funds were returned | before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them. This purchase can never settle |
 | `PaymentRejectedError`                                  | refused, nothing charged; also a rate limit (`429`)                                                                                      | fix the request and pay the same purchase again; for a `429`, wait before paying again                                                                                                                                                                          |
 | `PaymentRetryableError`                                 | the gateway could not take the payment this time (for example `503 AUTHORIZATION_UNAVAILABLE`), nothing charged                          | wait a moment and re-attempt the **same** purchase, unchanged                                                                                                                                                                                                   |
 
@@ -546,7 +547,8 @@ purchase under the same `intentId` resolves to the same dead payment for good �
 you want for a pending payment and exactly what you must not do after a terminal one. Recovering from
 a terminal failure therefore means minting a **new** `intentId`; it is a new purchase as far as the
 network is concerned. Getting these two the wrong way round is how a payer either charges twice or
-waits forever.
+waits forever. After `refunded`, first confirm the recipient was not paid: a late delivery may have
+reached them.
 
 A `SettlementPendingError` whose `state` is `refund_available` is the exception to the pending row:
 the payment was not delivered in time, so re-attempting never yields a receipt. Submit its refund

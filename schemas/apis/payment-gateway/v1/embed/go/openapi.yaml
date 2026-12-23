@@ -1916,8 +1916,8 @@ components:
           delivers late. Do not pay again until the refund has landed: the refund transaction is
           final on the source chain, or the status is `refunded`.
         - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
-          the refund transaction, when it is known. If the settler delivered after the refund was
-          authorized, the recipient may have been paid as well. On Solana,
+          the refund transaction, when it is known. Before you pay again under a new `request_id`,
+          confirm the recipient was not paid: a late delivery may have reached them. On Solana,
           GET /v1/payments/{paymentId}/status may also return `refunded_amount`, how much came
           back, and `refund_partial`, whether that was less than the deposit. The other responses
           report this status without them.

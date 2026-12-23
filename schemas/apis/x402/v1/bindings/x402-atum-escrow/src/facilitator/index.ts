@@ -782,7 +782,10 @@ export class AtumEscrowFacilitatorScheme implements SchemeNetworkFacilitator {
         errorMessage: terminal
           ? 'the payment reached a terminal state without settling; re-submitting it under the ' +
             'same idempotency key resolves to this same payment, so a fresh attempt ' +
-            'needs a NEW idempotency key'
+            'needs a NEW idempotency key' +
+            (result.status === 'refunded'
+              ? '. Before you pay again under a new key, confirm the recipient was not paid: a late delivery may have reached them'
+              : '')
           : result.status === 'refund_available'
             ? REFUND_AVAILABLE_MESSAGE
             : PENDING_MESSAGE + missingPayoutNote(result),
