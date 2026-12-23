@@ -159,8 +159,12 @@ async function main(): Promise<void> {
   // Step 2: set_treasurer
   console.log("[2/5] set_treasurer...");
   const tx2 = await oldProgram.methods
-    .setTreasurer(newAdmin.publicKey)
-    .accountsPartial({ defaultAdmin: oldAdmin.publicKey, protocolConfig })
+    .setTreasurer()
+    .accountsPartial({
+      defaultAdmin: oldAdmin.publicKey,
+      protocolConfig,
+      newTreasurer: newAdmin.publicKey,
+    })
     .rpc();
   console.log(`  tx: ${tx2}`);
   await readState(oldProgram, protocolConfig);

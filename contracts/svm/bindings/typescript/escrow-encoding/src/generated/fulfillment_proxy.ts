@@ -427,6 +427,18 @@ export type FulfillmentProxy = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "predecessorProxy",
+          "docs": [
+            "The proxy this deployment replaces."
+          ]
+        },
+        {
+          "name": "predecessorConfig",
+          "docs": [
+            "The predecessor's `protocol_config`."
+          ]
         }
       ],
       "args": [
@@ -441,10 +453,6 @@ export type FulfillmentProxy = {
         {
           "name": "defaultAdminDelaySeconds",
           "type": "u32"
-        },
-        {
-          "name": "predecessorProxy",
-          "type": "pubkey"
         }
       ]
     },
@@ -1367,7 +1375,22 @@ export type FulfillmentProxy = {
     {
       "code": 6019,
       "name": "invalidPredecessorProxy",
-      "msg": "The predecessor proxy must be a different, nonzero program address"
+      "msg": "The predecessor must be another program with an initialized proxy config"
+    },
+    {
+      "code": 6020,
+      "name": "roleAccountNotSet",
+      "msg": "A required role or settler key was left unset"
+    },
+    {
+      "code": 6021,
+      "name": "authorizedSettlerListEmpty",
+      "msg": "Add a settler before enforcing the settler allowlist"
+    },
+    {
+      "code": 6022,
+      "name": "invalidRecipient",
+      "msg": "The recipient must be a wallet, not a program account, token account or mint"
     }
   ],
   "types": [

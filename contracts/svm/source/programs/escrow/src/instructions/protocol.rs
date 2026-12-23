@@ -9,6 +9,10 @@ use crate::events::{
     PauserUpdated, ProtocolInitialized, TokenConfigAuthorityUpdated, TreasurerUpdated, Unpaused,
 };
 use crate::state::ProtocolConfig;
+use crate::utils::wallet::check_payout_wallet;
+
+/// The clusters `cluster_id` may name, stored as UTF-8 padded with zeros.
+const CLUSTER_LABELS: [&str; 4] = ["mainnet", "devnet", "testnet", "localnet"];
 
 // ============================================================================
 // Initialize Protocol
@@ -42,13 +46,23 @@ pub struct InitializeProtocol<'info> {
     pub program_data: AccountInfo<'info>,
 
     pub system_program: Program<'info, System>,
+
+    /// The wallet that receives fees.
+    /// CHECK: Validated by `check_payout_wallet`.
+    pub treasurer: UncheckedAccount<'info>,
+}
+
+fn is_known_cluster(cluster_id: &[u8; 32]) -> bool {
+    CLUSTER_LABELS.iter().any(|label| {
+        let (name, padding) = cluster_id.split_at(label.len());
+        name == label.as_bytes() && padding.iter().all(|b| *b == 0)
+    })
 }
 
 pub fn initialize_protocol(
     ctx: Context<InitializeProtocol>,
     default_admin: Pubkey,
     token_config_authority: Pubkey,
-    treasurer: Pubkey,
     pauser: Pubkey,
     cluster_id: [u8; 32],
     default_admin_delay_seconds: u32,
@@ -65,7 +79,14 @@ pub fn initialize_protocol(
         ctx.accounts.authority.key(),
     )?;
 
+    for role in [default_admin, token_config_authority, pauser] {
+        require_keys_neq!(role, Pubkey::default(), ErrorCode::RoleAccountNotSet);
+    }
+    check_payout_wallet(&ctx.accounts.treasurer)?;
+    require!(is_known_cluster(&cluster_id), ErrorCode::InvalidClusterId);
+
     // Initialize config
+    let treasurer = ctx.accounts.treasurer.key();
     let config = &mut ctx.accounts.protocol_config;
     config.default_admin = default_admin;
     config.token_config_authority = token_config_authority;
@@ -219,6 +240,11 @@ pub struct SetRoleKey<'info> {
 }
 
 pub fn set_token_config_authority(ctx: Context<SetRoleKey>, new_authority: Pubkey) -> Result<()> {
+    require_keys_neq!(
+        new_authority,
+        Pubkey::default(),
+        ErrorCode::RoleAccountNotSet
+    );
     let config = &mut ctx.accounts.protocol_config;
     let old_authority = config.token_config_authority;
     config.token_config_authority = new_authority;
@@ -231,7 +257,27 @@ pub fn set_token_config_authority(ctx: Context<SetRoleKey>, new_authority: Pubke
     Ok(())
 }
 
-pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<()> {
+#[derive(Accounts)]
+pub struct SetTreasurer<'info> {
+    pub default_admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [ProtocolConfig::SEED],
+        bump,
+        constraint = protocol_config.default_admin == default_admin.key()
+            @ ErrorCode::Unauthorized
+    )]
+    pub protocol_config: Account<'info, ProtocolConfig>,
+
+    /// The wallet that will receive fees.
+    /// CHECK: Validated by `check_payout_wallet`.
+    pub new_treasurer: UncheckedAccount<'info>,
+}
+
+pub fn set_treasurer(ctx: Context<SetTreasurer>) -> Result<()> {
+    check_payout_wallet(&ctx.accounts.new_treasurer)?;
+    let new_treasurer = ctx.accounts.new_treasurer.key();
     let config = &mut ctx.accounts.protocol_config;
     let old_treasurer = config.treasurer;
     config.treasurer = new_treasurer;
@@ -245,6 +291,7 @@ pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<
 }
 
 pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
+    require_keys_neq!(new_pauser, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let old_pauser = config.pauser;
     config.pauser = new_pauser;
@@ -279,6 +326,7 @@ pub fn begin_default_admin_transfer(
     ctx: Context<BeginDefaultAdminTransfer>,
     new_admin: Pubkey,
 ) -> Result<()> {
+    require_keys_neq!(new_admin, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
 
@@ -376,4 +424,28 @@ pub fn set_default_admin_delay_seconds(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cluster_id(label: &str) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..label.len()].copy_from_slice(label.as_bytes());
+        id
+    }
+
+    #[test]
+    fn only_known_cluster_labels_are_accepted() {
+        for label in CLUSTER_LABELS {
+            assert!(is_known_cluster(&cluster_id(label)), "{label}");
+        }
+        for label in ["", "main", "mainnet-beta", "Mainnet", "devnet2", " devnet"] {
+            assert!(!is_known_cluster(&cluster_id(label)), "{label}");
+        }
+        let mut trailing = cluster_id("devnet");
+        trailing[31] = 1;
+        assert!(!is_known_cluster(&trailing));
+    }
 }

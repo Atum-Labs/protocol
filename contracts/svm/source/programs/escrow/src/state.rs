@@ -119,7 +119,7 @@ impl QuoteLock {
 pub struct MintFeeConfig {
     /// The mint this config applies to
     pub mint: Pubkey,
-    /// Fee percentage scaled by 1e6 (1_000_000 = 1%, max 100_000_000 = 100%)
+    /// Fee percentage scaled by 1e6 (1_000_000 = 1%, must be below 100_000_000 = 100%)
     pub fee_percentage_6: u64,
     /// Minimum fee in 6-decimal normalized units
     pub min_fee_6: u64,

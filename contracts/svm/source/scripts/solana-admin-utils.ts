@@ -17,6 +17,16 @@ const KNOWN_GENESIS_CLUSTERS: Record<string, string> = {
   "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY": "testnet",
 };
 
+/** Refuses a cluster label that does not match the genesis hash the RPC endpoint reports. */
+export function assertClusterLabel(label: string, genesisHash: string): void {
+  const actual = KNOWN_GENESIS_CLUSTERS[genesisHash] ?? "localnet";
+  if (label !== actual) {
+    throw new Error(
+      `ESCROW_CLUSTER_ID is "${label}", but genesis hash ${genesisHash} is ${actual}.`
+    );
+  }
+}
+
 export type VerifiedProgramInfo = {
   cluster: string;
   label: string;

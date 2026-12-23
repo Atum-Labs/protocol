@@ -286,6 +286,7 @@ describe("12 Token-2022 Integration", () => {
         DEPOSIT_AMOUNT
       )
       .accountsPartial({
+        recipientWallet: d.recipient.publicKey,
         deposit: d.deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -725,6 +726,30 @@ describe("12 Token-2022 Integration", () => {
       .rpc();
   }
 
+  /** Creates a delegate record on `mint` for a new user with an empty token account. */
+  async function createNewDelegate(mint: PublicKey) {
+    const user = await generateFundedKeypair();
+    return escrowProgram.methods
+      .createDelegate(
+        user.publicKey,
+        DEPOSIT_AMOUNT,
+        DEPOSIT_AMOUNT,
+        new anchor.BN(Math.floor(Date.now() / 1000) + 3600)
+      )
+      .accountsPartial({
+        protocolConfig,
+        authority: user.publicKey,
+        mint,
+        mintFeeConfig: getMintFeeConfigAddress(mint, escrowProgram.programId),
+        payer: user.publicKey,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([user])
+      .rpc();
+  }
+
   // 6027 = 0x178b, the code a raw SendTransactionError carries when Anchor cannot parse the logs.
   async function expectTransferFeeRejected(action: () => Promise<unknown>) {
     let err: any;
@@ -830,7 +855,7 @@ describe("12 Token-2022 Integration", () => {
   });
 
   // 12.6 A fee scheduled after allowlisting blocks deposits and fee config updates
-  it("12.6 scheduled TransferFee blocks deposit and setMintFeeConfig", async () => {
+  it("12.6 scheduled TransferFee blocks deposit, createDelegate and setMintFeeConfig", async () => {
     const { mint, authorityAta } = await transferFeeMint(0, 0n);
     await allowMint(mint);
     const mintFeeConfig = getMintFeeConfigAddress(
@@ -843,6 +868,8 @@ describe("12 Token-2022 Integration", () => {
         scheduleTransferFee(mint)
       )
     );
+
+    await expectTransferFeeRejected(() => createNewDelegate(mint));
 
     await expectTransferFeeRejected(() =>
       escrowProgram.methods
@@ -1287,6 +1314,8 @@ describe("12 Token-2022 Integration", () => {
       BigInt(DEPOSIT_AMOUNT.toString())
     );
 
+    await expectCode(() => createNewDelegate(mint), "PermanentDelegateChanged");
+
     // Re-pin: only token_config_authority, and only the live key.
     const stranger = await generateFundedKeypair();
     await expectCode(
@@ -1335,6 +1364,7 @@ describe("12 Token-2022 Integration", () => {
     expect(config.minFee6.toNumber()).to.equal(1);
     expect(config.maxFee6.toNumber()).to.equal(1_000_000_000);
     await openDeposit(mint, mintFeeConfig, authorityAta);
+    await createNewDelegate(mint);
 
     // A cleared delegate holds no power, so deposits keep working without a re-pin.
     await setPermanentDelegate(mint, rotated, null);

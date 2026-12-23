@@ -21,9 +21,14 @@ anchor test --provider.cluster localnet
 
 ### Using deploy-local Script
 
-For local development with mock tokens:
+For local development with mock tokens, start the validator with a stand-in predecessor proxy, which
+the fulfillment proxy needs at initialization:
 
 ```bash
+solana-test-validator --reset --quiet \
+  --account DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd tests/fixtures/predecessor-proxy-program.json \
+  --account 4LJjYR3Udy5Kn3Bw7EknNcrCgEB37riJyUiifdztTV7Z tests/fixtures/predecessor-proxy-config.json &
+
 ANCHOR_WALLET=~/.config/solana/localnet.json \
 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 \
 npx ts-node scripts/deploy-local.ts

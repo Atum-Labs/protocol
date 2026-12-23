@@ -61,6 +61,16 @@ pub enum ErrorCode {
     #[msg("Recipient did not receive the exact fulfillment amount")]
     NonExactTransfer,
 
-    #[msg("The predecessor proxy must be a different, nonzero program address")]
+    #[msg("The predecessor must be another program with an initialized proxy config")]
     InvalidPredecessorProxy,
+
+    #[msg("A required role or settler key was left unset")]
+    RoleAccountNotSet,
+
+    #[msg("Add a settler before enforcing the settler allowlist")]
+    AuthorizedSettlerListEmpty,
+
+    /// `to` could never spend the payment.
+    #[msg("The recipient must be a wallet, not a program account, token account or mint")]
+    InvalidRecipient,
 }

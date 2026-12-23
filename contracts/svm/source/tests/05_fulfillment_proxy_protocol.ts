@@ -12,6 +12,10 @@ import {
   generateFundedKeypair,
   provider,
   TEST_PREDECESSOR_PROXY,
+  PublicKey,
+  ensureProtocolInitialized,
+  escrowProgram,
+  expectAnchorError,
 } from "./helpers";
 
 describe("5. Fulfillment Proxy Protocol", () => {
@@ -29,10 +33,11 @@ describe("5. Fulfillment Proxy Protocol", () => {
         .initializeProtocol(
           provider.wallet.publicKey,
           pauserKeypair.publicKey,
-          0,
-          TEST_PREDECESSOR_PROXY
+          0
         )
         .accountsPartial({
+          predecessorProxy: TEST_PREDECESSOR_PROXY,
+          predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
           authority: randomSigner.publicKey,
           protocolConfig,
           program: program.programId,
@@ -50,13 +55,22 @@ describe("5. Fulfillment Proxy Protocol", () => {
     }
   });
 
-  it("rejects an unset or self-referential predecessor at initialization", async () => {
-    for (const predecessor of [SystemProgram.programId, program.programId]) {
+  it("rejects a predecessor that is not another initialized proxy", async () => {
+    // Not a proxy, this proxy, a wallet, and the escrow, whose config has the same seed and name.
+    await ensureProtocolInitialized(escrowProgram, provider);
+    for (const predecessor of [
+      SystemProgram.programId,
+      program.programId,
+      provider.wallet.publicKey,
+      escrowProgram.programId,
+    ]) {
       let failure: any;
       try {
         await program.methods
-          .initializeProtocol(provider.wallet.publicKey, pauserKeypair.publicKey, 0, predecessor)
+          .initializeProtocol(provider.wallet.publicKey, pauserKeypair.publicKey, 0)
           .accountsPartial({
+            predecessorProxy: predecessor,
+            predecessorConfig: getProtocolConfigAddress(predecessor),
             authority: provider.wallet.publicKey,
             protocolConfig,
             program: program.programId,
@@ -72,6 +86,29 @@ describe("5. Fulfillment Proxy Protocol", () => {
     expect(await provider.connection.getAccountInfo(protocolConfig)).to.be.null;
   });
 
+  it("5.1b rejects unset roles at initialization", async () => {
+    for (const { admin, pauser } of [
+      { admin: PublicKey.default, pauser: pauserKeypair.publicKey },
+      { admin: provider.wallet.publicKey, pauser: PublicKey.default },
+    ]) {
+      await expectAnchorError(
+        program.methods
+          .initializeProtocol(admin, pauser, 0)
+          .accountsPartial({
+            predecessorProxy: TEST_PREDECESSOR_PROXY,
+            predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
+            authority: provider.wallet.publicKey,
+            protocolConfig,
+            program: program.programId,
+            programData,
+            systemProgram: SystemProgram.programId,
+          })
+          .rpc(),
+        "RoleAccountNotSet"
+      );
+    }
+  });
+
   it("5.2 Initialize ProtocolConfig by upgrade authority", async () => {
     await fundPauser(provider);
 
@@ -79,10 +116,11 @@ describe("5. Fulfillment Proxy Protocol", () => {
       .initializeProtocol(
         provider.wallet.publicKey, // default_admin
         pauserKeypair.publicKey, // pauser
-        0, // default_admin_delay_seconds
-        TEST_PREDECESSOR_PROXY
+        0 // default_admin_delay_seconds
       )
       .accountsPartial({
+        predecessorProxy: TEST_PREDECESSOR_PROXY,
+        predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
         authority: provider.wallet.publicKey,
         protocolConfig,
         program: program.programId,
@@ -105,16 +143,34 @@ describe("5. Fulfillment Proxy Protocol", () => {
     expect(config.pendingDefaultAdminAcceptAfterTs).to.be.null;
   });
 
+  it("5.2b rejects unset roles after initialization", async () => {
+    for (const call of [
+      program.methods.setPauser(PublicKey.default),
+      program.methods.beginDefaultAdminTransfer(PublicKey.default),
+    ]) {
+      await expectAnchorError(
+        call
+          .accountsPartial({
+            defaultAdmin: provider.wallet.publicKey,
+            protocolConfig,
+          })
+          .rpc(),
+        "RoleAccountNotSet"
+      );
+    }
+  });
+
   it("5.3 Reject duplicate initialization", async () => {
     try {
       await program.methods
         .initializeProtocol(
           provider.wallet.publicKey,
           pauserKeypair.publicKey,
-          0,
-          TEST_PREDECESSOR_PROXY
+          0
         )
         .accountsPartial({
+          predecessorProxy: TEST_PREDECESSOR_PROXY,
+          predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
           authority: provider.wallet.publicKey,
           protocolConfig,
           program: program.programId,

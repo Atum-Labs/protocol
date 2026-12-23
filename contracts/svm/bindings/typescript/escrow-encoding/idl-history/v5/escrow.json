@@ -949,6 +949,12 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "treasurer",
+          "docs": [
+            "The wallet that receives fees."
+          ]
         }
       ],
       "args": [
@@ -958,10 +964,6 @@
         },
         {
           "name": "token_config_authority",
-          "type": "pubkey"
-        },
-        {
-          "name": "treasurer",
           "type": "pubkey"
         },
         {
@@ -1808,6 +1810,12 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "recipient_wallet",
+          "docs": [
+            "The wallet the `recipient` argument names, so the handler can refuse one that cannot be paid."
+          ]
         }
       ],
       "args": [
@@ -2292,14 +2300,15 @@
               }
             ]
           }
-        }
-      ],
-      "args": [
+        },
         {
           "name": "new_treasurer",
-          "type": "pubkey"
+          "docs": [
+            "The wallet that will receive fees."
+          ]
         }
-      ]
+      ],
+      "args": []
     },
     {
       "name": "unpause",
@@ -2836,7 +2845,7 @@
     {
       "code": 6028,
       "name": "FeePercentageTooHigh",
-      "msg": "Fee percentage exceeds 100%"
+      "msg": "Fee percentage must be below 100%"
     },
     {
       "code": 6029,
@@ -2967,6 +2976,21 @@
       "code": 6054,
       "name": "QuoteHashAlreadyActive",
       "msg": "A deposit already consumed this reserver and quote hash"
+    },
+    {
+      "code": 6055,
+      "name": "InvalidPayoutWallet",
+      "msg": "The payout account must be a wallet, not a program account, token account or mint"
+    },
+    {
+      "code": 6056,
+      "name": "InvalidClusterId",
+      "msg": "The cluster id must be mainnet, devnet, testnet or localnet"
+    },
+    {
+      "code": 6057,
+      "name": "MintDecimalsTooHigh",
+      "msg": "Mints with more than 38 decimals are not allowed"
     }
   ],
   "types": [
@@ -3278,7 +3302,7 @@
           {
             "name": "fee_percentage_6",
             "docs": [
-              "Fee percentage scaled by 1e6 (1_000_000 = 1%, max 100_000_000 = 100%)"
+              "Fee percentage scaled by 1e6 (1_000_000 = 1%, must be below 100_000_000 = 100%)"
             ],
             "type": "u64"
           },
