@@ -156,7 +156,7 @@ pub struct ProtocolConfig {
     pub token_config_authority: Pubkey,
     /// Fee recipient (treasury owner)
     pub treasurer: Pubkey,
-    /// Authority for pause/unpause operations
+    /// Can pause. Only default_admin can unpause
     pub pauser: Pubkey,
     /// Whether protocol operations are paused
     pub paused: bool,
