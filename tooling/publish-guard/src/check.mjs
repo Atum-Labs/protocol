@@ -223,8 +223,8 @@ const childOutput = (e) => (e.stdout?.toString() || '') + (e.stderr?.toString() 
  *
  * Two modes split the work across separate steps, so the step that only builds and
  * packs never installs anything from the registry:
- *   - `skipConsumer`: checks 1-5 on the workspace build; the consumer checks 6-8
- *     must then run on the packed tarball with `tarball`.
+ *   - `skipConsumer`: checks 1-4 on the workspace build, and nothing else: it runs no
+ *     child process. Checks 5-8 must then run on the packed tarball with `tarball`.
  *   - `tarball`: checks 5-8 on an already packed tarball, read as published (its
  *     own package.json, possibly with a relabelled name). It needs no workspace
  *     build, never packs, and leaves the tarball in place.
@@ -248,8 +248,16 @@ export function checkPublishable({
   tarball,
   exec = runChild,
 }) {
-  if (skipConsumer && tarball) {
+  if (typeof skipConsumer !== 'boolean') {
+    error('✗ skipConsumer must be true or false');
+    return false;
+  }
+  if (skipConsumer && tarball !== undefined) {
     error('✗ skipConsumer and tarball cannot be combined: tarball mode runs the consumer checks');
+    return false;
+  }
+  if (tarball !== undefined && (typeof tarball !== 'string' || tarball === '')) {
+    error('✗ tarball must be the path to a packed .tgz');
     return false;
   }
 
@@ -263,7 +271,7 @@ export function checkPublishable({
 
   let pkg;
   let tgz;
-  if (tarball) {
+  if (tarball !== undefined) {
     tgz = resolve(tarball);
     try {
       pkg = JSON.parse(exec('tar', ['-xzOf', tgz, 'package/package.json']).toString());
@@ -277,11 +285,24 @@ export function checkPublishable({
       error(`${pkg.name} is NOT publishable.`);
       return false;
     }
+    if (skipConsumer) {
+      if (failed) {
+        error(`${pkg.name} is NOT publishable.`);
+        return false;
+      }
+      log(
+        '⏭ tarball and consumer checks skipped: run `publish-guard check --tarball <tgz>` on the packed tarball before publishing',
+      );
+      log(
+        `✅ ${pkg.name} passed the build checks; the tarball and consumer checks still have to pass.`,
+      );
+      return true;
+    }
     tgz = join(pkgRoot, `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`);
   }
 
   try {
-    if (!tarball) exec('npm', ['pack', '--ignore-scripts', '--silent'], pkgRoot);
+    if (tarball === undefined) exec('npm', ['pack', '--ignore-scripts', '--silent'], pkgRoot);
 
     // Read the tarball with `tar` rather than parsing `npm pack --json` — its
     // output stream/shape varies across npm versions (that flakiness broke CI);
@@ -303,24 +324,16 @@ export function checkPublishable({
       report(['could not verify the tarball manifest:\n' + childOutput(e)]);
     }
 
-    if (skipConsumer) {
-      log(
-        '⏭ consumer checks skipped: run `publish-guard check --tarball <tgz>` on the packed tarball before publishing',
-      );
-    } else {
-      checkConsumer({ tgz, pkg, pkgRoot, consumer, exec, log, report });
-    }
+    checkConsumer({ tgz, pkg, pkgRoot, consumer, exec, log, report });
   } finally {
-    if (!tarball) rmSync(tgz, { force: true });
+    if (tarball === undefined) rmSync(tgz, { force: true });
   }
 
   if (failed) {
     error(`${pkg.name} is NOT publishable.`);
     return false;
   }
-  if (skipConsumer) {
-    log(`✅ ${pkg.name} passed the build checks; the consumer checks still have to pass.`);
-  } else if (tarball) {
+  if (tarball !== undefined) {
     log(
       `✅ ${pkg.name}@${pkg.version} is publishable from ${basename(tgz)} (consumer types compile).`,
     );

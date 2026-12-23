@@ -3,7 +3,7 @@
 //
 //   publish-guard check    pre-publish invariants (run after build)
 //   publish-guard check --skip-consumer
-//                          build and tarball checks only; nothing is installed
+//                          build checks only (1-4); runs no child process
 //   publish-guard check --tarball <tgz>
 //                          tarball and consumer checks on an already packed tarball
 //   publish-guard notices  regenerate THIRD-PARTY-NOTICES.txt (run after build)
@@ -75,8 +75,16 @@ function prLabels() {
 try {
   switch (command) {
     case 'check': {
-      if (args.values['skip-consumer'] && args.values.tarball) {
+      if (args.positionals.length > 1) {
+        console.error(`check takes no positional arguments\n${USAGE}`);
+        process.exit(2);
+      }
+      if (args.values['skip-consumer'] && args.values.tarball !== undefined) {
         console.error(`--skip-consumer and --tarball cannot be combined\n${USAGE}`);
+        process.exit(2);
+      }
+      if (args.values.tarball === '') {
+        console.error(`--tarball needs the path to a packed .tgz\n${USAGE}`);
         process.exit(2);
       }
       const cfg = await loadConfig(pkgRoot);

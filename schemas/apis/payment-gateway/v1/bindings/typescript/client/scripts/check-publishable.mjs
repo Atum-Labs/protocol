@@ -8,8 +8,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
-import { parseArgs } from 'node:util';
-import { checkPublishable, loadConfig } from '@atum-labs/publish-guard';
+import { runCheckShim } from '@atum-labs/publish-guard';
 import { loadHosts } from '../../../../../../../scripts/hosts.mjs';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -41,21 +40,16 @@ export function assertPackedDefaultMatchesSsot(root, { load } = {}) {
   return true;
 }
 
-if (import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  let flags;
-  try {
-    ({ values: flags } = parseArgs({ options: { 'skip-consumer': { type: 'boolean' } } }));
-  } catch (e) {
-    console.error(`${e.message}\nusage: node scripts/check-publishable.mjs [--skip-consumer]`);
-    process.exit(2);
-  }
-  const cfg = await loadConfig(pkgRoot);
-  const ok = checkPublishable({
+/** The shim's run: the shared guard, then this package's host check. */
+export function runClientShim({ args, check, load } = {}) {
+  return runCheckShim({
     pkgRoot,
-    consumer: cfg.consumer,
-    requiredFiles: cfg.requiredFiles,
-    skipConsumer: flags['skip-consumer'],
+    args,
+    check,
+    extraCheck: () => assertPackedDefaultMatchesSsot(pkgRoot, { load }),
   });
-  const hostOk = assertPackedDefaultMatchesSsot(pkgRoot);
-  process.exit(ok && hostOk ? 0 : 1);
+}
+
+if (import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exit(await runClientShim());
 }

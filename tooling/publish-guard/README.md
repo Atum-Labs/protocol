@@ -175,8 +175,8 @@ By default `check` runs every check in one step: it packs the tarball, then
 installs it into a throwaway project. The publish workflows split it in two, so
 the step that builds and packs installs nothing from the registry:
 
-- `check --skip-consumer` runs checks 1–5 on the workspace build. It packs a
-  tarball to read its file list, then deletes it. It installs nothing.
+- `check --skip-consumer` runs checks 1–4 on the workspace build. It runs no
+  child process: it neither packs nor installs.
 - `check --tarball <tgz>` runs checks 5–8 on a tarball that is already packed, as
   it will be published: name and version come from the tarball's own
   `package.json`. It needs no build and no workspace install (the guard imports
@@ -184,7 +184,8 @@ the step that builds and packs installs nothing from the registry:
   snippets from `--cwd`, so it runs in a checkout. It leaves the tarball in place.
 
 A tarball is ready to publish only when both have passed. The two flags cannot be
-combined. The package shims accept `--skip-consumer`.
+combined. The package shims accept `--skip-consumer` and share `runCheckShim`,
+which parses it.
 
 ## Entry derivation
 

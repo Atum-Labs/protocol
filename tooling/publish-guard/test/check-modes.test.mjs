@@ -77,7 +77,7 @@ function capture() {
 const commands = (calls) => calls.map((c) => [c.name, c.args[0]].join(' '));
 
 describe('checkPublishable skipConsumer', () => {
-  it('runs only the pack and tar steps: no install, no tsc, no node', () => {
+  it('runs the build checks only: no child process, so nothing packs or installs', () => {
     const { root } = builtPackage();
     const { exec, calls } = recorder();
     const io = capture();
@@ -90,9 +90,8 @@ describe('checkPublishable skipConsumer', () => {
     });
     expect(io.out.error).toEqual([]);
     expect(ok).toBe(true);
-    expect(commands(calls)).toEqual(['npm pack', 'tar -tzf']);
-    expect(io.out.log.join('\n')).toMatch(/consumer checks skipped/);
-    expect(existsSync(join(root, 'atum-labs-fixture-1.0.0.tgz'))).toBe(false);
+    expect(calls).toEqual([]);
+    expect(io.out.log.join('\n')).toMatch(/tarball and consumer checks skipped/);
   });
 
   it('still runs the build checks: a sibling runtime dependency fails it', () => {
@@ -108,26 +107,6 @@ describe('checkPublishable skipConsumer', () => {
     });
     expect(ok).toBe(false);
     expect(io.out.error.join('\n')).toMatch(/in dependencies[\s\S]*@atum-labs\/sibling/);
-  });
-
-  it('still fails a tarball that lacks a required file', () => {
-    const { root } = builtPackage();
-    const { exec } = recorder();
-    const files = TARBALL_FILES.filter((f) => f !== 'LICENSE');
-    const packing = (cmd, args, cwd) =>
-      cmd === 'npm'
-        ? (packTarball(cwd, join(cwd, 'atum-labs-fixture-1.0.0.tgz'), { files }), Buffer.from(''))
-        : exec(cmd, args, cwd);
-    const io = capture();
-    const ok = checkPublishable({
-      pkgRoot: root,
-      consumer: CONSUMER,
-      skipConsumer: true,
-      exec: packing,
-      ...io,
-    });
-    expect(ok).toBe(false);
-    expect(io.out.error.join('\n')).toMatch(/missing a required file: LICENSE/);
   });
 });
 
@@ -254,6 +233,32 @@ describe('checkPublishable mode combinations', () => {
     expect(io.out.error.join('\n')).toMatch(/cannot be combined/);
   });
 
+  it.each([[''], [null], [123]])(
+    'refuses a tarball that is not a path (%j) and runs nothing',
+    (tarball) => {
+      const { root } = builtPackage();
+      const { exec, calls } = recorder();
+      const io = capture();
+      const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, tarball, exec, ...io });
+      expect(ok).toBe(false);
+      expect(calls).toEqual([]);
+      expect(io.out.error.join('\n')).toMatch(/tarball must be the path to a packed \.tgz/);
+    },
+  );
+
+  it.each([['false'], [1]])(
+    'refuses a skipConsumer that is not a boolean (%j) and runs nothing',
+    (skipConsumer) => {
+      const { root } = builtPackage();
+      const { exec, calls } = recorder();
+      const io = capture();
+      const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, skipConsumer, exec, ...io });
+      expect(ok).toBe(false);
+      expect(calls).toEqual([]);
+      expect(io.out.error.join('\n')).toMatch(/skipConsumer must be true or false/);
+    },
+  );
+
   it('default mode packs, installs the packed tarball with typescript@5, and removes it', () => {
     const { root } = builtPackage();
     const { exec, calls } = recorder();
@@ -303,14 +308,36 @@ describe('publish-guard check (CLI)', () => {
     expect(r.stderr).toMatch(/could not read package\/package\.json from .*absent\.tgz/);
   });
 
-  it('passes --skip-consumer through: packs with the real npm and installs nothing', () => {
+  it('passes --skip-consumer through: the build checks only, nothing packed or installed', () => {
     const root = withConfig();
     const r = spawnSync(process.execPath, [BIN, 'check', '--cwd', root, '--skip-consumer'], {
       encoding: 'utf8',
     });
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/consumer checks skipped/);
-    expect(r.stdout).not.toMatch(/consumer type-check/);
+    expect(r.stdout).toMatch(/tarball and consumer checks skipped/);
+    expect(r.stdout).not.toMatch(/manifest:|consumer type-check/);
+  });
+
+  it('refuses extra positional arguments, so a stray value never drops a flag', () => {
+    const r = spawnSync(
+      process.execPath,
+      [BIN, 'check', '--cwd', withConfig(), '--', '--tarball', 'x.tgz'],
+      { encoding: 'utf8' },
+    );
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/check takes no positional arguments/);
+  });
+
+  it.each([
+    [['--tarball', ''], /--tarball needs the path/],
+    [['--tarball', '', '--skip-consumer'], /cannot be combined/],
+  ])('refuses an empty --tarball as a usage error: %j', (flags, message) => {
+    const r = spawnSync(process.execPath, [BIN, 'check', '--cwd', withConfig(), ...flags], {
+      encoding: 'utf8',
+    });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(message);
+    expect(r.stdout).toBe('');
   });
 });
