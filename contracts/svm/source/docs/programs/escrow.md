@@ -36,14 +36,23 @@ genesis hash.
 `cluster_id` is stored on `ProtocolConfig` and used as part of the escrow signature domain.
 `signature_domain_version` is written by the program during initialization and is not admin supplied.
 
-### pause / unpause
+### pause
 
-Pauses or resumes protocol operations. Only callable by pauser role.
+Pauses protocol operations. Callable by the pauser or default_admin.
 
-| Account           | Type   | Mut | Description                         |
-| ----------------- | ------ | --- | ----------------------------------- |
-| `protocol_config` | PDA    | Yes | Protocol config                     |
-| `pauser`          | Signer |     | Must match `protocol_config.pauser` |
+| Account           | Type   | Mut | Description                                                            |
+| ----------------- | ------ | --- | ---------------------------------------------------------------------- |
+| `protocol_config` | PDA    | Yes | Protocol config                                                        |
+| `pauser`          | Signer |     | Must match `protocol_config.pauser` or `protocol_config.default_admin` |
+
+### unpause
+
+Resumes protocol operations. Only callable by default_admin. The pauser cannot unpause.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
 
 ### set_token_config_authority / set_treasurer / set_pauser
 

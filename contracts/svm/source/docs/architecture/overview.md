@@ -86,7 +86,7 @@ Global protocol configuration PDA.
 | default_admin                         | Pubkey          | Full role management                 |
 | token_config_authority                | Pubkey          | Mint allowlist + fee config          |
 | treasurer                             | Pubkey          | Fee recipient                        |
-| pauser                                | Pubkey          | Pause/unpause authority              |
+| pauser                                | Pubkey          | Can pause, cannot unpause            |
 | paused                                | bool            | Protocol pause state                 |
 | cluster_id                            | [u8; 32]        | Deployment-specific signature domain |
 | signature_domain_version              | u8              | Signing schema version               |
@@ -98,14 +98,14 @@ Global protocol configuration PDA.
 
 Global protocol configuration PDA for the fulfillment proxy program.
 
-| Field                                 | Type            | Description             |
-| ------------------------------------- | --------------- | ----------------------- |
-| default_admin                         | Pubkey          | Full role management    |
-| pauser                                | Pubkey          | Pause/unpause authority |
-| paused                                | bool            | Protocol pause state    |
-| default_admin_delay_seconds           | u32             | Admin transfer delay    |
-| pending_default_admin                 | Option\<Pubkey> | Pending new admin       |
-| pending_default_admin_accept_after_ts | Option\<i64>    | Accept timestamp        |
+| Field                                 | Type            | Description               |
+| ------------------------------------- | --------------- | ------------------------- |
+| default_admin                         | Pubkey          | Full role management      |
+| pauser                                | Pubkey          | Can pause, cannot unpause |
+| paused                                | bool            | Protocol pause state      |
+| default_admin_delay_seconds           | u32             | Admin transfer delay      |
+| pending_default_admin                 | Option\<Pubkey> | Pending new admin         |
+| pending_default_admin_accept_after_ts | Option\<i64>    | Accept timestamp          |
 
 ### MintFeeConfig
 

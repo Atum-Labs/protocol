@@ -15,7 +15,7 @@ use anchor_lang::prelude::*;
 pub struct ProtocolConfig {
     /// The default admin with full role management authority.
     pub default_admin: Pubkey,
-    /// Authority for pause/unpause operations.
+    /// Can pause. Only default_admin can unpause.
     pub pauser: Pubkey,
     /// Whether protocol operations are paused.
     pub paused: bool,

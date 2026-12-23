@@ -3,7 +3,10 @@ import { Program } from "@coral-xyz/anchor";
 import { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 import {
   expect,
+  expectUnauthorized,
+  findProgramEvent,
   Keypair,
+  PublicKey,
   SystemProgram,
   getProtocolConfigAddress,
   getProgramDataAddress,
@@ -12,7 +15,6 @@ import {
   generateFundedKeypair,
   provider,
   TEST_PREDECESSOR_PROXY,
-  PublicKey,
   ensureProtocolInitialized,
   escrowProgram,
   expectAnchorError,
@@ -185,65 +187,58 @@ describe("5. Fulfillment Proxy Protocol", () => {
     }
   });
 
-  it("5.4 Reject pause/unpause by non-pauser", async () => {
-    const randomSigner = Keypair.generate();
-    const sig = await provider.connection.requestAirdrop(
-      randomSigner.publicKey,
-      anchor.web3.LAMPORTS_PER_SOL
-    );
-    await provider.connection.confirmTransaction(sig);
-
-    try {
-      await program.methods
-        .pause()
-        .accountsPartial({
-          pauser: randomSigner.publicKey,
-          protocolConfig,
-        })
-        .signers([randomSigner])
-        .rpc();
-      expect.fail("Should have thrown Unauthorized");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
-
-    // Pause with real pauser
-    await program.methods
+  const pauseAs = (signer: PublicKey, signers: Keypair[]) =>
+    program.methods
       .pause()
-      .accountsPartial({
-        pauser: pauserKeypair.publicKey,
-        protocolConfig,
-      })
-      .signers([pauserKeypair])
+      .accountsPartial({ pauser: signer, protocolConfig })
+      .signers(signers)
       .rpc();
 
-    try {
-      await program.methods
-        .unpause()
-        .accountsPartial({
-          pauser: randomSigner.publicKey,
-          protocolConfig,
-        })
-        .signers([randomSigner])
-        .rpc();
-      expect.fail("Should have thrown Unauthorized");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
-
-    // Unpause with real pauser (avoid impacting later tests).
-    await program.methods
+  const unpauseAs = (signer: PublicKey, signers: Keypair[]) =>
+    program.methods
       .unpause()
-      .accountsPartial({
-        pauser: pauserKeypair.publicKey,
-        protocolConfig,
-      })
-      .signers([pauserKeypair])
+      .accountsPartial({ defaultAdmin: signer, protocolConfig })
+      .signers(signers)
       .rpc();
+
+  const expectPaused = async (paused: boolean) => {
+    const config = await program.account.protocolConfig.fetch(protocolConfig);
+    expect(config.paused).to.equal(paused);
+  };
+
+  it("5.4 Pause by pauser or default_admin, unpause by default_admin only", async () => {
+    const randomSigner = await generateFundedKeypair();
+
+    await expectUnauthorized(pauseAs(randomSigner.publicKey, [randomSigner]));
+    await expectPaused(false);
+
+    const byPauser = await pauseAs(pauserKeypair.publicKey, [pauserKeypair]);
+    await expectPaused(true);
+    const pauserEvent = await findProgramEvent(program, byPauser, "paused");
+    expect(pauserEvent.by.toBase58()).to.equal(
+      pauserKeypair.publicKey.toBase58()
+    );
+
+    await expectUnauthorized(unpauseAs(randomSigner.publicKey, [randomSigner]));
+    await expectUnauthorized(
+      unpauseAs(pauserKeypair.publicKey, [pauserKeypair])
+    );
+    await expectPaused(true);
+
+    const unpaused = await unpauseAs(provider.wallet.publicKey, []);
+    await expectPaused(false);
+    const unpausedEvent = await findProgramEvent(program, unpaused, "unpaused");
+    expect(unpausedEvent.by.toBase58()).to.equal(
+      provider.wallet.publicKey.toBase58()
+    );
+
+    const paused = await pauseAs(provider.wallet.publicKey, []);
+    await expectPaused(true);
+    const pausedEvent = await findProgramEvent(program, paused, "paused");
+    expect(pausedEvent.by.toBase58()).to.equal(
+      provider.wallet.publicKey.toBase58()
+    );
+    await unpauseAs(provider.wallet.publicKey, []);
   });
 
   it("5.5 Rotate pauser while paused (recovery)", async () => {
@@ -267,32 +262,21 @@ describe("5. Fulfillment Proxy Protocol", () => {
       })
       .rpc();
 
-    // Old pauser can no longer unpause.
-    try {
-      await program.methods
-        .unpause()
-        .accountsPartial({
-          pauser: pauserKeypair.publicKey,
-          protocolConfig,
-        })
-        .signers([pauserKeypair])
-        .rpc();
-      expect.fail("Should have thrown Unauthorized");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
+    // Neither the old nor the new pauser can unpause.
+    await expectUnauthorized(
+      unpauseAs(pauserKeypair.publicKey, [pauserKeypair])
+    );
+    await expectUnauthorized(unpauseAs(newPauser.publicKey, [newPauser]));
+    await expectPaused(true);
 
-    // New pauser can unpause.
-    await program.methods
-      .unpause()
-      .accountsPartial({
-        pauser: newPauser.publicKey,
-        protocolConfig,
-      })
-      .signers([newPauser])
-      .rpc();
+    await unpauseAs(provider.wallet.publicKey, []);
+
+    // The pause right moved to the new pauser.
+    await expectUnauthorized(pauseAs(pauserKeypair.publicKey, [pauserKeypair]));
+    await expectPaused(false);
+    await pauseAs(newPauser.publicKey, [newPauser]);
+    await expectPaused(true);
+    await unpauseAs(provider.wallet.publicKey, []);
 
     // Restore pauser for later suites.
     await program.methods

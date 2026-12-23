@@ -75,10 +75,10 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 
 ### Role Keypairs
 
-| Keypair            | Description                      |
-| ------------------ | -------------------------------- |
-| `pauserKeypair`    | Keypair for pause/unpause tests  |
-| `treasurerKeypair` | Keypair for fee settlement tests |
+| Keypair            | Description                                 |
+| ------------------ | ------------------------------------------- |
+| `pauserKeypair`    | Keypair for pause tests, refused by unpause |
+| `treasurerKeypair` | Keypair for fee settlement tests            |
 
 ## Test Coverage
 
@@ -147,18 +147,18 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 
 ### 5. Fulfillment Proxy Protocol (10 tests)
 
-| Test | Description                                         |
-| ---- | --------------------------------------------------- |
-| 5.1  | Reject initialize_protocol by non-upgrade authority |
-| 5.1b | Reject unset roles at initialization |
-| 5.2  | Initialize fulfillment proxy ProtocolConfig         |
-| 5.2b | Reject unset roles in the setters                   |
-| 5.3  | Reject duplicate initialization                     |
-| 5.4  | Reject pause/unpause by non-pauser                  |
-| 5.5  | Rotate pauser while paused (recovery)               |
-| 5.6  | Reject set_pauser by non-admin                      |
-| 5.7  | Reject set_default_admin_delay_seconds by non-admin |
-| 5.8  | Reject begin_default_admin_transfer by non-admin    |
+| Test | Description                                                     |
+| ---- | --------------------------------------------------------------- |
+| 5.1  | Reject initialize_protocol by non-upgrade authority             |
+| 5.1b | Reject unset roles at initialization                            |
+| 5.2  | Initialize fulfillment proxy ProtocolConfig                     |
+| 5.2b | Reject unset roles in the setters                               |
+| 5.3  | Reject duplicate initialization                                 |
+| 5.4  | Pause by pauser or default_admin, unpause by default_admin only |
+| 5.5  | Rotate pauser while paused (recovery)                           |
+| 5.6  | Reject set_pauser by non-admin                                  |
+| 5.7  | Reject set_default_admin_delay_seconds by non-admin             |
+| 5.8  | Reject begin_default_admin_transfer by non-admin                |
 
 ### 6. Fulfillment Proxy (36 tests)
 
@@ -266,8 +266,8 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 
 | Test   | Description                                 |
 | ------ | ------------------------------------------- |
-| 11.1   | Reject pause by non-pauser                  |
-| 11.2   | Reject unpause by non-pauser                |
+| 11.1   | Pause by pauser or default_admin only       |
+| 11.2   | Unpause by default_admin only               |
 | 11.3   | Paused blocks create_delegate               |
 | 11.4   | Paused blocks revoke_delegate               |
 | 11.5   | Paused blocks renounce_delegate             |

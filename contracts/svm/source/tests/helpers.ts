@@ -67,7 +67,7 @@ export {
 // ============================================================
 
 /**
- * Pauser role keypair - can pause/unpause the protocol
+ * Pauser role keypair - can pause the protocol, only default_admin can unpause
  * Generated once for the test suite
  */
 /// Default non-zero offchain quote hash used across reserve/release/refund test flows.
@@ -85,6 +85,17 @@ export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
 }
 
 export const pauserKeypair = Keypair.generate();
+
+/** Asserts that `call` is refused with the program's Unauthorized error. */
+export async function expectUnauthorized(call: Promise<unknown>) {
+  let error: any;
+  try {
+    await call;
+  } catch (err: any) {
+    error = err;
+  }
+  expect(error?.error?.errorCode?.code, String(error)).to.equal("Unauthorized");
+}
 
 /**
  * Treasurer role keypair - receives protocol fees
@@ -263,7 +274,7 @@ export async function ensureFulfillmentProxyInitialized(
     return protocolConfig;
   }
 
-  // Fund pauser for pause/unpause tests (pauser doesn't sign init).
+  // Fund pauser for pause tests (pauser doesn't sign init).
   await fundPauser(anchorProvider);
 
   // Get program data for upgrade authority verification

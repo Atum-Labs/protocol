@@ -15,6 +15,8 @@ import {
   MAX_TRANSFER_SIZE,
   DEPOSIT_AMOUNT,
   ensureProtocolInitialized,
+  expectUnauthorized,
+  findProgramEvent,
   getMintFeeConfigAddress,
   setupMintAndFund,
   pauserKeypair,
@@ -62,6 +64,25 @@ describe("11 Pause + RBAC", () => {
   let releaser: Keypair;
   let payer: Keypair;
 
+  const pauseAs = (signer: PublicKey, signers: Keypair[]) =>
+    program.methods
+      .pause()
+      .accountsPartial({ pauser: signer, protocolConfig })
+      .signers(signers)
+      .rpc();
+
+  const unpauseAs = (signer: PublicKey, signers: Keypair[]) =>
+    program.methods
+      .unpause()
+      .accountsPartial({ defaultAdmin: signer, protocolConfig })
+      .signers(signers)
+      .rpc();
+
+  const expectPaused = async (paused: boolean) => {
+    const config = await program.account.protocolConfig.fetch(protocolConfig);
+    expect(config.paused).to.equal(paused);
+  };
+
   before(async () => {
     protocolConfig = await ensureProtocolInitialized(program, provider);
     await fundPauser(provider);
@@ -104,14 +125,16 @@ describe("11 Pause + RBAC", () => {
   });
 
   afterEach(async () => {
-    // Ensure protocol is unpaused after each test
+    // Ensure protocol is unpaused after each test, whoever is admin at that point
     const config = await program.account.protocolConfig.fetch(protocolConfig);
     if (config.paused) {
-      await program.methods
-        .unpause()
-        .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-        .signers([pauserKeypair])
-        .rpc();
+      const walletIsAdmin = config.defaultAdmin.equals(
+        provider.wallet.publicKey
+      );
+      await unpauseAs(
+        config.defaultAdmin,
+        walletIsAdmin ? [] : [secondaryAdminKeypair]
+      );
     }
   });
 
@@ -119,47 +142,45 @@ describe("11 Pause + RBAC", () => {
   // 11.1 - 11.2: Basic pause/unpause authorization
   // ============================================================
 
-  it("11.1 non-pauser cannot pause", async () => {
+  it("11.1 pauser and default_admin can pause, nobody else can", async () => {
     const randomSigner = Keypair.generate();
     await topUp(randomSigner);
 
-    try {
-      await program.methods
-        .pause()
-        .accountsPartial({ pauser: randomSigner.publicKey, protocolConfig })
-        .signers([randomSigner])
-        .rpc();
-      expect.fail("Should have thrown Unauthorized");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
+    await expectUnauthorized(pauseAs(randomSigner.publicKey, [randomSigner]));
+    await expectPaused(false);
+
+    const byPauser = await pauseAs(pauserKeypair.publicKey, [pauserKeypair]);
+    await expectPaused(true);
+    const pauserEvent = await findProgramEvent(program, byPauser, "paused");
+    expect(pauserEvent.by.toBase58()).to.equal(
+      pauserKeypair.publicKey.toBase58()
+    );
+    await unpauseAs(provider.wallet.publicKey, []);
+
+    const byAdmin = await pauseAs(provider.wallet.publicKey, []);
+    await expectPaused(true);
+    const adminEvent = await findProgramEvent(program, byAdmin, "paused");
+    expect(adminEvent.by.toBase58()).to.equal(
+      provider.wallet.publicKey.toBase58()
+    );
   });
 
-  it("11.2 non-pauser cannot unpause", async () => {
-    // First pause with valid pauser
-    await program.methods
-      .pause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
-      .rpc();
+  it("11.2 only default_admin can unpause", async () => {
+    await pauseAs(pauserKeypair.publicKey, [pauserKeypair]);
 
     const randomSigner = Keypair.generate();
     await topUp(randomSigner);
 
-    try {
-      await program.methods
-        .unpause()
-        .accountsPartial({ pauser: randomSigner.publicKey, protocolConfig })
-        .signers([randomSigner])
-        .rpc();
-      expect.fail("Should have thrown Unauthorized");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
+    await expectUnauthorized(unpauseAs(randomSigner.publicKey, [randomSigner]));
+    await expectUnauthorized(
+      unpauseAs(pauserKeypair.publicKey, [pauserKeypair])
+    );
+    await expectPaused(true);
+
+    const signature = await unpauseAs(provider.wallet.publicKey, []);
+    await expectPaused(false);
+    const event = await findProgramEvent(program, signature, "unpaused");
+    expect(event.by.toBase58()).to.equal(provider.wallet.publicKey.toBase58());
   });
 
   // ============================================================
@@ -262,8 +283,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     await program.methods
@@ -319,8 +342,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     await program.methods
@@ -435,8 +460,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up delegate
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     await program.methods
@@ -572,8 +599,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up: refund and revoke delegate
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     const refundMessage = await createMessage("refund", [
@@ -772,8 +801,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up: release and revoke delegate
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     await program.methods
@@ -937,8 +968,10 @@ describe("11 Pause + RBAC", () => {
     // Unpause and clean up: refund and revoke delegate
     await program.methods
       .unpause()
-      .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-      .signers([pauserKeypair])
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
       .rpc();
 
     await program.methods
@@ -1050,26 +1083,16 @@ describe("11 Pause + RBAC", () => {
       newPauser.publicKey.toBase58()
     );
 
-    // Old pauser cannot unpause
-    try {
-      await program.methods
-        .unpause()
-        .accountsPartial({ pauser: pauserKeypair.publicKey, protocolConfig })
-        .signers([pauserKeypair])
-        .rpc();
-      expect.fail("Old pauser should not be able to unpause");
-    } catch (err: any) {
-      expect(err.error?.errorCode?.code || err.message).to.include(
-        "Unauthorized"
-      );
-    }
+    // The old pauser loses pause, and neither pauser can unpause
+    await expectUnauthorized(pauseAs(pauserKeypair.publicKey, [pauserKeypair]));
+    await expectUnauthorized(
+      unpauseAs(pauserKeypair.publicKey, [pauserKeypair])
+    );
+    await expectUnauthorized(unpauseAs(newPauser.publicKey, [newPauser]));
+    await expectPaused(true);
 
-    // New pauser can unpause
-    await program.methods
-      .unpause()
-      .accountsPartial({ pauser: newPauser.publicKey, protocolConfig })
-      .signers([newPauser])
-      .rpc();
+    await unpauseAs(provider.wallet.publicKey, []);
+    await expectPaused(false);
 
     // Restore original pauser
     await program.methods
@@ -1121,12 +1144,7 @@ describe("11 Pause + RBAC", () => {
     );
     expect(configPaused.paused).to.equal(true);
 
-    // New pauser can unpause
-    await program.methods
-      .unpause()
-      .accountsPartial({ pauser: newPauser.publicKey, protocolConfig })
-      .signers([newPauser])
-      .rpc();
+    await unpauseAs(provider.wallet.publicKey, []);
 
     // Restore original pauser
     await program.methods
@@ -1167,6 +1185,15 @@ describe("11 Pause + RBAC", () => {
       secondaryAdminKeypair.publicKey.toBase58()
     );
 
+    // A pending admin has no pause or unpause power
+    await expectUnauthorized(
+      pauseAs(secondaryAdminKeypair.publicKey, [secondaryAdminKeypair])
+    );
+    await expectUnauthorized(
+      unpauseAs(secondaryAdminKeypair.publicKey, [secondaryAdminKeypair])
+    );
+    await expectPaused(true);
+
     // Since delay is 0, accept immediately (allowed while paused)
     await program.methods
       .acceptDefaultAdminTransfer()
@@ -1185,6 +1212,15 @@ describe("11 Pause + RBAC", () => {
       secondaryAdminKeypair.publicKey.toBase58()
     );
     expect(configAfter.pendingDefaultAdmin).to.be.null;
+
+    // The former admin, still token_config_authority, loses both powers. The new admin has both.
+    await expectUnauthorized(pauseAs(provider.wallet.publicKey, []));
+    await expectUnauthorized(unpauseAs(provider.wallet.publicKey, []));
+    await expectPaused(true);
+    await unpauseAs(secondaryAdminKeypair.publicKey, [secondaryAdminKeypair]);
+    await expectPaused(false);
+    await pauseAs(secondaryAdminKeypair.publicKey, [secondaryAdminKeypair]);
+    await expectPaused(true);
 
     // Transfer admin back to original
     await program.methods

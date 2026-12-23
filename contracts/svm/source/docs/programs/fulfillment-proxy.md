@@ -30,14 +30,23 @@ An unset role fails with `RoleAccountNotSet`, here and in every role setter. The
 another executable program that owns an initialized proxy config, or the call fails with
 `InvalidPredecessorProxy`.
 
-### pause / unpause
+### pause
 
-Pauses or resumes fulfillment operations. Only callable by pauser role.
+Pauses fulfillment operations. Callable by the pauser or default_admin.
 
-| Account           | Type   | Mut | Description                         |
-| ----------------- | ------ | --- | ----------------------------------- |
-| `protocol_config` | PDA    | Yes | Protocol config                     |
-| `pauser`          | Signer |     | Must match `protocol_config.pauser` |
+| Account           | Type   | Mut | Description                                                            |
+| ----------------- | ------ | --- | ---------------------------------------------------------------------- |
+| `protocol_config` | PDA    | Yes | Protocol config                                                        |
+| `pauser`          | Signer |     | Must match `protocol_config.pauser` or `protocol_config.default_admin` |
+
+### unpause
+
+Resumes fulfillment operations. Only callable by default_admin. The pauser cannot unpause.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
 
 ### set_pauser
 
@@ -93,14 +102,14 @@ Global protocol configuration PDA.
 
 **PDA Seeds:** `[b"protocol_config"]`
 
-| Field                                 | Type            | Description             |
-| ------------------------------------- | --------------- | ----------------------- |
-| default_admin                         | Pubkey          | Full role management    |
-| pauser                                | Pubkey          | Pause/unpause authority |
-| paused                                | bool            | Protocol pause state    |
-| default_admin_delay_seconds           | u32             | Admin transfer delay    |
-| pending_default_admin                 | Option\<Pubkey> | Pending new admin       |
-| pending_default_admin_accept_after_ts | Option\<i64>    | Accept timestamp        |
+| Field                                 | Type            | Description               |
+| ------------------------------------- | --------------- | ------------------------- |
+| default_admin                         | Pubkey          | Full role management      |
+| pauser                                | Pubkey          | Can pause, cannot unpause |
+| paused                                | bool            | Protocol pause state      |
+| default_admin_delay_seconds           | u32             | Admin transfer delay      |
+| pending_default_admin                 | Option\<Pubkey> | Pending new admin         |
+| pending_default_admin_accept_after_ts | Option\<i64>    | Accept timestamp          |
 
 ## fulfill
 
