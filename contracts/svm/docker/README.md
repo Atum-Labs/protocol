@@ -37,6 +37,25 @@ mints and adds `programs.escrowV5` to `deployment-addresses.json`. v5 shares the
 v4 fulfillment proxy. Then it airdrops SOL and mints USDC/USDT to the test accounts, and
 serves `deployment-addresses.json` over HTTP on port 80.
 
+## Where the validator runs
+
+`solana-test-validator` 4.x needs io_uring, a Linux kernel feature.
+
+- **Linux:** in the container. Docker's default seccomp profile blocks io_uring, so the container needs
+  `security_opt: [seccomp=unconfined]` (`docker run --security-opt seccomp=unconfined`).
+- **Apple Silicon Mac:** on the Mac, because amd64 emulation has no io_uring. `host-validator.sh`
+  downloads the same Solana release and starts it with the programs from the image. The container,
+  started with `HOST_VALIDATOR_RPC_PORT`, forwards its ports to it and does everything else as usual.
+
+```bash
+contracts/svm/docker/host-validator.sh start <image>
+docker run -e HOST_VALIDATOR_RPC_PORT=18899 -p 8899:8899 -p 8900:8900 -p 8901:80 <image>
+contracts/svm/docker/host-validator.sh stop
+```
+
+Run `start` again before each new container: it resets the chain, and the container only deploys to a
+fresh one. State and logs are in `~/.cache/solana-localnet`.
+
 ## Ports
 
 | Port | Purpose                                        |
@@ -105,8 +124,8 @@ docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q solana
 docker compose logs -f solana   # look for "Local Solana environment ready."
 
 # 4. Program is deployed. Expect Owner: BPFLoaderUpgradeab1e..., Executable: true.
-docker compose exec solana solana account \
-  CFKUVjrHDt1cXXzHMTCbHj5NxFZjtCqxxTc2k61gry7R --url http://127.0.0.1:8899
+curl -s http://localhost:8899 -H 'Content-Type: application/json' -d \
+  '{"jsonrpc":"2.0","id":1,"method":"getAccountInfo","params":["CFKUVjrHDt1cXXzHMTCbHj5NxFZjtCqxxTc2k61gry7R",{"encoding":"base64","dataSlice":{"offset":0,"length":0}}]}'
 
 # 5. ProtocolConfig PDA exists + addresses served.
 docker compose exec solana /contracts/svm/docker/healthcheck.sh

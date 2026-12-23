@@ -12,30 +12,39 @@ ESCROW_DIR="/contracts/svm/source"
 ESCROW_V5_DIR="/contracts/svm/escrow-v5"
 DOCKER_DIR="/contracts/svm/docker"
 RPC_PORT="${RPC_PORT:-8899}"
-RPC_URL="http://127.0.0.1:${RPC_PORT}"
+CONTAINER_IP="$(hostname -i | awk '{print $1}')"
+RPC_URL="http://${CONTAINER_IP}:${RPC_PORT}"
 LEDGER_DIR="/solana-ledger"
 
 # shellcheck source=/dev/null
 source "${DOCKER_DIR}/accounts.sh"
 
-echo "[entrypoint] Starting solana-test-validator on :${RPC_PORT} ..."
-# --reset: fresh ledger each boot. --bind-address 0.0.0.0 so the RPC is
-# reachable from sibling compose services. Faucet enabled for airdrops.
-# The v4 programs are SBPF v0, which clusters no longer accept for a deploy, so they load at genesis.
-# deploy-local.ts deploys them again as upgrades, which needs that rule (feature B8JJ...) off.
-PROGRAMS_DIR="${ESCROW_DIR}/target/deploy"
-solana-test-validator \
-  --deactivate-feature B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g \
-  --upgradeable-program "${LOCAL_ESCROW_PROGRAM_ID}" "${PROGRAMS_DIR}/escrow.so" "${PAYER_PUBKEY}" \
-  --upgradeable-program "${LOCAL_FULFILLMENT_PROXY_PROGRAM_ID}" "${PROGRAMS_DIR}/fulfillment_proxy.so" "${PAYER_PUBKEY}" \
-  --upgradeable-program "${LOCAL_MOCK_TRANSFER_HOOK_PROGRAM_ID}" "${PROGRAMS_DIR}/mock_transfer_hook.so" "${PAYER_PUBKEY}" \
-  --reset \
-  --quiet \
-  --ledger "${LEDGER_DIR}" \
-  --rpc-port "${RPC_PORT}" \
-  --bind-address 0.0.0.0 \
-  &
-VALIDATOR_PID=$!
+if [[ -n "${HOST_VALIDATOR_RPC_PORT:-}" ]]; then
+  # The validator runs on the Docker host (host-validator.sh); forward the RPC and WebSocket ports to it.
+  echo "[entrypoint] Using the validator on ${HOST_VALIDATOR_HOST:=host.docker.internal}:${HOST_VALIDATOR_RPC_PORT} ..."
+  socat "TCP-LISTEN:$((RPC_PORT + 1)),fork,reuseaddr" "TCP:${HOST_VALIDATOR_HOST}:$((HOST_VALIDATOR_RPC_PORT + 1))" &
+  socat "TCP-LISTEN:${RPC_PORT},fork,reuseaddr" "TCP:${HOST_VALIDATOR_HOST}:${HOST_VALIDATOR_RPC_PORT}" &
+  VALIDATOR_PID=$!
+else
+  echo "[entrypoint] Starting solana-test-validator on :${RPC_PORT} ..."
+  # --reset: fresh ledger each boot. --bind-address is the container address (4.x refuses 0.0.0.0),
+  # so the RPC is reachable from sibling compose services. Faucet enabled for airdrops.
+  # The v4 programs are SBPF v0, which clusters no longer accept for a deploy, so they load at genesis.
+  # deploy-local.ts deploys them again as upgrades, which needs that rule (feature B8JJ...) off.
+  PROGRAMS_DIR="${ESCROW_DIR}/target/deploy"
+  solana-test-validator \
+    --deactivate-feature B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g \
+    --upgradeable-program "${LOCAL_ESCROW_PROGRAM_ID}" "${PROGRAMS_DIR}/escrow.so" "${PAYER_PUBKEY}" \
+    --upgradeable-program "${LOCAL_FULFILLMENT_PROXY_PROGRAM_ID}" "${PROGRAMS_DIR}/fulfillment_proxy.so" "${PAYER_PUBKEY}" \
+    --upgradeable-program "${LOCAL_MOCK_TRANSFER_HOOK_PROGRAM_ID}" "${PROGRAMS_DIR}/mock_transfer_hook.so" "${PAYER_PUBKEY}" \
+    --reset \
+    --quiet \
+    --ledger "${LEDGER_DIR}" \
+    --rpc-port "${RPC_PORT}" \
+    --bind-address "${CONTAINER_IP}" \
+    &
+  VALIDATOR_PID=$!
+fi
 
 # --- Wait for RPC to answer getHealth ("ok") ---
 echo "[entrypoint] Waiting for RPC health ..."
@@ -62,6 +71,13 @@ done
 # This is the likely failure mode under CPU emulation, where startup is slower.
 if [ "${healthy}" != "true" ]; then
   echo "[entrypoint] Validator alive but RPC never reported healthy within 60s; aborting." >&2
+  exit 1
+fi
+
+# A host validator outlives this container, and the deploy below needs a fresh chain.
+if [[ -n "${HOST_VALIDATOR_RPC_PORT:-}" ]] \
+  && solana account "${LOCAL_ESCROW_V5_PROGRAM_ID}" --url "${RPC_URL}" >/dev/null 2>&1; then
+  echo "[entrypoint] The host validator already has a deployed chain; reset it with host-validator.sh start." >&2
   exit 1
 fi
 

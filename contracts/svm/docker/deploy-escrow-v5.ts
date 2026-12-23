@@ -62,6 +62,7 @@ async function main(): Promise<void> {
       [
         "program",
         "deploy",
+        "--use-rpc",
         "--url",
         rpcUrl,
         "--keypair",

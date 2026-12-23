@@ -112,7 +112,7 @@ RUN node -e ' \
 # =====================================================================
 # Stage 2: builder-v5 — the current source with the toolchain its Anchor.toml pins
 # =====================================================================
-FROM --platform=linux/amd64 rust:1.94.1-bookworm AS builder-v5
+FROM --platform=linux/amd64 rust:1.95.0-bookworm AS builder-v5
 
 ARG SOLANA_V5_VERSION=4.4.2
 ARG ANCHOR_V5_VERSION=1.2.2
@@ -202,7 +202,7 @@ COPY contracts/svm/docker/deploy-escrow-v5.ts /contracts/svm/source/scripts/depl
 # `patch` is not in debian:bookworm-slim; install it in its own layer (placed
 # after the cached Solana install so that expensive layer stays cached).
 COPY contracts/svm/docker/deploy-local-mint-keypair.patch /contracts/svm/docker/deploy-local-mint-keypair.patch
-RUN apt-get update && apt-get install -y --no-install-recommends patch \
+RUN apt-get update && apt-get install -y --no-install-recommends patch socat \
   && rm -rf /var/lib/apt/lists/* \
   && cd /contracts/svm/source \
   && patch -p1 < /contracts/svm/docker/deploy-local-mint-keypair.patch
