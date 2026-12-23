@@ -1708,7 +1708,8 @@ describe("12 Token-2022 Integration", () => {
               DELEGATE_CAPACITY.toString()
             );
             created = c;
-          }
+          },
+          tokenProgram
         );
       } catch (e) {
         error = e;
