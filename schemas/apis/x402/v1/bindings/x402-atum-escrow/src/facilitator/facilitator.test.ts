@@ -771,7 +771,8 @@ describe('AtumEscrowFacilitatorScheme', () => {
   ] as const)(
     'reports a %s settlement as pending, never as a terminal failure',
     async (state, submitter, paymentId) => {
-      // Both can still end completed, so the same key must keep resolving to the payment.
+      // Neither is final (refunding can still end completed, refund_available ends refunded),
+      // so the same key must keep resolving to the payment.
       const res = await makeFacilitator(submitter).settle(payload, requirement);
       expect(res.errorReason).toBe(SETTLEMENT_PENDING);
       expect(res.errorMessage?.includes('refund_signature')).toBe(state === 'refund_available');
