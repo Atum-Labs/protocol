@@ -192,16 +192,25 @@ Allows the delegate signer to immediately disable the lane by setting `remaining
 
 ### revoke_delegate
 
-Allows the authority to revoke delegation, close the account, and refund rent.
+Allows the authority to close the delegate account and refund its rent to `payer`. Once it is closed,
+no deposit can use the delegate.
 
-| Account           | Type    | Mut | Description                   |
-| ----------------- | ------- | --- | ----------------------------- |
-| `protocol_config` | PDA     |     | Protocol config (pause check) |
-| `escrow_delegate` | PDA     | Yes | The delegate account to close |
-| `authority`       | Signer  |     | Must match delegate authority |
-| `authority_ata`   | ATA     | Yes | Authority's token account     |
-| `payer`           | Signer  | Yes | Receives rent refund          |
-| `token_program`   | Program |     | SPL Token program             |
+It also clears the token approval when the token account is open, not frozen, still owned by the
+authority and approved to this delegate. Otherwise the approval stays as it is, including one the
+owner gave another program. An approval left to this delegate has no effect without the delegate
+account. The owner can clear it with the token program's own revoke once the account is thawed.
+
+Pass the token program that owns the mint. With the other one, the derived token account is an empty
+address, so the delegate account closes but the approval is not cleared.
+
+| Account           | Type    | Mut | Description                                                            |
+| ----------------- | ------- | --- | ---------------------------------------------------------------------- |
+| `protocol_config` | PDA     |     | Protocol config (pause check)                                          |
+| `escrow_delegate` | PDA     | Yes | The delegate account to close                                          |
+| `authority`       | Signer  |     | Must match delegate authority                                          |
+| `authority_ata`   | ATA     | Yes | Authority's token account address, may be frozen, closed or reassigned |
+| `payer`           | Signer  | Yes | Receives rent refund                                                   |
+| `token_program`   | Program |     | SPL Token program                                                      |
 
 ## Escrow Instructions
 

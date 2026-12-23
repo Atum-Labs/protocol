@@ -747,7 +747,8 @@ export async function generateFundedKeypair(
 export async function setupMintAndFund(
   decimals = MINT_DECIMALS,
   amount = BigInt(1_000_000_000),
-  skipAllowlist = false
+  skipAllowlist = false,
+  freezeAuthority: PublicKey | null = null
 ): Promise<{
   mint: PublicKey;
   mintFeeConfig: PublicKey | null;
@@ -757,7 +758,7 @@ export async function setupMintAndFund(
     provider.connection,
     authority.payer,
     authority.publicKey,
-    null,
+    freezeAuthority,
     decimals
   );
 

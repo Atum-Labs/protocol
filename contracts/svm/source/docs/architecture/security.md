@@ -192,6 +192,11 @@ See [Replay Protection](replay-protection.md) for implementation details.
 **Gating scope**: Only `deposit` checks delegate state. Settlement (`reserve`, `release`, `refund`)
 is independent, ensuring funds are never locked.
 
+**Withdrawing a delegate**: closing the `EscrowDelegate` record is what stops deposits, so
+`revoke_delegate` closes it even when the token account is frozen, closed or reassigned. The token
+approval is cleared only when the token program would accept the revoke and the approval belongs to
+this delegate.
+
 ## State Management
 
 | Behavior         | Detail                                                                                                                                    |
@@ -202,11 +207,11 @@ is independent, ensuring funds are never locked.
 
 ## Account Validation
 
-| Check          | Description                                                         |
-| -------------- | ------------------------------------------------------------------- |
-| Canonical ATA  | ATAs must be canonical for `(authority, mint, token_program)` tuple |
-| Owner/Mint     | Token account ownership and mint verified at runtime                |
-| PDA derivation | Critical accounts are PDAs; only escrow program can sign            |
+| Check          | Description                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical ATA  | ATAs must be canonical for `(authority, mint, token_program)` tuple                                                                                |
+| Owner/Mint     | Token account ownership and mint verified at runtime. `revoke_delegate`, `release` and `refund` check the user's own token account by address only |
+| PDA derivation | Critical accounts are PDAs; only escrow program can sign                                                                                           |
 
 ## Threat Mitigations
 

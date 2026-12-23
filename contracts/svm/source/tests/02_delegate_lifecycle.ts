@@ -26,7 +26,14 @@ import {
   depositComputeBudgetIx,
 } from "./helpers";
 import { Transaction } from "@solana/web3.js";
-import { createInitializeAccountInstruction } from "@solana/spl-token";
+import {
+  AuthorityType,
+  approve,
+  closeAccount,
+  createInitializeAccountInstruction,
+  getAssociatedTokenAddressSync,
+  setAuthority,
+} from "@solana/spl-token";
 
 describe("2. Delegate Lifecycle", () => {
   let mint: PublicKey;
@@ -37,6 +44,41 @@ describe("2. Delegate Lifecycle", () => {
     const mintSetup = await setupMintAndFund();
     mint = mintSetup.mint;
   });
+
+  // Revokes `owner`'s delegate signed by `signer`, with a separate payer. Returns the lamports the
+  // payer gained and the record's rent.
+  async function revokeWithPayer(
+    signer: Keypair,
+    delegate: PublicKey,
+    owner = signer
+  ) {
+    const payer = await generateFundedKeypair();
+    const before = await provider.connection.getBalance(payer.publicKey);
+    const rent = await provider.connection.getBalance(delegate);
+    await escrowProgram.methods
+      .revokeDelegate()
+      .accountsPartial({
+        protocolConfig,
+        escrowDelegate: delegate,
+        authority: signer.publicKey,
+        authorityAta: getAssociatedTokenAddressSync(mint, owner.publicKey),
+        payer: payer.publicKey,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([signer, payer])
+      .rpc();
+    const after = await provider.connection.getBalance(payer.publicKey);
+    return { gained: after - before, rent };
+  }
+
+  async function expectClosedWithRent(
+    delegate: PublicKey,
+    { gained, rent }: { gained: number; rent: number }
+  ) {
+    expect(await provider.connection.getAccountInfo(delegate)).to.equal(null);
+    expect(rent).to.be.greaterThan(0);
+    expect(gained).to.equal(rent);
+  }
 
   it("2.1. Should create a new delegate", async () => {
     const [delegateAuthority, delegateSigner] = await Promise.all([
@@ -271,12 +313,9 @@ describe("2. Delegate Lifecycle", () => {
         .rpc();
       expect.fail("Should have failed due to non-ATA account");
     } catch (err: any) {
-      // Program enforces canonical ATA constraint now
-      if (err.error?.errorCode?.code) {
-        expect(err.error.errorCode.code).to.equal("ConstraintAssociated");
-      } else {
-        expect(err.toString()).to.include("ConstraintAssociated");
-      }
+      expect(err.error?.errorCode?.code, String(err)).to.equal(
+        "ConstraintSeeds"
+      );
     }
 
     // Verify delegate account still exists (was not closed)
@@ -427,6 +466,27 @@ describe("2. Delegate Lifecycle", () => {
         "signature verification failed"
       );
     }
+
+    // Signing as the authority with another key is refused before the token account is read
+    let error: any;
+    try {
+      await revokeWithPayer(invalidRevoker, delegate, delegateAuthority);
+    } catch (err: any) {
+      error = err;
+    }
+    expect(error?.error?.errorCode?.code, String(error)).to.equal(
+      "ConstraintAddress"
+    );
+    expect(error.error.origin).to.equal("authority");
+    const record = await escrowProgram.account.escrowDelegate.fetch(delegate);
+    expect(record.remainingCapacity.toString()).to.equal(
+      DELEGATE_CAPACITY.toString()
+    );
+    const approval = await getAccount(
+      provider.connection,
+      await getOrCreateAssociatedTokenAccount(mint, delegateAuthority.publicKey)
+    );
+    expect(approval.delegate?.toBase58()).to.equal(delegate.toBase58());
   });
 
   it("2.8. Should prevent a non-delegate signer from renouncing", async () => {
@@ -1004,5 +1064,113 @@ describe("2. Delegate Lifecycle", () => {
     expect(delegateBAccount.allowedMint.toBase58()).to.equal(
       secondMint.toBase58()
     );
+  });
+
+  for (const prefunded of [false, true]) {
+    it(`2.14. Revoke closes the record after the token account is closed${
+      prefunded ? " and its address holds lamports" : ""
+    }`, async () => {
+      const [owner, delegateSigner] = await Promise.all([
+        generateFundedKeypair(),
+        generateFundedKeypair(),
+      ]);
+      const create = (capacity: anchor.BN) =>
+        createDelegate(owner, delegateSigner, mint, capacity, capacity, 1);
+      const delegate = await create(DELEGATE_CAPACITY);
+      const ata = getAssociatedTokenAddressSync(mint, owner.publicKey);
+      await closeAccount(
+        provider.connection,
+        owner,
+        ata,
+        owner.publicKey,
+        owner
+      );
+      if (prefunded) {
+        await provider.sendAndConfirm(
+          new Transaction().add(
+            SystemProgram.transfer({
+              fromPubkey: provider.wallet.publicKey,
+              toPubkey: ata,
+              lamports: 1_000_000,
+            })
+          )
+        );
+      }
+
+      await expectClosedWithRent(
+        delegate,
+        await revokeWithPayer(owner, delegate)
+      );
+
+      // The wallet can set up a new delegate for the same mint.
+      await create(new anchor.BN(7));
+      const recreated = await getAccount(provider.connection, ata);
+      expect(recreated.delegate?.toBase58()).to.equal(delegate.toBase58());
+      expect(recreated.delegatedAmount.toString()).to.equal("7");
+    });
+  }
+
+  it("2.15. Revoke leaves another delegate's approval in place", async () => {
+    const [owner, delegateSigner] = await Promise.all([
+      generateFundedKeypair(),
+      generateFundedKeypair(),
+    ]);
+    const delegate = await createDelegate(
+      owner,
+      delegateSigner,
+      mint,
+      DELEGATE_CAPACITY,
+      MAX_TRANSFER_SIZE,
+      1
+    );
+    const ata = getAssociatedTokenAddressSync(mint, owner.publicKey);
+    const other = Keypair.generate().publicKey;
+    await approve(provider.connection, owner, ata, other, owner, 77);
+
+    await expectClosedWithRent(
+      delegate,
+      await revokeWithPayer(owner, delegate)
+    );
+
+    const after = await getAccount(provider.connection, ata);
+    expect(after.delegate?.toBase58()).to.equal(other.toBase58());
+    expect(after.delegatedAmount.toString()).to.equal("77");
+  });
+
+  it("2.16. A reassigned token account's new owner cannot block the revoke", async () => {
+    const [owner, newOwner, delegateSigner] = await Promise.all([
+      generateFundedKeypair(),
+      generateFundedKeypair(),
+      generateFundedKeypair(),
+    ]);
+    const delegate = await createDelegate(
+      owner,
+      delegateSigner,
+      mint,
+      DELEGATE_CAPACITY,
+      MAX_TRANSFER_SIZE,
+      1
+    );
+    const ata = getAssociatedTokenAddressSync(mint, owner.publicKey);
+    await setAuthority(
+      provider.connection,
+      owner,
+      ata,
+      owner,
+      AuthorityType.AccountOwner,
+      newOwner.publicKey
+    );
+    // The new owner approves the same delegate address, which only they can revoke.
+    await approve(provider.connection, newOwner, ata, delegate, newOwner, 55);
+
+    await expectClosedWithRent(
+      delegate,
+      await revokeWithPayer(owner, delegate)
+    );
+
+    const after = await getAccount(provider.connection, ata);
+    expect(after.owner.toBase58()).to.equal(newOwner.publicKey.toBase58());
+    expect(after.delegate?.toBase58()).to.equal(delegate.toBase58());
+    expect(after.delegatedAmount.toString()).to.equal("55");
   });
 });
