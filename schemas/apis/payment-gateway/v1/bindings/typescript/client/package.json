@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/payment-gateway-client",
-  "version": "8.0.0",
+  "version": "8.0.1-rc.0",
   "description": "TypeScript client for Atum Payment Gateway API",
   "author": "Atum Labs, Inc.",
   "homepage": "https://github.com/Atum-Labs/protocol/tree/main/schemas/apis/payment-gateway/v1/bindings/typescript/client#readme",
@@ -123,8 +123,8 @@
     "access": "public"
   },
   "peerDependencies": {
-    "tronweb": "^6.0.0",
-    "@stellar/stellar-sdk": "^17.3.0"
+    "@stellar/stellar-sdk": "^17.3.0",
+    "tronweb": "^6.0.0"
   },
   "peerDependenciesMeta": {
     "tronweb": {

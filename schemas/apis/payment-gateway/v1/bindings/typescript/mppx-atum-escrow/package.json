@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/mppx-atum-escrow",
-  "version": "0.9.0",
+  "version": "0.9.1-rc.0",
   "description": "Atum cross-chain escrow payment method for the Machine Payments Protocol (MPP).",
   "author": "Atum Labs, Inc.",
   "license": "Apache-2.0",
