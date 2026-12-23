@@ -63,7 +63,7 @@ Set `OTHER_PROGRAM_ID` to the other program's ID when checking a two-program rel
 `AFTER_DUMP` to the local path for post-upgrade evidence. Record `BUFFER_ID` and `BUFFER_DUMP`
 after staging; do not mix those values between targets.
 
-The examples use the Solana 2.3 and Anchor 0.32 command forms. Check the installed versions' help
+The examples use the Solana 4.4 and Anchor 1.2 command forms. Check the installed versions' help
 and complete the rehearsal before signing an upgrade.
 
 ### Check the embedded program ID
@@ -260,6 +260,10 @@ then upload it with the actual IDL authority:
 anchor idl upgrade "$PROGRAM_ID" --filepath "$IDL_FILE" \
   --provider.cluster "$RPC_URL" --provider.wallet "$IDL_AUTHORITY_KEYPAIR"
 ```
+
+This writes to the Program Metadata program. A program built with Anchor 1.2.2 has no instructions for the
+`anchor:idl` account that Anchor 0.32.1 used, so that account can no longer be updated or closed after the
+upgrade. To recover its rent, run `anchor legacy-idl close <PROGRAM_ID>` before the binary upgrade.
 
 Switch every affected client to the compatible account layout and marker derivation while traffic
 is still held. Unpause the required programs and run a controlled canary through each distinct

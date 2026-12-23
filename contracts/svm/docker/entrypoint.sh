@@ -21,7 +21,14 @@ source "${DOCKER_DIR}/accounts.sh"
 echo "[entrypoint] Starting solana-test-validator on :${RPC_PORT} ..."
 # --reset: fresh ledger each boot. --bind-address 0.0.0.0 so the RPC is
 # reachable from sibling compose services. Faucet enabled for airdrops.
+# The v4 programs are SBPF v0, which clusters no longer accept for a deploy, so they load at genesis.
+# deploy-local.ts deploys them again as upgrades, which needs that rule (feature B8JJ...) off.
+PROGRAMS_DIR="${ESCROW_DIR}/target/deploy"
 solana-test-validator \
+  --deactivate-feature B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g \
+  --upgradeable-program "${LOCAL_ESCROW_PROGRAM_ID}" "${PROGRAMS_DIR}/escrow.so" "${PAYER_PUBKEY}" \
+  --upgradeable-program "${LOCAL_FULFILLMENT_PROXY_PROGRAM_ID}" "${PROGRAMS_DIR}/fulfillment_proxy.so" "${PAYER_PUBKEY}" \
+  --upgradeable-program "${LOCAL_MOCK_TRANSFER_HOOK_PROGRAM_ID}" "${PROGRAMS_DIR}/mock_transfer_hook.so" "${PAYER_PUBKEY}" \
   --reset \
   --quiet \
   --ledger "${LEDGER_DIR}" \
@@ -64,7 +71,7 @@ solana config set --url "${RPC_URL}" --keypair "${PAYER_KEYPAIR}" >/dev/null
 
 # --- Run the canonical deploy/init/mints/allowlist script ---
 # ANCHOR_WALLET = payer (deploy authority). The validator uses --reset, so this
-# is always a fresh deploy. The mint-keypair env vars pin the mint addresses to
+# always starts from the genesis programs and upgrades them. The mint-keypair env vars pin the mint addresses to
 # the committed keypairs (honored by the build-time patch to deploy-local.ts).
 echo "[entrypoint] Running deploy-local.ts (deploy + init + mints + allowlist) ..."
 (

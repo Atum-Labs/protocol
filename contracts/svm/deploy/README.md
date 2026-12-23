@@ -449,8 +449,11 @@ atum-verify-all svm   # anchor build + IDL parity + 21 program-sourced tests
 > rename upstream surfaces as a failure instead of a silent pass. The same reasoning is why
 > `atum-verify-all` exits `2` rather than `0` when a stage could not run.
 
-Pinned in `Anchor.toml`: anchor **0.32.1**, solana **2.3.0**, pnpm. Confirm your toolchain matches —
-a different anchor version changes the build and therefore the deployed bytecode.
+Pinned in `Anchor.toml`: anchor **1.2.2**, solana **4.4.2**, pnpm. Confirm your toolchain matches:
+a different anchor version changes the build and therefore the deployed bytecode. Clusters accept only
+SBPF v3 for a deploy or an upgrade, and Anchor 1.2.2 builds it by default. The deployed v4 programs keep
+running, but upgrading one needs an SBPF v3 build of its source. `--final` is also refused for a program
+below SBPF v3, so the deployed v4 programs cannot be frozen as they are.
 
 Confirm the on-main constants before trusting anything downstream:
 
@@ -715,7 +718,7 @@ SOL (287,176 B). Rent is ~6.96e-6 SOL/byte and the v4 builds are larger — escr
 >   --use-rpc --with-compute-unit-price 50000 --max-sign-attempts 100"
 > ```
 >
-> `deploy.ts` forwards `SOLANA_DEPLOY_ARGS` to `solana program deploy` after `anchor deploy --`, and
+> `deploy.ts` forwards `SOLANA_DEPLOY_ARGS` to `anchor program deploy` (`anchor deploy` ignores `--use-rpc`), and
 > **warns if you deploy to mainnet without it**. Each flag earns its place:
 >
 > | flag | why |
@@ -874,7 +877,7 @@ and expected once the deploy is done.
 
 #### Propagating the IDs — two scripted steps; do not use `anchor keys sync` or `keys list`
 
-Verified against anchor-cli **0.32.1**, both by reading `cli/src/lib.rs` and by running the commands
+Observed with anchor-cli **0.32.1** (line numbers are from that version), both by reading `cli/src/lib.rs` and by running the commands
 on throwaway copies. The real tree was not modified.
 
 **`anchor keys list` is not read-only.** It resolves each ID through `Program::pubkey()` →
@@ -1228,8 +1231,10 @@ For mainnet, do it by hand instead — `anchor deploy -p <prog> --program-keypai
 then `initialize_protocol` — because the mainnet authority is an off-curve Squads PDA that no TS
 script can sign for.
 
-`anchor deploy` in 0.32.1 uploads the IDL automatically. Do not skip it: `solana-admin-utils`
-calls `Program.fetchIdl` and every admin script aborts without an on-chain IDL.
+`anchor deploy` in 1.2.2 uploads the IDL to the Program Metadata program, not to the `anchor:idl`
+account that Anchor 0.32.1 used. `solana-admin-utils` calls `Program.fetchIdl` from the 0.32.1 client,
+which reads only the old account, so the admin scripts abort against a program deployed this way until
+they read the new one. `anchor legacy-idl` works only while the deployed binary is a 0.32.1 build.
 
 ---
 
@@ -1629,16 +1634,19 @@ upgraded to container-built bytes first — which is possible solely because the
 ### The order that works
 
 ```bash
-# 1. build in the container, not with a bare `anchor build`
-solana-verify build --library-name escrow
+# 1. build in the container, not with a bare `anchor build`. Clusters accept only SBPF v3
+solana-verify build --library-name escrow --arch v3
 
 # 2. deploy THAT artifact (the normal Step 5 driver, or `solana program deploy` for an upgrade)
 # 3. register, which writes the on-chain PDA and submits the remote build
-solana-verify verify-from-repo https://github.com/Atum-Labs/protocol   --commit-hash <sha> --program-id "$ESCROW_ID" --library-name escrow   --mount-path contracts/svm/source --url "$SOLANA_RPC_URL"
+solana-verify verify-from-repo https://github.com/Atum-Labs/protocol   --commit-hash <sha> --program-id "$ESCROW_ID" --library-name escrow --arch v3   --mount-path contracts/svm/source --url "$SOLANA_RPC_URL"
 
 # 4. confirm, then and only then consider freezing
 curl -s "https://verify.osec.io/status/$ESCROW_ID"
 ```
+
+**Rehearse the container build before relying on it.** The build image must carry Solana 4.4.2. The image
+list in solana-verify 0.6.1 stops at 4.3.0, so pass the image with `--base-image` or use a newer release.
 
 **The commit you register must be reachable from a branch or tag**, not merely exist. osec *clones*
 the repo, and a clone cannot see what no ref points at — while GitHub's API happily serves orphaned

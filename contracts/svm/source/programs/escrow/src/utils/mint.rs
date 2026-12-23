@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
-use spl_token_2022::extension::confidential_transfer::ConfidentialTransferAccount;
-use spl_token_2022::extension::permanent_delegate::PermanentDelegate;
-use spl_token_2022::extension::transfer_fee::{TransferFee, TransferFeeConfig};
-use spl_token_2022::extension::{BaseStateWithExtensions, ExtensionType, StateWithExtensions};
-use spl_token_2022::state::{Account as Account2022, Mint as Mint2022};
+use spl_token_2022_interface::extension::confidential_transfer::ConfidentialTransferAccount;
+use spl_token_2022_interface::extension::permanent_delegate::PermanentDelegate;
+use spl_token_2022_interface::extension::transfer_fee::{TransferFee, TransferFeeConfig};
+use spl_token_2022_interface::extension::{
+    BaseStateWithExtensions, ExtensionType, StateWithExtensions,
+};
+use spl_token_2022_interface::state::{Account as Account2022, Mint as Mint2022};
 
 use crate::errors::ErrorCode;
 
@@ -98,6 +100,7 @@ fn check_mint_extension(ext: ExtensionType) -> Result<()> {
         | TokenMetadata | PermanentDelegate => Ok(()),
         Uninitialized | NonTransferable | InterestBearingConfig | GroupPointer | TokenGroup
         | GroupMemberPointer | TokenGroupMember | ConfidentialMintBurn | ScaledUiAmount
+        | PermissionedBurn
         // Account extensions, which Token-2022 never writes on a mint.
         | TransferFeeAmount | ConfidentialTransferAccount | ImmutableOwner | MemoTransfer
         | CpiGuard | NonTransferableAccount | TransferHookAccount
@@ -135,11 +138,11 @@ fn accepts_plain_credit_data(data: &[u8]) -> Result<bool> {
 mod tests {
     use super::*;
     use anchor_lang::solana_program::program_pack::Pack;
-    use spl_token_2022::extension::memo_transfer::MemoTransfer;
-    use spl_token_2022::extension::{
+    use spl_token_2022_interface::extension::memo_transfer::MemoTransfer;
+    use spl_token_2022_interface::extension::{
         AccountType, BaseStateWithExtensionsMut, Extension, StateWithExtensionsMut,
     };
-    use spl_token_2022::state::AccountState;
+    use spl_token_2022_interface::state::AccountState;
 
     // An epoch far past any test schedule, where only the newer slot can be in force.
     const LATE: u64 = 1_000;
@@ -293,8 +296,8 @@ mod tests {
             );
             refused += 1;
         }
-        // 27 known types past Uninitialized, less the 10 accepted.
-        assert_eq!(refused, 17);
+        // 28 known types past Uninitialized, less the 10 accepted.
+        assert_eq!(refused, 18);
     }
 
     #[test]
@@ -333,6 +336,18 @@ mod tests {
         assert!(is_extension_rejection(check_escrowable_mint_data(
             &data, LATE
         )));
+    }
+
+    #[test]
+    fn refuses_permissioned_burn_on_either_side_of_an_accepted_extension() {
+        let (burn, hook) = (ExtensionType::PermissionedBurn, ExtensionType::TransferHook);
+        for order in [[burn, hook], [hook, burn]] {
+            let data = mint_listing(&order, fee(0, 0));
+            assert!(
+                is_extension_rejection(check_escrowable_mint_data(&data, LATE)),
+                "{order:?}"
+            );
+        }
     }
 
     #[test]
@@ -626,9 +641,10 @@ mod tests {
     fn rejects_unreadable_extension_list() {
         for transfer_fee in [fee(100, 1_000_000), fee(0, 0)] {
             let data = fee_mint_behind_unknown_extension(transfer_fee);
-            // The base mint parses and a plain fee lookup misses the config, so only the type list catches it.
+            // The base mint and the fee config both read fine, so only the type list catches it.
             let state = StateWithExtensions::<Mint2022>::unpack(&data).unwrap();
-            assert!(state.get_extension::<TransferFeeConfig>().is_err());
+            assert!(state.get_extension::<TransferFeeConfig>().is_ok());
+            assert!(state.get_extension_types().is_err());
             assert_eq!(
                 check_zero_transfer_fee_data(&data, LATE).unwrap_err(),
                 ProgramError::InvalidAccountData.into()

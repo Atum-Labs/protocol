@@ -6,11 +6,11 @@ This guide covers setting up a local development environment for the Solana Escr
 
 | Tool       | Required Version | Installation                                                        |
 | ---------- | ---------------- | ------------------------------------------------------------------- |
-| Rust       | 1.87.0           | [rustup.rs](https://www.rust-lang.org/tools/install)                |
-| Solana CLI | 2.2.19 (Agave)   | [Solana Docs](https://docs.solana.com/cli/install-solana-cli-tools) |
+| Rust       | 1.89.0           | [rustup.rs](https://www.rust-lang.org/tools/install)                |
+| Solana CLI | 4.4.2 (Agave)    | [Solana Docs](https://docs.solana.com/cli/install-solana-cli-tools) |
 | Node.js    | 24.3.0           | [nodejs.org](https://nodejs.org/)                                   |
 | Yarn       | 1.22.19          | [yarnpkg.com](https://classic.yarnpkg.com/)                         |
-| Anchor     | 0.31.1           | [anchor-lang.com](https://www.anchor-lang.com/docs/installation)    |
+| Anchor     | 1.2.2            | [anchor-lang.com](https://www.anchor-lang.com/docs/installation)    |
 
 ## Initial Setup
 
@@ -73,7 +73,7 @@ solana airdrop 2
 ### Full Test Suite
 
 ```bash
-anchor test
+anchor test --validator legacy
 ```
 
 This starts a local validator, deploys programs, and runs all tests.
@@ -81,7 +81,7 @@ This starts a local validator, deploys programs, and runs all tests.
 ### Skip Build (Faster Iteration)
 
 ```bash
-anchor test --skip-build
+anchor test --validator legacy --skip-build
 ```
 
 ### Run Specific Test File
@@ -96,7 +96,7 @@ test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 tests/**/06*.ts"
 Then run:
 
 ```bash
-anchor test --skip-build
+anchor test --validator legacy --skip-build
 ```
 
 Remember to revert `Anchor.toml` after:
@@ -196,8 +196,8 @@ Add to `.vscode/settings.json`:
 
 ### Build Failures
 
-1. Ensure correct Rust version: `rustup default 1.87.0`
-2. Update Anchor: `avm use 0.31.1`
+1. Ensure correct Rust version: `rustup default 1.89.0`
+2. Update Anchor: `cargo install anchor-cli --version 1.2.2 --locked`
 3. Clean build: `anchor clean && anchor build`
 
 ### Test Failures

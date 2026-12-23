@@ -10,8 +10,8 @@ deploy script to produce a ready-to-use local chain" pattern, adapted to Solana.
 **Build (builder stage):** compiles the three programs from `contracts/svm/source`
 at the protocol commit `ESCROW_V4_REF` (the v4 escrow, raw hash signing), and the
 escrow alone from the current `contracts/svm/source` (v5, readable text signing),
-with the toolchain the source pins (Anchor 0.32.1 / Solana 2.3.0, per
-`Anchor.toml`), after running `anchor keys sync` against our committed
+each with the toolchain its own source pins (v4 on Anchor 0.32.1 / Solana 2.3.0, v5 on
+Anchor 1.2.2 / Solana 4.4.2), after running `anchor keys sync` against our committed
 **throwaway localnet program keypairs** so the `.so` binaries carry **local**
 `declare_id!`s (we do not hold the canonical program keypairs). The build fails
 if the v4 IDL differs from
@@ -26,7 +26,9 @@ git archive 8b6c17901ffd855eb84ed5ed1d2e24a9c7b5ac62 contracts/svm/source | tar 
 docker build --build-context escrow-v4-source=/tmp/escrow-v4 ...
 ```
 
-**Run:** boots a fresh validator, then runs the escrow's
+**Run:** boots a fresh validator with the v4 programs loaded at genesis and the SBPF v3 deploy rule
+turned off, since v4 is an older build. Real clusters keep that rule, so this image cannot catch a
+build they would refuse. It then runs the escrow's
 `scripts/deploy-local.ts` each start — deploy programs → `initialize_protocol`
 (`cluster_id="localnet"`, signature-domain v5) → create USDC/USDT mints →
 allowlist them. Then `deploy-escrow-v5.ts` deploys the v5 escrow at its own id
@@ -102,9 +104,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d solana
 docker inspect --format '{{.State.Health.Status}}' $(docker compose ps -q solana)
 docker compose logs -f solana   # look for "Local Solana environment ready."
 
-# 4. Program is deployed (loader-v4 — use `solana account`, not `program show`,
-#    which only reads upgradeable-loader programs). Expect Owner: LoaderV4...,
-#    Executable: true.
+# 4. Program is deployed. Expect Owner: BPFLoaderUpgradeab1e..., Executable: true.
 docker compose exec solana solana account \
   CFKUVjrHDt1cXXzHMTCbHj5NxFZjtCqxxTc2k61gry7R --url http://127.0.0.1:8899
 

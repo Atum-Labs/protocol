@@ -17,7 +17,7 @@ pub mod fulfillment_proxy {
 
     // Fulfillment instructions
     pub fn fulfill<'a>(
-        ctx: Context<'_, '_, 'a, 'a, Fulfill<'a>>,
+        ctx: Context<'a, Fulfill<'a>>,
         quote_hash: [u8; 32],
         amount: u64,
     ) -> Result<()> {
@@ -28,7 +28,7 @@ pub mod fulfillment_proxy {
     /// which is gone, so a call built for the old argument and account layout fails instead of
     /// being read as this one. A repeat is refused by the per-(quote_hash, settler) marker.
     pub fn strict_fulfill_v2<'a>(
-        ctx: Context<'_, '_, 'a, 'a, StrictFulfillV2<'a>>,
+        ctx: Context<'a, StrictFulfillV2<'a>>,
         quote_hash: [u8; 32],
         issued_at: u64,
         amount: u64,

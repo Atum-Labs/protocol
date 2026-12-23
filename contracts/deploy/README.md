@@ -127,12 +127,11 @@ TVM tree is deliberately outside the pnpm workspace. Key derivation additionally
 install Foundry too even for a TVM-only deploy.
 
 **SVM — Solana CLI plus Anchor**, at the versions `contracts/svm/source/Anchor.toml` pins
-(`solana_version = "2.3.0"`, `anchor_version = "0.32.1"`):
+(`solana_version = "4.4.2"`, `anchor_version = "1.2.2"`):
 
 ```bash
-sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"   # solana, solana-keygen
-cargo install --git https://github.com/coral-xyz/anchor avm --locked
-avm install 0.32.1 && avm use 0.32.1
+sh -c "$(curl -sSfL https://release.anza.xyz/v4.4.2/install)"   # solana, solana-keygen
+cargo install anchor-cli --version 1.2.2 --locked
 ```
 
 **Match the Anchor version exactly.** A different Anchor produces different bytecode, and a

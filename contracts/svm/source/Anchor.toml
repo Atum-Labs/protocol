@@ -1,6 +1,6 @@
 [toolchain]
-anchor_version = "0.32.1"
-solana_version = "2.3.0"
+anchor_version = "1.2.2"
+solana_version = "4.4.2"
 package_manager = "pnpm"
 
 [features]
@@ -24,9 +24,6 @@ escrow = "44DjKbs1uV3uq26HjJLY67EXuVvwCbBoSUC2tDBWbkrs"
 fulfillment_proxy = "77AqGeSh3GLFcBwSxdTnefgv92Cosi9o6NsK992TZsRe"
 mock_transfer_hook = "HekWAieNQ7T8xa1Wtq3tn3T8a7obiWusq6kXmWHLBmR1"
 
-[registry]
-url = "https://api.apr.dev"
-
 [provider]
 cluster = "localnet"
 wallet = "~/.config/solana/id.json"
@@ -38,6 +35,13 @@ test = "pnpm ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
 startup_wait = 5000
 shutdown_wait = 2000
 upgradeable = true
+
+# The mainnet Token-2022 program at slot 460497271, trailing zeros trimmed. The bundled 10.0.0 does
+# not know PermissionedBurn, which 6.7.5 needs.
+# sha256 3dde54d202caa2d10514fd58a154df5f26f07643f9f5fd0402ff08084f0cb954
+[[test.genesis]]
+address = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+program = "tests/fixtures/programs/mainnet_token_2022.so"
 
 # Real mints for suite 15, one per tests/fixtures/real-mints/manifest.json row.
 # Refresh with `pnpm fixtures:real-mints`.

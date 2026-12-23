@@ -145,7 +145,7 @@ pub fn create_delegate(
     let decimals = ctx.accounts.mint.decimals;
     token::approve_checked(
         CpiContext::new(
-            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.token_program.key(),
             ApproveChecked {
                 to: ctx.accounts.authority_ata.to_account_info(),
                 delegate: ctx.accounts.escrow_delegate.to_account_info(),
@@ -167,7 +167,7 @@ pub fn revoke_delegate(ctx: Context<RevokeDelegate>) -> Result<()> {
 
     // Revoke SPL token delegation from the authority's ATA
     token::revoke(CpiContext::new(
-        ctx.accounts.token_program.to_account_info(),
+        ctx.accounts.token_program.key(),
         token::Revoke {
             source: ctx.accounts.authority_ata.to_account_info(),
             authority: ctx.accounts.authority.to_account_info(),

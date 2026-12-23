@@ -1,8 +1,8 @@
 # Local Solana validator image for Atum e2e tests.
 #
 # A builder stage compiles the on-chain artifacts, a runtime stage serves a local chain with
-# them deployed. Here the builder compiles the escrow programs with the SAME
-# toolchain the source pins (Anchor 0.32.1 / Solana 2.3.0, per Anchor.toml), runs
+# them deployed. Each escrow is compiled with the toolchain its own source pins: v4 with
+# Anchor 0.32.1 / Solana 2.3.0, v5 with Anchor 1.2.2 / Solana 4.4.2. The builder runs
 # `anchor keys sync` against our committed THROWAWAY localnet program keypairs so
 # the .so binaries carry LOCAL declare_id!s, then `anchor build`.
 #
@@ -31,7 +31,7 @@ ARG ESCROW_V4_REF=8b6c17901ffd855eb84ed5ed1d2e24a9c7b5ac62
 ADD ${ESCROW_V4_REPO}#${ESCROW_V4_REF} /
 
 # =====================================================================
-# Stage 1: builder — Rust + Solana 2.3.0 + Anchor 0.32.1 + Node/pnpm
+# Stage 1: builder (v4) — Rust + Solana 2.3.0 + Anchor 0.32.1 + Node/pnpm
 # =====================================================================
 FROM --platform=linux/amd64 rust:1.86.0-bookworm AS builder
 
@@ -68,9 +68,8 @@ RUN cargo install --git https://github.com/coral-xyz/anchor --tag v${ANCHOR_VERS
 
 WORKDIR /build
 
-# Bring in the v4 escrow source (pinned), the v5 source (this checkout) and our docker assets.
+# Bring in the v4 escrow source (pinned) and our docker assets.
 COPY --from=escrow-v4-source /contracts/svm/source /build/source
-COPY contracts/svm/source /build/source-v5
 COPY contracts/svm/accounts /build/accounts
 COPY contracts/svm/docker/deploy-local-mint-keypair.patch /build/docker/deploy-local-mint-keypair.patch
 
@@ -110,6 +109,35 @@ RUN node -e ' \
   const want = frozen.split(JSON.parse(frozen).address).join(JSON.parse(built).address); \
   if (built !== want) { console.error("v4 IDL differs from idl-history/v4/escrow.json"); process.exit(1); }'
 
+# =====================================================================
+# Stage 2: builder-v5 — the current source with the toolchain its Anchor.toml pins
+# =====================================================================
+FROM --platform=linux/amd64 rust:1.94.1-bookworm AS builder-v5
+
+ARG SOLANA_V5_VERSION=4.4.2
+ARG ANCHOR_V5_VERSION=1.2.2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    clang \
+    cmake \
+    libssl-dev \
+    libudev-dev \
+    pkg-config \
+    protobuf-compiler \
+    bzip2 \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN sh -c "$(curl -sSfL https://release.anza.xyz/v${SOLANA_V5_VERSION}/install)"
+ENV PATH="/root/.local/share/solana/install/active_release/bin:${PATH}"
+
+RUN cargo install anchor-cli --version ${ANCHOR_V5_VERSION} --locked
+
+COPY contracts/svm/source /build/source-v5
+COPY contracts/svm/accounts /build/accounts
+
 # v5: the current source, escrow only, at the v5 local id.
 WORKDIR /build/source-v5
 RUN mkdir -p target/deploy \
@@ -118,11 +146,12 @@ RUN mkdir -p target/deploy \
   && anchor build --program-name escrow
 
 # =====================================================================
-# Stage 2: runtime — solana-test-validator + spl-token + Node/ts-node
+# Stage 3: runtime — solana-test-validator + spl-token + Node/ts-node
 # =====================================================================
 FROM --platform=linux/amd64 debian:bookworm-slim
 
-ARG SOLANA_VERSION=2.3.0
+# v5 binaries are SBPF v3, which a 2.3.0 validator cannot load. v4 binaries still run on 4.x.
+ARG SOLANA_VERSION=4.4.2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -164,8 +193,8 @@ COPY --from=builder /build/source/node_modules /contracts/svm/source/node_module
 COPY --from=builder /build/source/.keys /contracts/svm/source/.keys
 
 # v5 escrow binary + IDL, and its deploy step (placed in the v4 scripts/ so its imports resolve).
-COPY --from=builder /build/source-v5/target/deploy/escrow.so /contracts/svm/escrow-v5/escrow.so
-COPY --from=builder /build/source-v5/target/idl/escrow.json /contracts/svm/escrow-v5/escrow.json
+COPY --from=builder-v5 /build/source-v5/target/deploy/escrow.so /contracts/svm/escrow-v5/escrow.so
+COPY --from=builder-v5 /build/source-v5/target/idl/escrow.json /contracts/svm/escrow-v5/escrow.json
 COPY contracts/svm/docker/deploy-escrow-v5.ts /contracts/svm/source/scripts/deploy-escrow-v5.ts
 
 # Re-apply the patch so the runtime deploy-local.ts honors the mint-keypair

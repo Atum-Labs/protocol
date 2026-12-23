@@ -962,7 +962,7 @@ export type FulfillmentProxy = {
             ],
             "program": {
               "kind": "account",
-              "path": "protocol_config.predecessor_proxy",
+              "path": "protocolConfig.predecessorProxy",
               "account": "protocolConfig"
             }
           }
@@ -1003,7 +1003,7 @@ export type FulfillmentProxy = {
             ],
             "program": {
               "kind": "account",
-              "path": "protocol_config.predecessor_proxy",
+              "path": "protocolConfig.predecessorProxy",
               "account": "protocolConfig"
             }
           }

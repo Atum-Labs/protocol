@@ -28,9 +28,6 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 const ARTIFACT_FILENAME = path.join(REPO_ROOT, "deployment-addresses.json");
 const KEYPAIR_DIRECTORY = path.join(REPO_ROOT, ".keys");
-const LOADER_V4_PROGRAM_ID = new PublicKey(
-  "LoaderV411111111111111111111111111111111111"
-);
 const UPGRADEABLE_LOADER_PROGRAM_ID = new PublicKey(
   "BPFLoaderUpgradeab1e11111111111111111111111"
 );
@@ -97,7 +94,7 @@ async function main(): Promise<void> {
     ensureCanonicalProgramKeypairs(programIds);
     runCommand("anchor", ["build"], anchorEnv, "anchor build");
     ensureCanonicalProgramKeypairs(programIds);
-    await deployProgramsV4(
+    await deployPrograms(
       connection,
       anchorEnv,
       rpcUrl,
@@ -116,7 +113,7 @@ async function main(): Promise<void> {
     runCommand("anchor", ["keys", "sync"], anchorEnv, "anchor keys sync");
     runCommand("anchor", ["build"], anchorEnv, "anchor build (post keys sync)");
     programIds = readProgramIds();
-    await deployProgramsV4(
+    await deployPrograms(
       connection,
       anchorEnv,
       rpcUrl,
@@ -332,7 +329,7 @@ function ensureCanonicalProgramKeypairs(programIds: LocalnetProgramIds): void {
   }
 }
 
-async function deployProgramsV4(
+async function deployPrograms(
   connection: Connection,
   env: NodeJS.ProcessEnv,
   rpcUrl: string,
@@ -379,47 +376,10 @@ async function deployProgramsV4(
       "confirmed"
     );
 
-    if (!existingProgram) {
-      runCommand(
-        "solana",
-        [
-          "program-v4",
-          "deploy",
-          "--url",
-          rpcUrl,
-          "--keypair",
-          anchorWalletPath,
-          "--program-keypair",
-          programKeypairPath,
-          programBinaryPath,
-        ],
-        env,
-        `solana program-v4 deploy ${program.fileBase} (new)`
-      );
-      continue;
-    }
-
-    if (existingProgram.owner.equals(LOADER_V4_PROGRAM_ID)) {
-      runCommand(
-        "solana",
-        [
-          "program-v4",
-          "deploy",
-          "--url",
-          rpcUrl,
-          "--keypair",
-          anchorWalletPath,
-          "--program-id",
-          expectedAddress,
-          programBinaryPath,
-        ],
-        env,
-        `solana program-v4 deploy ${program.fileBase} (redeploy-v4)`
-      );
-      continue;
-    }
-
-    if (existingProgram.owner.equals(UPGRADEABLE_LOADER_PROGRAM_ID)) {
+    if (
+      !existingProgram ||
+      existingProgram.owner.equals(UPGRADEABLE_LOADER_PROGRAM_ID)
+    ) {
       runCommand(
         "solana",
         [
@@ -434,7 +394,7 @@ async function deployProgramsV4(
           programBinaryPath,
         ],
         env,
-        `solana program deploy ${program.fileBase} (redeploy-legacy-loader)`
+        `solana program deploy ${program.fileBase}`
       );
       continue;
     }
@@ -444,7 +404,7 @@ async function deployProgramsV4(
         `Unsupported program owner for ${
           program.fileBase
         }: ${existingProgram.owner.toBase58()}`,
-        `Expected ${LOADER_V4_PROGRAM_ID.toBase58()} or ${UPGRADEABLE_LOADER_PROGRAM_ID.toBase58()}.`,
+        `Expected ${UPGRADEABLE_LOADER_PROGRAM_ID.toBase58()}.`,
       ].join("\n")
     );
   }
@@ -528,10 +488,6 @@ async function getProgramDataAddress(
   );
   if (!programAccount) {
     throw new Error(`Program account not found: ${programId.toBase58()}`);
-  }
-  if (programAccount.owner.equals(LOADER_V4_PROGRAM_ID)) {
-    // Loader-v4 stores metadata and code in the program account itself.
-    return programId;
   }
   const [programData] = PublicKey.findProgramAddressSync(
     [programId.toBuffer()],

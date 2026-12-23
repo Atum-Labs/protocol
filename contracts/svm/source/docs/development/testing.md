@@ -32,15 +32,15 @@
 
 ```bash
 # Full suite
-anchor test
+anchor test --validator legacy
 
 # Skip build (faster)
-anchor test --skip-build
+anchor test --validator legacy --skip-build
 
 # Specific file: edit Anchor.toml
 [scripts]
 test = "pnpm ts-mocha -p ./tsconfig.json -t 1000000 tests/**/06*.ts"
-# Then: anchor test --skip-build
+# Then: anchor test --validator legacy --skip-build
 # Revert Anchor.toml when done
 
 # Direct execution (without anchor test)
@@ -164,7 +164,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | `6.1`-`6.4`     | Core fulfill/strict flows, deadline checks, account validation, payer behavior   |
 | `6.5.*`         | Strict fulfillment suite (marker, temporal guards, event assertions)             |
 | `6.6.1`-`6.6.4` | Non-strict compatibility + pause/admin controls                                  |
-| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, and refusal of a signing hook account other than the settler |
+| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, hook lists of 15 accounts, a mint with `PermissionedBurn`, and a signing fee payer never reaching the hook as a signer |
 | `6.8.*`         | Token-2022 TransferFee: short credit rejected, zero fee credits exactly          |
 
 #### 6.5 Strict Fulfillment Coverage (Required)
@@ -343,9 +343,9 @@ differ from the chain are `mint_authority` (bytes 0..36), rewritten to a key der
 extension are untouched. `rentEpoch` is written as 0 because JSON cannot carry mainnet's `u64::MAX`.
 The suite needs no network, so it runs in CI with the rest of `anchor test`.
 
-The local validator runs its bundled Token-2022 program (v7.0.0 in Solana 2.3.0), not the mainnet
-deployment (v11.0.0). The suite proves the program works with the real mint state, not against the
-mainnet Token-2022 binary.
+The local validator runs the mainnet Token-2022 program, not the one bundled with Solana (10.0.0 in
+4.4.2). `Anchor.toml` loads it from `tests/fixtures/programs/mainnet_token_2022.so` and records its
+slot and sha256. To refresh it, dump the program from mainnet, trim the trailing zeros and update both.
 
 **Refreshing.** `pnpm fixtures:real-mints [--mainnet-rpc <url>] [--devnet-rpc <url>] [--only <name,...>]`
 rewrites every fixture, or only the named rows. It fails, writing nothing for that row, when a mint is
