@@ -9,7 +9,7 @@ import type { VerifiableCredential } from "@atum-labs/schema-declarations/Fulfil
 
 import { W3C_VC_V1_CONTEXT_URL } from "./canonicalize.js";
 import { prepareVP } from "./prepare-vp.js";
-import { signVP } from "./sign-vp.js";
+import { signVP, signVPWithTypedDataSigner } from "./sign-vp.js";
 import { verifyVP } from "./verify-vp.js";
 
 const PRE_CONTEXT_URL = "https://schemas.atum.network/declarations/PaymentRequestEnvelope/v1/context.jsonld";
@@ -60,6 +60,16 @@ const options = {
 /** r || s || v, v 27 or 28: what a wallet or a custodian returns. */
 function sign(digest: Uint8Array): Uint8Array {
   return getBytes(new SigningKey(KEY).sign(digest).serialized);
+}
+
+/** What Vue and MobX hand out for reactive state: a proxy at every level, which structuredClone refuses. */
+function reactive<T extends object>(value: T): T {
+  return new Proxy(value, {
+    get(target, key, receiver) {
+      const member: unknown = Reflect.get(target, key, receiver);
+      return typeof member === "object" && member !== null ? reactive(member) : member;
+    },
+  });
 }
 
 describe("prepareVP", () => {
@@ -153,6 +163,16 @@ describe("prepareVP", () => {
       (returned.verifiableCredential as VerifiableCredential[])[0].id = "urn:uuid:changed";
       expect(assemble(sign(signingInput))).toEqual(want);
     }
+  });
+
+  it.each([
+    { name: "signVP", signWith: (vcs: VerifiableCredential[]) => signVP(vcs, KEY, options) },
+    {
+      name: "signVPWithTypedDataSigner",
+      signWith: (vcs: VerifiableCredential[]) => signVPWithTypedDataSigner(vcs, new Wallet(KEY), options),
+    },
+  ])("$name signs credentials held in reactive state as it signs plain ones", async ({ signWith }) => {
+    expect(await signWith(reactive(credentials))).toEqual(await signWith(credentials));
   });
 
   it("stamps the current time when created is left out", async () => {

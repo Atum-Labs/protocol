@@ -87,8 +87,9 @@ export async function prepareVPHashes(
   options: SignVPOptions
 ): Promise<Omit<PreparedVP, "signingInput"> & { hashes: HashResult }> {
   // A copy, because the signature may take a while: a credential edited before it comes back would
-  // no longer be the one it covers. Each document returned below gets its own copy too.
-  const credentials = structuredClone(verifiableCredentials);
+  // no longer be the one it covers. Each document returned below gets its own copy too. Copied as
+  // JSON, because structuredClone throws on a proxy, which is how Vue and MobX hold their state.
+  const credentials = JSON.parse(JSON.stringify(verifiableCredentials)) as VerifiableCredential[];
   if (credentials.length === 0) {
     throw new Error(
       "signVP: verifiableCredentials must contain at least one credential"
