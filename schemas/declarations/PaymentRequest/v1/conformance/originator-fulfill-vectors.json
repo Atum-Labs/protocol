@@ -231,7 +231,7 @@
     },
     {
       "name": "a twin inside a member these rules never read is not theirs to refuse",
-      "document": "{\"executor\":{\"deposit\":\"settler\",\"reserve\":\"settler\",\"fulfill\":\"originator\"},\"destination\":[{\"asset_identifier\":\"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831\",\"account\":\"0x1234567890123456789012345678901234567890\"}],\"originator_auth\":{\"id\":\"a\",\"Id\":\"b\"}}",
+      "document": "{\"executor\":{\"deposit\":\"settler\",\"reserve\":\"settler\",\"fulfill\":\"originator\"},\"fulfillment_recipient_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"destination\":[{\"asset_identifier\":\"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831\",\"account\":\"0x1234567890123456789012345678901234567890\"}],\"originator_auth\":{\"id\":\"a\",\"Id\":\"b\"}}",
       "wantErrKind": "",
       "wantAsset": ""
     },
@@ -243,7 +243,7 @@
     },
     {
       "name": "no twin, originator fulfill to a listed destination admitted",
-      "document": "{\"executor\":{\"deposit\":\"settler\",\"reserve\":\"settler\",\"fulfill\":\"originator\"},\"destination\":[{\"asset_identifier\":\"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831\",\"account\":\"0x1234567890123456789012345678901234567890\"}]}",
+      "document": "{\"executor\":{\"deposit\":\"settler\",\"reserve\":\"settler\",\"fulfill\":\"originator\"},\"fulfillment_recipient_key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"destination\":[{\"asset_identifier\":\"eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831\",\"account\":\"0x1234567890123456789012345678901234567890\"}]}",
       "wantErrKind": "",
       "wantAsset": ""
     },

@@ -142,6 +142,11 @@
       "type": "string",
       "description": "Contract address on the destination blockchain that will handle the payment delivery. Usually provided by the payment gateway."
     },
+    "fulfillment_recipient_key": {
+      "type": "string",
+      "description": "Base64url-encoded X25519 public key of the party that receives the encrypted fulfillment authorization when the fulfill leg is executed by the originator. Future revisions may accept a DID URL instead. Omitted when fulfill is not executed by the originator.",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
     "settler_requirements": {
       "type": "object",
       "description": "Optional settler filtering requirements. If whitelist is present, only whitelisted settlers may win. If blacklist is present, blacklisted settlers are excluded. Both can be specified; blacklist takes precedence (a settler in both lists is rejected).",

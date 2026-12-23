@@ -266,6 +266,10 @@ export interface PaymentRequest {
    */
   fulfillment_proxy?: string;
   /**
+   * Base64url-encoded X25519 public key of the party that receives the encrypted fulfillment authorization when the fulfill leg is executed by the originator. Future revisions may accept a DID URL instead. Omitted when fulfill is not executed by the originator.
+   */
+  fulfillment_recipient_key?: string;
+  /**
    * Optional settler filtering requirements. If whitelist is present, only whitelisted settlers may win. If blacklist is present, blacklisted settlers are excluded. Both can be specified; blacklist takes precedence (a settler in both lists is rejected).
    */
   settler_requirements?: {

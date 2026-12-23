@@ -19,6 +19,17 @@ export class PaymentRequestError extends Error {
  * this refusal is distinguishable from any other validation failure (`instanceof`). The Go
  * binding raises the matching `UnsupportedDestinationAssetError`, with the same message.
  */
+/**
+ * Originator fulfill without a fulfillment_recipient_key. The Go binding returns the matching
+ * {@link ErrMissingFulfillmentRecipientKey} sentinel.
+ */
+export class MissingFulfillmentRecipientKeyError extends PaymentRequestError {
+  constructor() {
+    super('originator fulfill requires fulfillment_recipient_key');
+    this.name = 'MissingFulfillmentRecipientKeyError';
+  }
+}
+
 export class UnsupportedDestinationAssetError extends PaymentRequestError {
   /** The CAIP-19 identifier of the destination that was refused. */
   readonly assetIdentifier: string;
@@ -83,7 +94,7 @@ const DIRECT_DEPOSIT_MEMBERS = [
  * `sender_auth` is read only for its presence, and a twin of a root name is refused whatever the
  * member, so its value is left to the readers that act on it.
  */
-const RULE_MEMBERS = ['executor', 'destination', ...DIRECT_DEPOSIT_MEMBERS] as const;
+const RULE_MEMBERS = ['executor', 'destination', 'fulfillment_recipient_key', ...DIRECT_DEPOSIT_MEMBERS] as const;
 
 /**
  * Shared PaymentRequest checks over the bytes as received. This is the counterpart of the Go
@@ -161,7 +172,42 @@ function validateRules(document: unknown, cap: DirectDepositCap): void {
   // The destination rule runs first, so a request it refuses is reported the same way whatever else
   // is wrong with it.
   validateOriginatorFulfillDestinations(document);
+  validateFulfillmentRecipientKey(document);
   validateDirectDeposit(document, cap);
+}
+
+const FULFILLMENT_RECIPIENT_KEY = /^[A-Za-z0-9_-]+$/;
+
+/** Whether raw is base64url without padding that decodes to exactly 32 bytes. */
+function isX25519PublicKeyBase64URL(raw: string): boolean {
+  if (!FULFILLMENT_RECIPIENT_KEY.test(raw)) return false;
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(raw, 'base64url');
+  } catch {
+    return false;
+  }
+  return bytes.length === 32;
+}
+
+/**
+ * Requires fulfillment_recipient_key when the fulfill leg is executed by the originator.
+ * Mirrors validateFulfillmentRecipientKey in bindings/go/rules.go.
+ */
+function validateFulfillmentRecipientKey(document: unknown): void {
+  if (typeof document !== 'object' || document === null) return;
+  const root = document as Record<string, unknown>;
+  const executor = hasOwn(root, 'executor') ? root.executor : undefined;
+  if (!fulfillsAsOriginator(executor)) return;
+  const key = stringMember(root, 'fulfillment_recipient_key');
+  if (key === '') {
+    throw new MissingFulfillmentRecipientKeyError();
+  }
+  if (!isX25519PublicKeyBase64URL(key)) {
+    throw new PaymentRequestError(
+      `fulfillment_recipient_key must be base64url-encoded X25519 public key (32 bytes), got invalid value`,
+    );
+  }
 }
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;

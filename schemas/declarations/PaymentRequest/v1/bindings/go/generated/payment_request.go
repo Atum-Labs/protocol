@@ -249,6 +249,12 @@ type SchemaJson struct {
 	// delivery. Usually provided by the payment gateway.
 	FulfillmentProxy *string `json:"fulfillment_proxy,omitempty" yaml:"fulfillment_proxy,omitempty" mapstructure:"fulfillment_proxy,omitempty"`
 
+	// Base64url-encoded X25519 public key of the party that receives the encrypted
+	// fulfillment authorization when the fulfill leg is executed by the originator.
+	// Future revisions may accept a DID URL instead. Omitted when fulfill is not
+	// executed by the originator.
+	FulfillmentRecipientKey *string `json:"fulfillment_recipient_key,omitempty" yaml:"fulfillment_recipient_key,omitempty" mapstructure:"fulfillment_recipient_key,omitempty"`
+
 	// The verification service that confirms the payment was delivered before the
 	// escrow releases the source funds, and the account it signs with. Required on
 	// every chain. Take the value for the source chain from the payment gateway's GET
@@ -487,6 +493,11 @@ func (j *SchemaJson) UnmarshalJSON(value []byte) error {
 	}
 	if len(plain.FulfillmentAmount) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "fulfillment_amount", 1)
+	}
+	if plain.FulfillmentRecipientKey != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, string(*plain.FulfillmentRecipientKey)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "FulfillmentRecipientKey", `^[A-Za-z0-9_-]+$`)
+		}
 	}
 	if plain.MaxSourceAmount != nil {
 		if matched, _ := regexp.MatchString(`^[0-9]+$`, string(*plain.MaxSourceAmount)); !matched {
