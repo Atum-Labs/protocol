@@ -42,11 +42,14 @@ import {
 import {
   AuthorityType,
   ExtensionType,
+  burn,
+  closeAccount,
   createEnableRequiredMemoTransfersInstruction,
   createReallocateInstruction,
   createSetTransferFeeInstruction,
   freezeAccount,
   setAuthority,
+  thawAccount,
   transferCheckedWithTransferHook,
   getAssociatedTokenAddress,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
@@ -76,13 +79,20 @@ describe("12 Token-2022 Integration", () => {
     remainingAccounts: anchor.web3.AccountMeta[];
   }
 
+  interface CreatedDelegate {
+    delegate: PublicKey;
+    depositor: Keypair;
+    depositorAta: PublicKey;
+    payer: Keypair;
+  }
+
   // Runs createDelegate -> deposit on an allowlisted Token-2022 mint. beforeDeposit runs after the
-  // delegate exists, so a test can change the mint first.
+  // delegate exists, so a test can change on-chain state first.
   async function openDeposit(
     mint: PublicKey,
     mintFeeConfig: PublicKey,
     authorityAta: PublicKey,
-    beforeDeposit?: () => Promise<void>,
+    beforeDeposit?: (created: CreatedDelegate) => Promise<void>,
     tokenProgram = TOKEN_2022_PROGRAM_ID,
     remainingAccounts: anchor.web3.AccountMeta[] = []
   ): Promise<OpenDeposit> {
@@ -158,7 +168,12 @@ describe("12 Token-2022 Integration", () => {
 
     // Create deposit
     const paymentId = createPaymentId();
-    await beforeDeposit?.();
+    await beforeDeposit?.({
+      delegate,
+      depositor,
+      depositorAta: depositorAta.address,
+      payer,
+    });
 
     const nonce = createValidNonce();
     const issuedAt = new anchor.BN(Math.floor(Date.now() / 1000) - 5);
@@ -1603,4 +1618,332 @@ describe("12 Token-2022 Integration", () => {
       expect(await balance(seized)).to.equal(part + amount);
     });
   }
+
+  // 12.17 A frozen account cannot take a token revoke, but the record still closes. The approval left
+  // behind lets no deposit through after the thaw, and the next delegate replaces it.
+  for (const tokenProgram of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+    it(`12.17 revoke closes the record of a frozen account, ${
+      tokenProgram.equals(TOKEN_PROGRAM_ID) ? "classic" : "Token-2022"
+    } mint`, async () => {
+      const authority = provider.wallet.payer as Keypair;
+      let mint: PublicKey;
+      let authorityAta: PublicKey;
+      if (tokenProgram.equals(TOKEN_PROGRAM_ID)) {
+        const setup = await setupMintAndFund(
+          undefined,
+          undefined,
+          undefined,
+          authority.publicKey
+        );
+        mint = setup.mint;
+        authorityAta = setup.authorityTokenAccount;
+      } else {
+        const setup = await setupToken2022MintAndFund(
+          escrowProgram,
+          provider,
+          authority,
+          { freezeAuthority: true }
+        );
+        mint = setup.mint;
+        authorityAta = setup.authorityAta;
+      }
+      const readAccount = (account: PublicKey) =>
+        getAccount(provider.connection, account, undefined, tokenProgram);
+      const revoke = (c: CreatedDelegate) =>
+        escrowProgram.methods
+          .revokeDelegate()
+          .accountsPartial({
+            protocolConfig,
+            escrowDelegate: c.delegate,
+            authority: c.depositor.publicKey,
+            authorityAta: c.depositorAta,
+            payer: c.payer.publicKey,
+            tokenProgram,
+          })
+          .signers([c.depositor, c.payer])
+          .rpc();
+
+      let created: CreatedDelegate | undefined;
+      let error: any;
+      try {
+        await openDeposit(
+          mint,
+          getMintFeeConfigAddress(mint, escrowProgram.programId),
+          authorityAta,
+          async (c) => {
+            const freezeArgs = [
+              provider.connection,
+              authority,
+              c.depositorAta,
+              mint,
+              authority,
+              [] as Keypair[],
+              undefined,
+              tokenProgram,
+            ] as const;
+            await freezeAccount(...freezeArgs);
+
+            const rent = await provider.connection.getBalance(c.delegate);
+            const before = await provider.connection.getBalance(
+              c.payer.publicKey
+            );
+            const signature = await revoke(c);
+            expect(
+              await provider.connection.getAccountInfo(c.delegate)
+            ).to.equal(null);
+            expect(
+              (await provider.connection.getBalance(c.payer.publicKey)) - before
+            ).to.equal(rent);
+            const event = await findProgramEvent(
+              escrowProgram,
+              signature,
+              "delegateRevoked"
+            );
+            expect(event.delegate.toBase58()).to.equal(c.delegate.toBase58());
+
+            await thawAccount(...freezeArgs);
+            // Thawed, funded and still approved, so only the missing record can stop the deposit.
+            const thawed = await readAccount(c.depositorAta);
+            expect(thawed.isFrozen).to.equal(false);
+            expect(thawed.delegate?.toBase58()).to.equal(c.delegate.toBase58());
+            expect(thawed.delegatedAmount.toString()).to.equal(
+              DELEGATE_CAPACITY.toString()
+            );
+            created = c;
+          },
+          tokenProgram
+        );
+      } catch (e) {
+        error = e;
+      }
+      expect(created, String(error)).to.exist;
+      expect(error?.error?.errorCode?.code, String(error)).to.equal(
+        "AccountNotInitialized"
+      );
+      expect(error.error.origin).to.equal("escrow_delegate");
+
+      const c = created!;
+      const capacity = new anchor.BN(9);
+      await escrowProgram.methods
+        .createDelegate(
+          Keypair.generate().publicKey,
+          capacity,
+          capacity,
+          new anchor.BN(Math.floor(Date.now() / 1000) + 3600)
+        )
+        .accountsPartial({
+          protocolConfig,
+          authority: c.depositor.publicKey,
+          escrowDelegate: c.delegate,
+          authorityAta: c.depositorAta,
+          mint,
+          payer: c.payer.publicKey,
+          tokenProgram,
+          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([c.depositor, c.payer])
+        .rpc();
+      expect(
+        (await readAccount(c.depositorAta)).delegatedAmount.toString()
+      ).to.equal("9");
+
+      await revoke(c);
+      const cleared = await readAccount(c.depositorAta);
+      expect(cleared.delegate).to.equal(null);
+      expect(cleared.delegatedAmount.toString()).to.equal("0");
+    });
+  }
+
+  interface RevocableDelegate {
+    owner: Keypair;
+    delegate: PublicKey;
+    approval: () => Promise<{ delegate: string | undefined; amount: string }>;
+  }
+
+  // Creates a delegate for a new wallet, whose empty token account is created with it.
+  async function createDelegateFor(
+    mint: PublicKey,
+    tokenProgram: PublicKey
+  ): Promise<RevocableDelegate> {
+    const owner = await generateFundedKeypair();
+    const [delegate] = PublicKey.findProgramAddressSync(
+      [ESCROW_DELEGATE_SEED, owner.publicKey.toBuffer(), mint.toBuffer()],
+      escrowProgram.programId
+    );
+    const authorityAta = await getAssociatedTokenAddress(
+      mint,
+      owner.publicKey,
+      false,
+      tokenProgram
+    );
+    await escrowProgram.methods
+      .createDelegate(
+        Keypair.generate().publicKey,
+        DELEGATE_CAPACITY,
+        MAX_TRANSFER_SIZE,
+        new anchor.BN(Math.floor(Date.now() / 1000) + 3600)
+      )
+      .accountsPartial({
+        protocolConfig,
+        authority: owner.publicKey,
+        escrowDelegate: delegate,
+        authorityAta,
+        mint,
+        payer: owner.publicKey,
+        tokenProgram,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+    const approval = async () => {
+      const account = await getAccount(
+        provider.connection,
+        authorityAta,
+        undefined,
+        tokenProgram
+      );
+      return {
+        delegate: account.delegate?.toBase58(),
+        amount: account.delegatedAmount.toString(),
+      };
+    };
+    return { owner, delegate, approval };
+  }
+
+  // Revokes with the token account address `tokenProgram` derives, as a client that picked it would.
+  async function revokeWith(
+    { owner, delegate }: RevocableDelegate,
+    mint: PublicKey,
+    tokenProgram: PublicKey,
+    allowedMint = mint
+  ) {
+    await escrowProgram.methods
+      .revokeDelegate()
+      .accountsPartial({
+        protocolConfig,
+        escrowDelegate: delegate,
+        authority: owner.publicKey,
+        allowedMint,
+        authorityAta: await getAssociatedTokenAddress(
+          mint,
+          owner.publicKey,
+          false,
+          tokenProgram
+        ),
+        payer: owner.publicKey,
+        tokenProgram,
+      })
+      .signers([owner])
+      .rpc();
+  }
+
+  for (const [name, tokenProgram, wrongProgram] of [
+    ["classic", TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID],
+    ["Token-2022", TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID],
+  ] as const) {
+    it(`12.18 revoke refuses the token program that does not own the ${name} mint`, async () => {
+      const { mint } = tokenProgram.equals(TOKEN_PROGRAM_ID)
+        ? await setupMintAndFund()
+        : await setupToken2022MintAndFund(
+            escrowProgram,
+            provider,
+            provider.wallet.payer as Keypair
+          );
+      const created = await createDelegateFor(mint, tokenProgram);
+
+      // Naming another mint does not get around the check.
+      for (const [allowedMint, code, origin] of [
+        [mint, "ConstraintMintTokenProgram", "allowed_mint"],
+        [Keypair.generate().publicKey, "ConstraintHasOne", "escrow_delegate"],
+      ] as const) {
+        let error: any;
+        try {
+          await revokeWith(created, mint, wrongProgram, allowedMint);
+        } catch (err: any) {
+          error = err;
+        }
+        expect(error?.error?.errorCode?.code, String(error)).to.equal(code);
+        expect(error.error.origin).to.equal(origin);
+        expect(
+          await provider.connection.getAccountInfo(created.delegate)
+        ).to.not.equal(null);
+        expect(await created.approval()).to.deep.equal({
+          delegate: created.delegate.toBase58(),
+          amount: DELEGATE_CAPACITY.toString(),
+        });
+      }
+
+      await revokeWith(created, mint, tokenProgram);
+      expect(
+        await provider.connection.getAccountInfo(created.delegate)
+      ).to.equal(null);
+      expect(await created.approval()).to.deep.equal({
+        delegate: undefined,
+        amount: "0",
+      });
+    });
+  }
+
+  it("12.19 revoke closes the record after the mint is closed", async () => {
+    const issuer = provider.wallet.payer as Keypair;
+    const { mint, authorityAta } = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      issuer,
+      { mintCloseAuthority: true }
+    );
+    const [first, second] = [
+      await createDelegateFor(mint, TOKEN_2022_PROGRAM_ID),
+      await createDelegateFor(mint, TOKEN_2022_PROGRAM_ID),
+    ];
+    const supply = await getAccount(
+      provider.connection,
+      authorityAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    await burn(
+      provider.connection,
+      issuer,
+      authorityAta,
+      mint,
+      issuer,
+      supply.amount,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    await closeAccount(
+      provider.connection,
+      issuer,
+      mint,
+      issuer.publicKey,
+      issuer,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    expect(await provider.connection.getAccountInfo(mint)).to.equal(null);
+
+    // The mint's own program also clears the approval. The other one still closes the record.
+    for (const [created, tokenProgram, left] of [
+      [first, TOKEN_2022_PROGRAM_ID, { delegate: undefined, amount: "0" }],
+      [
+        second,
+        TOKEN_PROGRAM_ID,
+        {
+          delegate: second.delegate.toBase58(),
+          amount: DELEGATE_CAPACITY.toString(),
+        },
+      ],
+    ] as const) {
+      await revokeWith(created, mint, tokenProgram);
+      expect(
+        await provider.connection.getAccountInfo(created.delegate)
+      ).to.equal(null);
+      expect(await created.approval()).to.deep.equal(left);
+    }
+  });
 });

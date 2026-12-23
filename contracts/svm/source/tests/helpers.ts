@@ -21,6 +21,7 @@ import {
   ExtensionType,
   createInitializeTransferFeeConfigInstruction,
   createInitializeTransferHookInstruction,
+  createInitializeMintCloseAuthorityInstruction,
   createInitializePermanentDelegateInstruction,
   createInitializeNonTransferableMintInstruction,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
@@ -758,7 +759,8 @@ export async function generateFundedKeypair(
 export async function setupMintAndFund(
   decimals = MINT_DECIMALS,
   amount = BigInt(1_000_000_000),
-  skipAllowlist = false
+  skipAllowlist = false,
+  freezeAuthority: PublicKey | null = null
 ): Promise<{
   mint: PublicKey;
   mintFeeConfig: PublicKey | null;
@@ -768,7 +770,7 @@ export async function setupMintAndFund(
     provider.connection,
     authority.payer,
     authority.publicKey,
-    null,
+    freezeAuthority,
     decimals
   );
 
@@ -1144,6 +1146,7 @@ export async function setupToken2022MintAndFund(
     };
     permanentDelegate?: PublicKey;
     nonTransferable?: boolean;
+    mintCloseAuthority?: boolean;
   } = {}
 ): Promise<{
   mint: PublicKey;
@@ -1163,6 +1166,9 @@ export async function setupToken2022MintAndFund(
   }
   if (options.nonTransferable) {
     extensions.push(ExtensionType.NonTransferable);
+  }
+  if (options.mintCloseAuthority) {
+    extensions.push(ExtensionType.MintCloseAuthority);
   }
 
   const mintLen = getMintLen(extensions);
@@ -1212,6 +1218,16 @@ export async function setupToken2022MintAndFund(
     tx.add(
       createInitializeNonTransferableMintInstruction(
         mintKeypair.publicKey,
+        TOKEN_2022_PROGRAM_ID
+      )
+    );
+  }
+
+  if (options.mintCloseAuthority) {
+    tx.add(
+      createInitializeMintCloseAuthorityInstruction(
+        mintKeypair.publicKey,
+        mintAuthority.publicKey,
         TOKEN_2022_PROGRAM_ID
       )
     );
