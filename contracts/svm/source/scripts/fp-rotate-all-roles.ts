@@ -8,6 +8,9 @@
  *   2. begin_default_admin_transfer(new) — signed by old admin
  *   3. accept_default_admin_transfer()   — signed by new admin
  *
+ * With an admin transfer delay set, the first run stops after the nomination. Run it again once the
+ * delay has passed, within 7 days, to accept.
+ *
  * Usage:
  *   npx ts-node scripts/fp-rotate-all-roles.ts \
  *     --old-keypair <path-to-old-admin.json> \
@@ -26,6 +29,8 @@ import {
   fetchProtocolConfig,
   formatNullablePubkey,
   loadVerifiedProgramInfo,
+  nextAdminTransferStep,
+  printAdminTransferWait,
 } from "./solana-admin-utils.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -123,10 +128,12 @@ async function main(): Promise<void> {
   const oldProgram = makeProgram(connection, oldAdmin, fpInfo.idl);
   const newProgram = makeProgram(connection, newAdmin, fpInfo.idl);
 
+  // Confirmed, so a rerun right after a nomination sees it instead of nominating again.
   const initialState = await fetchProtocolConfig(
     oldProgram,
     protocolConfig,
-    fpInfo.label
+    fpInfo.label,
+    "confirmed"
   );
   if (!initialState.defaultAdmin.equals(oldAdmin.publicKey)) {
     throw new Error(
@@ -144,15 +151,31 @@ async function main(): Promise<void> {
   await readState(oldProgram, protocolConfig);
   console.log();
 
-  // Step 2: begin_default_admin_transfer
-  console.log("[2/3] begin_default_admin_transfer...");
-  const tx2 = await oldProgram.methods
-    .beginDefaultAdminTransfer(newAdmin.publicKey)
-    .accountsPartial({ defaultAdmin: oldAdmin.publicKey, protocolConfig })
-    .rpc();
-  console.log(`  tx: ${tx2}`);
-  await readState(oldProgram, protocolConfig);
-  console.log();
+  // Step 2: begin_default_admin_transfer, skipped when an earlier run already nominated the new admin
+  const step = nextAdminTransferStep(initialState, newAdmin.publicKey);
+  if (step === "wait") {
+    printAdminTransferWait(
+      initialState.pendingDefaultAdminAcceptAfterTs.toNumber()
+    );
+    return;
+  }
+  if (step === "begin") {
+    console.log("[2/3] begin_default_admin_transfer...");
+    const tx2 = await oldProgram.methods
+      .beginDefaultAdminTransfer(newAdmin.publicKey)
+      .accountsPartial({ defaultAdmin: oldAdmin.publicKey, protocolConfig })
+      .rpc();
+    console.log(`  tx: ${tx2}`);
+    await readState(oldProgram, protocolConfig);
+    console.log();
+
+    if (initialState.defaultAdminDelaySeconds > 0) {
+      printAdminTransferWait(
+        Math.ceil(Date.now() / 1000) + initialState.defaultAdminDelaySeconds
+      );
+      return;
+    }
+  }
 
   // Step 3: accept_default_admin_transfer
   console.log("[3/3] accept_default_admin_transfer...");

@@ -180,4 +180,11 @@ pub enum ErrorCode {
     /// A deposit has already consumed this reserver and quote hash.
     #[msg("A deposit already consumed this reserver and quote hash")]
     QuoteHashAlreadyActive,
+
+    /// The nominee accepted more than `DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS` after the accept time.
+    #[msg("Admin transfer expired - nominate the admin again")]
+    AdminTransferExpired,
+
+    #[msg("No admin transfer is pending")]
+    NoPendingAdminTransfer,
 }

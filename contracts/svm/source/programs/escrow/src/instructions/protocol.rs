@@ -5,8 +5,9 @@ use std::str::FromStr;
 
 use crate::errors::ErrorCode;
 use crate::events::{
-    DefaultAdminDelayUpdated, DefaultAdminTransferBegun, DefaultAdminTransferred, Paused,
-    PauserUpdated, ProtocolInitialized, TokenConfigAuthorityUpdated, TreasurerUpdated, Unpaused,
+    DefaultAdminDelayUpdated, DefaultAdminTransferBegun, DefaultAdminTransferCanceled,
+    DefaultAdminTransferred, Paused, PauserUpdated, ProtocolInitialized,
+    TokenConfigAuthorityUpdated, TreasurerUpdated, Unpaused,
 };
 use crate::state::ProtocolConfig;
 
@@ -317,6 +318,16 @@ pub struct AcceptDefaultAdminTransfer<'info> {
     pub protocol_config: Account<'info, ProtocolConfig>,
 }
 
+/// Accepts from `accept_after` until the window closes, both ends included.
+fn check_admin_transfer_window(now: i64, accept_after: i64) -> Result<()> {
+    require!(now >= accept_after, ErrorCode::AdminTransferNotReady);
+    let expires_at = accept_after
+        .checked_add(ProtocolConfig::DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS)
+        .ok_or(ErrorCode::TimestampOverflow)?;
+    require!(now <= expires_at, ErrorCode::AdminTransferExpired);
+    Ok(())
+}
+
 pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
@@ -325,10 +336,7 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         .pending_default_admin_accept_after_ts
         .ok_or(ErrorCode::Unauthorized)?;
 
-    require!(
-        clock.unix_timestamp >= accept_after,
-        ErrorCode::AdminTransferNotReady
-    );
+    check_admin_transfer_window(clock.unix_timestamp, accept_after)?;
 
     let old_admin = config.default_admin;
     let new_admin = ctx.accounts.pending_admin.key();
@@ -341,6 +349,32 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         old_admin,
         new_admin,
     });
+
+    Ok(())
+}
+
+// ============================================================================
+// Cancel Default Admin Transfer
+// ============================================================================
+
+/// Drops the pending nomination, if any.
+fn clear_pending_admin_transfer(config: &mut ProtocolConfig) {
+    config.pending_default_admin_accept_after_ts = None;
+    if let Some(pending_admin) = config.pending_default_admin.take() {
+        emit!(DefaultAdminTransferCanceled {
+            current_admin: config.default_admin,
+            pending_admin,
+        });
+    }
+}
+
+pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+    let config = &mut ctx.accounts.protocol_config;
+    require!(
+        config.pending_default_admin.is_some(),
+        ErrorCode::NoPendingAdminTransfer
+    );
+    clear_pending_admin_transfer(config);
 
     Ok(())
 }
@@ -367,8 +401,14 @@ pub fn set_default_admin_delay_seconds(
     ctx: Context<SetDefaultAdminDelay>,
     new_delay_seconds: u32,
 ) -> Result<()> {
-    let old_delay_seconds = ctx.accounts.protocol_config.default_admin_delay_seconds;
-    ctx.accounts.protocol_config.default_admin_delay_seconds = new_delay_seconds;
+    let config = &mut ctx.accounts.protocol_config;
+    let old_delay_seconds = config.default_admin_delay_seconds;
+    config.default_admin_delay_seconds = new_delay_seconds;
+
+    // A nomination made under the shorter delay must not outlive the increase.
+    if new_delay_seconds > old_delay_seconds {
+        clear_pending_admin_transfer(config);
+    }
 
     emit!(DefaultAdminDelayUpdated {
         old_delay_seconds,
@@ -376,4 +416,32 @@ pub fn set_default_admin_delay_seconds(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_transfer_window_opens_at_accept_after_and_closes_seven_days_later() {
+        let accept_after = 1_700_000_000;
+        let last = accept_after + 604_800;
+        assert!(check_admin_transfer_window(accept_after, accept_after).is_ok());
+        assert!(check_admin_transfer_window(last, accept_after).is_ok());
+
+        for (now, accept_after, expected) in [
+            (
+                accept_after - 1,
+                accept_after,
+                ErrorCode::AdminTransferNotReady,
+            ),
+            (last + 1, accept_after, ErrorCode::AdminTransferExpired),
+            (i64::MAX, i64::MAX, ErrorCode::TimestampOverflow),
+        ] {
+            assert_eq!(
+                check_admin_transfer_window(now, accept_after).unwrap_err(),
+                expected.into()
+            );
+        }
+    }
 }

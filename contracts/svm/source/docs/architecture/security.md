@@ -25,7 +25,7 @@ Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1
 - initialize_protocol
 - allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config, pin_mint_permanent_delegate
 - set_token_config_authority, set_treasurer, set_pauser
-- begin/accept_default_admin_transfer, set_default_admin_delay_seconds
+- begin/accept/cancel_default_admin_transfer, set_default_admin_delay_seconds
 
 Pauser rotation allowed while paused for recovery.
 
@@ -36,14 +36,18 @@ Pauser rotation allowed while paused for recovery.
 ### Fulfillment Proxy — Allowed While Paused
 
 - initialize_protocol, pause, unpause, set_pauser
-- begin/accept_default_admin_transfer, set_default_admin_delay_seconds
+- begin/accept/cancel_default_admin_transfer, set_default_admin_delay_seconds
 
 ## Admin Transfer
 
 Two-step process with configurable delay:
 
 1. Current admin calls `begin_default_admin_transfer(new_admin)`
-2. After delay, new admin calls `accept_default_admin_transfer()`
+2. After delay, new admin calls `accept_default_admin_transfer()`, within 7 days
+
+The current admin can drop a pending nomination with `cancel_default_admin_transfer()`. Raising the
+delay drops it too, so a nomination made under a shorter delay cannot be accepted later. The deploy
+script sets a one day delay on both programs, `initialize_protocol` stores whatever it is given.
 
 ## Token Security
 
