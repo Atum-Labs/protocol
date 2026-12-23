@@ -2,6 +2,10 @@
 // Shared entrypoint for the publishable packages' release tooling.
 //
 //   publish-guard check    pre-publish invariants (run after build)
+//   publish-guard check --skip-consumer
+//                          build and tarball checks only; nothing is installed
+//   publish-guard check --tarball <tgz>
+//                          tarball and consumer checks on an already packed tarball
 //   publish-guard notices  regenerate THIRD-PARTY-NOTICES.txt (run after build)
 //   publish-guard stamp    stamp the Apache-2.0 header on entry files (run after tsup)
 //   publish-guard changelog lint   check CHANGELOG.md against the Keep a Changelog rules
@@ -28,6 +32,7 @@ import { tagRelease } from '../src/tag.mjs';
 
 const USAGE = [
   'usage: publish-guard <check|notices|stamp|changelog lint> [--cwd <packageRoot>]',
+  '       publish-guard check [--skip-consumer | --tarball <tgz>] [--cwd <packageRoot>]',
   '       publish-guard changelog pr-check --base <ref> [--head <ref>] [--cwd <repo>]',
   '       publish-guard changelog release-check --ref <git ref> --dist-tag <tag> --package-name <name> [--cwd <packageRoot>]',
   '       publish-guard tag-release --package-name <name> --sha <commit> [--cwd <packageRoot>]',
@@ -44,6 +49,8 @@ try {
       'dist-tag': { type: 'string' },
       'package-name': { type: 'string' },
       sha: { type: 'string' },
+      'skip-consumer': { type: 'boolean' },
+      tarball: { type: 'string' },
     },
     allowPositionals: true,
   });
@@ -68,11 +75,17 @@ function prLabels() {
 try {
   switch (command) {
     case 'check': {
+      if (args.values['skip-consumer'] && args.values.tarball) {
+        console.error(`--skip-consumer and --tarball cannot be combined\n${USAGE}`);
+        process.exit(2);
+      }
       const cfg = await loadConfig(pkgRoot);
       const ok = checkPublishable({
         pkgRoot,
         consumer: cfg.consumer,
         requiredFiles: cfg.requiredFiles,
+        skipConsumer: args.values['skip-consumer'],
+        tarball: args.values.tarball,
       });
       process.exit(ok ? 0 : 1);
       break;

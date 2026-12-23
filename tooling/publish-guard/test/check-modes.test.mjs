@@ -1,0 +1,277 @@
+// checkPublishable's two split modes, with every child process recorded. `tar` runs
+// for real against real tarballs; npm, tsc, node and the package's bins are faked so
+// no test touches the registry.
+import { describe, it, expect, afterAll } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, cpSync, mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkPublishable } from '../src/check.mjs';
+import { makePackage, tempDir, writeFile, cleanupAll, stamped, inlinedRef } from './helpers.mjs';
+
+afterAll(cleanupAll);
+
+const BIN = fileURLToPath(new URL('../bin/publish-guard.mjs', import.meta.url));
+const CONSUMER = { moduleFormat: 'cjs', typeCheckLabel: 'test', imports: { '.': ['thing'] } };
+const TARBALL_FILES = ['package.json', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'dist'];
+
+/** A built package that passes checks 1-4, with its pnpm store inside the package root. */
+function builtPackage(manifest = {}) {
+  const pkg = makePackage({
+    manifest,
+    dist: { 'index.js': stamped(inlinedRef('axios', 'axios@1.13.2')) },
+    notices: 'axios 1.13.2 MIT\n',
+  });
+  writeFile(
+    pkg.root,
+    'node_modules/.pnpm/axios@1.13.2/node_modules/axios/package.json',
+    JSON.stringify({ name: 'axios', version: '1.13.2', license: 'MIT' }),
+  );
+  return pkg;
+}
+
+/** Pack `files` of `root` into `dest` the way npm lays a tarball out (`package/...`). */
+function packTarball(root, dest, { files = TARBALL_FILES, manifest } = {}) {
+  const staging = join(tempDir(), 'package');
+  mkdirSync(staging);
+  for (const f of files) cpSync(join(root, f), join(staging, f), { recursive: true });
+  if (manifest) writeFile(staging, 'package.json', JSON.stringify(manifest, null, 2));
+  execFileSync('tar', ['-czf', dest, '-C', join(staging, '..'), 'package']);
+  return dest;
+}
+
+/**
+ * Records every child process. `tar` is real; `npm pack` writes a tarball as npm
+ * would; tsc, node and bins succeed unless a handler says otherwise.
+ */
+function recorder({ tsc = () => '', binVersion = '1.0.0' } = {}) {
+  const calls = [];
+  const exec = (cmd, args, cwd) => {
+    const name = basename(cmd);
+    calls.push({ name, args, cwd });
+    if (name === 'tar') return execFileSync('tar', args, { cwd, stdio: 'pipe' });
+    if (name === 'npm' && args[0] === 'pack') {
+      const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'));
+      packTarball(
+        cwd,
+        join(cwd, `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`),
+      );
+      return Buffer.from('');
+    }
+    if (name === 'tsc') return Buffer.from(tsc(cwd));
+    if (cmd.includes(join('node_modules', '.bin'))) return Buffer.from(binVersion + '\n');
+    return Buffer.from('');
+  };
+  return { exec, calls };
+}
+
+function capture() {
+  const out = { log: [], error: [] };
+  return {
+    out,
+    log: (m) => out.log.push(m),
+    error: (m) => out.error.push(m),
+  };
+}
+
+const commands = (calls) => calls.map((c) => [c.name, c.args[0]].join(' '));
+
+describe('checkPublishable skipConsumer', () => {
+  it('runs only the pack and tar steps: no install, no tsc, no node', () => {
+    const { root } = builtPackage();
+    const { exec, calls } = recorder();
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: root,
+      consumer: CONSUMER,
+      skipConsumer: true,
+      exec,
+      ...io,
+    });
+    expect(io.out.error).toEqual([]);
+    expect(ok).toBe(true);
+    expect(commands(calls)).toEqual(['npm pack', 'tar -tzf']);
+    expect(io.out.log.join('\n')).toMatch(/consumer checks skipped/);
+    expect(existsSync(join(root, 'atum-labs-fixture-1.0.0.tgz'))).toBe(false);
+  });
+
+  it('still fails a tarball that lacks a required file', () => {
+    const { root } = builtPackage();
+    const { exec } = recorder();
+    const files = TARBALL_FILES.filter((f) => f !== 'LICENSE');
+    const packing = (cmd, args, cwd) =>
+      cmd === 'npm'
+        ? (packTarball(cwd, join(cwd, 'atum-labs-fixture-1.0.0.tgz'), { files }), Buffer.from(''))
+        : exec(cmd, args, cwd);
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: root,
+      consumer: CONSUMER,
+      skipConsumer: true,
+      exec: packing,
+      ...io,
+    });
+    expect(ok).toBe(false);
+    expect(io.out.error.join('\n')).toMatch(/missing a required file: LICENSE/);
+  });
+});
+
+describe('checkPublishable tarball', () => {
+  it('installs the given tarball, never packs, and leaves the tarball in place', () => {
+    const { root } = builtPackage();
+    const tgz = packTarball(root, join(tempDir(), 'given.tgz'));
+    const { exec, calls } = recorder();
+    const io = capture();
+    const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, tarball: tgz, exec, ...io });
+    expect(io.out.error).toEqual([]);
+    expect(ok).toBe(true);
+    expect(commands(calls)).not.toContain('npm pack');
+    const install = calls.find((c) => c.name === 'npm' && c.args[0] === 'install');
+    expect(install.args).toContain(tgz);
+    expect(install.args).toContain('typescript@5');
+    expect(existsSync(tgz)).toBe(true);
+  });
+
+  it('checks the tarball as published: its own name and version, no workspace build needed', () => {
+    const { root } = builtPackage();
+    const published = {
+      name: '@atumlabs/fixture',
+      version: '2.0.0-rc.1',
+      main: 'dist/index.js',
+      license: 'Apache-2.0',
+      bin: { 'fixture-cli': 'dist/index.js' },
+    };
+    const tgz = packTarball(root, join(tempDir(), 'relabelled.tgz'), { manifest: published });
+    let consumerSource;
+    const { exec, calls } = recorder({
+      tsc: (cwd) => {
+        consumerSource = readFileSync(join(cwd, 'consumer.ts'), 'utf8');
+        return '';
+      },
+      binVersion: '2.0.0-rc.1',
+    });
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: tempDir(),
+      consumer: CONSUMER,
+      tarball: tgz,
+      exec,
+      ...io,
+    });
+    expect(io.out.error).toEqual([]);
+    expect(ok).toBe(true);
+    expect(consumerSource).toContain(`from '@atumlabs/fixture'`);
+    expect(calls.some((c) => c.name === 'fixture-cli')).toBe(true);
+    expect(io.out.log.join('\n')).toMatch(/@atumlabs\/fixture@2\.0\.0-rc\.1 is publishable/);
+  });
+
+  it('fails a tarball that lacks a required file', () => {
+    const { root } = builtPackage();
+    const tgz = packTarball(root, join(tempDir(), 'no-license.tgz'), {
+      files: TARBALL_FILES.filter((f) => f !== 'LICENSE'),
+    });
+    const { exec } = recorder();
+    const io = capture();
+    const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, tarball: tgz, exec, ...io });
+    expect(ok).toBe(false);
+    expect(io.out.error.join('\n')).toMatch(/missing a required file: LICENSE/);
+  });
+
+  it('fails when the consumer type-check fails', () => {
+    const { root } = builtPackage();
+    const tgz = packTarball(root, join(tempDir(), 'given.tgz'));
+    const { exec } = recorder({
+      tsc: () => {
+        throw Object.assign(new Error('tsc'), {
+          stdout: Buffer.from("consumer.ts: Module has no exported member 'thing'"),
+        });
+      },
+    });
+    const io = capture();
+    const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, tarball: tgz, exec, ...io });
+    expect(ok).toBe(false);
+    expect(io.out.error.join('\n')).toMatch(/consumer type-check FAILED[\s\S]*no exported member/);
+  });
+
+  it('fails when the tarball cannot be read', () => {
+    const { exec } = recorder();
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: tempDir(),
+      consumer: CONSUMER,
+      tarball: join(tempDir(), 'absent.tgz'),
+      exec,
+      ...io,
+    });
+    expect(ok).toBe(false);
+    expect(io.out.error.join('\n')).toMatch(/could not read package\/package\.json/);
+  });
+});
+
+describe('checkPublishable mode combinations', () => {
+  it('refuses tarball together with skipConsumer and runs nothing', () => {
+    const { root } = builtPackage();
+    const { exec, calls } = recorder();
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: root,
+      consumer: CONSUMER,
+      skipConsumer: true,
+      tarball: join(root, 'x.tgz'),
+      exec,
+      ...io,
+    });
+    expect(ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect(io.out.error.join('\n')).toMatch(/cannot be combined/);
+  });
+
+  it('default mode packs, installs the packed tarball with typescript@5, and removes it', () => {
+    const { root } = builtPackage();
+    const { exec, calls } = recorder();
+    const io = capture();
+    const ok = checkPublishable({ pkgRoot: root, consumer: CONSUMER, exec, ...io });
+    expect(io.out.error).toEqual([]);
+    expect(ok).toBe(true);
+    const tgz = join(root, 'atum-labs-fixture-1.0.0.tgz');
+    expect(commands(calls).slice(0, 2)).toEqual(['npm pack', 'tar -tzf']);
+    const install = calls.find((c) => c.name === 'npm' && c.args[0] === 'install');
+    expect(install.args).toEqual(expect.arrayContaining([tgz, 'typescript@5']));
+    expect(calls.some((c) => c.name === 'tsc')).toBe(true);
+    expect(calls.some((c) => c.name === 'node')).toBe(true);
+    expect(existsSync(tgz)).toBe(false);
+  });
+});
+
+describe('publish-guard check (CLI)', () => {
+  const withConfig = () => {
+    const { root } = builtPackage();
+    writeFile(
+      root,
+      'publish-guard.config.mjs',
+      `export default ${JSON.stringify({ displayName: 'x', externalDepsNote: 'x', consumer: CONSUMER })};\n`,
+    );
+    return root;
+  };
+
+  it('refuses --tarball together with --skip-consumer', () => {
+    const r = spawnSync(
+      process.execPath,
+      [BIN, 'check', '--cwd', withConfig(), '--tarball', 'x.tgz', '--skip-consumer'],
+      { encoding: 'utf8' },
+    );
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/cannot be combined/);
+  });
+
+  it('passes --skip-consumer through: packs with the real npm and installs nothing', () => {
+    const root = withConfig();
+    const r = spawnSync(process.execPath, [BIN, 'check', '--cwd', root, '--skip-consumer'], {
+      encoding: 'utf8',
+    });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/consumer checks skipped/);
+    expect(r.stdout).not.toMatch(/consumer type-check/);
+  });
+});

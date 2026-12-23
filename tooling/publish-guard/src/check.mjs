@@ -27,7 +27,7 @@
 // and install. Keeping them separable matters: a guard that cannot be tested can
 // stop detecting without anyone noticing, while still reporting success.
 import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { distJsFiles, walk, findPnpmStore } from './paths.mjs';
@@ -210,16 +210,32 @@ export function checkTarballManifest({
   return failures;
 }
 
+/** Runs a child process and returns its stdout; stderr is captured for failure messages. */
+const runChild = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'pipe' });
+
+/** Combined stdout and stderr of a failed child process. */
+const childOutput = (e) => (e.stdout?.toString() || '') + (e.stderr?.toString() || '');
+
 /**
- * Compose every check. Checks 6-7 pack the tarball ONCE and reuse it: the manifest
- * assertions read it with `tar`, then the consumer type-check and runtime import
- * install the same tgz. The tgz and temp project are removed in the `finally`
- * (covers every error path).
+ * Compose every check. By default it packs the tarball ONCE and reuses it: the
+ * manifest assertions read it with `tar`, then the consumer checks install the same
+ * tgz. The packed tgz and the temp project are removed on every path.
+ *
+ * Two modes split the work across separate steps, so the step that only builds and
+ * packs never installs anything from the registry:
+ *   - `skipConsumer`: checks 1-5 on the workspace build; the consumer checks 6-8
+ *     must then run on the packed tarball with `tarball`.
+ *   - `tarball`: checks 5-8 on an already packed tarball, read as published (its
+ *     own package.json, possibly with a relabelled name). It needs no workspace
+ *     build, never packs, and leaves the tarball in place.
  *
  * @param {object} opts
  * @param {string} opts.pkgRoot
  * @param {object} opts.consumer
  * @param {string[]} [opts.requiredFiles]
+ * @param {boolean} [opts.skipConsumer]
+ * @param {string} [opts.tarball] path to a packed .tgz
+ * @param {(cmd: string, args: string[], cwd?: string) => Buffer} [opts.exec] runs every child process
  * @returns {boolean} true when publishable
  */
 export function checkPublishable({
@@ -228,7 +244,15 @@ export function checkPublishable({
   requiredFiles = DEFAULT_REQUIRED_FILES,
   log = console.log,
   error = console.error,
+  skipConsumer = false,
+  tarball,
+  exec = runChild,
 }) {
+  if (skipConsumer && tarball) {
+    error('✗ skipConsumer and tarball cannot be combined: tarball mode runs the consumer checks');
+    return false;
+  }
+
   let failed = false;
   const report = (messages) => {
     for (const m of messages) {
@@ -237,7 +261,81 @@ export function checkPublishable({
     }
   };
 
-  const pkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'));
+  let pkg;
+  let tgz;
+  if (tarball) {
+    tgz = resolve(tarball);
+    try {
+      pkg = JSON.parse(exec('tar', ['-xzOf', tgz, 'package/package.json']).toString());
+    } catch (e) {
+      error(`✗ could not read package/package.json from ${tgz}:\n${childOutput(e) || e.message}`);
+      return false;
+    }
+  } else {
+    pkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'));
+    if (!checkBuild({ pkgRoot, pkg, log, report })) {
+      error(`${pkg.name} is NOT publishable.`);
+      return false;
+    }
+    tgz = join(pkgRoot, `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`);
+  }
+
+  try {
+    if (!tarball) exec('npm', ['pack', '--ignore-scripts', '--silent'], pkgRoot);
+
+    // Read the tarball with `tar` rather than parsing `npm pack --json` — its
+    // output stream/shape varies across npm versions (that flakiness broke CI);
+    // `tar -tzf` is version-stable.
+    try {
+      const manifestFiles = exec('tar', ['-tzf', tgz])
+        .toString()
+        .split('\n')
+        .map((s) => s.replace(/^package\//, '').trim())
+        .filter(Boolean);
+      const manifestFailures = checkTarballManifest({ manifestFiles, pkg, requiredFiles });
+      report(manifestFailures);
+      if (manifestFailures.length === 0) {
+        log(
+          `✅ manifest: ${manifestFiles.length} files, license materials present, no internal templates`,
+        );
+      }
+    } catch (e) {
+      report(['could not verify the tarball manifest:\n' + childOutput(e)]);
+    }
+
+    if (skipConsumer) {
+      log(
+        '⏭ consumer checks skipped: run `publish-guard check --tarball <tgz>` on the packed tarball before publishing',
+      );
+    } else {
+      checkConsumer({ tgz, pkg, pkgRoot, consumer, exec, log, report });
+    }
+  } finally {
+    if (!tarball) rmSync(tgz, { force: true });
+  }
+
+  if (failed) {
+    error(`${pkg.name} is NOT publishable.`);
+    return false;
+  }
+  if (skipConsumer) {
+    log(`✅ ${pkg.name} passed the build checks; the consumer checks still have to pass.`);
+  } else if (tarball) {
+    log(
+      `✅ ${pkg.name}@${pkg.version} is publishable from ${basename(tgz)} (consumer types compile).`,
+    );
+  } else {
+    log(`✅ ${pkg.name} is publishable (no @atum-labs deps; consumer types compile).`);
+  }
+  return true;
+}
+
+/**
+ * Checks 1-4 on the workspace build.
+ *
+ * @returns {boolean} false when there is no build to check at all
+ */
+function checkBuild({ pkgRoot, pkg, log, report }) {
   const distDir = join(pkgRoot, 'dist');
 
   report(checkSiblingDeps(pkg));
@@ -256,7 +354,6 @@ export function checkPublishable({
       `no built entry file found under dist/ (expected ${entries?.join(', ') ?? 'the manifest entries'}) ` +
         `— build before running this check`,
     ]);
-    error(`${pkg.name} is NOT publishable.`);
     return false;
   }
 
@@ -283,37 +380,16 @@ export function checkPublishable({
       );
     }
   }
+  return true;
+}
 
+/** Checks 6-8: install the tarball into a throwaway project and use it as a consumer would. */
+function checkConsumer({ tgz, pkg, pkgRoot, consumer, exec, log, report }) {
   const tmp = mkdtempSync(join(tmpdir(), 'publish-guard-'));
-  const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'pipe' });
-  const tgz = join(pkgRoot, `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`);
   try {
-    run('npm', ['pack', '--ignore-scripts', '--silent'], pkgRoot);
-
-    // Read the tarball with `tar` rather than parsing `npm pack --json` — its
-    // output stream/shape varies across npm versions (that flakiness broke CI);
-    // `tar -tzf` is version-stable.
-    try {
-      const manifestFiles = run('tar', ['-tzf', tgz])
-        .toString()
-        .split('\n')
-        .map((s) => s.replace(/^package\//, '').trim())
-        .filter(Boolean);
-      const manifestFailures = checkTarballManifest({ manifestFiles, pkg, requiredFiles });
-      report(manifestFailures);
-      if (manifestFailures.length === 0) {
-        log(
-          `✅ manifest: ${manifestFiles.length} files, license materials present, no internal templates`,
-        );
-      }
-    } catch (e) {
-      const o = (e.stdout?.toString() || '') + (e.stderr?.toString() || '');
-      report(['could not verify the tarball manifest:\n' + o]);
-    }
-
     // 6. Real consumer type-check against the packed tarball.
-    run('npm', ['init', '-y'], tmp);
-    run(
+    exec('npm', ['init', '-y'], tmp);
+    exec(
       'npm',
       [
         'install',
@@ -374,7 +450,7 @@ export function checkPublishable({
       tscArgs.push('--noEmit', '--strict', sourceName, ...snippetNames);
     }
     try {
-      run(join(tmp, 'node_modules', '.bin', 'tsc'), tscArgs, tmp);
+      exec(join(tmp, 'node_modules', '.bin', 'tsc'), tscArgs, tmp);
       log(
         `✅ consumer type-check passed against the packed tarball (${consumer.typeCheckLabel})` +
           (snippetNames.length
@@ -382,10 +458,9 @@ export function checkPublishable({
             : ''),
       );
     } catch (e) {
-      const out = (e.stdout?.toString() || '') + (e.stderr?.toString() || '');
       report([
         `consumer type-check FAILED against the packed tarball (${consumer.typeCheckLabel}):\n` +
-          out,
+          childOutput(e),
       ]);
     }
 
@@ -403,13 +478,12 @@ export function checkPublishable({
         '\nconsole.log("runtime import ok");\n',
     );
     try {
-      run('node', [consumeFile], tmp);
+      exec('node', [consumeFile], tmp);
       log(
         `✅ runtime ${isEsm ? 'import' : 'require'} of ${specifiers.length === 1 ? 'the package entry' : 'root + subpaths'} passed`,
       );
     } catch (e) {
-      const out = (e.stdout?.toString() || '') + (e.stderr?.toString() || '');
-      report(['runtime import FAILED against the packed tarball:\n' + out]);
+      report(['runtime import FAILED against the packed tarball:\n' + childOutput(e)]);
     }
 
     // 8. Execute every published command-line entry point.
@@ -424,15 +498,14 @@ export function checkPublishable({
       const binFailures = [];
       for (const bin of bins) {
         try {
-          const out = run(join(tmp, 'node_modules', '.bin', bin), ['--version'], tmp)
+          const out = exec(join(tmp, 'node_modules', '.bin', bin), ['--version'], tmp)
             .toString()
             .trim();
           if (out !== pkg.version) {
             binFailures.push(`bin '${bin}' reported version "${out}", expected "${pkg.version}"`);
           }
         } catch (e) {
-          const out = (e.stdout?.toString() || '') + (e.stderr?.toString() || '');
-          binFailures.push(`bin '${bin}' failed to run from a real install:\n${out}`);
+          binFailures.push(`bin '${bin}' failed to run from a real install:\n${childOutput(e)}`);
         }
       }
       report(binFailures);
@@ -443,16 +516,8 @@ export function checkPublishable({
       }
     }
   } finally {
-    rmSync(tgz, { force: true });
     rmSync(tmp, { recursive: true, force: true });
   }
-
-  if (failed) {
-    error(`${pkg.name} is NOT publishable.`);
-    return false;
-  }
-  log(`✅ ${pkg.name} is publishable (no @atum-labs deps; consumer types compile).`);
-  return true;
 }
 
 /** Escape a literal so it can be embedded in a RegExp; package names may contain `.`. */
