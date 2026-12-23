@@ -81,6 +81,6 @@ export { computeRefundHash } from './refund-encoder';
 export type { EscrowRenounceParams } from './renounce-encoder';
 export { computeRenounceHash } from './renounce-encoder';
 
-// Stored active-deposit hash
+// Active-deposit hash (the `get_deposit_hash` view)
 export type { EscrowActiveDeposit } from './active-deposit';
 export { computeActiveDepositHash } from './active-deposit';
