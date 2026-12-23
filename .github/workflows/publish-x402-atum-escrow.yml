@@ -93,8 +93,9 @@ env:
   PACKAGE_NAME: ${{ github.event.inputs.package_name || 'x402-atum-escrow' }}
   ACCESS: ${{ github.event.inputs.access || 'public' }}
   DIST_TAG: ${{ github.event.inputs.dist_tag || 'latest' }}
-  # Anything but an explicit false is a dry run.
-  DRY_RUN: ${{ github.event.inputs.dry_run || 'true' }}
+  # Anything but false is a dry run. Normalised to exactly true or false, so the
+  # publish step agrees with the run name, the concurrency group and the tag job.
+  DRY_RUN: ${{ github.event.inputs.dry_run == 'false' && 'false' || 'true' }}
   SCOPE: "@atumlabs"
 
 jobs:
