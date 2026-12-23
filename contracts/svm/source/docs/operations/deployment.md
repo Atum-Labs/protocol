@@ -208,7 +208,8 @@ The end-to-end drain + redeploy + re-init sequence is owned by atum-core's cutov
 Use a fresh proxy address for `FP_ID` and set `FP_PREDECESSOR_ID` to the executable proxy already
 serving the target cluster. The deploy script checks the predecessor and verifies that the new
 668-byte config stores that address. Provision the allowlist and verify both proxy addresses in
-the settler and verifier configurations before routing payments to v2. Keep existing payments
+the settler and verifier configurations before routing payments to v2, and that both read its events
+from inner instructions, since v2 logs none. Keep existing payments
 on their original proxy through retries and rollback. See
 [the predecessor marker check](../programs/fulfillment-proxy.md#quotes-paid-by-the-predecessor-deployment).
 

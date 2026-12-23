@@ -26,6 +26,7 @@ import {
   createStrictFulfillArgs,
   createStrictFulfillTimingArgs,
   deriveStrictFulfillment,
+  emittedEvents,
   createMint,
   mintTo,
   buildTransferHookRemainingAccounts,
@@ -323,18 +324,11 @@ describe("6. Fulfillment Proxy", () => {
       `Transaction ${signature} was not available after retries`
     ).to.not.equal(null);
 
-    const logs = tx?.meta?.logMessages ?? [];
-    for (const log of logs) {
-      if (!log.startsWith("Program data: ")) {
-        continue;
-      }
-      const data = Buffer.from(log.slice("Program data: ".length), "base64");
-      if (data.subarray(0, 8).equals(eventDiscriminator)) {
-        return data.subarray(8);
-      }
-    }
-
-    throw new Error("Expected event payload not found in transaction logs");
+    const found = emittedEvents(fulfillmentProgram.programId, tx!).filter(
+      (data) => data.subarray(0, 8).equals(eventDiscriminator)
+    );
+    expect(found.length, "events with this discriminator").to.equal(1);
+    return found[0]!.subarray(8);
   };
 
   const readU64Le = (payload: Buffer, offset: number): anchor.BN =>

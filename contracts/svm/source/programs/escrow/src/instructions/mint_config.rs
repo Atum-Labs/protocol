@@ -10,6 +10,7 @@ use crate::state::{MintFeeConfig, ProtocolConfig};
 use crate::utils::fees::validate_mint_fee_config;
 use crate::utils::mint::{check_escrowable_mint, check_expected_delegate};
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct AllowMint<'info> {
     #[account(mut)]
@@ -52,7 +53,7 @@ pub fn allow_mint(ctx: Context<AllowMint>, expected_permanent_delegate: Pubkey) 
     config.max_fee_6 = 0;
     config.permanent_delegate = delegate;
 
-    emit!(MintAllowed {
+    emit_cpi!(MintAllowed {
         mint: config.mint,
         permanent_delegate: delegate,
     });
@@ -73,7 +74,7 @@ pub fn pin_mint_permanent_delegate(
     let previous = config.permanent_delegate;
     config.permanent_delegate = delegate;
 
-    emit!(MintPermanentDelegatePinned {
+    emit_cpi!(MintPermanentDelegatePinned {
         mint: config.mint,
         previous,
         delegate,
@@ -82,6 +83,7 @@ pub fn pin_mint_permanent_delegate(
     Ok(())
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct DisallowMint<'info> {
     #[account(mut)]
@@ -105,12 +107,13 @@ pub struct DisallowMint<'info> {
 }
 
 pub fn disallow_mint(ctx: Context<DisallowMint>) -> Result<()> {
-    emit!(MintDisallowed {
+    emit_cpi!(MintDisallowed {
         mint: ctx.accounts.mint_fee_config.mint
     });
     Ok(())
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct SetMintFeeConfig<'info> {
     pub token_config_authority: Signer<'info>,
@@ -160,7 +163,7 @@ pub fn set_mint_fee_config(
     config.min_fee_6 = min_fee_6;
     config.max_fee_6 = max_fee_6;
 
-    emit!(MintFeesUpdated {
+    emit_cpi!(MintFeesUpdated {
         mint: config.mint,
         fee_percentage_6,
         min_fee_6,
@@ -170,6 +173,7 @@ pub fn set_mint_fee_config(
     Ok(())
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct ClearMintFeeConfig<'info> {
     pub token_config_authority: Signer<'info>,
@@ -198,7 +202,7 @@ pub fn clear_mint_fee_config(ctx: Context<ClearMintFeeConfig>) -> Result<()> {
     config.min_fee_6 = 0;
     config.max_fee_6 = 0;
 
-    emit!(MintFeesCleared { mint });
+    emit_cpi!(MintFeesCleared { mint });
 
     Ok(())
 }

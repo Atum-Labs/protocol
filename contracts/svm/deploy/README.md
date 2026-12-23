@@ -320,7 +320,7 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    must be the table's authority, which `../deployments-v4.json` notes isn't held locally for
    devnet: get that key first. Never create a second one: the settler carries one table per
    cluster, and without v5's `protocol_config` and `mint_fee_config` in it a v0 deposit plus reserve
-   overruns 1232 B.
+   overruns 1232 B. The script tables v5's `event_authority` too: without it 9 bytes stay free.
 5. **Allow the mints.** Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
    (Step 6c, `configure-token.ts`). For a Token-2022 mint with a permanent delegate, review the key
    and pass it as `--permanent-delegate`. Rerunning with a new reviewed key re-pins it.
@@ -342,7 +342,8 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    `programs.escrow` for the cluster, and in veri-fill's trusted Solana escrows. Deploy both and
    confirm each serves v5 (the settler's `Solana plugin initialized` boot log lists every
    configured escrow id in `escrowProgramIds`, veri-fill's chain check passes) before the next
-   step. Until then every v5 payment is declined.
+   step. Until then every v5 payment is declined. Every deployed reader of escrow events must also
+   read them from inner instructions: v5 logs none, so a log-only reader sees no v5 event.
 10. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
     (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
     the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
@@ -1310,9 +1311,9 @@ table that is silently wrong on every deposit. Run it only after the flip, i.e. 
 
 `--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
 deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
-signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
-(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
-**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
+signature it is **1413 bytes** without the table (181 over the 1232 limit) and **1139 bytes** with it
+(93 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1192 bytes** with the table (40 bytes of headroom). The settler is the only signer, so the
 two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
 required rather than an optimisation.
 
@@ -1322,7 +1323,7 @@ public keys when you create or extend the table (`--measure` uses placeholders).
 table costs 31 bytes more.
 
 `staticAddresses()` tables the accounts that are identical on every deposit — the escrow's
-`protocol_config` PDA, the instructions sysvar, the reserver and releaser keys, and the per-mint accounts — so each 32-byte key
+`protocol_config` and `event_authority` PDAs, the instructions sysvar, the reserver and releaser keys, and the per-mint accounts — so each 32-byte key
 becomes a 1-byte index and buys back the room the combined transaction needs. That is why it
 needs to know which mints you will transact.
 
@@ -1722,7 +1723,8 @@ the predecessor's quote-only marker.
    `--settler` argument per approved old-proxy signer.
 3. Assign only newly issued quotes to v2 after that verification. Keep earlier quotes,
    in-flight payments and retries on their assigned proxy. Verify that the settler and
-   Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
+   Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290), and that
+   both read v2's events from inner instructions: v2 logs none.
 4. Keep enforcement on while any payment can use v2. To roll back, stop new v2 assignments
    and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
    v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has

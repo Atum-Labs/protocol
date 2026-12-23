@@ -91,7 +91,7 @@ async function main(): Promise<void> {
       .accountsPartial({
         authority: payer.publicKey,
         protocolConfig,
-        program: programId,
+        escrowProgram: programId,
         // Loader-v4 keeps the program data in the program account itself.
         programData: programId,
         systemProgram: SystemProgram.programId,

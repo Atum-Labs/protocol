@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client gains `executor` on `prepareQuoteRequest`, refuses in `preparePaymentRequest` an `executor` whose originator fulfill names a destination token without EIP-3009 or whose reserve is not the settler's, and knows the `DIRECT_DEPOSIT_NOT_PROVEN` and `DIRECT_DEPOSIT_NOT_FOUND` codes. This package makes no quote requests, names no `executor` and makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client's `QUOTE_NOT_HONORED` message and descriptions also tell a payer that funded the escrow itself to take back the deposit it made. This package makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client's `awardQuote` description and its `400`, `401`, `403`, `404` and `503` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
+- The bundled Solana escrow encoding's v5 escrow and v2 fulfillment proxy IDLs add `event_authority` (the PDA `["__event_authority"]` of the program) and `program` at the end of every instruction that emits an event, because both programs now emit their events as inner instructions instead of log lines. `initialize_protocol` names its program account `escrow_program` in the escrow and `fulfillment_proxy_program` in the proxy. The v4 IDLs are unchanged. This package builds no escrow instructions, so its payments are unchanged.
 
 ## [0.9.0] - 2026-12-15
 

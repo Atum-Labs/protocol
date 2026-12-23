@@ -52,6 +52,7 @@ pub struct CreateDelegate<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct RevokeDelegate<'info> {
     /// Protocol configuration - required for pause check
@@ -101,6 +102,7 @@ pub struct RevokeDelegate<'info> {
     pub token_program: Interface<'info, TokenInterface>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct RenounceDelegate<'info> {
     /// Protocol configuration - required for pause check
@@ -194,7 +196,7 @@ pub fn revoke_delegate(ctx: Context<RevokeDelegate>) -> Result<()> {
         ))?;
     }
 
-    emit!(DelegateRevoked {
+    emit_cpi!(DelegateRevoked {
         authority: delegate.authority,
         delegate: delegate.key(),
         delegate_signer: delegate.delegate_signer
@@ -213,7 +215,7 @@ pub fn renounce_delegate(ctx: Context<RenounceDelegate>) -> Result<()> {
     d.remaining_capacity = 0;
     d.expiration = Clock::get()?.unix_timestamp as u64;
 
-    emit!(DelegateRenounced {
+    emit_cpi!(DelegateRenounced {
         authority: d.authority,
         delegate: d.key(),
         delegate_signer: d.delegate_signer

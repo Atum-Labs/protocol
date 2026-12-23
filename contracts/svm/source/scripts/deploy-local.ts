@@ -591,7 +591,7 @@ async function initializeProtocols(
       .accountsPartial({
         authority: authority.publicKey,
         protocolConfig: escrowConfig,
-        program: escrowProgramId,
+        escrowProgram: escrowProgramId,
         programData,
         systemProgram: SystemProgram.programId,
       })
@@ -645,7 +645,7 @@ async function initializeProtocols(
       .accountsPartial({
         authority: authority.publicKey,
         protocolConfig: fpConfig,
-        program: fpProgramId,
+        fulfillmentProxyProgram: fpProgramId,
         programData,
         systemProgram: SystemProgram.programId,
       })

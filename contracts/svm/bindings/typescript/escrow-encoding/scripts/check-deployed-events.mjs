@@ -5,7 +5,7 @@
  * check-idl.sh proves the committed IDL matches a local Anchor build. It cannot see the deployed
  * program: the pre-v4 mainnet escrow ran an older build than its IDL described, and every Released
  * it emitted was 32 bytes short of the IDL with check-idl green. This reads transactions of each
- * program in deployments-v4.json, attributes their event logs to the emitting program, and checks
+ * program in deployments-v4.json, attributes their events to the emitting program, and checks
  * two things:
  *
  *   - Layout: every event's discriminator is in the IDL and its payload length is the IDL's.
@@ -39,7 +39,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkEvents, coverage, eventLayouts, programData } from './lib/deployed-events.mjs';
+import { checkEvents, coverage, emittedEvents, eventLayouts } from './lib/deployed-events.mjs';
 import { checkValues, crossCheck, summarize } from './lib/event-values.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -182,7 +182,7 @@ for (const { label, program, idlPath, idl, defaults } of all) {
   const valued = [];
   for (const { signature, tx } of txs) {
     if (!tx || tx.meta?.err) continue;
-    for (const d of programData(tx.meta.logMessages ?? [])) {
+    for (const d of emittedEvents(tx)) {
       if (d.program === program) payloads.push(d.data);
     }
     valued.push(...checkValues(idl, program, tx).map((c) => ({ ...c, signature })));

@@ -244,7 +244,7 @@ export async function ensureProtocolInitialized(
     .accountsPartial({
       authority: anchorProvider.wallet.publicKey,
       protocolConfig,
-      program: program.programId,
+      escrowProgram: program.programId,
       programData,
       systemProgram: SystemProgram.programId,
     })
@@ -291,7 +291,7 @@ export async function ensureFulfillmentProxyInitialized(
     .accountsPartial({
       authority: anchorProvider.wallet.publicKey,
       protocolConfig,
-      program: program.programId,
+      fulfillmentProxyProgram: program.programId,
       programData,
       systemProgram: SystemProgram.programId,
     })
@@ -1103,26 +1103,49 @@ export async function getParsedTransaction(signature: string) {
   throw new Error(`Transaction ${signature} was not available after retries`);
 }
 
+// Anchor's emit_cpi! prefixes the event with this tag in a call the program makes to itself.
+export const EVENT_IX_TAG = Buffer.from("e445a52e51cb9a1d", "hex");
+
+/**
+ * The events (discriminator and body) `programId` emitted in a landed transaction, in order.
+ * Throws when an event was logged too, since a reader of both formats would count it twice.
+ */
+export function emittedEvents(
+  programId: PublicKey,
+  tx: anchor.web3.VersionedTransactionResponse
+): Buffer[] {
+  if (tx.meta?.logMessages?.some((line) => line.startsWith("Program data: "))) {
+    throw new Error("an event was written to the transaction log");
+  }
+  const keys = tx.transaction.message.getAccountKeys({
+    accountKeysFromLookups: tx.meta?.loadedAddresses,
+  });
+  return (tx.meta?.innerInstructions ?? [])
+    .flatMap((group) => group.instructions)
+    .filter((ix) => keys.get(ix.programIdIndex)?.equals(programId))
+    .map((ix) => Buffer.from(anchor.utils.bytes.bs58.decode(ix.data)))
+    .filter((data) => data.subarray(0, 8).equals(EVENT_IX_TAG))
+    .map((data) => data.subarray(8));
+}
+
 export async function findProgramEvent<T = any>(
   program: Program<any>,
   signature: string,
   eventName: string
 ): Promise<T> {
   const tx = await getParsedTransaction(signature);
-  const logs = tx.meta?.logMessages ?? [];
-  const parser = new anchor.EventParser(
-    program.programId,
-    new anchor.BorshCoder(program.idl)
-  );
+  const coder = new anchor.BorshCoder(program.idl);
 
   const eventNameLower = eventName.toLowerCase();
-  for (const event of parser.parseLogs(logs)) {
-    if (event.name.toLowerCase() === eventNameLower) {
-      return event.data as T;
-    }
+  const found = emittedEvents(program.programId, tx)
+    .map((payload) => coder.events.decode(payload.toString("base64")))
+    .filter((event) => event?.name.toLowerCase() === eventNameLower);
+  if (found.length !== 1) {
+    throw new Error(
+      `Expected one ${eventName} in transaction ${signature}, found ${found.length}`
+    );
   }
-
-  throw new Error(`Event ${eventName} not found in transaction ${signature}`);
+  return found[0]!.data as T;
 }
 
 // ============================================================

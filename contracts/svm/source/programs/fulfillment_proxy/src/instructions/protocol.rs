@@ -15,6 +15,7 @@ use crate::state::ProtocolConfig;
 // Initialize Protocol
 // ============================================================================
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct InitializeProtocol<'info> {
     #[account(mut)]
@@ -31,11 +32,12 @@ pub struct InitializeProtocol<'info> {
 
     /// The fulfillment proxy program executable account.
     /// CHECK: Validated via constraint.
+    // Not named `program`: `#[event_cpi]` appends an unchecked account with that name.
     #[account(
         executable,
         address = crate::ID
     )]
-    pub program: AccountInfo<'info>,
+    pub fulfillment_proxy_program: AccountInfo<'info>,
 
     /// The program metadata account. For loader-v3 this is ProgramData PDA; for
     /// loader-v4 this is the executable program account itself.
@@ -58,7 +60,7 @@ pub fn initialize_protocol(
     }
 
     verify_upgrade_authority(
-        &ctx.accounts.program,
+        &ctx.accounts.fulfillment_proxy_program,
         &ctx.accounts.program_data,
         ctx.accounts.authority.key(),
     )?;
@@ -81,7 +83,7 @@ pub fn initialize_protocol(
     config.authorized_settlers = Vec::new();
     config.predecessor_proxy = predecessor_proxy;
 
-    emit!(ProtocolInitialized {
+    emit_cpi!(ProtocolInitialized {
         default_admin,
         pauser,
         default_admin_delay_seconds,
@@ -166,6 +168,7 @@ fn verify_upgrade_authority(
 // Pause Control
 // ============================================================================
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct PauseControl<'info> {
     /// The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`.
@@ -186,7 +189,7 @@ pub fn pause(ctx: Context<PauseControl>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     config.paused = true;
 
-    emit!(Paused {
+    emit_cpi!(Paused {
         by: ctx.accounts.pauser.key(),
     });
 
@@ -197,7 +200,7 @@ pub fn unpause(ctx: Context<SetRoleKey>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     config.paused = false;
 
-    emit!(Unpaused {
+    emit_cpi!(Unpaused {
         by: ctx.accounts.default_admin.key(),
     });
 
@@ -209,6 +212,7 @@ pub fn unpause(ctx: Context<SetRoleKey>) -> Result<()> {
 // ============================================================================
 
 /// Shared context for role key updates, the settler allowlist and unpause - only default_admin can sign.
+#[event_cpi]
 #[derive(Accounts)]
 pub struct SetRoleKey<'info> {
     pub default_admin: Signer<'info>,
@@ -228,7 +232,7 @@ pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
     let old_pauser = config.pauser;
     config.pauser = new_pauser;
 
-    emit!(PauserUpdated {
+    emit_cpi!(PauserUpdated {
         old_pauser,
         new_pauser,
     });
@@ -246,7 +250,7 @@ pub fn set_enforce_settler_allowlist(ctx: Context<SetRoleKey>, enforced: bool) -
     let config = &mut ctx.accounts.protocol_config;
     config.enforce_settler_allowlist = enforced;
 
-    emit!(SettlerAllowlistEnforcementSet { enforced });
+    emit_cpi!(SettlerAllowlistEnforcementSet { enforced });
 
     Ok(())
 }
@@ -263,7 +267,7 @@ pub fn add_authorized_settler(ctx: Context<SetRoleKey>, settler: Pubkey) -> Resu
     );
     config.authorized_settlers.push(settler);
 
-    emit!(AuthorizedSettlerAdded { settler });
+    emit_cpi!(AuthorizedSettlerAdded { settler });
 
     Ok(())
 }
@@ -277,7 +281,7 @@ pub fn remove_authorized_settler(ctx: Context<SetRoleKey>, settler: Pubkey) -> R
     let len_before = config.authorized_settlers.len();
     config.authorized_settlers.retain(|s| s != &settler);
     if config.authorized_settlers.len() != len_before {
-        emit!(AuthorizedSettlerRemoved { settler });
+        emit_cpi!(AuthorizedSettlerRemoved { settler });
     }
 
     Ok(())
@@ -287,6 +291,7 @@ pub fn remove_authorized_settler(ctx: Context<SetRoleKey>, settler: Pubkey) -> R
 // Begin Default Admin Transfer
 // ============================================================================
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct BeginDefaultAdminTransfer<'info> {
     pub default_admin: Signer<'info>,
@@ -316,7 +321,7 @@ pub fn begin_default_admin_transfer(
     config.pending_default_admin = Some(new_admin);
     config.pending_default_admin_accept_after_ts = Some(accept_after_ts);
 
-    emit!(DefaultAdminTransferBegun {
+    emit_cpi!(DefaultAdminTransferBegun {
         current_admin: config.default_admin,
         pending_admin: new_admin,
         accept_after_ts,
@@ -329,6 +334,7 @@ pub fn begin_default_admin_transfer(
 // Accept Default Admin Transfer
 // ============================================================================
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct AcceptDefaultAdminTransfer<'info> {
     pub pending_admin: Signer<'info>,
@@ -363,7 +369,7 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
     config.pending_default_admin = None;
     config.pending_default_admin_accept_after_ts = None;
 
-    emit!(DefaultAdminTransferred {
+    emit_cpi!(DefaultAdminTransferred {
         old_admin,
         new_admin
     });
@@ -375,6 +381,7 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
 // Set Default Admin Delay
 // ============================================================================
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct SetDefaultAdminDelay<'info> {
     pub default_admin: Signer<'info>,
@@ -396,7 +403,7 @@ pub fn set_default_admin_delay_seconds(
     let old_delay_seconds = ctx.accounts.protocol_config.default_admin_delay_seconds;
     ctx.accounts.protocol_config.default_admin_delay_seconds = new_delay_seconds;
 
-    emit!(DefaultAdminDelayUpdated {
+    emit_cpi!(DefaultAdminDelayUpdated {
         old_delay_seconds,
         new_delay_seconds,
     });

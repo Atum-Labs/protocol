@@ -25,6 +25,7 @@ use crate::utils::{
     transfer,
 };
 
+#[event_cpi]
 #[derive(Accounts)]
 #[instruction(
     deposit_request_hash: [u8; 32],
@@ -67,7 +68,8 @@ pub struct Deposit<'info> {
         associated_token::authority = authority,
         associated_token::token_program = token_program,
     )]
-    pub authority_ata: InterfaceAccount<'info, TokenAccount>,
+    // Boxed, like `deposit`, to keep `try_accounts` inside the 4 KiB SBF stack frame.
+    pub authority_ata: Box<InterfaceAccount<'info, TokenAccount>>,
     /// Protocol configuration - required for pause check
     #[account(
         seeds = [ProtocolConfig::SEED],
@@ -129,6 +131,7 @@ pub struct Deposit<'info> {
     pub instructions: UncheckedAccount<'info>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 // MUST stay in lockstep with the handler's parameter order, as on `Deposit`: the `quote_lock` seeds
 // read `quote_hash` from the instruction data.
@@ -169,6 +172,7 @@ pub struct Reserve<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct Release<'info> {
     /// Protocol configuration - required for pause check
@@ -241,6 +245,7 @@ pub struct Release<'info> {
     pub memo_program: Program<'info, Memo>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct Refund<'info> {
     /// Protocol configuration - required for pause check
@@ -528,7 +533,7 @@ pub fn deposit<'a>(
         .ok_or(ErrorCode::NonExactTransfer)?;
     require!(received == amount, ErrorCode::NonExactTransfer);
 
-    emit!(Deposited {
+    emit_cpi!(Deposited {
         deposit_hash,
         depositor,
         reserver,
@@ -630,7 +635,7 @@ pub fn reserve(
     deposit.quote_hash = quote_hash;
     deposit.amount = source_amount;
     deposit.fee_amount = fee_amount;
-    emit!(Reserved {
+    emit_cpi!(Reserved {
         deposit_hash: deposit.deposit_hash,
         recipient,
         quote_hash,
@@ -756,7 +761,7 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
         &signer_seeds,
     ))?;
 
-    emit!(Released {
+    emit_cpi!(Released {
         deposit_hash: deposit.deposit_hash,
         quote_hash: deposit.quote_hash,
         recipient,
@@ -840,7 +845,7 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
         &signer_seeds,
     ))?;
 
-    emit!(Refunded {
+    emit_cpi!(Refunded {
         deposit_hash: deposit.deposit_hash,
         quote_hash: deposit.quote_hash,
         depositor: deposit.depositor,

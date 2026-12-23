@@ -1,8 +1,12 @@
-// Package events decodes the events the Solana fulfillment proxy and escrow emit into their
-// program logs: the proxy's fulfillments and the escrow's Refunded and Released settlements.
+// Package events decodes the events the Solana fulfillment proxy and escrow emit: the proxy's
+// fulfillments and the escrow's Deposited, Refunded and Released.
+//
+// The v4 programs write each event to the program log (ProgramDataPrefix). The v5 escrow and the v2
+// proxy carry it in an inner instruction (EventInstructionPayload), which log truncation cannot
+// drop. The payload is the same in both, so the Decode functions read either.
 //
 // It is the contract-level mapping only: event tags and layouts. Which program wrote a given
-// log line, and what a match or a miss authorises, belong to the caller.
+// log line or ran a given instruction, and what a match or a miss authorises, belong to the caller.
 //
 // The layouts are the v4 programs'. The pre-v4 proxy emitted the same tags over a different body
 // (with a `from` field), so its logs must be decoded with idl-history/pre-v4 in the TypeScript

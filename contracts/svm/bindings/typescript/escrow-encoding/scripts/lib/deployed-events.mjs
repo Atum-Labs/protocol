@@ -1,6 +1,8 @@
 // Pure helpers for scripts/check-deployed-events.mjs. No I/O here, so every rule is unit tested in
 // src/deployed-events.test.ts.
 
+import bs58 from 'bs58';
+
 const PRIMITIVE_SIZES = {
   bool: 1,
   u8: 1,
@@ -63,6 +65,30 @@ export function programData(logMessages) {
     }
   }
   return out;
+}
+
+// Anchor's emit_cpi! prefixes the event with this tag in a call the program makes to itself.
+const EVENT_IX_TAG = Buffer.from('e445a52e51cb9a1d', 'hex');
+
+/** The emit_cpi! events among the inner instructions of one `jsonParsed` transaction, in order. */
+function cpiEvents(innerInstructions) {
+  return innerInstructions
+    .flatMap((group) => group.instructions)
+    .filter((ix) => typeof ix.data === 'string')
+    .map((ix) => ({ program: ix.programId, data: Buffer.from(bs58.decode(ix.data)) }))
+    .filter(({ data }) => data.subarray(0, 8).equals(EVENT_IX_TAG))
+    .map(({ program, data }) => ({ program, data: data.subarray(8) }));
+}
+
+/**
+ * Every event payload of one successful transaction with the program that emitted it. The v4
+ * programs log their events, the v5 escrow and v2 proxy carry them in inner instructions.
+ */
+export function emittedEvents(tx) {
+  const { innerInstructions, logMessages } = tx.meta;
+  if (!innerInstructions || !logMessages)
+    throw new Error('the RPC returned no inner instructions or no log, so events could be missing');
+  return [...programData(logMessages), ...cpiEvents(innerInstructions)];
 }
 
 /**

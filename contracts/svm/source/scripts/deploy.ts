@@ -697,7 +697,7 @@ async function initializeEscrowProtocol(
     .accountsPartial({
       authority: config.deployer.publicKey,
       protocolConfig,
-      program: ESCROW_PROGRAM_ID,
+      escrowProgram: ESCROW_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
     })
@@ -943,7 +943,7 @@ async function initializeFulfillmentProxyProtocol(
     .accountsPartial({
       authority: config.deployer.publicKey,
       protocolConfig,
-      program: FULFILLMENT_PROXY_PROGRAM_ID,
+      fulfillmentProxyProgram: FULFILLMENT_PROXY_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
     })

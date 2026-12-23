@@ -38,7 +38,7 @@ describe("5. Fulfillment Proxy Protocol", () => {
         .accountsPartial({
           authority: randomSigner.publicKey,
           protocolConfig,
-          program: program.programId,
+          fulfillmentProxyProgram: program.programId,
           programData,
           systemProgram: SystemProgram.programId,
         })
@@ -62,7 +62,7 @@ describe("5. Fulfillment Proxy Protocol", () => {
           .accountsPartial({
             authority: provider.wallet.publicKey,
             protocolConfig,
-            program: program.programId,
+            fulfillmentProxyProgram: program.programId,
             programData,
             systemProgram: SystemProgram.programId,
           })
@@ -78,7 +78,7 @@ describe("5. Fulfillment Proxy Protocol", () => {
   it("5.2 Initialize ProtocolConfig by upgrade authority", async () => {
     await fundPauser(provider);
 
-    await program.methods
+    const signature = await program.methods
       .initializeProtocol(
         provider.wallet.publicKey, // default_admin
         pauserKeypair.publicKey, // pauser
@@ -88,11 +88,18 @@ describe("5. Fulfillment Proxy Protocol", () => {
       .accountsPartial({
         authority: provider.wallet.publicKey,
         protocolConfig,
-        program: program.programId,
+        fulfillmentProxyProgram: program.programId,
         programData,
         systemProgram: SystemProgram.programId,
       })
       .rpc();
+
+    const initialized = await findProgramEvent(
+      program,
+      signature,
+      "ProtocolInitialized"
+    );
+    expect(initialized.pauser.equals(pauserKeypair.publicKey)).to.equal(true);
 
     const config = await program.account.protocolConfig.fetch(protocolConfig);
     expect(config.defaultAdmin.toString()).to.equal(
@@ -120,7 +127,7 @@ describe("5. Fulfillment Proxy Protocol", () => {
         .accountsPartial({
           authority: provider.wallet.publicKey,
           protocolConfig,
-          program: program.programId,
+          fulfillmentProxyProgram: program.programId,
           programData,
           systemProgram: SystemProgram.programId,
         })

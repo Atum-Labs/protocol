@@ -8,7 +8,7 @@
 // its own args and accounts (the client serialized those, not the program's emit!). What one
 // transaction cannot show is then pinned across the deposit's other events by crossCheck.
 
-import { eventLayouts, programData } from './deployed-events.mjs';
+import { emittedEvents, eventLayouts } from './deployed-events.mjs';
 import { decodeEvent, decodeInstruction } from './idl-decode.mjs';
 import { findProgramAddress } from './pda.mjs';
 
@@ -213,7 +213,7 @@ export function checkValues(idl, programId, tx) {
   // Only payloads the IDL's layout fits: a length mismatch is already a failure of the layout
   // check, and decoding it would read fields from the wrong bytes.
   const layouts = eventLayouts(idl);
-  const events = programData(tx.meta.logMessages)
+  const events = emittedEvents(tx)
     .filter((d) => d.program === programId)
     .filter((d) => layouts.get(d.data.subarray(0, 8).toString('hex'))?.size === d.data.length - 8)
     .map((d) => decodeEvent(idl, d.data));

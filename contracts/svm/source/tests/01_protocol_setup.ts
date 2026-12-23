@@ -45,7 +45,7 @@ describe("1. Protocol Setup", () => {
           .accountsPartial({
             authority: randomSigner.publicKey,
             protocolConfig,
-            program: program.programId,
+            escrowProgram: program.programId,
             programData,
             systemProgram: SystemProgram.programId,
           })
@@ -75,7 +75,7 @@ describe("1. Protocol Setup", () => {
         .accountsPartial({
           authority: provider.wallet.publicKey,
           protocolConfig,
-          program: program.programId,
+          escrowProgram: program.programId,
           programData,
           systemProgram: SystemProgram.programId,
         })
@@ -133,7 +133,7 @@ describe("1. Protocol Setup", () => {
           .accountsPartial({
             authority: provider.wallet.publicKey,
             protocolConfig,
-            program: program.programId,
+            escrowProgram: program.programId,
             programData,
             systemProgram: SystemProgram.programId,
           })
