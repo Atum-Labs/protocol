@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::program_option::COption;
 use spl_token_2022::extension::confidential_transfer::ConfidentialTransferAccount;
 use spl_token_2022::extension::permanent_delegate::PermanentDelegate;
 use spl_token_2022::extension::transfer_fee::{TransferFee, TransferFeeConfig};
@@ -129,6 +130,30 @@ fn accepts_plain_credit_data(data: &[u8]) -> Result<bool> {
         return Ok(bool::from(ct.allow_non_confidential_credits));
     }
     Ok(true)
+}
+
+/// Whether `owner` still holds this unfrozen token account and its approval belongs to `delegate`.
+/// False for a closed, frozen or reassigned account and for another delegate's approval.
+pub fn approval_is_revocable(
+    token_account: &AccountInfo,
+    owner: &Pubkey,
+    delegate: &Pubkey,
+) -> Result<bool> {
+    Ok(approval_is_revocable_data(
+        &token_account.try_borrow_data()?,
+        owner,
+        delegate,
+    ))
+}
+
+fn approval_is_revocable_data(data: &[u8], owner: &Pubkey, delegate: &Pubkey) -> bool {
+    // A closed account has no data and does not unpack.
+    let Ok(state) = StateWithExtensions::<Account2022>::unpack(data) else {
+        return false;
+    };
+    !state.base.is_frozen()
+        && state.base.owner == *owner
+        && state.base.delegate == COption::Some(*delegate)
 }
 
 #[cfg(test)]
@@ -712,5 +737,55 @@ mod tests {
             ct.allow_non_confidential_credits = false.into()
         });
         assert!(!accepts_plain_credit_data(&ct_closed).unwrap());
+    }
+
+    #[test]
+    fn approval_is_revocable_only_when_revoke_would_clear_it() {
+        let (owner, delegate) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let other = Pubkey::new_unique();
+        let open = AccountState::Initialized;
+        let some = COption::Some;
+        // A real account's extensions stay in place, only its base state is replaced.
+        let extended = include_bytes!("fixtures/pyusd_account.bin");
+        for (name, state, account_owner, approved, expected) in [
+            ("own approval", open, owner, some(delegate), true),
+            ("frozen", AccountState::Frozen, owner, some(delegate), false),
+            ("no approval", open, owner, COption::None, false),
+            ("foreign approval", open, owner, some(other), false),
+            (
+                "reassigned, approved again",
+                open,
+                other,
+                some(delegate),
+                false,
+            ),
+        ] {
+            let mut plain = vec![0u8; Account2022::LEN];
+            let account = Account2022 {
+                state,
+                owner: account_owner,
+                delegate: approved,
+                ..Default::default()
+            };
+            Account2022::pack(account, &mut plain).unwrap();
+            let mut with_extensions = extended.to_vec();
+            with_extensions[..Account2022::LEN].copy_from_slice(&plain);
+            for data in [&plain, &with_extensions] {
+                assert_eq!(
+                    approval_is_revocable_data(data, &owner, &delegate),
+                    expected,
+                    "{name}, {} bytes",
+                    data.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn approval_is_not_revocable_on_closed_or_unreadable_accounts() {
+        let key = Pubkey::new_unique();
+        for data in [vec![], vec![0u8; Account2022::LEN], vec![1u8; 7]] {
+            assert!(!approval_is_revocable_data(&data, &key, &key));
+        }
     }
 }
