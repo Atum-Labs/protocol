@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `signPaymentRequest`, the raw and Turnkey EVM signers and the bundled `hashPermitWitnessTransferFrom` threw on a Permit2 whose `message_prehash` lists `EIP712Domain` in its `types`, as a request the gateway prepares does, with an empty `version` and `salt` in its domain. They now hash and sign the domain members `EIP712Domain` declares, as the gateway does, and drop an undeclared member only when it is empty; an undeclared member with a value is refused. A `message_prehash` without `EIP712Domain` is signed as before.
 - Checking an account took time quadratic in a run of whitespace inside it, seconds for an account of 100,000 characters, which a response from the gateway could carry. It is linear now, and the same accounts are accepted and refused.
+- A signer passed to the client that returns a high-s secp256k1 signature, as some KMS keys do, produced proofs the gateway refused. The signature is now written in its low-s form.
 
 ## [8.0.0] - 2026-12-15
 
