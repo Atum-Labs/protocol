@@ -1,7 +1,7 @@
 // The publish workflows' job layout: what each job may hold and run. The rights and
 // steps pinned here are what keeps the job that can publish free of installs, so a
-// change to any of them has to change this test too. The jobs that hold a write right
-// (publish, tag) are pinned in full.
+// change to any of them has to change this test too. The job that builds what ships
+// (pack) and the jobs that hold a write right (publish, tag) are pinned in full.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +62,18 @@ const PACK_OUTPUTS = {
   FILENAME: '${{ needs.pack.outputs.filename }}',
   SHA256: '${{ needs.pack.outputs.sha256 }}',
 };
+const DOWNLOAD_STEP = {
+  name: 'Download the tarball',
+  uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
+  with: {
+    'artifact-ids': '${{ needs.pack.outputs.artifact-id }}',
+    path: '${{ runner.temp }}/tarball',
+  },
+};
+const OFFLINE = {
+  npm_config_offline: 'true',
+  npm_config_cache: '${{ runner.temp }}/npm-offline-cache',
+};
 
 /** Replaces `from` with `to` in every string of a parsed workflow value. */
 const replaceIn = (value, from, to) =>
@@ -74,15 +86,126 @@ const replaceIn = (value, from, to) =>
         : value;
 
 /** A job with each step's shell as its lines (comments and indentation aside). */
-const asPinned = (job, dir) =>
-  replaceIn(
-    { ...job, steps: job.steps.map((s) => (s.run === undefined ? s : { ...s, run: linesOf(s) })) },
-    dir,
-    '<dir>',
-  );
+const asPinned = (job, { dir, name } = {}) => {
+  let pinned = {
+    ...job,
+    steps: job.steps.map((s) => (s.run === undefined ? s : { ...s, run: linesOf(s) })),
+  };
+  if (dir) pinned = replaceIn(pinned, dir, '<dir>');
+  if (name) pinned = replaceIn(pinned, name, '<package>');
+  return pinned;
+};
 
-// The two jobs that hold a write right, in full: every key, action version, input,
-// environment variable and shell line. Any change to either job changes this test.
+// The job that builds what ships and the two jobs that hold a write right, in full:
+// every key, action version, input, environment variable and shell line. Any change
+// to one of them changes this test.
+const PACK_JOB = {
+  name: 'Build and pack',
+  'runs-on': 'ubuntu-latest',
+  'timeout-minutes': 20,
+  permissions: { contents: 'read' },
+  outputs: {
+    filename: '${{ steps.pack.outputs.filename }}',
+    sha256: '${{ steps.pack.outputs.sha256 }}',
+    'artifact-id': '${{ steps.upload.outputs.artifact-id }}',
+  },
+  defaults: { run: { 'working-directory': '<dir>' } },
+  steps: [
+    {
+      uses: 'actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5',
+      with: { 'persist-credentials': false },
+    },
+    {
+      name: 'Validate inputs',
+      run: [
+        'if ! [[ "$PACKAGE_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then',
+        `echo "Invalid package_name '$PACKAGE_NAME'. Use lowercase letters, digits, dot, underscore, or dash, starting with a letter or digit."`,
+        'exit 1',
+        'fi',
+        'if [ "$PACKAGE_NAME" = "<package>" ] && [ "$ACCESS" != "public" ]; then',
+        'echo "access must be public for ${SCOPE}/$PACKAGE_NAME. Use a distinct package_name for a restricted package."',
+        'exit 1',
+        'fi',
+        'echo "inputs ok: ${SCOPE}/${PACKAGE_NAME} ($ACCESS)"',
+      ],
+    },
+    { uses: 'pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1' },
+    {
+      name: 'Set up Node',
+      uses: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
+      with: { 'node-version': '24.24.0' },
+    },
+    {
+      name: 'Check the branch, dist-tag and release notes',
+      'working-directory': '.',
+      run: [
+        'node tooling/publish-guard/bin/publish-guard.mjs changelog release-check --ref "$GITHUB_REF" --dist-tag "$DIST_TAG" --package-name "$PACKAGE_NAME" --cwd <dir>',
+      ],
+    },
+    {
+      name: 'Install workspace',
+      'working-directory': '.',
+      run: ['pnpm install --frozen-lockfile --ignore-scripts'],
+    },
+    {
+      name: 'Build (bundles the workspace siblings into dist)',
+      'working-directory': '.',
+      run: ['pnpm --filter "@atum-labs/<package>..." run build'],
+    },
+    {
+      name: 'Verify it bundles without workspace siblings',
+      'working-directory': '.',
+      env: OFFLINE,
+      run: ['node <dir>/scripts/check-publishable.mjs --skip-consumer'],
+    },
+    {
+      name: 'Set the package name for this publish',
+      run: ['npm pkg set name="${SCOPE}/${PACKAGE_NAME}"'],
+    },
+    {
+      name: 'Pack the tarball',
+      id: 'pack',
+      env: OFFLINE,
+      run: [
+        'dest="$RUNNER_TEMP/tarball"',
+        'mkdir -p "$dest"',
+        'before=$(find dist -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum)',
+        'npm pack --ignore-scripts --pack-destination "$dest"',
+        'shopt -s nullglob',
+        'tgzs=("$dest"/*.tgz)',
+        'if [ "${#tgzs[@]}" -ne 1 ]; then',
+        'echo "::error::Expected exactly one tarball in $dest, found ${#tgzs[@]}."',
+        'exit 1',
+        'fi',
+        'unpacked="$RUNNER_TEMP/unpacked"',
+        'mkdir -p "$unpacked"',
+        'tar -xzf "${tgzs[0]}" -C "$unpacked"',
+        'after=$(cd "$unpacked/package" && find dist -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum)',
+        'if [ "$after" != "$before" ]; then',
+        'echo "::error::The tarball\'s dist is not the build the checks ran on."',
+        'exit 1',
+        'fi',
+        'filename=$(basename "${tgzs[0]}")',
+        'sha256=$(sha256sum "${tgzs[0]}" | cut -d\' \' -f1)',
+        'echo "$sha256  $filename"',
+        'echo "filename=$filename" >> "$GITHUB_OUTPUT"',
+        'echo "sha256=$sha256" >> "$GITHUB_OUTPUT"',
+      ],
+    },
+    {
+      name: 'Upload the tarball',
+      id: 'upload',
+      uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+      with: {
+        name: 'tarball',
+        path: '${{ runner.temp }}/tarball/${{ steps.pack.outputs.filename }}',
+        'retention-days': 30,
+        'if-no-files-found': 'error',
+        overwrite: true,
+      },
+    },
+  ],
+};
 const PUBLISH_JOB = {
   name: 'Publish',
   needs: ['pack', 'verify'],
@@ -96,11 +219,7 @@ const PUBLISH_JOB = {
       uses: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
       with: { 'node-version': '24.24.0' },
     },
-    {
-      name: 'Download the tarball',
-      uses: 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
-      with: { name: 'tarball', path: '${{ runner.temp }}/tarball' },
-    },
+    DOWNLOAD_STEP,
     { name: 'Check it is the tarball pack built', env: PACK_OUTPUTS, run: SHA_CHECK },
     { name: 'Check the npm version', run: NPM_VERSION_CHECK },
     {
@@ -188,7 +307,11 @@ describe.each(PACKAGES)('publish-%s.yml', (name) => {
   });
 
   it('tag: pinned in full; runs only after a real publish, and only the tag script', () => {
-    expect(asPinned(tag, pack.defaults.run['working-directory'])).toEqual(TAG_JOB);
+    expect(asPinned(tag, { dir: pack.defaults.run['working-directory'] })).toEqual(TAG_JOB);
+  });
+
+  it('pack: pinned in full; lockfile install with scripts off, npm offline while checking and packing', () => {
+    expect(asPinned(pack, { dir: pack.defaults.run['working-directory'], name })).toEqual(PACK_JOB);
   });
 
   it('treats anything but dry_run false as a dry run, the same way everywhere', () => {
@@ -223,31 +346,12 @@ describe.each(PACKAGES)('publish-%s.yml', (name) => {
     }
   });
 
-  it('pack: lockfile install with scripts off, npm offline while checking and packing, consumer checks skipped', () => {
-    expect(stepNamed(pack, 'Install workspace').run.trim()).toBe(
-      'pnpm install --frozen-lockfile --ignore-scripts',
-    );
-    const offline = {
-      npm_config_offline: 'true',
-      npm_config_cache: '${{ runner.temp }}/npm-offline-cache',
-    };
-    const checks = stepNamed(pack, 'Verify it bundles without workspace siblings');
-    expect(checks.run.trim()).toMatch(/^node [\w./-]+\/check-publishable\.mjs --skip-consumer$/);
-    expect(checks.env).toEqual(offline);
-    expect(stepNamed(pack, 'Pack the tarball').env).toEqual(offline);
-    expect(stepNamed(pack, 'Upload the tarball').with).toEqual({
-      name: 'tarball',
-      path: '${{ runner.temp }}/tarball/${{ steps.pack.outputs.filename }}',
-      'retention-days': 30,
-      'if-no-files-found': 'error',
-      overwrite: true,
-    });
-  });
-
-  it('verify: the same commit, and the sha256 checked before the consumer checks', () => {
+  it('verify: the same commit, the upload pack recorded, and the sha256 checked before the consumer checks', () => {
     expect(needsOf(verify)).toEqual(['pack']);
     const checkout = verify.steps.find((s) => action(s) === 'actions/checkout');
     expect(checkout.with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
+    const download = stepNamed(verify, 'Download the tarball');
+    expect(download).toEqual(DOWNLOAD_STEP);
     const sha = stepNamed(verify, 'Check it is the tarball pack built');
     expect(sha.env).toEqual(PACK_OUTPUTS);
     expect(linesOf(sha)).toEqual(SHA_CHECK);
@@ -256,6 +360,7 @@ describe.each(PACKAGES)('publish-%s.yml', (name) => {
     expect(consumer.run.trim()).toMatch(
       /^node tooling\/publish-guard\/bin\/publish-guard\.mjs check --cwd [\w./-]+ --tarball "\$RUNNER_TEMP\/tarball\/\$FILENAME"$/,
     );
+    expect(verify.steps.indexOf(download)).toBeLessThan(verify.steps.indexOf(sha));
     expect(verify.steps.indexOf(sha)).toBeLessThan(verify.steps.indexOf(consumer));
   });
 });
