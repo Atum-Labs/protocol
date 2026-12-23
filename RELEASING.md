@@ -5,7 +5,8 @@
 refuses any other branch, or a changelog that does not match the version.
 
 **Dry run** is ticked by default: the run builds and checks everything and publishes nothing.
-Untick it only for the publish itself, after a dry run of the same commit has passed.
+Untick it only for the publish itself, after a dry run of the same commit has passed. A dry
+run proves the build and the checks, not the npm sign-in or provenance: only the publish does.
 
 ## Release candidate (a test build)
 

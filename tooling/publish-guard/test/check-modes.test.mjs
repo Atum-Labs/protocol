@@ -95,6 +95,21 @@ describe('checkPublishable skipConsumer', () => {
     expect(existsSync(join(root, 'atum-labs-fixture-1.0.0.tgz'))).toBe(false);
   });
 
+  it('still runs the build checks: a sibling runtime dependency fails it', () => {
+    const { root } = builtPackage({ dependencies: { '@atum-labs/sibling': 'workspace:*' } });
+    const { exec } = recorder();
+    const io = capture();
+    const ok = checkPublishable({
+      pkgRoot: root,
+      consumer: CONSUMER,
+      skipConsumer: true,
+      exec,
+      ...io,
+    });
+    expect(ok).toBe(false);
+    expect(io.out.error.join('\n')).toMatch(/in dependencies[\s\S]*@atum-labs\/sibling/);
+  });
+
   it('still fails a tarball that lacks a required file', () => {
     const { root } = builtPackage();
     const { exec } = recorder();
@@ -135,34 +150,47 @@ describe('checkPublishable tarball', () => {
   it('checks the tarball as published: its own name and version, no workspace build needed', () => {
     const { root } = builtPackage();
     const published = {
-      name: '@atumlabs/fixture',
+      name: '@atumlabs/fixture-relabelled',
       version: '2.0.0-rc.1',
       main: 'dist/index.js',
       license: 'Apache-2.0',
       bin: { 'fixture-cli': 'dist/index.js' },
     };
     const tgz = packTarball(root, join(tempDir(), 'relabelled.tgz'), { manifest: published });
+    // A checkout without a build: only the config's documentation snippet, which imports the
+    // documented name, not the relabelled one.
+    const checkout = tempDir();
+    writeFile(checkout, 'docs-snippet.ts', `import { thing } from '@atumlabs/fixture';\nthing;\n`);
     let consumerSource;
+    let snippetSource;
     const { exec, calls } = recorder({
       tsc: (cwd) => {
         consumerSource = readFileSync(join(cwd, 'consumer.ts'), 'utf8');
+        snippetSource = readFileSync(join(cwd, 'snippets-0.ts'), 'utf8');
         return '';
       },
       binVersion: '2.0.0-rc.1',
     });
     const io = capture();
     const ok = checkPublishable({
-      pkgRoot: tempDir(),
-      consumer: CONSUMER,
+      pkgRoot: checkout,
+      consumer: {
+        ...CONSUMER,
+        snippetFiles: ['docs-snippet.ts'],
+        selfSpecifierAliases: ['@atumlabs/fixture'],
+      },
       tarball: tgz,
       exec,
       ...io,
     });
     expect(io.out.error).toEqual([]);
     expect(ok).toBe(true);
-    expect(consumerSource).toContain(`from '@atumlabs/fixture'`);
+    expect(consumerSource).toContain(`from '@atumlabs/fixture-relabelled'`);
+    expect(snippetSource).toContain(`from '@atumlabs/fixture-relabelled'`);
     expect(calls.some((c) => c.name === 'fixture-cli')).toBe(true);
-    expect(io.out.log.join('\n')).toMatch(/@atumlabs\/fixture@2\.0\.0-rc\.1 is publishable/);
+    expect(io.out.log.join('\n')).toMatch(
+      /@atumlabs\/fixture-relabelled@2\.0\.0-rc\.1 is publishable/,
+    );
   });
 
   it('fails a tarball that lacks a required file', () => {
@@ -262,6 +290,17 @@ describe('publish-guard check (CLI)', () => {
     );
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/cannot be combined/);
+  });
+
+  it('passes --tarball through: reads the given tarball instead of packing the checkout', () => {
+    const root = withConfig();
+    const r = spawnSync(
+      process.execPath,
+      [BIN, 'check', '--cwd', root, '--tarball', join(tempDir(), 'absent.tgz')],
+      { encoding: 'utf8' },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/could not read package\/package\.json from .*absent\.tgz/);
   });
 
   it('passes --skip-consumer through: packs with the real npm and installs nothing', () => {

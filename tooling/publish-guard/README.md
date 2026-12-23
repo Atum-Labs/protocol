@@ -180,7 +180,8 @@ the step that builds and packs installs nothing from the registry:
 - `check --tarball <tgz>` runs checks 5–8 on a tarball that is already packed, as
   it will be published: name and version come from the tarball's own
   `package.json`. It needs no build and no workspace install (the guard imports
-  only Node.js built-ins), and it leaves the tarball in place.
+  only Node.js built-ins), but it reads the package's config and documentation
+  snippets from `--cwd`, so it runs in a checkout. It leaves the tarball in place.
 
 A tarball is ready to publish only when both have passed. The two flags cannot be
 combined. The package shims accept `--skip-consumer`.

@@ -77,12 +77,12 @@ on:
         type: boolean
         default: true
 
-# One publish per (package, ref) at a time. Two dispatches started
-# close together would otherwise both pass the "does this version already exist?"
-# check before either publishes; the second then fails on the now-live version.
+# One run per (package, ref, mode) at a time: a new dispatch queues behind the
+# running one. Publishes and dry runs queue apart, because GitHub keeps only the
+# newest pending run of a group: a dry run must never replace a queued publish.
 # Never cancel a publish mid-flight — queue the next run instead.
 concurrency:
-  group: publish-${{ github.event.inputs.package_name || 'x402-atum-escrow' }}-${{ github.ref }}
+  group: publish-${{ github.event.inputs.package_name || 'x402-atum-escrow' }}-${{ github.ref }}-${{ github.event.inputs.dry_run == 'false' && 'publish' || 'dry-run' }}
   cancel-in-progress: false
 
 # Baseline is read-only. Each job widens only what it needs.
@@ -132,11 +132,12 @@ jobs:
           fi
           echo "inputs ok: ${SCOPE}/${PACKAGE_NAME} ($ACCESS)"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      # No dependency cache: what ships is built only from packages downloaded and
+      # checked against the lockfile's integrity hashes in this job.
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-          cache: pnpm
       # Before install, so a refused release builds nothing.
       - name: Check the branch, dist-tag and release notes
         working-directory: .
@@ -153,9 +154,13 @@ jobs:
         working-directory: .
         run: pnpm --filter "@atum-labs/x402-atum-escrow..." run build
       # The consumer checks install packages, so they run in the verify job, on the
-      # tarball packed below.
+      # tarball packed below. npm runs offline with an empty cache here and while
+      # packing, so any attempt to install fails the job.
       - name: Verify it bundles without workspace siblings
         working-directory: .
+        env:
+          npm_config_offline: "true"
+          npm_config_cache: ${{ runner.temp }}/npm-offline-cache
         run: node schemas/apis/x402/v1/bindings/x402-atum-escrow/scripts/check-publishable.mjs --skip-consumer
       # Relabel after the build checks: they match the dist's self-references
       # against the workspace name. The dist bytes are name-independent, and verify
@@ -164,6 +169,9 @@ jobs:
         run: npm pkg set name="${SCOPE}/${PACKAGE_NAME}"
       - name: Pack the tarball
         id: pack
+        env:
+          npm_config_offline: "true"
+          npm_config_cache: ${{ runner.temp }}/npm-offline-cache
         run: |
           dest="$RUNNER_TEMP/tarball"
           mkdir -p "$dest"
@@ -233,6 +241,8 @@ jobs:
     needs: [pack, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     # Only the npm publish right. No checkout and no install: this job runs the
     # Node toolchain and the npm CLI it bundles, nothing else.
     permissions:
@@ -273,6 +283,7 @@ jobs:
             exit 1
           fi
       - name: Publish to npm (Trusted Publishing)
+        id: publish
         # Token-less publish via OIDC: the npm CLI authenticates with the workflow
         # id-token against the package's configured trusted publisher, so no
         # NPM_TOKEN is needed. pnpm does not perform the OIDC handshake, so this
@@ -289,17 +300,20 @@ jobs:
             npm publish "$tgz" --dry-run --access "$ACCESS" --ignore-scripts --tag "$DIST_TAG"
           elif [ "$ACCESS" = "public" ]; then
             npm publish "$tgz" --access public --provenance --ignore-scripts --tag "$DIST_TAG"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           else
             npm publish "$tgz" --access restricted --ignore-scripts --tag "$DIST_TAG"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 
   # Separate job so contents: write is isolated to the tag push and never in scope
   # while build tooling runs. It runs only this repo's code; nothing is installed.
-  # Runs after every successful publish, and never after a dry run.
+  # Runs after every real publish, and never after a dry run: the publish step
+  # reports published=true only once npm accepted the tarball.
   tag:
     name: Tag the release
     needs: publish
-    if: github.event.inputs.dry_run == 'false'
+    if: needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
