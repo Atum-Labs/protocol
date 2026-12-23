@@ -5,6 +5,7 @@ import {
   fulfillmentProgram,
   provider,
   expect,
+  expectUnauthorized,
   Keypair,
   PublicKey,
   createPaymentId,
@@ -1092,10 +1093,9 @@ describe("6. Fulfillment Proxy", () => {
       await fulfillmentProgram.methods
         .unpause()
         .accountsPartial({
-          pauser: pauserKeypair.publicKey,
+          defaultAdmin: provider.wallet.publicKey,
           protocolConfig,
         })
-        .signers([pauserKeypair])
         .rpc();
     });
 
@@ -1153,10 +1153,9 @@ describe("6. Fulfillment Proxy", () => {
       await fulfillmentProgram.methods
         .unpause()
         .accountsPartial({
-          pauser: pauserKeypair.publicKey,
+          defaultAdmin: provider.wallet.publicKey,
           protocolConfig,
         })
-        .signers([pauserKeypair])
         .rpc();
     });
 
@@ -1194,6 +1193,28 @@ describe("6. Fulfillment Proxy", () => {
         expect(err.error?.errorCode?.code).to.equal("AdminTransferNotReady");
       }
 
+      // A pending admin has no pause or unpause power.
+      await expectUnauthorized(
+        fulfillmentProgram.methods
+          .pause()
+          .accountsPartial({
+            pauser: secondaryAdminKeypair.publicKey,
+            protocolConfig,
+          })
+          .signers([secondaryAdminKeypair])
+          .rpc()
+      );
+      await expectUnauthorized(
+        fulfillmentProgram.methods
+          .unpause()
+          .accountsPartial({
+            defaultAdmin: secondaryAdminKeypair.publicKey,
+            protocolConfig,
+          })
+          .signers([secondaryAdminKeypair])
+          .rpc()
+      );
+
       await new Promise((resolve) => setTimeout(resolve, 2_000));
 
       await fulfillmentProgram.methods
@@ -1225,6 +1246,17 @@ describe("6. Fulfillment Proxy", () => {
       } catch (err: any) {
         expect(err.error?.errorCode?.code).to.equal("Unauthorized");
       }
+
+      // Old admin can no longer pause.
+      await expectUnauthorized(
+        fulfillmentProgram.methods
+          .pause()
+          .accountsPartial({
+            pauser: provider.wallet.publicKey,
+            protocolConfig,
+          })
+          .rpc()
+      );
 
       // New admin can change pauser.
       await fulfillmentProgram.methods

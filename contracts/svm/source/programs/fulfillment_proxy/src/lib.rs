@@ -58,7 +58,7 @@ pub mod fulfillment_proxy {
         instructions::protocol::pause(ctx)
     }
 
-    pub fn unpause(ctx: Context<PauseControl>) -> Result<()> {
+    pub fn unpause(ctx: Context<SetRoleKey>) -> Result<()> {
         instructions::protocol::unpause(ctx)
     }
 

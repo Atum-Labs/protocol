@@ -1046,6 +1046,9 @@
       "accounts": [
         {
           "name": "pauser",
+          "docs": [
+            "The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`."
+          ],
           "signer": true
         },
         {
@@ -2363,7 +2366,7 @@
       ],
       "accounts": [
         {
-          "name": "pauser",
+          "name": "default_admin",
           "signer": true
         },
         {
@@ -3518,7 +3521,7 @@
           {
             "name": "pauser",
             "docs": [
-              "Authority for pause/unpause operations"
+              "Can pause. Only default_admin can unpause"
             ],
             "type": "pubkey"
           },

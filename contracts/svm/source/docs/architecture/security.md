@@ -2,18 +2,30 @@
 
 ## Protocol Roles
 
-| Program           | Role                   | Holder        | Capabilities                         |
-| ----------------- | ---------------------- | ------------- | ------------------------------------ |
-| Escrow            | default_admin          | Multisig      | Rotate role keys, admin transfer     |
-| Escrow            | token_config_authority | Multisig      | Mint allowlist, fee config           |
-| Escrow            | treasurer              | Utila account | Fee recipient (no signing needed)    |
-| Escrow            | pauser                 | Hypernative   | Pause/unpause escrow operations      |
-| Fulfillment Proxy | default_admin          | Multisig      | Rotate pauser key, admin transfer    |
-| Fulfillment Proxy | pauser                 | Hypernative   | Pause/unpause fulfillment operations |
+| Program           | Role                   | Holder        | Capabilities                                      |
+| ----------------- | ---------------------- | ------------- | ------------------------------------------------- |
+| Escrow            | default_admin          | Multisig      | Rotate role keys, admin transfer, pause, unpause  |
+| Escrow            | token_config_authority | Multisig      | Mint allowlist, fee config                        |
+| Escrow            | treasurer              | Utila account | Fee recipient (no signing needed)                 |
+| Escrow            | pauser                 | Hypernative   | Pause escrow operations, cannot unpause           |
+| Fulfillment Proxy | default_admin          | Multisig      | Rotate pauser key, admin transfer, pause, unpause |
+| Fulfillment Proxy | pauser                 | Hypernative   | Pause fulfillment operations, cannot unpause      |
 
 Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1) verification.
 
 ## Pause Mechanism
+
+The pauser or default_admin can pause. Only default_admin can unpause, on both programs, so a
+compromised pauser cannot reopen operations during an incident.
+
+A compromised pauser can still pause again. To recover, default_admin sends `set_pauser` and then
+`unpause` in one transaction.
+
+The deployed v4 programs follow their own rule: there only the pauser can pause and unpause, and
+default_admin must rotate the pauser first.
+
+On mainnet, unpause depends on CORE-2121 (Squads signing path for mainnet admin operations). Once
+default_admin is the Squads vault, no script in this repo can sign an unpause until that ships.
 
 ### Escrow — Blocked When Paused
 
@@ -22,7 +34,7 @@ Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1
 
 ### Escrow — Allowed While Paused
 
-- initialize_protocol
+- initialize_protocol, pause, unpause
 - allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config, pin_mint_permanent_delegate
 - set_token_config_authority, set_treasurer, set_pauser
 - begin/accept/cancel_default_admin_transfer, set_default_admin_delay_seconds
