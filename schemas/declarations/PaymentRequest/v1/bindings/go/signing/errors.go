@@ -52,6 +52,11 @@ var (
 	// signature-level. (FQ names its equivalent ErrMalformedQuote; the
 	// PaymentRequest noun is "Request".)
 	ErrMalformedRequest = fmt.Errorf("%w: malformed payment request", ErrMalformedProof)
+
+	// ErrProofSignerMismatch: the signature given to PreparedPaymentRequest.Assemble was not made
+	// over its SigningInput by the account its verificationMethod names. The verifiers don't return
+	// it: they return the recovered signer for the caller to compare.
+	ErrProofSignerMismatch = fmt.Errorf("%w: proof signer/verificationMethod mismatch", ErrMalformedProof)
 )
 
 // ErrSignerChainMismatch: a verified ed25519 signer's did:pkh namespace or
