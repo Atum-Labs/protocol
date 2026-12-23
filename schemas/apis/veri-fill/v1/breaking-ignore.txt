@@ -112,9 +112,9 @@ POST /v1/refund added the new `tip712-secp256k1` enum value to the `fulfillment_
 # Routes for Atum's own services removed (2026-12-23) — POST /v1/signature-validity,
 # POST /v1/reserve-signature-validity and POST /v1/deposit-validity are no longer part of
 # this API, nor are their schemas, the paymentGatewayIdToken security scheme or the
-# Signatures and Deposits tags. They accepted only an Atum service's credentials, so no
-# integration could call them. The Go and TypeScript bindings drop the matching types,
-# constants and client methods.
+# Signatures and Deposits tags. They accepted only credentials issued to Atum's own
+# services, so no integration could call them. The Go and TypeScript bindings drop the
+# matching types, constants and client methods.
 POST /v1/signature-validity api path removed without deprecation
 POST /v1/reserve-signature-validity api path removed without deprecation
 POST /v1/deposit-validity api path removed without deprecation
