@@ -106,6 +106,9 @@ go doc -http .    # the whole module, rendered in a browser
   against the same frozen vector file, so a one-byte divergence fails CI.
 - **Definitions are versioned.** Messages and APIs carry an explicit version (`v1`, …), and each
   version constant is checked against its schema in CI.
+- **Only what participants call is added.** A new route goes into an API spec only when
+  integrators, settlers or other participants call it. Routes that only Atum's own services call
+  are not added.
 
 ## Contributing
 

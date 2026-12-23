@@ -96,12 +96,6 @@ type (
 	ReserveLocation = gen.ReserveLocation
 	// FulfillmentAuthorization re-exports [gen.FulfillmentAuthorization].
 	FulfillmentAuthorization = gen.FulfillmentAuthorization
-	// SignatureValidityRequest re-exports [gen.SignatureValidityRequest].
-	SignatureValidityRequest = gen.SignatureValidityRequest
-	// ReserveSignatureValidityRequest re-exports [gen.ReserveSignatureValidityRequest].
-	ReserveSignatureValidityRequest = gen.ReserveSignatureValidityRequest
-	// DepositValidityRequest re-exports [gen.DepositValidityRequest].
-	DepositValidityRequest = gen.DepositValidityRequest
 
 	// Response types
 
@@ -127,10 +121,6 @@ type (
 	PublicKeyResponse = gen.PublicKeyResponse
 	// PublicKeysResponse re-exports [gen.PublicKeysResponse].
 	PublicKeysResponse = gen.PublicKeysResponse
-	// SignatureValidityResponse re-exports [gen.SignatureValidityResponse].
-	SignatureValidityResponse = gen.SignatureValidityResponse
-	// DepositValidityResponse re-exports [gen.DepositValidityResponse].
-	DepositValidityResponse = gen.DepositValidityResponse
 
 	// Generated client (re-exported so consumers can build their own client without importing the gen subpackage)
 
@@ -146,15 +136,6 @@ type (
 	// VerdictSignatureScheme re-exports [gen.VerdictSignatureScheme].
 	VerdictSignatureScheme = gen.VerdictSignatureScheme
 
-	// Signature-validity enums
-
-	// SignatureValidityPath re-exports [gen.SignatureValidityPath].
-	SignatureValidityPath = gen.SignatureValidityPath
-	// SignatureValidityReason re-exports [gen.SignatureValidityReason].
-	SignatureValidityReason = gen.SignatureValidityReason
-	// DepositValidityReason re-exports [gen.DepositValidityReason].
-	DepositValidityReason = gen.DepositValidityReason
-
 	// Error enums
 
 	// VerifyFulfillmentResponseError re-exports [gen.VerifyFulfillmentResponseError].
@@ -168,12 +149,6 @@ type (
 	VerifyFulfillmentHTTPResponse = gen.VerifyFulfillmentHTTPResponse
 	// GenerateRefundSignatureHTTPResponse re-exports [gen.GenerateRefundSignatureHTTPResponse].
 	GenerateRefundSignatureHTTPResponse = gen.GenerateRefundSignatureHTTPResponse
-	// CheckSignatureValidityHTTPResponse re-exports [gen.CheckSignatureValidityHTTPResponse].
-	CheckSignatureValidityHTTPResponse = gen.CheckSignatureValidityHTTPResponse
-	// CheckReserveSignatureValidityHTTPResponse re-exports [gen.CheckReserveSignatureValidityHTTPResponse].
-	CheckReserveSignatureValidityHTTPResponse = gen.CheckReserveSignatureValidityHTTPResponse
-	// CheckDepositValidityHTTPResponse re-exports [gen.CheckDepositValidityHTTPResponse].
-	CheckDepositValidityHTTPResponse = gen.CheckDepositValidityHTTPResponse
 	// GetHealthHTTPResponse re-exports [gen.GetHealthHTTPResponse].
 	GetHealthHTTPResponse = gen.GetHealthHTTPResponse
 
@@ -230,30 +205,6 @@ const (
 	VerdictSignatureSchemeEip712Secp256k1 = gen.VerdictSignatureSchemeEip712Secp256k1
 	VerdictSignatureSchemeTip712Secp256k1 = gen.VerdictSignatureSchemeTip712Secp256k1
 	VerdictSignatureSchemeEd25519Raw      = gen.VerdictSignatureSchemeEd25519Raw
-
-	// SignatureValidityPath values: the branch of the verifying contract's rule (Permit2 or the
-	// escrow) a verdict was reached on.
-	SignatureValidityPathEoa      = gen.SignatureValidityPathEoa
-	SignatureValidityPathContract = gen.SignatureValidityPathContract
-	SignatureValidityPathNone     = gen.SignatureValidityPathNone
-
-	// SignatureValidityReason values. The two rejections and Malformed are refusals: Unverifiable
-	// and UnsupportedChain say veri-fill could not answer, and an unlisted value is no refusal either.
-	SignatureValidityReasonVerified                  = gen.SignatureValidityReasonVerified
-	SignatureValidityReasonSignerMismatch            = gen.SignatureValidityReasonSignerMismatch
-	SignatureValidityReasonContractSignatureRejected = gen.SignatureValidityReasonContractSignatureRejected
-	SignatureValidityReasonSignatureUnverifiable     = gen.SignatureValidityReasonSignatureUnverifiable
-	SignatureValidityReasonUnsupportedChain          = gen.SignatureValidityReasonUnsupportedChain
-	SignatureValidityReasonMalformed                 = gen.SignatureValidityReasonMalformed
-
-	// DepositValidityReason values. Only Verified shows the deposit is there; every other value,
-	// listed or not, does not.
-	DepositValidityReasonVerified            = gen.DepositValidityReasonVerified
-	DepositValidityReasonDepositMissing      = gen.DepositValidityReasonDepositMissing
-	DepositValidityReasonDepositMismatch     = gen.DepositValidityReasonDepositMismatch
-	DepositValidityReasonDepositUnverifiable = gen.DepositValidityReasonDepositUnverifiable
-	DepositValidityReasonUnsupportedChain    = gen.DepositValidityReasonUnsupportedChain
-	DepositValidityReasonMalformed           = gen.DepositValidityReasonMalformed
 
 	// HealthResponseStatus values
 	HealthResponseStatusHealthy   = gen.HealthResponseStatusHealthy
