@@ -206,9 +206,9 @@ pub struct Release<'info> {
     /// CHECK: Validated to match deposit.depositor
     #[account(address = deposit.depositor)]
     pub depositor: UncheckedAccount<'info>,
-    /// Depositor ATA used to return surplus tokens. Checked by address in the handler and created if
-    /// missing. Not typed as a token account: a classic SPL owner change by the depositor would
-    /// otherwise fail account validation and block the release.
+    /// Depositor ATA used to return surplus tokens. Checked by address in the handler, and created if
+    /// missing only when there is a surplus. Not typed as a token account: a classic SPL owner change
+    /// by the depositor would otherwise fail account validation and block the release.
     /// CHECK: Address checked against the depositor's ATA in `prepare_depositor_ata`.
     #[account(mut)]
     pub depositor_ata: UncheckedAccount<'info>,
@@ -262,8 +262,8 @@ pub struct Refund<'info> {
     /// CHECK: Depositor is validated via deposit.depositor constraint
     #[account(address = deposit.depositor)]
     pub depositor: UncheckedAccount<'info>,
-    /// Depositor's ATA, created if missing to prevent stuck funds. Checked by address in the
-    /// handler, for the same reason as in `Release`.
+    /// Depositor's ATA, created if missing only when the escrow holds a balance to return. Checked by
+    /// address in the handler, for the same reason as in `Release`.
     /// CHECK: Address checked against the depositor's ATA in `prepare_depositor_ata`.
     #[account(mut)]
     pub depositor_ata: UncheckedAccount<'info>,
@@ -281,8 +281,8 @@ pub struct Refund<'info> {
     pub memo_program: Program<'info, Memo>,
 }
 
-// Checks `depositor_ata` is the depositor's ATA and creates it when missing. The address is the check,
-// not the token owner, which a depositor can reassign on a classic SPL account.
+// Checks `depositor_ata` is the depositor's ATA by address, not by token owner, which a depositor can
+// reassign on a classic SPL account. Creates it when missing, only if there is an `amount` to return.
 #[allow(clippy::too_many_arguments)]
 fn prepare_depositor_ata<'info>(
     depositor_ata: &UncheckedAccount<'info>,
@@ -292,6 +292,7 @@ fn prepare_depositor_ata<'info>(
     token_program: &Interface<'info, TokenInterface>,
     associated_token_program: &Program<'info, AssociatedToken>,
     system_program: &Program<'info, System>,
+    amount: u64,
 ) -> Result<()> {
     let expected =
         get_associated_token_address_with_program_id(depositor.key, &mint.key(), token_program.key);
@@ -300,6 +301,9 @@ fn prepare_depositor_ata<'info>(
         expected,
         ErrorCode::InvalidDepositorAta
     );
+    if amount == 0 {
+        return Ok(());
+    }
     if depositor_ata.owner == &System::id() {
         associated_token::create(CpiContext::new(
             associated_token_program.to_account_info(),
@@ -661,6 +665,13 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
         &expected_message,
     )?;
 
+    // 3. Exact settlement calculation
+    let settlement = compute_release_settlement(
+        ctx.accounts.escrow_ata.amount,
+        deposit.amount,
+        deposit.fee_amount,
+    )?;
+
     prepare_depositor_ata(
         &ctx.accounts.depositor_ata,
         &ctx.accounts.depositor,
@@ -669,13 +680,7 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
         &ctx.accounts.token_program,
         &ctx.accounts.associated_token_program,
         &ctx.accounts.system_program,
-    )?;
-
-    // 3. Exact settlement calculation
-    let settlement = compute_release_settlement(
-        ctx.accounts.escrow_ata.amount,
-        deposit.amount,
-        deposit.fee_amount,
+        settlement.surplus_amount,
     )?;
 
     // 4. Build signer seeds for PDA
@@ -795,6 +800,7 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
         &ctx.accounts.token_program,
         &ctx.accounts.associated_token_program,
         &ctx.accounts.system_program,
+        ctx.accounts.escrow_ata.amount,
     )?;
 
     // 3. Transfer and Closure

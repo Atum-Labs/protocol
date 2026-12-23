@@ -23,7 +23,7 @@
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 14    |
 | `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 15    |
-| `12_token2022_integration.ts`      | Token-2022 support                 | 19    |
+| `12_token2022_integration.ts`      | Token-2022 support                 | 23    |
 | `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
@@ -279,7 +279,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.13b | Reject premature admin transfer (delay > 0) |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (22 tests)
+### 12. Token-2022 Integration (23 tests)
 
 | Test  | Description                                                          |
 | ----- | -------------------------------------------------------------------- |
@@ -293,6 +293,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.8  | Depositor ATA requiring memos gets the surplus and refund            |
 | 12.9  | Frozen depositor ATA: payout lands, surplus to the treasury          |
 | 12.10 | Reassigned classic depositor ATA does not block settlement           |
+| 12.10b | Closed depositor ATA created only when tokens go to it              |
 | 12.11 | Hooked mint with a permanent delegate releases and refunds           |
 | 12.12 | Permanent delegate pinned, rotation stops deposits, re-pin           |
 | 12.13 | NonTransferable mint rejected on allowMint                           |
