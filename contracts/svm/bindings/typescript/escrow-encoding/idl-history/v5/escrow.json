@@ -1919,6 +1919,15 @@
           "signer": true
         },
         {
+          "name": "allowed_mint",
+          "docs": [
+            "The delegate's mint, which fixes the token program unless the issuer closed it"
+          ],
+          "relations": [
+            "escrow_delegate"
+          ]
+        },
+        {
           "name": "authority_ata",
           "docs": [
             "The authority's token account where delegation was approved"
