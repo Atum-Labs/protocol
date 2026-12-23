@@ -147,9 +147,9 @@ POST /v1/payments/quote-requests the request property `fulfillment_verifier` bec
 # responses share one status vocabulary, so the values are declared on all three.
 #
 # `refunded` is terminal and `refund_available` is not: its funds are still in escrow until the
-# refund lands or a late delivery is paid. A caller that tests only for `completed` or `failed`
-# keeps polling a refunded payment until its own budget runs out, so callers need the new values
-# before the gateway serves them.
+# refund lands. A caller that tests only for `completed` or `failed` keeps polling a refunded
+# payment until its own budget runs out, so callers need the new values before the gateway serves
+# them.
 POST /v1/payments added the new `refund_available` enum value to the `status` response property for the response status `200`
 POST /v1/payments added the new `refunded` enum value to the `status` response property for the response status `200`
 POST /v1/payments added the new `refunding` enum value to the `status` response property for the response status `200`

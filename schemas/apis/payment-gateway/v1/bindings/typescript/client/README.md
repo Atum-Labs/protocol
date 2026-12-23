@@ -195,14 +195,14 @@ send-payment --submit <file> [options]
 runs the next step only for a final payment. If a payout on chain is enough for you,
 treat `5` as success too:
 
-| Code | Meaning                                                                                                |
-| ---- | ------------------------------------------------------------------------------------------------------ |
-| `0`  | `completed` — settled and final                                                                        |
-| `2`  | `pending` or `refunding` — accepted, no result yet                                                     |
-| `3`  | `failed` or `refunded` — terminal; a fresh attempt needs a new `--request-id`                          |
-| `4`  | `refund_available` — not delivered, funds still in escrow; submit `refund_signature`, do not pay again |
-| `5`  | `finalizing` — paid on chain, not yet final; normally becomes `completed`                              |
-| `1`  | no outcome obtained (rejected, gateway unreachable, bad arguments)                                     |
+| Code | Meaning                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| `0`  | `completed` — settled and final                                                                                |
+| `2`  | `pending` or `refunding` — accepted, no result yet                                                             |
+| `3`  | `failed` or `refunded` — terminal; a fresh attempt needs a new `--request-id`                                  |
+| `4`  | `refund_available` — not delivered in time, funds still in escrow; submit `refund_signature`, do not pay again |
+| `5`  | `finalizing` — paid on chain, not yet final; normally becomes `completed`                                      |
+| `1`  | no outcome obtained (rejected, gateway unreachable, bad arguments)                                             |
 
 On `2`, follow the payment with **`payment-status <payment_id>`** — the id is in the
 output — or use `--wait` to have `send-payment` do it for you. Re-running
@@ -604,12 +604,13 @@ async function sendPayment() {
         console.error('Failed:', response.error?.code, response.error?.message);
         break;
       case 'refunded':
-        // Terminal and not delivered, so a fresh attempt needs a NEW id.
+        // Terminal: the funds were returned, so a fresh attempt needs a NEW id.
         console.error('Refunded:', response.payment_id);
         break;
       case 'refund_available':
-        // Not delivered and the funds are still in escrow. getPaymentStatus(payment_id) returns
-        // refund_signature, which returns them. Do not pay again until it is refunded.
+        // Not delivered in time and the funds are still in escrow. getPaymentStatus(payment_id)
+        // returns refund_signature, which returns them. Do not pay again until the refund has
+        // landed: its transaction is final on the source chain, or the status is refunded.
         console.error('Refund available:', response.payment_id);
         break;
       default:
@@ -653,8 +654,8 @@ it is what you need to find the payment again.
 | `completed`        | Delivered and final                                                                                                                                                                                                          |
 | `failed`           | Did not settle                                                                                                                                                                                                               |
 | `refunding`        | Not delivered, the escrowed funds are being returned. Not final                                                                                                                                                              |
-| `refund_available` | Not delivered, funds still in escrow. `getPaymentStatus` returns `refund_signature`, which you submit to the source escrow to return them. Not final: it becomes `refunded` once the refund lands, never `completed` |
-| `refunded`         | Not delivered, your funds were returned                                                                                                                                                                                      |
+| `refund_available` | Not delivered in time, funds still in escrow. `getPaymentStatus` returns `refund_signature`, which you submit to the source escrow to return them. Not final: it becomes `refunded` once the refund lands, never `completed` |
+| `refunded`         | Not delivered in time, your funds were returned. A late delivery may have paid the recipient as well                                                                                                                         |
 
 On the three refund statuses `refund_reason` says why the settler gave up, when it said. Act on
 `status`, not on `refund_reason.retry_classification`.

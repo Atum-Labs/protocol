@@ -34,7 +34,7 @@ export const EXIT_PENDING = 2;
 export const EXIT_TERMINAL_FAILURE = 3;
 
 /**
- * Not delivered, and the refund is authorized but not submitted. The funds are still in escrow:
+ * Not delivered in time, and the refund is authorized but not submitted. The funds are still in escrow:
  * submit the refund signature, and do not pay again under a new request id.
  */
 export const EXIT_REFUND_AVAILABLE = 4;
@@ -124,9 +124,10 @@ export function describePaymentOutcome(input: PaymentOutcomeInput): PaymentOutco
     return {
       exitCode: EXIT_TERMINAL_FAILURE,
       summary:
-        `${status}: ${payment} was not delivered and your funds were returned from escrow. This ` +
+        `${status}: ${payment} was not delivered in time and your funds were returned from escrow. This ` +
         `is final — re-submitting ${requestId ? `request id ${requestId}` : 'the same request id'} ` +
-        `returns this same payment, so a fresh attempt needs a NEW request id.`,
+        `returns this same payment, so a fresh attempt needs a NEW request id. If the settler ` +
+        `delivered after the refund was authorized, the recipient may have been paid as well.`,
     };
   }
 
@@ -134,10 +135,10 @@ export function describePaymentOutcome(input: PaymentOutcomeInput): PaymentOutco
     return {
       exitCode: EXIT_REFUND_AVAILABLE,
       summary:
-        `${status}: ${payment} was not delivered and its funds are still in escrow. Read ` +
+        `${status}: ${payment} was not delivered in time and its funds are still in escrow. Read ` +
         `refund_signature from its status and submit it to the source escrow to return them. Do ` +
-        `not pay again under a different request id until it is refunded — the funds stay in ` +
-        `escrow until the refund lands.`,
+        `not pay again under a different request id until the refund has landed: the refund ` +
+        `transaction is final on the source chain, or the status is refunded.`,
     };
   }
 

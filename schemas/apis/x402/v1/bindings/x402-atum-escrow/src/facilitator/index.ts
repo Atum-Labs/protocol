@@ -74,9 +74,10 @@ type PaymentRequestView = PaymentRequest &
  * How far a submitted payment has got, as the gateway reports it. Mirrors the
  * `status` field of the gateway's payment API.
  *
- * A pending payment is waited on and re-submitted only under the SAME idempotency key; a failed
- * one keeps resolving to the same payment, so a new attempt needs a NEW key. `finalizing` means
- * the payout is on chain but not yet final; whether that counts as settled is
+ * A pending payment is waited on and re-submitted only under the SAME idempotency key, except
+ * `refund_available`, which is resolved by submitting its refund; a failed one keeps resolving to
+ * the same payment, so a new attempt needs a NEW key. `finalizing` means the payout is on chain
+ * but not yet final; whether that counts as settled is
  * {@link AtumEscrowFacilitatorConfig.settleAt}. `refunding` and `refund_available` are treated as
  * pending: on `refund_available` the funds are still in escrow until someone submits the refund
  * signature, and it then becomes `refunded`, never `completed`. `refunded` is terminal like `failed`.
@@ -782,12 +783,9 @@ export class AtumEscrowFacilitatorScheme implements SchemeNetworkFacilitator {
           ? 'the payment reached a terminal state without settling; re-submitting it under the ' +
             'same idempotency key resolves to this same payment, so a fresh attempt ' +
             'needs a NEW idempotency key'
-          : PENDING_MESSAGE +
-            missingPayoutNote(result) +
-            (result.status === 'refund_available'
-              ? '. It was not delivered and its deposit is still in escrow: read refund_signature ' +
-                "from the payment's status and submit it to the source escrow to return the funds"
-              : ''),
+          : result.status === 'refund_available'
+            ? REFUND_AVAILABLE_MESSAGE
+            : PENDING_MESSAGE + missingPayoutNote(result),
         extensions: {
           atum: {
             paymentId: result.payment_id,
@@ -828,6 +826,13 @@ const PENDING_MESSAGE =
   'the payment was accepted by the Atum network and is still settling; re-attempt the ' +
   'purchase under the SAME idempotency key to collect the result — that resolves to this ' +
   'same payment and costs nothing. Do not pay again under a new key';
+
+// Re-attempting a refund_available payment resolves onto it again and never yields a receipt.
+const REFUND_AVAILABLE_MESSAGE =
+  'the payment was not delivered in time and its deposit is still in escrow: read ' +
+  "refund_signature from the payment's status and submit it to the source escrow to return the " +
+  'funds. Do not pay again under a new key until the refund has landed: the refund transaction ' +
+  'is final on the source chain, or the status is refunded';
 
 /**
  * The payout, the payment it belongs to, and how far it has got, or undefined until the gateway

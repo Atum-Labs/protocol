@@ -276,7 +276,7 @@ describe('submitAndReport', () => {
       submit: response(),
       statuses: [
         { status: 'refund_available' } as GetPaymentStatusResponse,
-        { status: 'completed' } as GetPaymentStatusResponse,
+        { status: 'refunded' } as GetPaymentStatusResponse,
       ],
     });
     const s = sinks();

@@ -800,6 +800,11 @@ describe('verify — settlement did not produce a receipt', () => {
       expect((err as Error).message.includes('refund_signature')).toBe(
         state === 'refund_available',
       );
+      // A refund_available payment has no result to collect: re-attempting resolves onto it again.
+      expect((err as Error).message.includes('collect the result')).toBe(state === 'refunding');
+      expect((err as Error).message.includes('until the refund has landed')).toBe(
+        state === 'refund_available',
+      );
     },
   );
 

@@ -1908,16 +1908,19 @@ components:
         - `refunding`: the settler will not deliver this payment and your funds are being
           returned from escrow. NOT FINAL: it becomes `refund_available` or `refunded`, and it
           can still become `completed` or `failed`.
-        - `refund_available`: the settler did not deliver and the refund is authorized for you
-          to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which you
-          submit to the source escrow to return your funds. The other responses report this
+        - `refund_available`: the settler did not deliver in time and the refund is authorized
+          for you to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which
+          you submit to the source escrow to return your funds. The other responses report this
           status without the signature. NOT FINAL: the funds stay in escrow until the refund lands,
           and it then becomes `refunded`. It never becomes `completed`, even if the settler
-          delivers late. Do not pay again while it is `refund_available`.
+          delivers late. Do not pay again until the refund has landed: the refund transaction is
+          final on the source chain, or the status is `refunded`.
         - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
-          the refund transaction, when it is known. On Solana, GET /v1/payments/{paymentId}/status
-          may also return `refunded_amount`, how much came back, and `refund_partial`, whether
-          that was less than the deposit. The other responses report this status without them.
+          the refund transaction, when it is known. If the settler delivered after the refund was
+          authorized, the recipient may have been paid as well. On Solana,
+          GET /v1/payments/{paymentId}/status may also return `refunded_amount`, how much came
+          back, and `refund_partial`, whether that was less than the deposit. The other responses
+          report this status without them.
 
         `completed`, `failed` and `refunded` are final and will not change afterwards.
         `pending`, `finalizing`, `refunding` and `refund_available` will.

@@ -776,6 +776,11 @@ describe('AtumEscrowFacilitatorScheme', () => {
       const res = await makeFacilitator(submitter).settle(payload, requirement);
       expect(res.errorReason).toBe(SETTLEMENT_PENDING);
       expect(res.errorMessage?.includes('refund_signature')).toBe(state === 'refund_available');
+      // A refund_available payment has no result to collect: re-attempting resolves onto it again.
+      expect(res.errorMessage?.includes('collect the result')).toBe(state === 'refunding');
+      expect(res.errorMessage?.includes('until the refund has landed')).toBe(
+        state === 'refund_available',
+      );
       expect(atumExtension(res)).toMatchObject({ paymentId, state });
     },
   );

@@ -78,6 +78,7 @@ describe('describePaymentOutcome', () => {
     const { summary } = describePaymentOutcome({ ...base, status: 'refunded' });
     expect(summary).toMatch(/NEW request id/);
     expect(summary).not.toMatch(/still settling/);
+    expect(summary).toMatch(/recipient may have been paid as well/);
   });
 
   it('gives refund_available its own exit code and points at the refund signature', () => {
@@ -88,6 +89,7 @@ describe('describePaymentOutcome', () => {
     expect(new Set([EXIT_TERMINAL_FAILURE, EXIT_PENDING]).has(exitCode)).toBe(false);
     expect(summary).toContain('refund_signature');
     expect(summary).toMatch(/Do not pay again/);
+    expect(summary).toMatch(/until the refund has landed/);
   });
 
   it('includes the recorded failure code when there is one', () => {
