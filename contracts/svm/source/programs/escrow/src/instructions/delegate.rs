@@ -3,7 +3,7 @@ use crate::errors::ErrorCode;
 use crate::events::{DelegateRenounced, DelegateRevoked};
 use crate::state::{EscrowDelegate, MintFeeConfig, ProtocolConfig};
 use crate::utils::mint::approval_is_revocable;
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, Ids};
 use anchor_spl::{
     associated_token::AssociatedToken,
     token_interface::{self as token, ApproveChecked, Mint, TokenAccount, TokenInterface},
@@ -69,11 +69,20 @@ pub struct RevokeDelegate<'info> {
             escrow_delegate.authority.as_ref(),
             escrow_delegate.allowed_mint.as_ref(),
         ],
-        bump
+        bump,
+        has_one = allowed_mint
     )]
     pub escrow_delegate: Account<'info, EscrowDelegate>,
     #[account(address = escrow_delegate.authority)]
     pub authority: Signer<'info>,
+    /// The delegate's mint, which fixes the token program unless the issuer closed it
+    /// CHECK: Address and owner only, so a closed mint cannot block closing the record
+    #[account(
+        constraint = allowed_mint.owner == token_program.key
+            || !TokenInterface::ids().contains(allowed_mint.owner)
+            @ anchor_lang::error::ErrorCode::ConstraintMintTokenProgram
+    )]
+    pub allowed_mint: UncheckedAccount<'info>,
     /// The authority's token account where delegation was approved
     /// CHECK: Address only, so a frozen, closed or reassigned account cannot block closing the record
     #[account(

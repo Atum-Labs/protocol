@@ -207,7 +207,8 @@ is independent, ensuring funds are never locked.
 **Withdrawing a delegate**: closing the `EscrowDelegate` record is what stops deposits, so
 `revoke_delegate` closes it even when the token account is frozen, closed or reassigned. The token
 approval is cleared only when the token program would accept the revoke and the approval belongs to
-this delegate.
+this delegate. While the mint exists, a `token_program` that does not own it is refused, so a wrong one
+cannot close the record and leave the approval.
 
 ## State Management
 

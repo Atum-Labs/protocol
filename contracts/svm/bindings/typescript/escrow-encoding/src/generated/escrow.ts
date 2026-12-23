@@ -1925,6 +1925,15 @@ export type Escrow = {
           "signer": true
         },
         {
+          "name": "allowedMint",
+          "docs": [
+            "The delegate's mint, which fixes the token program unless the issuer closed it"
+          ],
+          "relations": [
+            "escrowDelegate"
+          ]
+        },
+        {
           "name": "authorityAta",
           "docs": [
             "The authority's token account where delegation was approved"

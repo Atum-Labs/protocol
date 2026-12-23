@@ -42,6 +42,8 @@ import {
 import {
   AuthorityType,
   ExtensionType,
+  burn,
+  closeAccount,
   createEnableRequiredMemoTransfersInstruction,
   createReallocateInstruction,
   createSetTransferFeeInstruction,
@@ -1752,4 +1754,196 @@ describe("12 Token-2022 Integration", () => {
       expect(cleared.delegatedAmount.toString()).to.equal("0");
     });
   }
+
+  interface RevocableDelegate {
+    owner: Keypair;
+    delegate: PublicKey;
+    approval: () => Promise<{ delegate: string | undefined; amount: string }>;
+  }
+
+  // Creates a delegate for a new wallet, whose empty token account is created with it.
+  async function createDelegateFor(
+    mint: PublicKey,
+    tokenProgram: PublicKey
+  ): Promise<RevocableDelegate> {
+    const owner = await generateFundedKeypair();
+    const [delegate] = PublicKey.findProgramAddressSync(
+      [ESCROW_DELEGATE_SEED, owner.publicKey.toBuffer(), mint.toBuffer()],
+      escrowProgram.programId
+    );
+    const authorityAta = await getAssociatedTokenAddress(
+      mint,
+      owner.publicKey,
+      false,
+      tokenProgram
+    );
+    await escrowProgram.methods
+      .createDelegate(
+        Keypair.generate().publicKey,
+        DELEGATE_CAPACITY,
+        MAX_TRANSFER_SIZE,
+        new anchor.BN(Math.floor(Date.now() / 1000) + 3600)
+      )
+      .accountsPartial({
+        protocolConfig,
+        authority: owner.publicKey,
+        escrowDelegate: delegate,
+        authorityAta,
+        mint,
+        payer: owner.publicKey,
+        tokenProgram,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+    const approval = async () => {
+      const account = await getAccount(
+        provider.connection,
+        authorityAta,
+        undefined,
+        tokenProgram
+      );
+      return {
+        delegate: account.delegate?.toBase58(),
+        amount: account.delegatedAmount.toString(),
+      };
+    };
+    return { owner, delegate, approval };
+  }
+
+  // Revokes with the token account address `tokenProgram` derives, as a client that picked it would.
+  async function revokeWith(
+    { owner, delegate }: RevocableDelegate,
+    mint: PublicKey,
+    tokenProgram: PublicKey,
+    allowedMint = mint
+  ) {
+    await escrowProgram.methods
+      .revokeDelegate()
+      .accountsPartial({
+        protocolConfig,
+        escrowDelegate: delegate,
+        authority: owner.publicKey,
+        allowedMint,
+        authorityAta: await getAssociatedTokenAddress(
+          mint,
+          owner.publicKey,
+          false,
+          tokenProgram
+        ),
+        payer: owner.publicKey,
+        tokenProgram,
+      })
+      .signers([owner])
+      .rpc();
+  }
+
+  for (const [name, tokenProgram, wrongProgram] of [
+    ["classic", TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID],
+    ["Token-2022", TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID],
+  ] as const) {
+    it(`12.18 revoke refuses the token program that does not own the ${name} mint`, async () => {
+      const { mint } = tokenProgram.equals(TOKEN_PROGRAM_ID)
+        ? await setupMintAndFund()
+        : await setupToken2022MintAndFund(
+            escrowProgram,
+            provider,
+            provider.wallet.payer as Keypair
+          );
+      const created = await createDelegateFor(mint, tokenProgram);
+
+      // Naming another mint does not get around the check.
+      for (const [allowedMint, code, origin] of [
+        [mint, "ConstraintMintTokenProgram", "allowed_mint"],
+        [Keypair.generate().publicKey, "ConstraintHasOne", "escrow_delegate"],
+      ] as const) {
+        let error: any;
+        try {
+          await revokeWith(created, mint, wrongProgram, allowedMint);
+        } catch (err: any) {
+          error = err;
+        }
+        expect(error?.error?.errorCode?.code, String(error)).to.equal(code);
+        expect(error.error.origin).to.equal(origin);
+        expect(
+          await provider.connection.getAccountInfo(created.delegate)
+        ).to.not.equal(null);
+        expect(await created.approval()).to.deep.equal({
+          delegate: created.delegate.toBase58(),
+          amount: DELEGATE_CAPACITY.toString(),
+        });
+      }
+
+      await revokeWith(created, mint, tokenProgram);
+      expect(
+        await provider.connection.getAccountInfo(created.delegate)
+      ).to.equal(null);
+      expect(await created.approval()).to.deep.equal({
+        delegate: undefined,
+        amount: "0",
+      });
+    });
+  }
+
+  it("12.19 revoke closes the record after the mint is closed", async () => {
+    const issuer = provider.wallet.payer as Keypair;
+    const { mint, authorityAta } = await setupToken2022MintAndFund(
+      escrowProgram,
+      provider,
+      issuer,
+      { mintCloseAuthority: true }
+    );
+    const [first, second] = [
+      await createDelegateFor(mint, TOKEN_2022_PROGRAM_ID),
+      await createDelegateFor(mint, TOKEN_2022_PROGRAM_ID),
+    ];
+    const supply = await getAccount(
+      provider.connection,
+      authorityAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    await burn(
+      provider.connection,
+      issuer,
+      authorityAta,
+      mint,
+      issuer,
+      supply.amount,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    await closeAccount(
+      provider.connection,
+      issuer,
+      mint,
+      issuer.publicKey,
+      issuer,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    expect(await provider.connection.getAccountInfo(mint)).to.equal(null);
+
+    // The mint's own program also clears the approval. The other one still closes the record.
+    for (const [created, tokenProgram, left] of [
+      [first, TOKEN_2022_PROGRAM_ID, { delegate: undefined, amount: "0" }],
+      [
+        second,
+        TOKEN_PROGRAM_ID,
+        {
+          delegate: second.delegate.toBase58(),
+          amount: DELEGATE_CAPACITY.toString(),
+        },
+      ],
+    ] as const) {
+      await revokeWith(created, mint, tokenProgram);
+      expect(
+        await provider.connection.getAccountInfo(created.delegate)
+      ).to.equal(null);
+      expect(await created.approval()).to.deep.equal(left);
+    }
+  });
 });

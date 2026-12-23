@@ -279,7 +279,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.13b | Reject premature admin transfer (delay > 0) |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (19 tests)
+### 12. Token-2022 Integration (22 tests)
 
 | Test  | Description                                                          |
 | ----- | -------------------------------------------------------------------- |
@@ -300,6 +300,8 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.15 | Re-allow pins the new delegate, cleared delegate allowed             |
 | 12.16 | Permanent delegate seizure, plain and hooked mints                   |
 | 12.17 | Revoke closes the record of a frozen account, classic and Token-2022 |
+| 12.18 | Revoke refuses the token program that does not own the mint          |
+| 12.19 | Revoke closes the record after the mint is closed                    |
 
 ### 13. Signature Domain (7 tests)
 

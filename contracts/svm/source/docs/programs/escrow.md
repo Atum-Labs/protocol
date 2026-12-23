@@ -209,17 +209,19 @@ authority and approved to this delegate. Otherwise the approval stays as it is, 
 owner gave another program. An approval left to this delegate has no effect without the delegate
 account. The owner can clear it with the token program's own revoke once the account is thawed.
 
-Pass the token program that owns the mint. With the other one, the derived token account is an empty
-address, so the delegate account closes but the approval is not cleared.
+`token_program` must be the one that owns the mint, otherwise the call fails with
+`ConstraintMintTokenProgram` and the delegate account stays open. A closed mint has no token program,
+so either one closes the delegate account, and only the one that owned the mint clears the approval.
 
 | Account           | Type    | Mut | Description                                                            |
 | ----------------- | ------- | --- | ---------------------------------------------------------------------- |
 | `protocol_config` | PDA     |     | Protocol config (pause check)                                          |
 | `escrow_delegate` | PDA     | Yes | The delegate account to close                                          |
 | `authority`       | Signer  |     | Must match delegate authority                                          |
+| `allowed_mint`    | Mint    |     | The delegate's mint, may be closed                                     |
 | `authority_ata`   | ATA     | Yes | Authority's token account address, may be frozen, closed or reassigned |
 | `payer`           | Signer  | Yes | Receives rent refund                                                   |
-| `token_program`   | Program |     | SPL Token program                                                      |
+| `token_program`   | Program |     | The token program that owns the mint                                   |
 
 ## Escrow Instructions
 
