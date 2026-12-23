@@ -26,7 +26,7 @@ func TestDirectDepositNotFound_IsACataloguedCode(t *testing.T) {
 }
 
 func TestDirectDepositNotFound_IsAPublic409ThatKeepsTheRequestID(t *testing.T) {
-	const detail = "deposit-validity: deposit_missing"
+	const detail = "deposit check: deposit_missing"
 
 	pub := New(CodeDirectDepositNotFound, detail, "req_direct_1", SchemaJsonDomainPAYMENTGATEWAY, nil).ToErrorResponse()
 

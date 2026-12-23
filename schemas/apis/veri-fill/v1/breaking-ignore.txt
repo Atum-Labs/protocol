@@ -108,3 +108,13 @@ GET /v1/finality-config removed the required property `chains/items/finality_mod
 POST /v1/fulfillment added the new `tip712-secp256k1` enum value to the `verdict/signature_scheme` response property for the response status `200`
 POST /v1/refund added the new `tip712-secp256k1` enum value to the `deposit_verdict/signature_scheme` response property for the response status `200`
 POST /v1/refund added the new `tip712-secp256k1` enum value to the `fulfillment_verdict/signature_scheme` response property for the response status `200`
+#
+# Routes for Atum's own services removed (2026-12-23) — POST /v1/signature-validity,
+# POST /v1/reserve-signature-validity and POST /v1/deposit-validity are no longer part of
+# this API, nor are their schemas, the paymentGatewayIdToken security scheme or the
+# Signatures and Deposits tags. They accepted only an Atum service's credentials, so no
+# integration could call them. The Go and TypeScript bindings drop the matching types,
+# constants and client methods.
+POST /v1/signature-validity api path removed without deprecation
+POST /v1/reserve-signature-validity api path removed without deprecation
+POST /v1/deposit-validity api path removed without deprecation
