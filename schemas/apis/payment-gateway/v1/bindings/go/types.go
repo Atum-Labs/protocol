@@ -797,9 +797,9 @@ type GetPaymentStatusResponse struct {
 	// - `refund_available`: the settler did not deliver and the refund is authorized for you
 	//   to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which you
 	//   submit to the source escrow to return your funds. The other responses report this
-	//   status without the signature. NOT FINAL: the funds are still in escrow, so it becomes
-	//   `refunded` once the refund lands, or `completed` if the settler delivers late and is
-	//   paid first. Do not pay again while it is `refund_available`.
+	//   status without the signature. NOT FINAL: the funds stay in escrow until the refund lands,
+	//   and it then becomes `refunded`. It never becomes `completed`, even if the settler
+	//   delivers late. Do not pay again while it is `refund_available`.
 	// - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
 	//   the refund transaction, when it is known. On Solana, GET /v1/payments/{paymentId}/status
 	//   may also return `refunded_amount`, how much came back, and `refund_partial`, whether
@@ -1245,9 +1245,9 @@ type PaymentResponse struct {
 	// - `refund_available`: the settler did not deliver and the refund is authorized for you
 	//   to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which you
 	//   submit to the source escrow to return your funds. The other responses report this
-	//   status without the signature. NOT FINAL: the funds are still in escrow, so it becomes
-	//   `refunded` once the refund lands, or `completed` if the settler delivers late and is
-	//   paid first. Do not pay again while it is `refund_available`.
+	//   status without the signature. NOT FINAL: the funds stay in escrow until the refund lands,
+	//   and it then becomes `refunded`. It never becomes `completed`, even if the settler
+	//   delivers late. Do not pay again while it is `refund_available`.
 	// - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
 	//   the refund transaction, when it is known. On Solana, GET /v1/payments/{paymentId}/status
 	//   may also return `refunded_amount`, how much came back, and `refund_partial`, whether
@@ -1297,9 +1297,9 @@ type PaymentResponse struct {
 //   - `refund_available`: the settler did not deliver and the refund is authorized for you
 //     to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which you
 //     submit to the source escrow to return your funds. The other responses report this
-//     status without the signature. NOT FINAL: the funds are still in escrow, so it becomes
-//     `refunded` once the refund lands, or `completed` if the settler delivers late and is
-//     paid first. Do not pay again while it is `refund_available`.
+//     status without the signature. NOT FINAL: the funds stay in escrow until the refund lands,
+//     and it then becomes `refunded`. It never becomes `completed`, even if the settler
+//     delivers late. Do not pay again while it is `refund_available`.
 //   - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
 //     the refund transaction, when it is known. On Solana, GET /v1/payments/{paymentId}/status
 //     may also return `refunded_amount`, how much came back, and `refund_partial`, whether
@@ -1385,9 +1385,9 @@ type PaymentTimelineResponse struct {
 	// - `refund_available`: the settler did not deliver and the refund is authorized for you
 	//   to submit. GET /v1/payments/{paymentId}/status returns `refund_signature`, which you
 	//   submit to the source escrow to return your funds. The other responses report this
-	//   status without the signature. NOT FINAL: the funds are still in escrow, so it becomes
-	//   `refunded` once the refund lands, or `completed` if the settler delivers late and is
-	//   paid first. Do not pay again while it is `refund_available`.
+	//   status without the signature. NOT FINAL: the funds stay in escrow until the refund lands,
+	//   and it then becomes `refunded`. It never becomes `completed`, even if the settler
+	//   delivers late. Do not pay again while it is `refund_available`.
 	// - `refunded`: your funds were returned from the source escrow. `transactions.refund` is
 	//   the refund transaction, when it is known. On Solana, GET /v1/payments/{paymentId}/status
 	//   may also return `refunded_amount`, how much came back, and `refund_partial`, whether
@@ -1998,8 +1998,8 @@ type QuoteRequestStatusResponseStatus string
 // RefundSignature The refund authorization for a `refund_available` payment, as the verifier signed it.
 // Submit it to the source chain's escrow `refund` to return your funds yourself.
 //
-// Anyone holding it can submit the refund, but the escrow only ever pays the depositor. If
-// the settler delivers late and is paid first, the refund no longer goes through.
+// Anyone holding it can submit the refund, but the escrow only ever pays the depositor. Once
+// a refund is authorized, a late delivery does not stop it.
 // On Solana the submitter also receives the rent of the deposit account the refund closes.
 type RefundSignature struct {
 	// MessageHash The signed digest, hex without the `0x` prefix.

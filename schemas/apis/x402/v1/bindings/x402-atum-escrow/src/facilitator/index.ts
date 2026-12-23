@@ -79,7 +79,7 @@ type PaymentRequestView = PaymentRequest &
  * the payout is on chain but not yet final; whether that counts as settled is
  * {@link AtumEscrowFacilitatorConfig.settleAt}. `refunding` and `refund_available` are treated as
  * pending: on `refund_available` the funds are still in escrow until someone submits the refund
- * signature, and a late delivery can still complete it. `refunded` is terminal like `failed`.
+ * signature, and it then becomes `refunded`, never `completed`. `refunded` is terminal like `failed`.
  *
  * @public
  */

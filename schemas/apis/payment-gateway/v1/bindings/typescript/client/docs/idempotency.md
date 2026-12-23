@@ -161,7 +161,7 @@ altogether is from a gateway predating it.
 | `finalizing`           | Paid on chain, not yet final.     | As `pending` for a retry. Acting on it before `completed` is your risk. |
 | `failed`               | Terminal — it can never complete. | A fresh attempt needs a **new** `request_id`.          |
 | `refunding`            | Not delivered, the escrowed funds are being returned. Not final. | As `pending`. |
-| `refund_available`     | Not delivered, funds still in escrow. The status endpoint returns `refund_signature`. Not final. | Submit `refund_signature` to the source escrow to return the funds. Do not start a new payment until it is `refunded`: a late delivery can still complete it. |
+| `refund_available`     | Not delivered, funds still in escrow. The status endpoint returns `refund_signature`. Not final. | Submit `refund_signature` to the source escrow to return the funds. Do not start a new payment until it is `refunded`: the funds stay in escrow until the refund lands. |
 | `refunded`             | Terminal, not delivered. The funds were returned. | A fresh attempt needs a **new** `request_id`. |
 
 `pending` is not success. Cross-chain settlement can outrun the gateway's

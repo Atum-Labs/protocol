@@ -790,8 +790,9 @@ describe('verify — settlement did not produce a receipt', () => {
   it.each(['refunding', 'refund_available'] as const)(
     'treats a %s payment as pending, never as terminal',
     async (state) => {
-      // The deposit is still in escrow and a late delivery can still complete it, so paying again
-      // under a new identifier could pay the recipient twice.
+      // Neither is over: a refunding payment can still be delivered, so paying again under a new
+      // identifier could pay the recipient twice, and a refund_available one keeps the deposit in
+      // escrow until the refund lands.
       const err = await settle({ payment_id: 'pay_6', status: state, transactions: undefined });
 
       expect(isSettlementPending(err)).toBe(true);

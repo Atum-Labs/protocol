@@ -136,8 +136,8 @@ export function describePaymentOutcome(input: PaymentOutcomeInput): PaymentOutco
       summary:
         `${status}: ${payment} was not delivered and its funds are still in escrow. Read ` +
         `refund_signature from its status and submit it to the source escrow to return them. Do ` +
-        `not pay again under a different request id until it is refunded — a late delivery can ` +
-        `still complete it.`,
+        `not pay again under a different request id until it is refunded — the funds stay in ` +
+        `escrow until the refund lands.`,
     };
   }
 

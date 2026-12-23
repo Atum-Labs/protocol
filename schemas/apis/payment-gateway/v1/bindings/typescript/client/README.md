@@ -609,7 +609,7 @@ async function sendPayment() {
         break;
       case 'refund_available':
         // Not delivered and the funds are still in escrow. getPaymentStatus(payment_id) returns
-        // refund_signature, which returns them. Do not pay again: a late delivery can still land.
+        // refund_signature, which returns them. Do not pay again until it is refunded.
         console.error('Refund available:', response.payment_id);
         break;
       default:
@@ -653,7 +653,7 @@ it is what you need to find the payment again.
 | `completed`        | Delivered and final                                                                                                                                                                                                          |
 | `failed`           | Did not settle                                                                                                                                                                                                               |
 | `refunding`        | Not delivered, the escrowed funds are being returned. Not final                                                                                                                                                              |
-| `refund_available` | Not delivered, funds still in escrow. `getPaymentStatus` returns `refund_signature`, which you submit to the source escrow to return them. Not final: it becomes `refunded`, or `completed` if a late delivery is paid first |
+| `refund_available` | Not delivered, funds still in escrow. `getPaymentStatus` returns `refund_signature`, which you submit to the source escrow to return them. Not final: it becomes `refunded` once the refund lands, never `completed` |
 | `refunded`         | Not delivered, your funds were returned                                                                                                                                                                                      |
 
 On the three refund statuses `refund_reason` says why the settler gave up, when it said. Act on

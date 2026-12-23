@@ -81,8 +81,8 @@ describe('describePaymentOutcome', () => {
   });
 
   it('gives refund_available its own exit code and points at the refund signature', () => {
-    // The funds are still in escrow and a late delivery can still complete it, so a script must
-    // not read this as a failure and pay again under a new request id.
+    // The funds stay in escrow until the refund lands, so a script must not read this as a failure
+    // and pay again under a new request id.
     const { exitCode, summary } = describePaymentOutcome({ ...base, status: 'refund_available' });
     expect(exitCode).toBe(EXIT_REFUND_AVAILABLE);
     expect(new Set([EXIT_TERMINAL_FAILURE, EXIT_PENDING]).has(exitCode)).toBe(false);
