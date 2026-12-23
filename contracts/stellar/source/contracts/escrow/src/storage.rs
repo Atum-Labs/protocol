@@ -44,6 +44,8 @@ pub enum DataKey {
     FeeRevenue(Address),
     /// deposit id -> `ActiveDeposit`
     ActiveDeposit(BytesN<32>),
+    /// deposit id -> the deposit's deadline, read only by `rescue`
+    DepositDeadline(BytesN<32>),
     /// (owner, token, nonce >> 7) -> bitmap; a set bit is never cleared
     Nonce(Address, Address, u64),
     /// (depositor, token) -> `Delegate`

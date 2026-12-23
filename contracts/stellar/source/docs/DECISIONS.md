@@ -72,8 +72,16 @@ counter, no withdrawal function, one more transfer and one more required account
   `get_deposit`, after Soroban RPC has dropped the deposit's events (about seven days).
   `get_deposit_hash` still returns the 291-byte active-deposit digest defined in `witness-layouts.md`,
   computed from the stored record (integrators see the same hash value as before).
-- **Pause blocks deposit, release and refund**, as EVM. This means a paused escrow cannot refund; same
+- **Pause blocks deposit, release, refund and rescue**, as EVM. This means a paused escrow cannot refund; same
   trade-off as EVM, unpause is the escape.
+- **`rescue(deposit_id)` is a Stellar-only operator backstop** (CORE-5932) for a deposit no one can
+  release or refund: a lost releaser key, a reader bug. The default admin calls it; it returns the stored
+  record's full `amount` to the stored `depositor` (no fee), removes the record and emits `Rescued`. The
+  caller picks neither recipient nor amount. It is refused (`RescueTooEarly`, 65) until the deposit's
+  `deadline` plus 37 days (payment-gw's 30-day fulfilment cap plus 7 days), so it cannot race a normal
+  release or refund. The deadline is kept in its own entry, `DataKey::DepositDeadline(id)`, written by
+  `deposit` and extended by `extend_deposit_ttl`, so the record and the release and refund paths are
+  unchanged; release and refund leave that entry to expire with its TTL. EVM has no equivalent.
 - **The escrow cannot be a deposit's settler.** `deposit` rejects `reserve_witness.settler` equal to the
   escrow with `SettlerCannotBeSelf` (81). A release would transfer from the escrow to itself, which a
   Stellar Asset Contract accepts as a no-op, leaving `amount - fee_amount` in the escrow with no deposit or
