@@ -463,6 +463,9 @@ export type FulfillmentProxy = {
       "accounts": [
         {
           "name": "pauser",
+          "docs": [
+            "The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`."
+          ],
           "signer": true
         },
         {
@@ -1047,7 +1050,7 @@ export type FulfillmentProxy = {
       ],
       "accounts": [
         {
-          "name": "pauser",
+          "name": "defaultAdmin",
           "signer": true
         },
         {
@@ -1537,7 +1540,7 @@ export type FulfillmentProxy = {
           {
             "name": "pauser",
             "docs": [
-              "Authority for pause/unpause operations."
+              "Can pause. Only default_admin can unpause."
             ],
             "type": "pubkey"
           },
