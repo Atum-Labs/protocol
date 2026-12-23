@@ -1004,6 +1004,9 @@ export type Escrow = {
       "accounts": [
         {
           "name": "pauser",
+          "docs": [
+            "The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`."
+          ],
           "signer": true
         },
         {
@@ -1922,6 +1925,15 @@ export type Escrow = {
           "signer": true
         },
         {
+          "name": "allowedMint",
+          "docs": [
+            "The delegate's mint, which fixes the token program unless the issuer closed it"
+          ],
+          "relations": [
+            "escrowDelegate"
+          ]
+        },
+        {
           "name": "authorityAta",
           "docs": [
             "The authority's token account where delegation was approved"
@@ -2321,7 +2333,7 @@ export type Escrow = {
       ],
       "accounts": [
         {
-          "name": "pauser",
+          "name": "defaultAdmin",
           "signer": true
         },
         {
@@ -3434,7 +3446,7 @@ export type Escrow = {
           {
             "name": "pauser",
             "docs": [
-              "Authority for pause/unpause operations"
+              "Can pause. Only default_admin can unpause"
             ],
             "type": "pubkey"
           },

@@ -2,7 +2,8 @@
 use crate::errors::ErrorCode;
 use crate::events::{DelegateRenounced, DelegateRevoked};
 use crate::state::{EscrowDelegate, MintFeeConfig, ProtocolConfig};
-use anchor_lang::prelude::*;
+use crate::utils::mint::approval_is_revocable;
+use anchor_lang::{prelude::*, Ids};
 use anchor_spl::{
     associated_token::AssociatedToken,
     token_interface::{self as token, ApproveChecked, Mint, TokenAccount, TokenInterface},
@@ -68,19 +69,33 @@ pub struct RevokeDelegate<'info> {
             escrow_delegate.authority.as_ref(),
             escrow_delegate.allowed_mint.as_ref(),
         ],
-        bump
+        bump,
+        has_one = allowed_mint
     )]
     pub escrow_delegate: Account<'info, EscrowDelegate>,
     #[account(address = escrow_delegate.authority)]
     pub authority: Signer<'info>,
+    /// The delegate's mint, which fixes the token program unless the issuer closed it
+    /// CHECK: Address and owner only, so a closed mint cannot block closing the record
+    #[account(
+        constraint = allowed_mint.owner == token_program.key
+            || !TokenInterface::ids().contains(allowed_mint.owner)
+            @ anchor_lang::error::ErrorCode::ConstraintMintTokenProgram
+    )]
+    pub allowed_mint: UncheckedAccount<'info>,
     /// The authority's token account where delegation was approved
+    /// CHECK: Address only, so a frozen, closed or reassigned account cannot block closing the record
     #[account(
         mut,
-        associated_token::mint = escrow_delegate.allowed_mint,
-        associated_token::authority = authority,
-        associated_token::token_program = token_program,
+        seeds = [
+            authority.key().as_ref(),
+            token_program.key().as_ref(),
+            escrow_delegate.allowed_mint.as_ref(),
+        ],
+        bump,
+        seeds::program = anchor_spl::associated_token::ID
     )]
-    pub authority_ata: InterfaceAccount<'info, TokenAccount>,
+    pub authority_ata: UncheckedAccount<'info>,
     #[account(mut)]
     pub payer: Signer<'info>,
     pub token_program: Interface<'info, TokenInterface>,
@@ -163,16 +178,21 @@ pub fn create_delegate(
 pub fn revoke_delegate(ctx: Context<RevokeDelegate>) -> Result<()> {
     let delegate = &ctx.accounts.escrow_delegate;
 
-    // ATA validation is now enforced via account constraints
-
-    // Revoke SPL token delegation from the authority's ATA
-    token::revoke(CpiContext::new(
-        ctx.accounts.token_program.key(),
-        token::Revoke {
-            source: ctx.accounts.authority_ata.to_account_info(),
-            authority: ctx.accounts.authority.to_account_info(),
-        },
-    ))?;
+    // A failed CPI would keep the record open, so revoke only an approval the token program will clear.
+    // Closing the record is what stops deposits. A leftover approval has no effect without it.
+    if approval_is_revocable(
+        &ctx.accounts.authority_ata,
+        &delegate.authority,
+        &delegate.key(),
+    )? {
+        token::revoke(CpiContext::new(
+            ctx.accounts.token_program.key(),
+            token::Revoke {
+                source: ctx.accounts.authority_ata.to_account_info(),
+                authority: ctx.accounts.authority.to_account_info(),
+            },
+        ))?;
+    }
 
     emit!(DelegateRevoked {
         authority: delegate.authority,

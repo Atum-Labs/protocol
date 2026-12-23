@@ -2,18 +2,30 @@
 
 ## Protocol Roles
 
-| Program           | Role                   | Holder        | Capabilities                         |
-| ----------------- | ---------------------- | ------------- | ------------------------------------ |
-| Escrow            | default_admin          | Multisig      | Rotate role keys, admin transfer     |
-| Escrow            | token_config_authority | Multisig      | Mint allowlist, fee config           |
-| Escrow            | treasurer              | Utila account | Fee recipient (no signing needed)    |
-| Escrow            | pauser                 | Hypernative   | Pause/unpause escrow operations      |
-| Fulfillment Proxy | default_admin          | Multisig      | Rotate pauser key, admin transfer    |
-| Fulfillment Proxy | pauser                 | Hypernative   | Pause/unpause fulfillment operations |
+| Program           | Role                   | Holder        | Capabilities                                      |
+| ----------------- | ---------------------- | ------------- | ------------------------------------------------- |
+| Escrow            | default_admin          | Multisig      | Rotate role keys, admin transfer, pause, unpause  |
+| Escrow            | token_config_authority | Multisig      | Mint allowlist, fee config                        |
+| Escrow            | treasurer              | Utila account | Fee recipient (no signing needed)                 |
+| Escrow            | pauser                 | Hypernative   | Pause escrow operations, cannot unpause           |
+| Fulfillment Proxy | default_admin          | Multisig      | Rotate pauser key, admin transfer, pause, unpause |
+| Fulfillment Proxy | pauser                 | Hypernative   | Pause fulfillment operations, cannot unpause      |
 
 Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1) verification.
 
 ## Pause Mechanism
+
+The pauser or default_admin can pause. Only default_admin can unpause, on both programs, so a
+compromised pauser cannot reopen operations during an incident.
+
+A compromised pauser can still pause again. To recover, default_admin sends `set_pauser` and then
+`unpause` in one transaction.
+
+The deployed v4 programs follow their own rule: there only the pauser can pause and unpause, and
+default_admin must rotate the pauser first.
+
+On mainnet, unpause depends on CORE-2121 (Squads signing path for mainnet admin operations). Once
+default_admin is the Squads vault, no script in this repo can sign an unpause until that ships.
 
 ### Escrow — Blocked When Paused
 
@@ -22,7 +34,7 @@ Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1
 
 ### Escrow — Allowed While Paused
 
-- initialize_protocol
+- initialize_protocol, pause, unpause
 - allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config, pin_mint_permanent_delegate
 - set_token_config_authority, set_treasurer, set_pauser
 - begin/accept_default_admin_transfer, set_default_admin_delay_seconds
@@ -192,6 +204,12 @@ See [Replay Protection](replay-protection.md) for implementation details.
 **Gating scope**: Only `deposit` checks delegate state. Settlement (`reserve`, `release`, `refund`)
 is independent, ensuring funds are never locked.
 
+**Withdrawing a delegate**: closing the `EscrowDelegate` record is what stops deposits, so
+`revoke_delegate` closes it even when the token account is frozen, closed or reassigned. The token
+approval is cleared only when the token program would accept the revoke and the approval belongs to
+this delegate. While the mint exists, a `token_program` that does not own it is refused, so a wrong one
+cannot close the record and leave the approval.
+
 ## State Management
 
 | Behavior         | Detail                                                                                                                                    |
@@ -202,11 +220,11 @@ is independent, ensuring funds are never locked.
 
 ## Account Validation
 
-| Check          | Description                                                         |
-| -------------- | ------------------------------------------------------------------- |
-| Canonical ATA  | ATAs must be canonical for `(authority, mint, token_program)` tuple |
-| Owner/Mint     | Token account ownership and mint verified at runtime                |
-| PDA derivation | Critical accounts are PDAs; only escrow program can sign            |
+| Check          | Description                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical ATA  | ATAs must be canonical for `(authority, mint, token_program)` tuple                                                                                |
+| Owner/Mint     | Token account ownership and mint verified at runtime. `revoke_delegate`, `release` and `refund` check the user's own token account by address only |
+| PDA derivation | Critical accounts are PDAs; only escrow program can sign                                                                                           |
 
 ## Threat Mitigations
 

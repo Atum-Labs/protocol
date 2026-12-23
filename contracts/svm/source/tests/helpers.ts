@@ -21,6 +21,7 @@ import {
   ExtensionType,
   createInitializeTransferFeeConfigInstruction,
   createInitializeTransferHookInstruction,
+  createInitializeMintCloseAuthorityInstruction,
   createInitializePermanentDelegateInstruction,
   createInitializeNonTransferableMintInstruction,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
@@ -67,7 +68,7 @@ export {
 // ============================================================
 
 /**
- * Pauser role keypair - can pause/unpause the protocol
+ * Pauser role keypair - can pause the protocol, only default_admin can unpause
  * Generated once for the test suite
  */
 /// Default non-zero offchain quote hash used across reserve/release/refund test flows.
@@ -85,6 +86,17 @@ export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
 }
 
 export const pauserKeypair = Keypair.generate();
+
+/** Asserts that `call` is refused with the program's Unauthorized error. */
+export async function expectUnauthorized(call: Promise<unknown>) {
+  let error: any;
+  try {
+    await call;
+  } catch (err: any) {
+    error = err;
+  }
+  expect(error?.error?.errorCode?.code, String(error)).to.equal("Unauthorized");
+}
 
 /**
  * Treasurer role keypair - receives protocol fees
@@ -264,7 +276,7 @@ export async function ensureFulfillmentProxyInitialized(
     return protocolConfig;
   }
 
-  // Fund pauser for pause/unpause tests (pauser doesn't sign init).
+  // Fund pauser for pause tests (pauser doesn't sign init).
   await fundPauser(anchorProvider);
 
   // Get program data for upgrade authority verification
@@ -754,7 +766,8 @@ export async function generateFundedKeypair(
 export async function setupMintAndFund(
   decimals = MINT_DECIMALS,
   amount = BigInt(1_000_000_000),
-  skipAllowlist = false
+  skipAllowlist = false,
+  freezeAuthority: PublicKey | null = null
 ): Promise<{
   mint: PublicKey;
   mintFeeConfig: PublicKey | null;
@@ -764,7 +777,7 @@ export async function setupMintAndFund(
     provider.connection,
     authority.payer,
     authority.publicKey,
-    null,
+    freezeAuthority,
     decimals
   );
 
@@ -1140,6 +1153,7 @@ export async function setupToken2022MintAndFund(
     };
     permanentDelegate?: PublicKey;
     nonTransferable?: boolean;
+    mintCloseAuthority?: boolean;
   } = {}
 ): Promise<{
   mint: PublicKey;
@@ -1159,6 +1173,9 @@ export async function setupToken2022MintAndFund(
   }
   if (options.nonTransferable) {
     extensions.push(ExtensionType.NonTransferable);
+  }
+  if (options.mintCloseAuthority) {
+    extensions.push(ExtensionType.MintCloseAuthority);
   }
 
   const mintLen = getMintLen(extensions);
@@ -1208,6 +1225,16 @@ export async function setupToken2022MintAndFund(
     tx.add(
       createInitializeNonTransferableMintInstruction(
         mintKeypair.publicKey,
+        TOKEN_2022_PROGRAM_ID
+      )
+    );
+  }
+
+  if (options.mintCloseAuthority) {
+    tx.add(
+      createInitializeMintCloseAuthorityInstruction(
+        mintKeypair.publicKey,
+        mintAuthority.publicKey,
         TOKEN_2022_PROGRAM_ID
       )
     );

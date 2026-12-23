@@ -201,7 +201,8 @@ forward or rollback buffers are needed; identify any abandoned buffer separately
 ## Hold traffic, drain and upgrade
 
 1. Hold new traffic and authorization issuance for every affected consumer.
-2. Pause the required programs using their actual pauser. Read back `paused` before proceeding.
+2. Confirm that default_admin can sign, since only it can unpause after the upgrade. Then pause the
+   required programs with the pauser, and read back `paused` before proceeding.
    Pausing escrow blocks release and refund as well as deposit/reserve, so prepare artifacts and
    client changes beforehand and minimize its pause interval.
 3. Complete the reviewed release-specific drain interval. A replay-format transition must account
@@ -266,8 +267,8 @@ This writes to the Program Metadata program. A program built with Anchor 1.2.2 h
 upgrade. To recover its rent, run `anchor legacy-idl close <PROGRAM_ID>` before the binary upgrade.
 
 Switch every affected client to the compatible account layout and marker derivation while traffic
-is still held. Unpause the required programs and run a controlled canary through each distinct
-consumer path: deposit, reserve, release/refund and strict fulfill as applicable. Those operations
+is still held. Unpause the required programs with default_admin and run a controlled canary through
+each distinct consumer path: deposit, reserve, release/refund and strict fulfill as applicable. Those operations
 require unpaused programs. Reopen traffic only after they pass, and record the final revision,
 executable hashes, deployment slots, IDLs and client versions.
 
@@ -294,5 +295,6 @@ migration or reconciliation is complete. A plain binary revert is insufficient.
 Keep the verified rollback buffers ready. Hold traffic, pause the affected programs, complete the
 rollback drain interval, reverify the selected rollback buffer and upgrade to it. Reconcile transaction
 confirmation and read freshness just as for a forward upgrade. Switch clients back in the coordinated
-order and verify compatible state before unpausing. Do not finalize an upgrade authority as part of
-this procedure; making a program immutable is a separate irreversible decision.
+order and verify compatible state before unpausing. The running binary decides who can unpause: a
+build where `unpause` takes `pauser` needs the pauser, and one where it takes `default_admin` needs
+default_admin. Do not finalize an upgrade authority as part of this procedure; making a program immutable is a separate irreversible decision.

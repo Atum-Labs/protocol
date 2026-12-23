@@ -168,13 +168,16 @@ fn verify_upgrade_authority(
 
 #[derive(Accounts)]
 pub struct PauseControl<'info> {
+    /// The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`.
     pub pauser: Signer<'info>,
 
     #[account(
         mut,
         seeds = [ProtocolConfig::SEED],
         bump,
-        constraint = protocol_config.pauser == pauser.key() @ ErrorCode::Unauthorized
+        constraint = (protocol_config.pauser == pauser.key()
+            || protocol_config.default_admin == pauser.key())
+            @ ErrorCode::Unauthorized
     )]
     pub protocol_config: Account<'info, ProtocolConfig>,
 }
@@ -190,12 +193,12 @@ pub fn pause(ctx: Context<PauseControl>) -> Result<()> {
     Ok(())
 }
 
-pub fn unpause(ctx: Context<PauseControl>) -> Result<()> {
+pub fn unpause(ctx: Context<SetRoleKey>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     config.paused = false;
 
     emit!(Unpaused {
-        by: ctx.accounts.pauser.key(),
+        by: ctx.accounts.default_admin.key(),
     });
 
     Ok(())
@@ -205,7 +208,7 @@ pub fn unpause(ctx: Context<PauseControl>) -> Result<()> {
 // Role Key Updates
 // ============================================================================
 
-/// Shared context for all role key updates - only default_admin can update.
+/// Shared context for role key updates, the settler allowlist and unpause - only default_admin can sign.
 #[derive(Accounts)]
 pub struct SetRoleKey<'info> {
     pub default_admin: Signer<'info>,

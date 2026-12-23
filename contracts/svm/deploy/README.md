@@ -262,7 +262,10 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 > 2. every step that needs a signature: token config, settler allowlist, ALT
 > 3. read the state back and verify it
 > 4. **only then** rotate the roles to the Squads vault, via `escrow-rotate-all-roles` and the `fp-*`
->    scripts, as the last action of the deploy
+>    scripts, as the last action of the deploy. On mainnet, `default_admin` must stay on a key that
+>    can sign until CORE-2121 (Squads signing path for mainnet admin operations) ships: only it can
+>    unpause, so before that a pause would have no way back. Both `*-rotate-all-roles` scripts always
+>    move `default_admin`, so on mainnet they wait for CORE-2121 too
 > 5. and separately, transfer the programs' **upgrade** authority (below) — a different thing from
 >    the roles
 
@@ -1210,7 +1213,7 @@ and pauses the protocol; see the EVM guide's note on admin-threshold risk for th
 
 They are **plain pubkey arguments**, not signers, so they can name a key you do not hold — a Safe, a
 Squads vault, a colleague. `DEFAULT_ADMIN` is the one to think hardest about, because it is the role
-that can rotate the other three.
+that can rotate the other three, and the only one that can unpause.
 
 > **`ESCROW_CLUSTER_ID` is write-once and there is no setter.** Omit it and `detectCluster`
 > (`deploy.ts:407-416`) string-matches the RPC URL: it looks for `mainnet`, `devnet`, `testnet`,
@@ -1843,8 +1846,9 @@ literal.
    consumer side.
 4. ~~Settler-allowlist provisioning~~ — **shipped** as `scripts/fp-settler-allowlist.ts`; needs review.
 5. An SVM equivalent of the widened-witness assertion. Note `verify.sh` is a false green (Step 1).
-6. A Squads path for mainnet admin operations (not built), since no TS script can sign for
-   an off-curve authority. Mainnet's payer is already funded: 7.0187 SOL, above the 5.73 measured.
+6. A Squads path for mainnet admin operations (CORE-2121, not built), since no TS script can sign for
+   an off-curve authority. Mainnet unpause depends on it, because only `default_admin` can unpause.
+   Mainnet's payer is already funded: 7.0187 SOL, above the 5.73 measured.
 7. ~~An SVM section in the escrow-cutover runbook~~ — **written**, in `atum-core`, alongside the
    runbook split that moved the consumer inventory there. The document the cutover is executed from
    now covers this route; work from it rather than from this list.

@@ -998,6 +998,9 @@
       "accounts": [
         {
           "name": "pauser",
+          "docs": [
+            "The pauser or default_admin. Unpause takes default_admin only, through `SetRoleKey`."
+          ],
           "signer": true
         },
         {
@@ -1916,6 +1919,15 @@
           "signer": true
         },
         {
+          "name": "allowed_mint",
+          "docs": [
+            "The delegate's mint, which fixes the token program unless the issuer closed it"
+          ],
+          "relations": [
+            "escrow_delegate"
+          ]
+        },
+        {
           "name": "authority_ata",
           "docs": [
             "The authority's token account where delegation was approved"
@@ -2315,7 +2327,7 @@
       ],
       "accounts": [
         {
-          "name": "pauser",
+          "name": "default_admin",
           "signer": true
         },
         {
@@ -3428,7 +3440,7 @@
           {
             "name": "pauser",
             "docs": [
-              "Authority for pause/unpause operations"
+              "Can pause. Only default_admin can unpause"
             ],
             "type": "pubkey"
           },

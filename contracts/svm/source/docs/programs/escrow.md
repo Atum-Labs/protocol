@@ -31,14 +31,23 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 `cluster_id` is stored on `ProtocolConfig` and used as part of the escrow signature domain.
 `signature_domain_version` is written by the program during initialization and is not admin supplied.
 
-### pause / unpause
+### pause
 
-Pauses or resumes protocol operations. Only callable by pauser role.
+Pauses protocol operations. Callable by the pauser or default_admin.
 
-| Account           | Type   | Mut | Description                         |
-| ----------------- | ------ | --- | ----------------------------------- |
-| `protocol_config` | PDA    | Yes | Protocol config                     |
-| `pauser`          | Signer |     | Must match `protocol_config.pauser` |
+| Account           | Type   | Mut | Description                                                            |
+| ----------------- | ------ | --- | ---------------------------------------------------------------------- |
+| `protocol_config` | PDA    | Yes | Protocol config                                                        |
+| `pauser`          | Signer |     | Must match `protocol_config.pauser` or `protocol_config.default_admin` |
+
+### unpause
+
+Resumes protocol operations. Only callable by default_admin. The pauser cannot unpause.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
 
 ### set_token_config_authority / set_treasurer / set_pauser
 
@@ -192,16 +201,27 @@ Allows the delegate signer to immediately disable the lane by setting `remaining
 
 ### revoke_delegate
 
-Allows the authority to revoke delegation, close the account, and refund rent.
+Allows the authority to close the delegate account and refund its rent to `payer`. Once it is closed,
+no deposit can use the delegate.
 
-| Account           | Type    | Mut | Description                   |
-| ----------------- | ------- | --- | ----------------------------- |
-| `protocol_config` | PDA     |     | Protocol config (pause check) |
-| `escrow_delegate` | PDA     | Yes | The delegate account to close |
-| `authority`       | Signer  |     | Must match delegate authority |
-| `authority_ata`   | ATA     | Yes | Authority's token account     |
-| `payer`           | Signer  | Yes | Receives rent refund          |
-| `token_program`   | Program |     | SPL Token program             |
+It also clears the token approval when the token account is open, not frozen, still owned by the
+authority and approved to this delegate. Otherwise the approval stays as it is, including one the
+owner gave another program. An approval left to this delegate has no effect without the delegate
+account. The owner can clear it with the token program's own revoke once the account is thawed.
+
+`token_program` must be the one that owns the mint, otherwise the call fails with
+`ConstraintMintTokenProgram` and the delegate account stays open. A closed mint has no token program,
+so either one closes the delegate account, and only the one that owned the mint clears the approval.
+
+| Account           | Type    | Mut | Description                                                            |
+| ----------------- | ------- | --- | ---------------------------------------------------------------------- |
+| `protocol_config` | PDA     |     | Protocol config (pause check)                                          |
+| `escrow_delegate` | PDA     | Yes | The delegate account to close                                          |
+| `authority`       | Signer  |     | Must match delegate authority                                          |
+| `allowed_mint`    | Mint    |     | The delegate's mint, may be closed                                     |
+| `authority_ata`   | ATA     | Yes | Authority's token account address, may be frozen, closed or reassigned |
+| `payer`           | Signer  | Yes | Receives rent refund                                                   |
+| `token_program`   | Program |     | The token program that owns the mint                                   |
 
 ## Escrow Instructions
 
