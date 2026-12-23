@@ -13,7 +13,7 @@
 | Suite                              | Description                        | Tests |
 | ---------------------------------- | ---------------------------------- | ----- |
 | `01_protocol_setup.ts`             | Protocol initialization            | 4     |
-| `02_delegate_lifecycle.ts`         | Delegate create/revoke/renounce    | 14    |
+| `02_delegate_lifecycle.ts`         | Delegate create/revoke/renounce    | 18    |
 | `03_deposit_lifecycle.ts`          | Deposit → reserve → release/refund | 11    |
 | `04_post_deposit_flows.ts`         | Post-deposit state transitions     | 15    |
 | `05_fulfillment_proxy_protocol.ts` | Fulfillment proxy protocol RBAC    | 10    |
@@ -23,7 +23,7 @@
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 16    |
 | `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 16    |
-| `12_token2022_integration.ts`      | Token-2022 support                 | 15    |
+| `12_token2022_integration.ts`      | Token-2022 support                 | 22    |
 | `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
@@ -91,7 +91,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 1.2  | Initialize ProtocolConfig with correct field values, `cluster_id`, and signature-domain version |
 | 1.3  | Reject duplicate initialization (idempotency)                                                   |
 
-### 2. Delegate Lifecycle (13 tests)
+### 2. Delegate Lifecycle (18 tests)
 
 | Test    | Description                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------- |
@@ -108,6 +108,9 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 2.10    | Reject deposits to renounced (expired) delegate                                             |
 | 2.11-12 | Pay-master flows for creation/revocation                                                    |
 | 2.13    | Same signer across multiple mints                                                           |
+| 2.14    | Revoke closes the record after the token account is closed (empty and prefunded address)    |
+| 2.15    | Revoke leaves another delegate's approval in place                                          |
+| 2.16    | Revoke closes the record after the token account is reassigned                              |
 
 ### 3. Deposit Lifecycle (11 tests)
 
@@ -283,25 +286,29 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.13b | Reject premature admin transfer (delay > 0) |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (15 tests)
+### 12. Token-2022 Integration (22 tests)
 
-| Test  | Description                                                  |
-| ----- | ------------------------------------------------------------ |
-| 12.1  | Token-2022 happy path (deposit → reserve → release)          |
-| 12.2  | TransferHook fails without remaining_accounts                |
-| 12.3  | TransferHook succeeds with remaining_accounts                |
-| 12.4  | Chargeable TransferFee mint rejected on allowMint            |
-| 12.5  | Zero TransferFee mint allowed, deposit and release are exact |
-| 12.6  | Scheduled TransferFee blocks deposit and setMintFeeConfig    |
-| 12.7  | Deposits open before a fee is scheduled settle exactly       |
-| 12.8  | Depositor ATA requiring memos gets the surplus and refund    |
-| 12.9  | Frozen depositor ATA: payout lands, surplus to the treasury  |
-| 12.10 | Reassigned classic depositor ATA does not block settlement   |
-| 12.11 | Hooked mint with a permanent delegate releases and refunds   |
-| 12.12 | Permanent delegate pinned, rotation stops deposits, re-pin   |
-| 12.13 | NonTransferable mint rejected on allowMint                   |
-| 12.14 | Hooked deposit refused when the hook names a signer          |
-| 12.15 | Re-allow pins the new delegate, cleared delegate allowed     |
+| Test  | Description                                                          |
+| ----- | -------------------------------------------------------------------- |
+| 12.1  | Token-2022 happy path (deposit → reserve → release)                  |
+| 12.2  | TransferHook fails without remaining_accounts                        |
+| 12.3  | TransferHook succeeds with remaining_accounts                        |
+| 12.4  | Chargeable TransferFee mint rejected on allowMint                    |
+| 12.5  | Zero TransferFee mint allowed, deposit and release are exact         |
+| 12.6  | Scheduled TransferFee blocks deposit and setMintFeeConfig            |
+| 12.7  | Deposits open before a fee is scheduled settle exactly               |
+| 12.8  | Depositor ATA requiring memos gets the surplus and refund            |
+| 12.9  | Frozen depositor ATA: payout lands, surplus to the treasury          |
+| 12.10 | Reassigned classic depositor ATA does not block settlement           |
+| 12.11 | Hooked mint with a permanent delegate releases and refunds           |
+| 12.12 | Permanent delegate pinned, rotation stops deposits, re-pin           |
+| 12.13 | NonTransferable mint rejected on allowMint                           |
+| 12.14 | Hooked deposit refused when the hook names a signer                  |
+| 12.15 | Re-allow pins the new delegate, cleared delegate allowed             |
+| 12.16 | Permanent delegate seizure, plain and hooked mints                   |
+| 12.17 | Revoke closes the record of a frozen account, classic and Token-2022 |
+| 12.18 | Revoke refuses the token program that does not own the mint          |
+| 12.19 | Revoke closes the record after the mint is closed                    |
 
 ### 13. Signature Domain (8 tests)
 
