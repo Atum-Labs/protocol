@@ -282,6 +282,29 @@ func TestNonceManager_ConcurrentPerformance(t *testing.T) {
 	assert.Greater(t, noncesPerSecond, 100000.0, "should generate at least 100K nonces/second")
 }
 
+func TestNewNonceManager_StartsBucketsAtRandomSlots(t *testing.T) {
+	first, second := NewNonceManager(), NewNonceManager()
+
+	nonZero, differ := 0, 0
+	for bucketID := range first.bucketSlots {
+		slot := first.bucketSlots[bucketID].Load()
+		require.LessOrEqual(t, slot, uint64(MaxValidSlot), "bucket %d starts outside the valid slots", bucketID)
+		if bucketID >= ReplayBuckets {
+			continue
+		}
+		if slot != 0 {
+			nonZero++
+		}
+		if slot != second.bucketSlots[bucketID].Load() {
+			differ++
+		}
+	}
+
+	// About 1 bucket in 235 matches by chance, so half is far below what a random start gives.
+	assert.Greater(t, nonZero, ReplayBuckets/2, "buckets must not all start at slot 0")
+	assert.Greater(t, differ, ReplayBuckets/2, "two managers must not start at the same slots")
+}
+
 func TestNonceManager_UniqueNonces(t *testing.T) {
 	nm := NewNonceManager()
 

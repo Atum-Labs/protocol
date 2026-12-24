@@ -26,20 +26,29 @@ const TotalBuckets = NonceBucketMask + 1
 // hands out a nonce the program still remembers and the deposit is refused as a duplicate. The
 // whole set holds ReplayBuckets * 235 = 60160 nonces per 256 to 512 seconds, about 117 per second
 // at the 512 second end; a caller above that rate needs a wider bucket set.
+//
+// Each bucket starts at a random slot, so a restarted process or a second one signing for the same
+// depositor is less likely to repeat a slot the program still remembers. It can still happen, and
+// the deposit is then refused with DuplicateTransaction. Resubmitting a deposit that already landed
+// can fail the same way, so check that it did not land, then sign again with a new nonce.
 type NonceManager struct {
 	bucketSlots [TotalBuckets]atomic.Uint64
 	rng         *rand.Rand
 	rngMutex    sync.Mutex
 }
 
-// NewNonceManager creates a new nonce manager.
+// NewNonceManager creates a nonce manager whose buckets each start at a random slot.
 func NewNonceManager() *NonceManager {
-	return &NonceManager{
-		// #nosec G404 -- Using math/rand for bucket selection (load distribution), not cryptography.
-		// Security comes from on-chain replay protection, not bucket randomness.
+	nm := &NonceManager{
+		// #nosec G404 -- Using math/rand for bucket and slot selection (load distribution), not cryptography.
+		// Security comes from on-chain replay protection, not nonce randomness.
 		// Performance critical: crypto/rand would be 100x slower for high-throughput nonce generation.
 		rng: rand.New(rand.NewPCG(safeUint64(time.Now().UnixNano()), safeUint64(int64(os.Getpid())))),
 	}
+	for i := range nm.bucketSlots {
+		nm.bucketSlots[i].Store(nm.rng.Uint64N(MaxValidSlot + 1))
+	}
+	return nm
 }
 
 // GenerateValidNonce generates a nonce that maps to a valid replay protection slot (0-234).
