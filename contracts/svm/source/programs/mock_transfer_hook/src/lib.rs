@@ -52,6 +52,21 @@ pub mod mock_transfer_hook {
         .map_err(|_| ProgramError::InvalidArgument)?;
         init_extra_account_meta_list(&ctx, &[meta])
     }
+
+    /// A list that names `account` as a writable extra account that does not sign, such as an
+    /// account of the program that sends the transfer.
+    pub fn initialize_extra_account_meta_list_with_writable(
+        ctx: Context<InitializeExtraAccountMetaList>,
+        account: Pubkey,
+    ) -> Result<()> {
+        let meta = ExtraAccountMeta::new_with_pubkey(
+            &spl_tlv_account_resolution::solana_pubkey::Pubkey::new_from_array(account.to_bytes()),
+            false,
+            true,
+        )
+        .map_err(|_| ProgramError::InvalidArgument)?;
+        init_extra_account_meta_list(&ctx, &[meta])
+    }
 }
 
 fn init_extra_account_meta_list(

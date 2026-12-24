@@ -23,7 +23,7 @@
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 14    |
 | `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 15    |
-| `12_token2022_integration.ts`      | Token-2022 support                 | 23    |
+| `12_token2022_integration.ts`      | Token-2022 support                 | 24    |
 | `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
@@ -279,7 +279,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.13b | Reject premature admin transfer (delay > 0) |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (23 tests)
+### 12. Token-2022 Integration (24 tests)
 
 | Test  | Description                                                          |
 | ----- | -------------------------------------------------------------------- |
@@ -303,6 +303,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.17 | Revoke closes the record of a frozen account, classic and Token-2022 |
 | 12.18 | Revoke refuses the token program that does not own the mint          |
 | 12.19 | Revoke closes the record after the mint is closed                    |
+| 12.24 | Deposit and release when the hook lists the mint's fee config as writable |
 
 ### 13. Signature Domain (7 tests)
 

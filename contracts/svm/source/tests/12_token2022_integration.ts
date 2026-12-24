@@ -38,6 +38,7 @@ import {
   MINT_DECIMALS,
   sendV0WithLookupTable,
   findProgramEvent,
+  computeExpectedFeeAtoms,
 } from "./helpers";
 import {
   AuthorityType,
@@ -2052,5 +2053,58 @@ describe("12 Token-2022 Integration", () => {
       ).to.equal(null);
       expect(await created.approval()).to.deep.equal(left);
     }
+  });
+
+  // 12.24 A hook may list the escrow's own MintFeeConfig as writable. Deposit must not hold that
+  // account borrowed during the transfer.
+  it("12.24 hooked mint whose list names MintFeeConfig as writable deposits and releases", async () => {
+    const authority = provider.wallet.payer as Keypair;
+    const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
+      await setupTransferHookMint(
+        escrowProgram,
+        provider,
+        authority,
+        authority,
+        { hookWritesMintFeeConfig: true }
+      );
+    // 1% with a 0.5 token minimum and no maximum.
+    await setFees(mint, 1_000_000, 500_000, 0);
+    const amount = BigInt(DEPOSIT_AMOUNT.toString());
+    const expectedFee = computeExpectedFeeAtoms(amount, MINT_DECIMALS, {
+      feePercentage6: 1_000_000n,
+      minFee6: 500_000n,
+      maxFee6: 0n,
+    });
+    expect(expectedFee > 0n && expectedFee < amount).to.equal(true);
+
+    const d = await openDeposit(
+      mint,
+      mintFeeConfig!,
+      depositorAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID,
+      buildTransferHookRemainingAccounts(extraAccountMetaList, [mintFeeConfig!])
+    );
+    const stored = await escrowProgram.account.depositInfo.fetch(d.deposit);
+    expect(stored.feeAmount.toString()).to.equal(expectedFee.toString());
+    expect(await balance(d.escrowAta)).to.equal(amount);
+    const [delegate] = PublicKey.findProgramAddressSync(
+      [ESCROW_DELEGATE_SEED, d.depositor.publicKey.toBuffer(), mint.toBuffer()],
+      escrowProgram.programId
+    );
+    expect(
+      (
+        await escrowProgram.account.escrowDelegate.fetch(delegate)
+      ).remainingCapacity.toString()
+    ).to.equal(DELEGATE_CAPACITY.sub(DEPOSIT_AMOUNT).toString());
+
+    await reserveDeposit(d);
+    await releaseDeposit(d);
+    expect(await balance(await ata(mint, d.recipient.publicKey))).to.equal(
+      amount - expectedFee
+    );
+    expect(await balance(await ata(mint, treasurerKeypair.publicKey))).to.equal(
+      expectedFee
+    );
   });
 });

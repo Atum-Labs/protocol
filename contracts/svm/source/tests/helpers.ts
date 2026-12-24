@@ -1324,6 +1324,8 @@ export async function setupTransferHookMint(
     initialMintAmount?: bigint;
     /** Names this key in the hook's extra-account list as a signing, writable account. */
     hookSigner?: PublicKey;
+    /** Names the mint's MintFeeConfig in the hook's extra-account list as a writable account. */
+    hookWritesMintFeeConfig?: boolean;
     /** Adds a PermanentDelegate extension naming this key, pinned when the mint is allowlisted. */
     permanentDelegate?: PublicKey;
   } = {}
@@ -1433,6 +1435,10 @@ export async function setupTransferHookMint(
   await (options.hookSigner
     ? mockTransferHookProgram.methods.initializeExtraAccountMetaListWithSigner(
         options.hookSigner
+      )
+    : options.hookWritesMintFeeConfig
+    ? mockTransferHookProgram.methods.initializeExtraAccountMetaListWithWritable(
+        getMintFeeConfigAddress(mintKeypair.publicKey, program.programId)
       )
     : mockTransferHookProgram.methods.initializeExtraAccountMetaList()
   )
