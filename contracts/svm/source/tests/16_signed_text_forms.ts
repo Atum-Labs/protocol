@@ -231,6 +231,7 @@ describe("16. Signed text forms", () => {
         DEPOSIT_AMOUNT
       )
       .accountsPartial({
+        recipientWallet: f.recipient.publicKey,
         deposit: f.deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

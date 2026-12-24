@@ -218,6 +218,7 @@ describe("4. Post-Deposit Flows", () => {
     const txSig = await escrowProgram.methods
       .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -256,6 +257,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient1, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient1,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -276,6 +278,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(recipient2, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient2,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -306,6 +309,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -342,6 +346,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -402,6 +407,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(newRecipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: newRecipient,
           payer: payer.publicKey,
           quoteLock: closedDepositQuoteLock(),
           deposit,
@@ -434,6 +440,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -532,6 +539,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(recipient, Array.from(emptyQuoteHash), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -555,6 +563,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -716,6 +725,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -793,6 +803,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -892,6 +903,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -990,6 +1002,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           payer: payer.publicKey,
           quoteLock: closedDepositQuoteLock(),
           deposit,
@@ -1050,6 +1063,7 @@ describe("4. Post-Deposit Flows", () => {
       await escrowProgram.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           payer: payer.publicKey,
           quoteLock: closedDepositQuoteLock(),
           deposit,
@@ -1091,6 +1105,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1188,6 +1203,7 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

@@ -43,6 +43,34 @@ pub struct InitializeProtocol<'info> {
     pub program_data: AccountInfo<'info>,
 
     pub system_program: Program<'info, System>,
+
+    /// The proxy this deployment replaces.
+    /// CHECK: Validated in `check_predecessor`.
+    pub predecessor_proxy: UncheckedAccount<'info>,
+
+    /// The predecessor's `protocol_config`.
+    /// CHECK: Validated in `check_predecessor`.
+    pub predecessor_config: UncheckedAccount<'info>,
+}
+
+/// Requires another executable program that owns an initialized proxy config. The escrow's config
+/// shares the seed and discriminator, so the size tells the two apart.
+fn check_predecessor(program: &AccountInfo, config: &AccountInfo) -> Result<()> {
+    let (config_address, _) = Pubkey::find_program_address(&[ProtocolConfig::SEED], program.key);
+    require!(
+        program.key != &crate::ID
+            && program.executable
+            && config.key == &config_address
+            && config.owner == program.key,
+        ErrorCode::InvalidPredecessorProxy
+    );
+    let data = config.try_borrow_data()?;
+    require!(
+        [ProtocolConfig::PREDECESSOR_SIZE, ProtocolConfig::SIZE].contains(&data.len())
+            && data.starts_with(ProtocolConfig::DISCRIMINATOR),
+        ErrorCode::InvalidPredecessorProxy
+    );
+    Ok(())
 }
 
 pub fn initialize_protocol(
@@ -50,7 +78,6 @@ pub fn initialize_protocol(
     default_admin: Pubkey,
     pauser: Pubkey,
     default_admin_delay_seconds: u32,
-    predecessor_proxy: Pubkey,
 ) -> Result<()> {
     let config = &ctx.accounts.protocol_config;
     if config.predecessor_proxy != Pubkey::default() {
@@ -63,12 +90,16 @@ pub fn initialize_protocol(
         ctx.accounts.authority.key(),
     )?;
 
-    require!(
-        predecessor_proxy != Pubkey::default() && predecessor_proxy != crate::ID,
-        ErrorCode::InvalidPredecessorProxy
-    );
+    for role in [default_admin, pauser] {
+        require_keys_neq!(role, Pubkey::default(), ErrorCode::RoleAccountNotSet);
+    }
+    check_predecessor(
+        &ctx.accounts.predecessor_proxy,
+        &ctx.accounts.predecessor_config,
+    )?;
 
     // Initialize config.
+    let predecessor_proxy = ctx.accounts.predecessor_proxy.key();
     let config = &mut ctx.accounts.protocol_config;
     config.default_admin = default_admin;
     config.pauser = pauser;
@@ -224,6 +255,7 @@ pub struct SetRoleKey<'info> {
 }
 
 pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
+    require_keys_neq!(new_pauser, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let old_pauser = config.pauser;
     config.pauser = new_pauser;
@@ -244,6 +276,11 @@ pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
 /// flips it on after the allowlist is provisioned, and can flip it back off for an instant rollback.
 pub fn set_enforce_settler_allowlist(ctx: Context<SetRoleKey>, enforced: bool) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
+    // Removing the last settler while enforced stays possible, to withdraw a compromised one.
+    require!(
+        !enforced || !config.authorized_settlers.is_empty(),
+        ErrorCode::AuthorizedSettlerListEmpty
+    );
     config.enforce_settler_allowlist = enforced;
 
     emit!(SettlerAllowlistEnforcementSet { enforced });
@@ -253,6 +290,7 @@ pub fn set_enforce_settler_allowlist(ctx: Context<SetRoleKey>, enforced: bool) -
 
 /// Add a settler to the strict_fulfill allowlist (idempotent; bounded by MAX_AUTHORIZED_SETTLERS).
 pub fn add_authorized_settler(ctx: Context<SetRoleKey>, settler: Pubkey) -> Result<()> {
+    require_keys_neq!(settler, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     if config.authorized_settlers.contains(&settler) {
         return Ok(());
@@ -305,6 +343,7 @@ pub fn begin_default_admin_transfer(
     ctx: Context<BeginDefaultAdminTransfer>,
     new_admin: Pubkey,
 ) -> Result<()> {
+    require_keys_neq!(new_admin, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
 

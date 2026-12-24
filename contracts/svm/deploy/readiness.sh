@@ -453,6 +453,12 @@ if [ -n "$SRC_DIR" ]; then
       gate no "$nm declare_id!" "${lib#$SRC_DIR/} says $got, deploying at $want — every PDA and the signature domain would derive from the WRONG id (Step 2c)"
     fi
   done
+  got=$(sed -nE 's/^pub const ESCROW_PROGRAM_ID: Pubkey = pubkey!\("([^"]+)"\);.*/\1/p' "$SRC_DIR/programs/fulfillment_proxy/src/utils/recipient.rs" 2>/dev/null)
+  if [ -n "$got" ] && [ "$got" = "$EXPECT_ESCROW_KP" ]; then
+    gate ok "proxy ESCROW_PROGRAM_ID" "$got"
+  else
+    gate no "proxy ESCROW_PROGRAM_ID" "recipient.rs says ${got:-nothing}, escrow is $EXPECT_ESCROW_KP (Step 2c)"
+  fi
 else
   # No checkout reachable. Without this the gate vanished from the report entirely --
   # neither passed nor mentioned -- while every sibling source-dependent gate says SKIPPED.

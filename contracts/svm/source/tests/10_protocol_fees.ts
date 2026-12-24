@@ -34,6 +34,8 @@ import {
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
+  createMint,
+  expectAnchorError,
 } from "./helpers";
 import {
   createTransferInstruction,
@@ -237,6 +239,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -411,6 +414,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -583,6 +587,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -755,6 +760,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -930,6 +936,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1110,6 +1117,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1282,6 +1290,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1760,6 +1769,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1836,15 +1846,15 @@ describe("10. Protocol Fees", () => {
       .rpc();
   });
 
-  // Test 10.11: Reject fee > 100%
-  it("10.11 rejects fee_percentage_6 > 100%", async () => {
+  // Test 10.11: Reject fee of 100%
+  it("10.11 rejects fee_percentage_6 of 100%", async () => {
     const mintSetup = await setupMintAndFund();
     const mint = mintSetup.mint;
     const mintFeeConfig = mintSetup.mintFeeConfig!;
 
     try {
       await escrowProgram.methods
-        .setMintFeeConfig(new BN(100_000_001), new BN(0), new BN(0))
+        .setMintFeeConfig(new BN(100_000_000), new BN(0), new BN(0))
         .accountsPartial({
           tokenConfigAuthority: provider.wallet.publicKey,
           protocolConfig,
@@ -1857,6 +1867,72 @@ describe("10. Protocol Fees", () => {
     } catch (err: any) {
       expect(err.error?.errorCode?.code).to.equal("FeePercentageTooHigh");
     }
+  });
+
+  // Test 10.11b: Reject a fee that is not a whole number of atoms, or does not fit in u64 atoms
+  it("10.11b rejects fees with a remainder in atoms or above u64 atoms", async () => {
+    const feeSetter = async (decimals: number) => {
+      const { mint, mintFeeConfig } = await setupMintAndFund(decimals);
+      return (min: BN, max: BN) =>
+        escrowProgram.methods
+          .setMintFeeConfig(new BN(1_000_000), min, max)
+          .accountsPartial({
+            tokenConfigAuthority: provider.wallet.publicKey,
+            protocolConfig,
+            mintAccount: mint,
+            mintFeeConfig: mintFeeConfig!,
+            tokenProgram: TOKEN_PROGRAM_ID,
+          })
+          .rpc();
+    };
+    const zero = new BN(0);
+
+    const twoDecimals = await feeSetter(2);
+    await expectAnchorError(
+      twoDecimals(new BN(1_999_999), zero),
+      "MinFeeNotRepresentable"
+    );
+    await expectAnchorError(
+      twoDecimals(zero, new BN(1_999_999)),
+      "MaxFeeNotRepresentable"
+    );
+    await twoDecimals(new BN(1_990_000), new BN(2_000_000));
+
+    const nineDecimals = await feeSetter(9);
+    const aboveU64Atoms = new BN("18446744073709552");
+    await expectAnchorError(
+      nineDecimals(aboveU64Atoms, zero),
+      "MinFeeNotRepresentable"
+    );
+    await expectAnchorError(
+      nineDecimals(zero, aboveU64Atoms),
+      "MaxFeeNotRepresentable"
+    );
+  });
+
+  // Test 10.11c: Reject a mint whose decimals overflow the fee arithmetic
+  it("10.11c rejects a mint with 39 decimals", async () => {
+    const mint = await createMint(
+      provider.connection,
+      provider.wallet.payer!,
+      provider.wallet.publicKey,
+      null,
+      39
+    );
+    await expectAnchorError(
+      escrowProgram.methods
+        .allowMint(PublicKey.default)
+        .accountsPartial({
+          tokenConfigAuthority: provider.wallet.publicKey,
+          protocolConfig,
+          mintAccount: mint,
+          mintFeeConfig: getMintFeeConfigAddress(mint, escrowProgram.programId),
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .rpc(),
+      "MintDecimalsTooHigh"
+    );
   });
 
   // Test 10.12: Reject min > max
@@ -2086,6 +2162,7 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), charge)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -2195,6 +2272,7 @@ describe("10. Protocol Fees", () => {
       await escrowProgram.methods
         .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), tooMuch)
         .accountsPartial({
+          recipientWallet: recipient.publicKey,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -2293,6 +2371,7 @@ describe("10. Protocol Fees", () => {
           new BN(80_000_000)
         )
         .accountsPartial({
+          recipientWallet: recipient.publicKey,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

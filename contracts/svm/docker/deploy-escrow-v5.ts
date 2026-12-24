@@ -87,7 +87,7 @@ async function main(): Promise<void> {
 
   if ((await connection.getAccountInfo(protocolConfig)) === null) {
     await program.methods
-      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
+      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
       .accountsPartial({
         authority: payer.publicKey,
         protocolConfig,
@@ -95,6 +95,7 @@ async function main(): Promise<void> {
         // Loader-v4 keeps the program data in the program account itself.
         programData: programId,
         systemProgram: SystemProgram.programId,
+        treasurer: payer.publicKey,
       })
       .rpc();
     console.log("Escrow v5 protocol config initialized.");

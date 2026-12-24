@@ -69,6 +69,15 @@ filename = "tests/fixtures/real-mints/mainnet_gbpa.json"
 address = "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB"
 filename = "tests/fixtures/real-mints/mainnet_ousd.json"
 
+# The predecessor the proxy is initialized with: an executable account and its v4 config.
+[[test.validator.account]]
+address = "DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd"
+filename = "tests/fixtures/predecessor-proxy-program.json"
+
+[[test.validator.account]]
+address = "4LJjYR3Udy5Kn3Bw7EknNcrCgEB37riJyUiifdztTV7Z"
+filename = "tests/fixtures/predecessor-proxy-config.json"
+
 # Suite 6's fixtures are owned by the predecessor, separate from the running
 # proxy: the quote-only layout (0xab x 32) and the settler layout (0xac x 32).
 [[test.validator.account]]

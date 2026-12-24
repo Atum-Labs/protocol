@@ -23,6 +23,7 @@ use crate::utils::{
     replay::check_replay,
     signatures::*,
     transfer,
+    wallet::check_payout_wallet,
 };
 
 #[derive(Accounts)]
@@ -144,10 +145,7 @@ pub struct Reserve<'info> {
     )]
     pub protocol_config: Account<'info, ProtocolConfig>,
     // No mint / mint_fee_config here: scaling the deposit-time fee needs neither the mint's
-    // decimals nor the live fee schedule, so reserve keeps the account list it always had. An
-    // earlier cut recomputed the fee from the live config and did need both — which also made the
-    // fee config-sensitive between deposit and reserve, the very thing the snapshot guarantee
-    // exists to prevent.
+    // decimals nor the live fee schedule.
     /// CHECK: The instructions sysvar is required for ed25519 signature verification.
     #[account(address = instructions::ID)]
     pub instructions: UncheckedAccount<'info>,
@@ -167,6 +165,9 @@ pub struct Reserve<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
     pub system_program: Program<'info, System>,
+    /// The wallet the `recipient` argument names, so the handler can refuse one that cannot be paid.
+    /// CHECK: Compared with the signed `recipient` and checked by `check_payout_wallet`.
+    pub recipient_wallet: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -558,7 +559,12 @@ pub fn reserve(
     require!(deposit.recipient.is_none(), ErrorCode::RecipientAlreadySet);
 
     // Recipient Validation
-    require!(recipient != Pubkey::default(), ErrorCode::RoleAccountNotSet);
+    require_keys_eq!(
+        ctx.accounts.recipient_wallet.key(),
+        recipient,
+        ErrorCode::InvalidPublicKey
+    );
+    check_payout_wallet(&ctx.accounts.recipient_wallet)?;
 
     // Offchain quote hash must be set
     require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
