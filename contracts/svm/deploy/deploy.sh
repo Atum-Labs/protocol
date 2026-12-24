@@ -208,6 +208,13 @@ declare_id_of() { grep -ohE 'declare_id!\("[^"]+"\)' "$SRC_DIR/programs/$1/src/l
 if [ -n "${ESCROW_ID:-}" ] && [ "$ESCROW_ID" != "$(declare_id_of escrow)" ]; then
   bad "ESCROW_ID=$ESCROW_ID but escrow declare_id! is $(declare_id_of escrow) — initialization would target the wrong escrow"
 fi
+# The proxy refuses payments to the escrow's accounts through this constant, which is compiled in.
+if [ "$ESCROW_ONLY" != true ]; then
+  PROXY_ESCROW="$(sed -nE 's/^pub const ESCROW_PROGRAM_ID: Pubkey = pubkey!\("([^"]+)"\);.*/\1/p' "$SRC_DIR/programs/fulfillment_proxy/src/utils/recipient.rs" 2>/dev/null)"
+  WANT_ESCROW="${ESCROW_ID:-$(declare_id_of escrow)}"
+  [ -n "$PROXY_ESCROW" ] && [ "$PROXY_ESCROW" = "$WANT_ESCROW" ] && ok "fulfillment_proxy: ESCROW_PROGRAM_ID == $WANT_ESCROW" \
+    || bad "fulfillment_proxy: ESCROW_PROGRAM_ID in recipient.rs is ${PROXY_ESCROW:-missing} but the escrow is $WANT_ESCROW — the proxy would accept payments to the escrow's accounts"
+fi
 toml_id_of()    { sed -n "/^\[programs\.$2\]/,/^\[/p" "$SRC_DIR/Anchor.toml" | grep -E "^$1 *= *\"" | sed 's/.*"\(.*\)"/\1/' | head -1; }
 KP_DIR="${SVM_KEY_DIR:-$ATUM_HOME/keys}"
 for p in $PROGRAMS; do

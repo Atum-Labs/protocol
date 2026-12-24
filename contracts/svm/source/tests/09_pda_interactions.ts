@@ -919,6 +919,7 @@ describe("9. PDA Interactions", () => {
     await escrowProgram.methods
       .reserve(pdaRecipient, Array.from(quoteHashFor(depositMessage)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: pdaRecipient,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

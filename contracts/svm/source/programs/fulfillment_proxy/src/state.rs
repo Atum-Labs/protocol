@@ -46,6 +46,9 @@ impl ProtocolConfig {
     /// Maximum number of authorized settlers held inline in the config.
     pub const MAX_AUTHORIZED_SETTLERS: usize = 16;
 
+    /// The size of a v4 proxy's config, which has no `predecessor_proxy`.
+    pub const PREDECESSOR_SIZE: usize = Self::SIZE - 32;
+
     // Size calculation:
     // discriminator: 8
     // default_admin: 32

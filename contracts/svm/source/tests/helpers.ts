@@ -236,12 +236,12 @@ export async function ensureProtocolInitialized(
     .initializeProtocol(
       anchorProvider.wallet.publicKey, // default_admin
       anchorProvider.wallet.publicKey, // token_config_authority
-      treasurerKeypair.publicKey, // treasurer
       pauserKeypair.publicKey, // pauser
       Array.from(ESCROW_TEST_CLUSTER_ID), // cluster_id
       0 // default_admin_delay_seconds
     )
     .accountsPartial({
+      treasurer: treasurerKeypair.publicKey,
       authority: anchorProvider.wallet.publicKey,
       protocolConfig,
       program: program.programId,
@@ -253,13 +253,14 @@ export async function ensureProtocolInitialized(
   return protocolConfig;
 }
 
+/** Preloaded by Anchor.toml as an executable account with an initialized v4 proxy config. */
+export const TEST_PREDECESSOR_PROXY = new PublicKey("DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd");
+
 /**
  * Ensures Fulfillment Proxy ProtocolConfig PDA is initialized.
  * Idempotent - safe to call multiple times.
  * Uses provider wallet as default_admin and `pauserKeypair` as pauser.
  */
-export const TEST_PREDECESSOR_PROXY = new PublicKey("DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd");
-
 export async function ensureFulfillmentProxyInitialized(
   program: Program<FulfillmentProxy>,
   anchorProvider: anchor.AnchorProvider
@@ -285,10 +286,11 @@ export async function ensureFulfillmentProxyInitialized(
     .initializeProtocol(
       anchorProvider.wallet.publicKey, // default_admin
       pauserKeypair.publicKey, // pauser
-      0, // default_admin_delay_seconds
-      TEST_PREDECESSOR_PROXY
+      0 // default_admin_delay_seconds
     )
     .accountsPartial({
+      predecessorProxy: TEST_PREDECESSOR_PROXY,
+      predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
       authority: anchorProvider.wallet.publicKey,
       protocolConfig,
       program: program.programId,

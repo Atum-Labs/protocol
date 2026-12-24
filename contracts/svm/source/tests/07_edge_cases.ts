@@ -433,6 +433,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -545,6 +546,7 @@ describe("7. Edge Cases", () => {
       await escrowProgram.methods
         .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient.publicKey,
           deposit: wrongDeposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -576,6 +578,7 @@ describe("7. Edge Cases", () => {
       await escrowProgram.methods
         .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient.publicKey,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -608,6 +611,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -689,6 +693,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -757,6 +762,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -910,6 +916,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1000,6 +1007,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1113,6 +1121,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1219,6 +1228,7 @@ describe("7. Edge Cases", () => {
       await escrowProgram.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1245,6 +1255,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1413,6 +1424,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1570,6 +1582,7 @@ describe("7. Edge Cases", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
