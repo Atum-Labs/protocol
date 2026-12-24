@@ -57,6 +57,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -150,6 +156,12 @@ export type Escrow = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -203,6 +215,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -256,6 +274,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -336,6 +360,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -820,6 +850,12 @@ export type Escrow = {
         {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -936,6 +972,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -987,7 +1029,7 @@ export type Escrow = {
           }
         },
         {
-          "name": "program",
+          "name": "escrowProgram",
           "docs": [
             "The escrow program executable account"
           ],
@@ -1009,6 +1051,12 @@ export type Escrow = {
           "docs": [
             "The wallet that receives fees."
           ]
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -1086,6 +1134,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -1175,6 +1229,12 @@ export type Escrow = {
         },
         {
           "name": "tokenProgram"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -1349,6 +1409,12 @@ export type Escrow = {
             "Sends the memo a depositor ATA that requires incoming memos needs before each credit."
           ],
           "address": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -1654,6 +1720,12 @@ export type Escrow = {
             "Sends the memo a depositor ATA that requires incoming memos needs before each credit."
           ],
           "address": "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -1742,6 +1814,12 @@ export type Escrow = {
         {
           "name": "delegateSigner",
           "signer": true
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -1873,6 +1951,12 @@ export type Escrow = {
           "docs": [
             "The wallet the `recipient` argument names, so the handler can refuse one that cannot be paid."
           ]
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2057,6 +2141,12 @@ export type Escrow = {
         },
         {
           "name": "tokenProgram"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -2105,6 +2195,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2199,6 +2295,12 @@ export type Escrow = {
         },
         {
           "name": "tokenProgram"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2260,6 +2362,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2313,6 +2421,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2372,6 +2486,12 @@ export type Escrow = {
           "docs": [
             "The wallet that will receive fees."
           ]
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -2420,6 +2540,12 @@ export type Escrow = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []

@@ -27,6 +27,7 @@
 | `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
+| `18_event_cpi.ts`                  | Events as inner instructions       | 6     |
 | `19_escrow_idl_check.ts`           | On-chain IDL check in admin script | 7     |
 | `20_pda_init_check.ts`             | Admin scripts: pre-funded PDAs     | 4     |
 
@@ -71,7 +72,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | `getProtocolConfigAddress`            | `(programId: PublicKey): PublicKey`                                                                             | Derives protocol config PDA                                          |
 | `getMintFeeConfigAddress`             | `(mint: PublicKey): PublicKey`                                                                                  | Derives mint fee config PDA                                          |
 | `buildTransferHookRemainingAccounts`  | `(extraAccountMetaList: PublicKey): AccountMeta[]`                                                              | Builds forwarded TransferHook remaining accounts                     |
-| `findProgramEvent`                    | `(program, signature, eventName)`                                                                               | Decodes a named Anchor event from a transaction                      |
+| `findProgramEvent`                    | `(program, signature, eventName)`                                                                               | Decodes a named `emit_cpi!` event from a transaction                 |
 | `computeExpectedFeeAtoms`             | `(amount: BN, config: MintFeeConfig): BN`                                                                       | Calculates expected fees for assertions                              |
 | `setupToken2022MintAndFund`           | `(authority: Keypair, amount: BN): Promise<PublicKey>`                                                          | Creates Token-2022 mints for testing                                 |
 
@@ -346,6 +347,17 @@ Instruction data is built with the shared `escrow-encoding` TypeScript builder.
 | 16.5 | Accept an envelope whose instruction pubkey sits outside the message            |
 | 16.6 | Reject an envelope that names another signer                                    |
 | 16.7 | Report the deposit transaction size for each form                               |
+
+### 18. Event CPI (6 tests)
+
+| Test | Description                                                                          |
+| ---- | ------------------------------------------------------------------------------------ |
+| 18.1 | A release behind a truncated log still records `Released`                            |
+| 18.2 | A strict fulfillment behind a truncated log still records `StrictFulfilled`          |
+| 18.3 | Only the program itself can run its event instruction                                |
+| 18.4 | Missing or wrong event accounts never lose an event                                  |
+| 18.5 | `initialize_protocol` refuses another program and its upgrade data                   |
+| 18.6 | Every event the IDLs declare is an inner instruction, and none is a log line         |
 
 ### 15. Real Token Compatibility (35 tests)
 

@@ -16,15 +16,15 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `pauser`                      | `Pubkey` | Pause authority      |
 | `default_admin_delay_seconds` | `u32`    | Admin transfer delay |
 
-| Account           | Type    | Mut | Description                                         |
-| ----------------- | ------- | --- | --------------------------------------------------- |
-| `protocol_config` | PDA     | Yes | Created config account                              |
-| `authority`       | Signer  | Yes | Program upgrade authority (pays for rent)           |
-| `program`         | Program |     | Fulfillment proxy program (executable validation)   |
-| `program_data`    | Account |     | Program data account (upgrade authority validation) |
-| `system_program`  | Program |     | System program                                      |
-| `predecessor_proxy`  | Program |  | Previous proxy on this cluster, set once at initialization |
-| `predecessor_config` | PDA     |  | The previous proxy's `protocol_config` |
+| Account                     | Type    | Mut | Description                                         |
+| --------------------------- | ------- | --- | --------------------------------------------------- |
+| `protocol_config`           | PDA     | Yes | Created config account                              |
+| `authority`                 | Signer  | Yes | Program upgrade authority (pays for rent)           |
+| `fulfillment_proxy_program` | Program |     | Fulfillment proxy program (executable validation)   |
+| `program_data`              | Account |     | Program data account (upgrade authority validation) |
+| `system_program`            | Program |     | System program                                      |
+| `predecessor_proxy`         | Program |     | Previous proxy on this cluster, set once at initialization |
+| `predecessor_config`        | PDA     |     | The previous proxy's `protocol_config`              |
 
 An unset role fails with `RoleAccountNotSet`, here and in every role setter. The predecessor must be
 another executable program that owns an initialized proxy config, or the call fails with
@@ -319,6 +319,13 @@ in `utils/replay.rs`, so the codes after them do not move.
 They stay declared so the codes after them do not move.
 
 ## Events
+
+Every event is emitted with Anchor's `emit_cpi!`: the program calls itself and the event is that inner
+instruction's data, the tag `e445a52e51cb9a1d`, then the event discriminator and its Borsh body.
+Nothing is written to the program log, which the runtime cuts at 10,000 bytes. A reader must match the
+inner instruction's program id and skip failed transactions. Every instruction that emits an event
+takes two more accounts at the end of its declared list, before any transfer hook accounts:
+`event_authority` (PDA `[b"__event_authority"]`) and `program` (this program's id).
 
 ### Fulfilled (`fulfill` only)
 

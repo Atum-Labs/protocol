@@ -47,7 +47,7 @@ describe("1. Protocol Setup", () => {
             treasurer: treasurerKeypair.publicKey,
             authority: randomSigner.publicKey,
             protocolConfig,
-            program: program.programId,
+            escrowProgram: program.programId,
             programData,
             systemProgram: SystemProgram.programId,
           })
@@ -90,7 +90,7 @@ describe("1. Protocol Setup", () => {
           treasurer: values.treasurer ?? treasurerKeypair.publicKey,
           authority: wallet,
           protocolConfig,
-          program: program.programId,
+          escrowProgram: program.programId,
           programData,
           systemProgram: SystemProgram.programId,
         })
@@ -132,7 +132,7 @@ describe("1. Protocol Setup", () => {
           treasurer: treasurerKeypair.publicKey,
           authority: provider.wallet.publicKey,
           protocolConfig,
-          program: program.programId,
+          escrowProgram: program.programId,
           programData,
           systemProgram: SystemProgram.programId,
         })
@@ -190,7 +190,7 @@ describe("1. Protocol Setup", () => {
             treasurer: treasurerKeypair.publicKey,
             authority: provider.wallet.publicKey,
             protocolConfig,
-            program: program.programId,
+            escrowProgram: program.programId,
             programData,
             systemProgram: SystemProgram.programId,
           })

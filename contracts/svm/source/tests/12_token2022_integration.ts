@@ -2186,12 +2186,15 @@ describe("12 Token-2022 Integration", () => {
   }
 
   // 12.20 The net, fee and surplus transfers share one 32 KiB heap. The depositor ATA is closed
-  // first and the recipient's never existed, so release also pays for creating them.
+  // first and the recipient's never existed, so release also pays for creating them. A derived
+  // account costs more heap than a fixed one, and 8 of them do not fit.
   for (const [name, fixed, derived] of [
     ["fixed", 8, 0],
-    ["derived", 0, 8],
+    ["derived", 0, 7],
   ] as const) {
-    it(`12.20 releases with fee and surplus when the hook lists 8 ${name} accounts`, async () => {
+    it(`12.20 releases with fee and surplus when the hook lists ${
+      fixed + derived
+    } ${name} accounts`, async () => {
       const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
         await hookedMint();
       await setFee(mint, mintFeeConfig);

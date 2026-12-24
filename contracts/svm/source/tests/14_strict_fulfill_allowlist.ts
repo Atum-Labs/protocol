@@ -16,6 +16,7 @@ import {
   createStrictFulfillArgs,
   createStrictFulfillTimingArgs,
   ensureFulfillmentProxyInitialized,
+  emittedEvents,
   getParsedTransaction,
   expectAnchorError,
 } from "./helpers";
@@ -251,19 +252,18 @@ describe("14. Strict-fulfill settler allowlist (CORE-2116)", () => {
 
   it("14.7. removeAuthorizedSettler emits only on a real removal", async () => {
     // Mirrors addAuthorizedSettler: a no-op removal (settler absent) must emit no
-    // AuthorizedSettlerRemoved event, so an indexer never sees a phantom removal. Parse the tx logs
-    // rather than a live listener (matches the suite's no-listener idiom).
-    const parser = new anchor.EventParser(
-      fulfillmentProgram.programId,
-      fulfillmentProgram.coder
-    );
+    // AuthorizedSettlerRemoved event, so an indexer never sees a phantom removal. Read the landed
+    // transaction rather than a live listener (matches the suite's no-listener idiom).
     const countRemovedEvents = async (txSig: string): Promise<number> => {
       // Localnet lags on getTransaction, so reuse the suite's confirm-then-retry reader
       // rather than a single-shot fetch whose `tx!.meta!` would throw on a null result.
       const tx = await getParsedTransaction(txSig);
       let count = 0;
-      for (const ev of parser.parseLogs(tx.meta?.logMessages ?? [])) {
-        if (ev.name.toLowerCase() === "authorizedsettlerremoved") count++;
+      for (const payload of emittedEvents(fulfillmentProgram.programId, tx)) {
+        const ev = fulfillmentProgram.coder.events.decode(
+          payload.toString("base64")
+        );
+        if (ev?.name.toLowerCase() === "authorizedsettlerremoved") count++;
       }
       return count;
     };

@@ -96,7 +96,7 @@ async function main(): Promise<void> {
       .accountsPartial({
         authority: payer.publicKey,
         protocolConfig,
-        program: programId,
+        escrowProgram: programId,
         programData,
         systemProgram: SystemProgram.programId,
         treasurer: payer.publicKey,
