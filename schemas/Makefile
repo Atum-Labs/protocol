@@ -4,7 +4,7 @@
 .PHONY: build check-api-bindings check-canonical-shapes generate-canonical-shapes check-conformance-fixtures check-decline-catalog check-error-catalog check-error-code-examples check-go-bindings check-hosts check-host-literals check-ld-verification-drift check-openapi-ts-clients check-pgc-openapi-client check-proto check-shared-error-shape check-tools check-ts-bindings check-veri-fill-openapi-client clean deps format generate-hosts test-hosts test-pgc-openapi-client-guard generate-go-bindings generate-proto lint lint-json lint-proto test-shared-error-shape validate-examples validate-jsonld verify-version
 
 # Build the schema validator
-bin/schema-validator: schema-validator.go
+bin/schema-validator: schema-validator.go $(wildcard metaschema/*/*.json metaschema/*/meta/*.json)
 	@echo "Building schema validator..."
 	@mkdir -p bin
 	@go build -o bin/schema-validator schema-validator.go
