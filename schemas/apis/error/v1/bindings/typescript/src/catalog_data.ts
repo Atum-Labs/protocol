@@ -67,7 +67,7 @@ export const catalog = {
     },
     "DIRECT_DEPOSIT_NOT_FOUND": {
       "public_code": "DIRECT_DEPOSIT_NOT_FOUND",
-      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not funded it yet, fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined. If you already funded a deposit under this quote request, do not fund again: a quote request takes one deposit.",
+      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not funded it yet, fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined. If you already funded a deposit under this quote request, do not fund again: a quote request takes one deposit. If you funded another amount, award an open quote with that source_amount, or take the deposit back with the escrow's refundUnreserved.",
       "http_status": 409,
       "docs_slug": "direct-deposit-not-found",
       "retry_classification": "RETRY_AFTER_DELAY",
@@ -594,6 +594,14 @@ export const catalog = {
     "AWARD_QUOTE_EXPIRED": {
       "public_code": "QUOTES_EXPIRED",
       "public_message": "The chosen quote's award_deadline has passed, or is too close to award the quote before it does. Award a quote that is still open, or open a new quote request.",
+      "http_status": 422,
+      "docs_slug": "quotes-expired",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": true
+    },
+    "AWARD_DIRECT_DEPOSIT_QUOTE_EXPIRED": {
+      "public_code": "QUOTES_EXPIRED",
+      "public_message": "The quote has expired. Do not fund again: take your deposit back with the escrow's refundUnreserved, then open a new quote request.",
       "http_status": 422,
       "docs_slug": "quotes-expired",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",

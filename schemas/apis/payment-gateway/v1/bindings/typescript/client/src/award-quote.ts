@@ -79,7 +79,10 @@ export function readAwardInputs(params: {
   selectorSigner?: SenderSigner;
   now: number;
 }): AwardInputs {
-  const inputs = readQuoteInputs(params);
+  const inputs = readQuoteInputs({
+    ...params,
+    mayBeFunded: depositsAsOriginator(params.quoteRequest.executor),
+  });
   if (!params.selectorSigner && !sameAccount(inputs.namespace, inputs.selector, inputs.depositor)) {
     throw selectorSignerMissing(inputs.selector);
   }
@@ -95,13 +98,15 @@ function selectorSignerMissing(selector: string): Error {
 
 /**
  * Checks that `quote` is a quote for `quoteRequest` that can still be awarded, as the gateway
- * checks a quote against the quote request it stored. Throws on the first problem.
+ * checks a quote against the quote request it stored. Throws on the first problem. With
+ * `mayBeFunded`, the refusal of an expired quote says what to do with the deposit.
  */
 export function readQuoteInputs(params: {
   quoteRequestId: string;
   quoteRequest: CreateQuoteRequest;
   quote: Quote | AwardedQuote;
   now: number;
+  mayBeFunded?: boolean;
 }): AwardInputs {
   const { quoteRequest, quote } = params;
   if (typeof params.quoteRequestId !== 'string' || params.quoteRequestId === '') {
@@ -132,7 +137,7 @@ export function readQuoteInputs(params: {
       "payment-gateway-client: the quote's source.account is not the quote request's",
     );
   }
-  assertAwardOpen(quote, params.now);
+  assertAwardOpen(quote, params.now, params.mayBeFunded);
   if (typeof fq.source_amount !== 'string' || !POSITIVE_DECIMAL_UINT.test(fq.source_amount)) {
     throw new Error(
       "payment-gateway-client: the quote's source_amount is not a decimal integer above zero",
@@ -170,7 +175,7 @@ export function readQuoteInputs(params: {
   };
 }
 
-function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
+function assertAwardOpen(quote: Quote | AwardedQuote, now: number, mayBeFunded = false): void {
   const deadline: unknown = quote.fulfillment_quote.award_deadline;
   const awardDeadline = typeof deadline === 'string' ? Date.parse(deadline) : Number.NaN;
   if (Number.isNaN(awardDeadline)) {
@@ -179,7 +184,8 @@ function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
   // The gateway replays a re-sent award even after the deadline.
   if (!isAwarded(quote) && awardDeadline <= now) {
     throw new Error(
-      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed`,
+      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed` +
+        (mayBeFunded ? `. ${IF_FUNDED}` : ''),
     );
   }
 }

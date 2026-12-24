@@ -51,22 +51,35 @@ func TestDirectDepositNotFound_IsAPublic409ThatKeepsTheRequestID(t *testing.T) {
 	}
 }
 
-// The payer is told that nothing happened and to fund the deposit only if it has not yet, never to take a
-// deposit back: a deposit that is there after all still pays this award, and a second deposit under the
-// same deposit_nonce reverts, so "fund" alone would loop a payer that already funded another amount.
-func TestDirectDepositNotFound_MessageSaysNothingHappenedAndToFundOnlyOnce(t *testing.T) {
-	msg := strings.ToLower(catalog.Entries[directDepositNotFound].PublicMessage)
+// The payer is told that nothing happened and to fund the deposit only if it has not yet: a second deposit
+// under the same deposit_nonce reverts. The refund is offered only for another amount, because a deposit of
+// the right amount still pays this award once it is mined.
+func TestDirectDepositNotFound_MessageOffersTheRefundOnlyForAnotherAmount(t *testing.T) {
+	msg := catalog.Entries[directDepositNotFound].PublicMessage
+	lower := strings.ToLower(msg)
 	for _, want := range []string{
 		"nothing was awarded or charged",
 		"if you have not funded it yet, fund the deposit",
 		"do not fund again",
 	} {
-		if !strings.Contains(msg, want) {
+		if !strings.Contains(lower, want) {
 			t.Errorf("public_message does not say %q: %q", want, msg)
 		}
 	}
-	if strings.Contains(msg, "take back") || strings.Contains(msg, "refund") {
-		t.Errorf("public_message tells the payer to take the deposit back, which this code must not do: %q", msg)
+
+	const condition = "If you funded another amount, "
+	before, advice, found := strings.Cut(msg, condition)
+	if !found {
+		t.Fatalf("public_message has no sentence starting %q: %q", condition, msg)
+	}
+	beforeLower := strings.ToLower(before)
+	if strings.Contains(beforeLower, "refund") || strings.Contains(beforeLower, "back") {
+		t.Errorf("public_message offers the refund before naming its condition: %q", msg)
+	}
+	const wantAdvice = "award an open quote with that source_amount, or take the deposit back with the " +
+		"escrow's refundUnreserved."
+	if advice != wantAdvice {
+		t.Errorf("after %q the message says %q, want %q", condition, advice, wantAdvice)
 	}
 }
 
