@@ -27,6 +27,7 @@
 | `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
+| `19_escrow_idl_check.ts`           | On-chain IDL check in admin script | 5     |
 
 ## Running Tests
 
@@ -371,6 +372,19 @@ fails with `MintNotAllowed`, and skips the release and refund flows.
 
 Keep only JSON under `tests/fixtures/`: the unquoted `tests/**/*.ts` glob in `Anchor.toml` is
 expanded by `sh`, so a `.ts` file there would replace the whole suite with that one file.
+
+### 19. Escrow IDL Check (5 tests)
+
+19.1 and 19.2 run `scripts/configure-token.ts` against the local validator, with a chosen IDL served
+as the escrow's on-chain one.
+
+| Test | Description                                                                 |
+| ---- | --------------------------------------------------------------------------- |
+| 19.1 | `configure-token.ts` signs from the repo IDL when the definitions match |
+| 19.2 | `configure-token.ts` stops before signing when the IDL differs              |
+| 19.3 | The error names the one definition that differs                             |
+| 19.4 | Another address, other docs and unrelated changes are accepted              |
+| 19.5 | Only the escrow `deployments-v4.json` records is compared as v4 |
 
 ## Writing New Tests
 

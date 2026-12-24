@@ -321,7 +321,10 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    devnet: get that key first. Never create a second one: the settler carries one table per
    cluster, and without v5's `protocol_config` and `mint_fee_config` in it a v0 deposit plus reserve
    overruns 1232 B.
-5. **Allow the mints.** Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
+5. **Allow the mints.** First confirm who can change the escrow's on-chain IDL. That role is
+   separate from the upgrade authority, though one key may hold both. From `contracts/svm/source`,
+   `anchor idl authority <v5 escrow id> --provider.cluster "$SOLANA_RPC_URL"` must print the
+   expected key. Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
    (Step 6c, `configure-token.ts`). For a Token-2022 mint with a permanent delegate, review the key
    and pass it as `--permanent-delegate`. Rerunning with a new reviewed key re-pins it.
 6. **Turnkey program allowlists.** Add the v5 program id beside v4 to `allowedPrograms` in each
@@ -1526,6 +1529,10 @@ npx ts-node scripts/configure-token.ts \
   --fee-percentage 20000 --min-fee 0 --max-fee 250000000 \
   --rpc "$SOLANA_RPC_URL"
 ```
+
+The script stops before signing when the on-chain IDL's token config definitions differ from the
+repo copy in `idl-history/`, and names each one that differs. It takes v4 for the escrow
+`../deployments-v4.json` records on the cluster, and v5 for any other.
 
 Add `--permanent-delegate <reviewed key>` for a Token-2022 mint with a permanent delegate.
 
