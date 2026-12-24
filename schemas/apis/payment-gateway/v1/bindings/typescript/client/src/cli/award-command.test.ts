@@ -88,6 +88,7 @@ function quoteRequest(
   requestId = 'award-command-test',
   /** `null`: no cap. */
   cap: string | null = '100000',
+  terms: Partial<Parameters<PaymentGatewayClient['prepareQuoteRequest']>[0]> = {},
 ) {
   return client.prepareQuoteRequest({
     depositor: depositor.address,
@@ -97,8 +98,39 @@ function quoteRequest(
     destinationAsset: DEST_ASSET,
     maxSourceAmount: cap ?? undefined,
     requestId,
+    ...terms,
   });
 }
+
+/** A quote request whose payer funds the escrow itself, before the award. */
+const directQuoteRequest = () =>
+  quoteRequest(RECEIVER, 'award-command-test', '100000', {
+    quoteSelector: depositor.address,
+    directDeposit: { depositNonce: '4711', fulfill: 'settler' },
+  });
+
+/** A gateway that takes direct deposits for quote requests. */
+const DIRECT_DEFAULTS: Record<string, Responder> = {
+  'GET /v1/defaults': (req) => ({
+    body: {
+      chain_id: req.query.chain_id,
+      quote_selector: STRANGER,
+      escrow_contract: '0x' + '11'.repeat(20),
+      fulfillment_proxy: '0x' + '22'.repeat(20),
+      fulfillment_verifier: {
+        account: '0x' + '44'.repeat(20),
+        endpoint: 'https://verifier.example',
+      },
+      direct_deposit_request_hash_version: 2,
+    },
+  }),
+};
+
+const DIRECT_DEPOSIT_ADVICE =
+  'If you funded the deposit, do not fund again. Run `quote-status qr_test`: if no quote was ' +
+  'awarded, award another open quote with the source_amount you funded, if the quote ' +
+  "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
+  'refundUnreserved. A new quote request needs a new deposit_nonce.';
 
 /** What request-quote printed from a script, holding the body it sent. */
 function requestQuoteOutput(body: CreateQuoteRequest): string {
@@ -820,6 +852,44 @@ describe('award-quote when no quote can be awarded', () => {
     expect(awards()).toHaveLength(0);
   });
 
+  it('tells the payer of a direct deposit what to do with it when every quote has expired', async () => {
+    await start(DIRECT_DEFAULTS);
+    const body = await directQuoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    listed = { quotes: [expired] };
+
+    const code = await award([], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    const said = lines.join('\n');
+    expect(said).toMatch(/award_deadline \S+ has passed\n/);
+    expect(said.endsWith(`\n${DIRECT_DEPOSIT_ADVICE}`)).toBe(true);
+    expect(said).not.toContain('Open a new quote request');
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('tells the payer of a direct deposit what to do with it when the named quote has expired', async () => {
+    await start(DIRECT_DEFAULTS);
+    const body = await directQuoteRequest();
+    const expired = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: -5 });
+    const deadline = expired.fulfillment_quote.award_deadline as string;
+    listed = { quotes: [expired] };
+
+    const code = await award([expired.quote_id], { from: FILE, file: requestQuoteOutput(body) });
+
+    expect(code).toBe(EXIT_ERROR);
+    // The whole advice, once.
+    expect(lines.join('\n')).toContain(
+      `quote ${expired.quote_id} cannot be awarded: the quote's award_deadline ${deadline} has ` +
+        `passed. ${DIRECT_DEPOSIT_ADVICE}`,
+    );
+    expect(lines.join('\n').match(/do not fund again/g)).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('Open a new quote request');
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
   it('gives no such advice while a quote is left out for another reason', async () => {
     await start();
     const body = await quoteRequest();
@@ -940,9 +1010,12 @@ describe('award-quote when no quote can be awarded', () => {
     expect(awards()).toHaveLength(0);
   });
 
-  it('says to open a new quote request when every quote expires while the person picks', async () => {
-    await start();
-    const body = await quoteRequest();
+  it.each<[string, () => Promise<CreateQuoteRequest>, string]>([
+    ['to open a new quote request', () => quoteRequest(), 'Open a new quote request.'],
+    ['what to do with a direct deposit', directQuoteRequest, DIRECT_DEPOSIT_ADVICE],
+  ])('says %s when every quote expires while the person picks', async (_case, request, advice) => {
+    await start(DIRECT_DEFAULTS);
+    const body = await request();
     listed = {
       quotes: [await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: 1 })],
     };
@@ -961,10 +1034,7 @@ describe('award-quote when no quote can be awarded', () => {
     });
 
     expect(code).toBe(EXIT_ERROR);
-    expect(lines.slice(-2)).toEqual([
-      'All quotes expired. Nothing signed.',
-      'Open a new quote request.',
-    ]);
+    expect(lines.slice(-2)).toEqual(['All quotes expired. Nothing signed.', advice]);
     expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
   });

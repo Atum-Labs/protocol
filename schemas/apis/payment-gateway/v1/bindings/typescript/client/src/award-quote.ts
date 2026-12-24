@@ -78,6 +78,7 @@ export function readAwardInputs(params: {
   quote: Quote | AwardedQuote;
   selectorSigner?: SenderSigner;
   now: number;
+  mayBeFunded?: boolean;
 }): AwardInputs {
   const inputs = readQuoteInputs(params);
   if (!params.selectorSigner && !sameAccount(inputs.namespace, inputs.selector, inputs.depositor)) {
@@ -95,13 +96,15 @@ function selectorSignerMissing(selector: string): Error {
 
 /**
  * Checks that `quote` is a quote for `quoteRequest` that can still be awarded, as the gateway
- * checks a quote against the quote request it stored. Throws on the first problem.
+ * checks a quote against the quote request it stored. Throws on the first problem. With
+ * `mayBeFunded`, the refusal of an expired quote says what to do with a direct deposit.
  */
 export function readQuoteInputs(params: {
   quoteRequestId: string;
   quoteRequest: CreateQuoteRequest;
   quote: Quote | AwardedQuote;
   now: number;
+  mayBeFunded?: boolean;
 }): AwardInputs {
   const { quoteRequest, quote } = params;
   if (typeof params.quoteRequestId !== 'string' || params.quoteRequestId === '') {
@@ -132,7 +135,11 @@ export function readQuoteInputs(params: {
       "payment-gateway-client: the quote's source.account is not the quote request's",
     );
   }
-  assertAwardOpen(quote, params.now);
+  assertAwardOpen(
+    quote,
+    params.now,
+    params.mayBeFunded && depositsAsOriginator(quoteRequest.executor),
+  );
   if (typeof fq.source_amount !== 'string' || !POSITIVE_DECIMAL_UINT.test(fq.source_amount)) {
     throw new Error(
       "payment-gateway-client: the quote's source_amount is not a decimal integer above zero",
@@ -170,7 +177,15 @@ export function readQuoteInputs(params: {
   };
 }
 
-function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
+/** `IF_FUNDED` for an expired quote, where another quote of the request may still take the deposit. */
+const EXPIRED_IF_FUNDED =
+  'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a quote ' +
+  'carries awarded_payment_id, retry the award with that quote and the same requestId; if none ' +
+  "does, award another open quote with the source_amount you funded, if the quote request's " +
+  'fulfillment_deadline has not passed, or take the deposit back with refundUnreserved. A new ' +
+  'quote request needs a new depositNonce';
+
+function assertAwardOpen(quote: Quote | AwardedQuote, now: number, mayBeFunded = false): void {
   const deadline: unknown = quote.fulfillment_quote.award_deadline;
   const awardDeadline = typeof deadline === 'string' ? Date.parse(deadline) : Number.NaN;
   if (Number.isNaN(awardDeadline)) {
@@ -179,7 +194,8 @@ function assertAwardOpen(quote: Quote | AwardedQuote, now: number): void {
   // The gateway replays a re-sent award even after the deadline.
   if (!isAwarded(quote) && awardDeadline <= now) {
     throw new Error(
-      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed`,
+      `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed` +
+        (mayBeFunded ? `. ${EXPIRED_IF_FUNDED}` : ''),
     );
   }
 }

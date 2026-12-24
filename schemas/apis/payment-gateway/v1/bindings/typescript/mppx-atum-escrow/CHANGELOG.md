@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's `QUOTE_NOT_HONORED` message and descriptions also tell a payer that funded the escrow itself to take back the deposit it made. This package makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client's `awardQuote` description and its `400`, `401`, `403`, `404` and `503` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
 - The bundled payment gateway client writes a high-s secp256k1 signature on a presentation or declaration proof in its low-s form, which the verifiers accept. This package signs no presentations or declarations, so its payments are unchanged.
+- The bundled payment gateway client's `awardQuote` says what to do with a direct deposit when the quote's `award_deadline` has passed. This package awards no quotes and makes no direct deposits, so its payments are unchanged.
 
 ## [0.9.0] - 2026-12-15
 
