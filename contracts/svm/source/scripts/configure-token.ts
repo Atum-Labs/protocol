@@ -3,8 +3,9 @@
 /**
  * Escrow: Allowlist a token mint and set its fee configuration.
  *
- * If the mint is already allowlisted, skips allowMint and only updates fees, and re-pins the permanent
- * delegate first when --permanent-delegate differs from the pinned key.
+ * A new or re-allowed mint is allowlisted and gets its fees in one transaction. If the mint is already
+ * allowlisted, only updates fees, and re-pins the permanent delegate first when --permanent-delegate
+ * differs from the pinned key.
  *
  * Usage:
  *   npx ts-node scripts/configure-token.ts \
@@ -32,16 +33,11 @@ import { fileURLToPath } from "node:url";
 
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
-import {
-  TOKEN_PROGRAM_ID,
-  getPermanentDelegate,
-  unpackMint,
-} from "@solana/spl-token";
-import BN from "bn.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { getPermanentDelegate, unpackMint } from "@solana/spl-token";
+import { configureMint } from "./mint-config.ts";
 import {
   fetchProtocolConfig,
-  isPdaInitialized,
   loadVerifiedProgramInfo,
 } from "./solana-admin-utils.ts";
 import {
@@ -218,70 +214,17 @@ async function main(): Promise<void> {
     }
   }
 
-  // Step 1: Allowlist (skip if already exists)
-  const allowed = await isPdaInitialized(
-    connection,
+  await configureMint({
+    program,
+    protocolConfig,
+    mint: mintPubkey,
     mintFeeConfig,
-    program.programId,
-    "MintFeeConfig"
-  );
-  if (!allowed) {
-    console.log("[1/2] Allowlisting mint...");
-    const allowMintArgs = pinsDelegate
-      ? [permanentDelegate ?? PublicKey.default]
-      : [];
-    const tx = await program.methods
-      .allowMint(...allowMintArgs)
-      .accountsPartial({
-        tokenConfigAuthority: authority.publicKey,
-        protocolConfig,
-        mintAccount: mintPubkey,
-        mintFeeConfig,
-        tokenProgram: TOKEN_PROGRAM_ID,
-        systemProgram: SystemProgram.programId,
-      })
-      .rpc();
-    console.log(`  tx: ${tx}`);
-  } else if (permanentDelegate) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const stored = await (program.account as any).mintFeeConfig.fetch(
-      mintFeeConfig
-    );
-    if (stored.permanentDelegate.equals(permanentDelegate)) {
-      console.log("[1/2] Mint already allowlisted with this delegate.");
-    } else {
-      console.log(
-        `[1/2] Re-pinning permanent delegate ${stored.permanentDelegate.toBase58()} -> ${permanentDelegate.toBase58()}...`
-      );
-      const tx = await program.methods
-        .pinMintPermanentDelegate(permanentDelegate)
-        .accountsPartial({
-          tokenConfigAuthority: authority.publicKey,
-          protocolConfig,
-          mintAccount: mintPubkey,
-          mintFeeConfig,
-          tokenProgram: TOKEN_PROGRAM_ID,
-        })
-        .rpc();
-      console.log(`  tx: ${tx}`);
-    }
-  } else {
-    console.log("[1/2] Mint already allowlisted, skipping.");
-  }
-
-  // Step 2: Set fee config
-  console.log("[2/2] Setting fee config...");
-  const tx = await program.methods
-    .setMintFeeConfig(new BN(feePercentage6), new BN(minFee6), new BN(maxFee6))
-    .accountsPartial({
-      tokenConfigAuthority: authority.publicKey,
-      protocolConfig,
-      mintAccount: mintPubkey,
-      mintFeeConfig,
-      tokenProgram: TOKEN_PROGRAM_ID,
-    })
-    .rpc();
-  console.log(`  tx: ${tx}`);
+    feePercentage6,
+    minFee6,
+    maxFee6,
+    pinsDelegate,
+    permanentDelegate,
+  });
 
   // Verify
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

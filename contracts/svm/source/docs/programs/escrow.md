@@ -119,7 +119,7 @@ nomination and emits `DefaultAdminTransferCanceled`. The deploy script sets 8640
 
 ### allow_mint
 
-Adds a mint to the allowlist with zero fees and pins its permanent delegate. Rejects Token-2022 mints whose TransferFeeConfig can charge a fee (nonzero basis points and nonzero maximum fee) in `newer_transfer_fee`, or in `older_transfer_fee` while it is still in force (the current epoch is before `newer_transfer_fee.epoch`), mints that carry any extension outside the accepted set in `architecture/security.md` (`MintExtensionNotAllowed`), and mints whose extension list the program cannot read. `set_mint_fee_config` and `deposit` run the same checks. Also rejects a mint whose live permanent delegate is not `expected_permanent_delegate` (`PermanentDelegateChanged`), so the key pinned is the one reviewed even if the issuer rotates before the transaction lands. A mint with more than 38 decimals fails with `MintDecimalsTooHigh`.
+Adds a mint to the allowlist with zero fees and pins its permanent delegate. A deposit takes its fee from the schedule in force when it is made, so one made while the fees are zero keeps a zero fee even after `set_mint_fee_config` lands. Send both instructions in one transaction, as `scripts/configure-token.ts` does. Rejects Token-2022 mints whose TransferFeeConfig can charge a fee (nonzero basis points and nonzero maximum fee) in `newer_transfer_fee`, or in `older_transfer_fee` while it is still in force (the current epoch is before `newer_transfer_fee.epoch`), mints that carry any extension outside the accepted set in `architecture/security.md` (`MintExtensionNotAllowed`), and mints whose extension list the program cannot read. `set_mint_fee_config` and `deposit` run the same checks. Also rejects a mint whose live permanent delegate is not `expected_permanent_delegate` (`PermanentDelegateChanged`), so the key pinned is the one reviewed even if the issuer rotates before the transaction lands. A mint with more than 38 decimals fails with `MintDecimalsTooHigh`.
 
 | Parameter                     | Type     | Description                                                                                  |
 | ----------------------------- | -------- | -------------------------------------------------------------------------------------------- |
@@ -136,7 +136,7 @@ Adds a mint to the allowlist with zero fees and pins its permanent delegate. Rej
 
 ### disallow_mint
 
-Removes a mint from allowlist. Existing deposits remain releasable/refundable.
+Removes a mint from allowlist. Existing deposits remain releasable/refundable. The fee schedule is discarded, so a mint allowed again starts with zero fees until `set_mint_fee_config` runs.
 
 | Account                  | Type   | Mut | Description                                                       |
 | ------------------------ | ------ | --- | ----------------------------------------------------------------- |
