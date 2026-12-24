@@ -346,7 +346,8 @@ The Solana escrow contract uses a time-based replay protection mechanism:
 
 - **Validity Window**: 128 seconds from `issued_at`
 - **Constraint**: `issued_at <= deadline <= issued_at + 128`
-- **Nonce**: Used for bitmap slot selection (lower 8 bits must be 0-252)
+- **Nonce**: Used for bitmap slot selection (lower 8 bits must be 0-234)
+- **Duplicates**: `NonceManager` starts each bucket at a random slot, which makes a repeated nonce less likely after a restart or across instances but does not rule it out. The deposit is then refused with `DuplicateTransaction`. Resubmitting a deposit that already landed can fail the same way, so check that it did not land, then sign again with a new nonce
 
 > **Note**: These constraints are enforced by the Solana contract, not this library. This library only computes hashes - it does not validate time windows or nonce ranges.
 
