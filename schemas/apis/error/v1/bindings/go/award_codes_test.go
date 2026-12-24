@@ -57,8 +57,9 @@ func TestCatalog_DirectDepositQuoteExpiredMatchesAwardQuoteExpired(t *testing.T)
 	if !ok {
 		t.Fatalf("%s: no catalog entry", CodeAwardDirectDepositQuoteExpired)
 	}
-	const want = "The quote has expired. Do not fund again: take your deposit back with the escrow's " +
-		"refundUnreserved, then open a new quote request."
+	const want = "The quote has expired. If you funded a deposit, do not fund again. Check the quote request's " +
+		"status: if no quote was awarded, award another open quote whose source_amount is what you " +
+		"funded, or take the deposit back with the escrow's refundUnreserved. A new quote request needs a new deposit_nonce."
 	if direct.PublicMessage != want {
 		t.Errorf("public_message = %q, want %q", direct.PublicMessage, want)
 	}

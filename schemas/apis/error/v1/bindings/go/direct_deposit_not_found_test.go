@@ -77,7 +77,7 @@ func TestDirectDepositNotFound_MessageOffersTheRefundOnlyForAnotherAmount(t *tes
 		t.Errorf("public_message offers the refund before naming its condition: %q", msg)
 	}
 	const wantAdvice = "award an open quote with that source_amount, or take the deposit back with the " +
-		"escrow's refundUnreserved."
+		"escrow's refundUnreserved. A new quote request needs a new deposit_nonce."
 	if advice != wantAdvice {
 		t.Errorf("after %q the message says %q, want %q", condition, advice, wantAdvice)
 	}

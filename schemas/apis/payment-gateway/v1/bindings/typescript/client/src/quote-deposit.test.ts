@@ -18,7 +18,6 @@ import type {
   CreateQuoteRequest,
   PrepareQuoteDepositParams,
 } from './index';
-import { IF_FUNDED } from './direct-deposit-request';
 import { startFakeGateway, type FakeGateway, type Responder } from './test-support/fake-gateway';
 import { quoteFor, type QuoteOptions } from './test-support/quotes';
 
@@ -641,7 +640,11 @@ describe('awardQuote for a direct deposit', () => {
         ),
       ).rejects.toThrow(
         new Error(
-          `payment-gateway-client: the quote's award_deadline ${deadline} has passed. ${IF_FUNDED}`,
+          `payment-gateway-client: the quote's award_deadline ${deadline} has passed. ` +
+            'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a ' +
+            'quote carries awarded_payment_id, retry the award with that quote and the same ' +
+            'requestId; if none does, take the deposit back with refundUnreserved. A new quote ' +
+            'request needs a new depositNonce',
         ),
       );
       expect(sign).not.toHaveBeenCalled();

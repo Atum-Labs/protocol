@@ -175,7 +175,7 @@ export function resolveDirectDepositHashVersion(
 export const IF_FUNDED =
   'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a quote ' +
   'carries awarded_payment_id, retry the award with that quote and the same requestId; if none ' +
-  'does, take the deposit back with refundUnreserved';
+  'does, take the deposit back with refundUnreserved. A new quote request needs a new depositNonce';
 
 /**
  * Refuses a direct deposit for a quote unless the gateway derives direct deposits at
