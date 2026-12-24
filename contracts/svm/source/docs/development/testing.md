@@ -23,10 +23,12 @@
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 16    |
 | `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 18    |
-| `12_token2022_integration.ts`      | Token-2022 support                 | 28    |
+| `12_token2022_integration.ts`      | Token-2022 support                 | 30    |
 | `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
+| `18_event_cpi.ts`                  | Events as inner instructions       | 6     |
+| `19_escrow_idl_check.ts`           | On-chain IDL check in admin script | 7     |
 
 ## Running Tests
 
@@ -288,7 +290,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.13d | Raising the delay drops a pending nomination |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (28 tests)
+### 12. Token-2022 Integration (30 tests)
 
 | Test  | Description                                                          |
 | ----- | -------------------------------------------------------------------- |
@@ -316,6 +318,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.21 | Refund after the hook list grows to 15 accounts                      |
 | 12.22 | Deposit when the hook list flags an account that does not sign       |
 | 12.23 | Release when the recipient is the treasurer                          |
+| 12.24 | Deposit and release when the hook lists the mint's fee config as writable |
 
 ### 13. Signature Domain (8 tests)
 
@@ -396,6 +399,21 @@ fails with `MintNotAllowed`, and skips the release and refund flows.
 
 Keep only JSON under `tests/fixtures/`: the unquoted `tests/**/*.ts` glob in `Anchor.toml` is
 expanded by `sh`, so a `.ts` file there would replace the whole suite with that one file.
+
+### 19. Escrow IDL Check (7 tests)
+
+19.1, 19.2 and 19.6 run `scripts/configure-token.ts` against the local validator, with a chosen IDL
+served as the escrow's on-chain one.
+
+| Test | Description                                                                 |
+| ---- | --------------------------------------------------------------------------- |
+| 19.1 | `configure-token.ts` signs from the repo IDL when the definitions match |
+| 19.2 | `configure-token.ts` stops before signing when the IDL differs              |
+| 19.3 | The error names the one definition that differs                             |
+| 19.4 | Another address, other docs and unrelated changes are accepted              |
+| 19.5 | Only the escrow `deployments-v4.json` records is compared as v4 |
+| 19.6 | The older IDL account is read when there is no metadata account |
+| 19.7 | Metadata account: each compression is read, a bad header is refused |
 
 ## Writing New Tests
 
