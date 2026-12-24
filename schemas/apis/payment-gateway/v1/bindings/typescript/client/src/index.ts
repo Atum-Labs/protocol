@@ -2090,7 +2090,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
           '/signing entry',
       );
     }
-    const inputs = readAwardInputs({ ...params, now: (params.now ?? Date.now)() });
+    const inputs = readAwardInputs({
+      ...params,
+      now: (params.now ?? Date.now)(),
+      mayBeFunded: true,
+    });
     if (params.depositId !== undefined) assertFundedDeposit(inputs, params.depositId);
     const { depositorSigner } = params;
     if (inputs.directDeposit === undefined && !depositorSigner) {

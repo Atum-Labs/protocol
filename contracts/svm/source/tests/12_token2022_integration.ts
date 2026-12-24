@@ -39,6 +39,9 @@ import {
   sendV0WithLookupTable,
   findProgramEvent,
   computeExpectedFeeAtoms,
+  fixedHookExtras,
+  setTransferHookExtras,
+  MAX_COMPUTE_UNIT_LIMIT,
 } from "./helpers";
 import {
   AuthorityType,
@@ -246,7 +249,10 @@ describe("12 Token-2022 Integration", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .remainingAccounts(remainingAccounts)
-      .preInstructions([depositComputeBudgetIx(), depositEd25519Instruction])
+      .preInstructions([
+        computeBudgetIx(remainingAccounts),
+        depositEd25519Instruction,
+      ])
       .signers([payer]);
     // A hooked deposit exceeds the 1232-byte legacy limit and ships as v0 with a lookup table, see 12.3.
     if (remainingAccounts.length > 0) {
@@ -286,6 +292,26 @@ describe("12 Token-2022 Integration", () => {
       tokenProgram,
       remainingAccounts,
     };
+  }
+
+  // The hook's validation PDA and program alone fit a legacy transaction. A longer list does not.
+  function computeBudgetIx(remainingAccounts: anchor.web3.AccountMeta[]) {
+    return depositComputeBudgetIx(
+      remainingAccounts.length > 2 ? MAX_COMPUTE_UNIT_LIMIT : undefined
+    );
+  }
+
+  async function send(
+    d: OpenDeposit,
+    builder: {
+      transaction(): Promise<anchor.web3.Transaction>;
+      rpc(): Promise<string>;
+    }
+  ): Promise<string> {
+    if (d.remainingAccounts.length <= 2) return builder.rpc();
+    return sendV0WithLookupTable((await builder.transaction()).instructions, [
+      d.payer,
+    ]);
   }
 
   async function reserveDeposit(d: OpenDeposit) {
@@ -334,7 +360,7 @@ describe("12 Token-2022 Integration", () => {
       d.depositHash,
       quoteHashFor(d.depositHash),
     ]);
-    await escrowProgram.methods
+    const builder = escrowProgram.methods
       .release()
       .accountsPartial({
         protocolConfig,
@@ -359,11 +385,11 @@ describe("12 Token-2022 Integration", () => {
       })
       .remainingAccounts(d.remainingAccounts)
       .preInstructions([
-        depositComputeBudgetIx(),
+        computeBudgetIx(d.remainingAccounts),
         releaseSigIx(d.releaser, releaseMessage),
       ])
-      .signers([d.payer])
-      .rpc();
+      .signers([d.payer]);
+    await send(d, builder);
     expect(await provider.connection.getAccountInfo(d.deposit)).to.be.null;
   }
 
@@ -373,7 +399,7 @@ describe("12 Token-2022 Integration", () => {
       d.depositHash,
       ZERO_QUOTE_HASH,
     ]);
-    await escrowProgram.methods
+    const builder = escrowProgram.methods
       .refund()
       .accountsPartial({
         protocolConfig,
@@ -389,9 +415,12 @@ describe("12 Token-2022 Integration", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .remainingAccounts(d.remainingAccounts)
-      .preInstructions([refundSigIx(d.releaser, refundMessage)])
-      .signers([d.payer])
-      .rpc();
+      .preInstructions([
+        computeBudgetIx(d.remainingAccounts),
+        refundSigIx(d.releaser, refundMessage),
+      ])
+      .signers([d.payer]);
+    await send(d, builder);
     expect(await provider.connection.getAccountInfo(d.deposit)).to.be.null;
   }
 
@@ -518,46 +547,43 @@ describe("12 Token-2022 Integration", () => {
       TOKEN_2022_PROGRAM_ID
     );
 
-    // Attempt deposit WITHOUT remaining_accounts - should fail
-    try {
-      await escrowProgram.methods
-        .deposit(
-          Array.from(paymentId),
-          Array.from(await destinationHash()),
-          DEPOSIT_AMOUNT,
-          nonce,
-          issuedAt,
-          deadline
-        )
-        .accountsPartial({
-          reserver: reserver.publicKey,
-          releaser: releaser.publicKey,
-          escrowDelegate: delegate,
-          authority: depositor.publicKey,
-          replayBucket,
-          authorityAta: depositorAta,
-          deposit,
-          escrowAta,
-          mint,
-          protocolConfig,
-          mintFeeConfig: mintFeeConfig!,
-          payer: payer.publicKey,
-          tokenProgram: TOKEN_2022_PROGRAM_ID,
-          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
-          systemProgram: SystemProgram.programId,
-          instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
-        })
-        .preInstructions([depositComputeBudgetIx(), depositEd25519Instruction])
-        .signers([payer])
-        .rpc();
-      expect.fail("Deposit should have failed without TransferHook accounts");
-    } catch (err: any) {
-      // Expect Token-2022 program error related to missing transfer hook accounts
-      // The error could be a program error, validation error, or simulation failure
-      const errStr = err.message || err.toString();
-      // Accept any error - the important thing is that it failed without the hook accounts
-      expect(errStr.length).to.be.greaterThan(0);
-    }
+    await expectRejected(
+      async () =>
+        escrowProgram.methods
+          .deposit(
+            Array.from(paymentId),
+            Array.from(await destinationHash()),
+            DEPOSIT_AMOUNT,
+            nonce,
+            issuedAt,
+            deadline
+          )
+          .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
+            escrowDelegate: delegate,
+            authority: depositor.publicKey,
+            replayBucket,
+            authorityAta: depositorAta,
+            deposit,
+            escrowAta,
+            mint,
+            protocolConfig,
+            mintFeeConfig: mintFeeConfig!,
+            payer: payer.publicKey,
+            tokenProgram: TOKEN_2022_PROGRAM_ID,
+            associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+            systemProgram: SystemProgram.programId,
+            instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          })
+          .preInstructions([
+            depositComputeBudgetIx(),
+            depositEd25519Instruction,
+          ])
+          .signers([payer])
+          .rpc(),
+      MISSING_HOOK_ACCOUNT
+    );
   });
 
   // 12.3 TransferHook succeeds with remaining_accounts
@@ -782,6 +808,9 @@ describe("12 Token-2022 Integration", () => {
     ].join("\n");
     expect(text).to.match(/TransferFeeMintNotAllowed|0x178b/);
   }
+
+  // The transfer hook interface's IncorrectAccount, raised for a hook account that was not passed.
+  const MISSING_HOOK_ACCOUNT = /0x7dc8348c/;
 
   async function expectRejected(
     action: () => Promise<unknown>,
@@ -1016,6 +1045,31 @@ describe("12 Token-2022 Integration", () => {
     await settle();
     expect((await lamports(d.payer.publicKey)) - payerBefore).to.equal(
       recovered - ((await sum(created)) - createdBefore)
+    );
+  }
+
+  async function burnAndCloseDepositorAta(d: OpenDeposit) {
+    const authority = provider.wallet.payer as Keypair;
+    await burn(
+      provider.connection,
+      authority,
+      d.depositorAta,
+      d.mint,
+      d.depositor,
+      await balance(d.depositorAta),
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    await closeAccount(
+      provider.connection,
+      authority,
+      d.depositorAta,
+      authority.publicKey,
+      d.depositor,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
     );
   }
 
@@ -1258,7 +1312,10 @@ describe("12 Token-2022 Integration", () => {
     } catch (e) {
       err = e;
     }
-    expect(err, "release without the hook accounts must fail").to.exist;
+    expect(
+      [String(err), ...(err?.logs ?? [])].join("\n"),
+      "release without the hook accounts"
+    ).to.match(MISSING_HOOK_ACCOUNT);
 
     const depositorBefore = await balance(released.depositorAta);
     await releaseDeposit(released);
@@ -1518,8 +1575,23 @@ describe("12 Token-2022 Integration", () => {
     expect(info).to.equal(null);
   });
 
-  // A transaction marks its fee payer a signer whatever the client sets, and Token-2022 strips the
-  // signer flag only from the base transfer accounts, so a hook naming the payer would get to sign.
+  // A transaction marks its fee payer a signer whatever the client sets. The transfer helper clears
+  // that flag for hook accounts too, and this guard refuses the account before any transfer.
+  it("12.13b PermissionedBurn mint rejected on allowMint", async () => {
+    const authority = provider.wallet.payer as Keypair;
+    const { mint } = await setupTransferHookMint(
+      escrowProgram,
+      provider,
+      authority,
+      authority,
+      {
+        skipAllowlist: true,
+        permissionedBurn: Keypair.generate().publicKey,
+      }
+    );
+    await expectRejected(() => allowMint(mint), /MintExtensionNotAllowed/);
+  });
+
   it("12.14 hooked deposit refused when the hook's list names a signer", async () => {
     const authority = provider.wallet.payer as Keypair;
     const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
@@ -2085,6 +2157,150 @@ describe("12 Token-2022 Integration", () => {
     }
   });
 
+  async function setFee(mint: PublicKey, mintFeeConfig: PublicKey) {
+    await escrowProgram.methods
+      .setMintFeeConfig(
+        new anchor.BN(10_000),
+        new anchor.BN(0),
+        new anchor.BN(1_000_000_000)
+      )
+      .accountsPartial({
+        tokenConfigAuthority: provider.wallet.publicKey,
+        protocolConfig,
+        mintAccount: mint,
+        mintFeeConfig,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+      })
+      .rpc();
+  }
+
+  async function hookedMint() {
+    const authority = provider.wallet.payer as Keypair;
+    const setup = await setupTransferHookMint(
+      escrowProgram,
+      provider,
+      authority,
+      authority
+    );
+    return { ...setup, mintFeeConfig: setup.mintFeeConfig! };
+  }
+
+  // 12.20 The net, fee and surplus transfers share one 32 KiB heap. The depositor ATA is closed
+  // first and the recipient's never existed, so release also pays for creating them.
+  for (const [name, fixed, derived] of [
+    ["fixed", 8, 0],
+    ["derived", 0, 8],
+  ] as const) {
+    it(`12.20 releases with fee and surplus when the hook lists 8 ${name} accounts`, async () => {
+      const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
+        await hookedMint();
+      await setFee(mint, mintFeeConfig);
+      const remainingAccounts = await setTransferHookExtras(
+        mint,
+        extraAccountMetaList,
+        fixedHookExtras(fixed),
+        derived
+      );
+      const d = await openDeposit(
+        mint,
+        mintFeeConfig,
+        depositorAta,
+        undefined,
+        TOKEN_2022_PROGRAM_ID,
+        remainingAccounts
+      );
+      await reserveDeposit(d);
+      await donateToEscrow(d, depositorAta, 1n);
+      const fee = BigInt(
+        (
+          await escrowProgram.account.depositInfo.fetch(d.deposit)
+        ).feeAmount.toString()
+      );
+      expect(fee > 0n, "the fee transfer must run").to.equal(true);
+      await burnAndCloseDepositorAta(d);
+
+      await releaseDeposit(d);
+      expect(await balance(await ata(mint, d.recipient.publicKey))).to.equal(
+        BigInt(DEPOSIT_AMOUNT.toString()) - fee
+      );
+      expect(
+        await balance(await ata(mint, treasurerKeypair.publicKey))
+      ).to.equal(fee);
+      expect(await balance(d.depositorAta)).to.equal(1n);
+    });
+  }
+
+  // 12.21 An issuer can lengthen the list while a deposit is open, and the refund must still land.
+  it("12.21 refunds an open deposit after the hook list grows to 15 accounts", async () => {
+    const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
+      await hookedMint();
+    const d = await openDeposit(
+      mint,
+      mintFeeConfig,
+      depositorAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID,
+      buildTransferHookRemainingAccounts(extraAccountMetaList)
+    );
+    const remainingAccounts = await setTransferHookExtras(
+      mint,
+      extraAccountMetaList,
+      fixedHookExtras(15)
+    );
+    // The refund also pays for creating the depositor ATA.
+    await burnAndCloseDepositorAta(d);
+    await refundDeposit({ ...d, remainingAccounts });
+    expect(await balance(d.depositorAta)).to.equal(
+      BigInt(DEPOSIT_AMOUNT.toString())
+    );
+  });
+
+  // 12.22 The mock hook fails when any account it receives is a signer, so landing proves the flag
+  // was cleared.
+  it("12.22 deposits when the hook list flags an account that does not sign", async () => {
+    const { mint, mintFeeConfig, depositorAta, extraAccountMetaList } =
+      await hookedMint();
+    const flagged = Keypair.generate().publicKey;
+    await openDeposit(
+      mint,
+      mintFeeConfig,
+      depositorAta,
+      // Set after openDeposit funds the depositor, whose client side transfer would keep the flag.
+      async () => {
+        await setTransferHookExtras(mint, extraAccountMetaList, [
+          { pubkey: flagged, isSigner: true, isWritable: true },
+        ]);
+      },
+      TOKEN_2022_PROGRAM_ID,
+      buildTransferHookRemainingAccounts(extraAccountMetaList, [flagged])
+    );
+  });
+
+  // 12.23 Both ATAs are then one account, which Anchor refuses unless `treasury_ata` is `dup`.
+  it("12.23 releases when the recipient is the treasurer", async () => {
+    const { mint, mintFeeConfig, authorityAta } =
+      await setupToken2022MintAndFund(
+        escrowProgram,
+        provider,
+        provider.wallet.payer as Keypair
+      );
+    await setFee(mint, mintFeeConfig!);
+    const opened = await openDeposit(mint, mintFeeConfig!, authorityAta);
+    const d = { ...opened, recipient: treasurerKeypair };
+    const fee = BigInt(
+      (
+        await escrowProgram.account.depositInfo.fetch(d.deposit)
+      ).feeAmount.toString()
+    );
+    await reserveDeposit(d);
+    await releaseDeposit(d);
+    expect(fee > 0n, "the fee transfer must run").to.equal(true);
+    // Net and fee both land in the one account.
+    expect(await balance(await ata(mint, treasurerKeypair.publicKey))).to.equal(
+      BigInt(DEPOSIT_AMOUNT.toString())
+    );
+  });
+
   // 12.24 A hook may list the escrow's own MintFeeConfig as writable. Deposit must not hold that
   // account borrowed during the transfer.
   it("12.24 hooked mint whose list names MintFeeConfig as writable deposits and releases", async () => {
@@ -2094,9 +2310,13 @@ describe("12 Token-2022 Integration", () => {
         escrowProgram,
         provider,
         authority,
-        authority,
-        { hookWritesMintFeeConfig: true }
+        authority
       );
+    const remainingAccounts = await setTransferHookExtras(
+      mint,
+      extraAccountMetaList,
+      [{ pubkey: mintFeeConfig!, isSigner: false, isWritable: true }]
+    );
     // 1% with a 0.5 token minimum and no maximum.
     await setFees(mint, 1_000_000, 500_000, 0);
     const amount = BigInt(DEPOSIT_AMOUNT.toString());
@@ -2113,7 +2333,7 @@ describe("12 Token-2022 Integration", () => {
       depositorAta,
       undefined,
       TOKEN_2022_PROGRAM_ID,
-      buildTransferHookRemainingAccounts(extraAccountMetaList, [mintFeeConfig!])
+      remainingAccounts
     );
     const stored = await escrowProgram.account.depositInfo.fetch(d.deposit);
     expect(stored.feeAmount.toString()).to.equal(expectedFee.toString());

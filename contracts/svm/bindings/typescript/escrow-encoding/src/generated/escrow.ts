@@ -331,7 +331,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -597,7 +597,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -931,7 +931,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -1167,7 +1167,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -1246,7 +1246,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1415,7 +1415,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1728,12 +1728,12 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.authority",
+                "path": "escrowDelegate.authority",
                 "account": "escrowDelegate"
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -1778,7 +1778,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1965,12 +1965,12 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.authority",
+                "path": "escrowDelegate.authority",
                 "account": "escrowDelegate"
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -2007,7 +2007,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ],
@@ -2191,7 +2191,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]

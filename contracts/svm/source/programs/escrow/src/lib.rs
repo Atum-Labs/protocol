@@ -44,7 +44,7 @@ pub mod escrow {
     // Escrow instructions
     #[allow(clippy::too_many_arguments)]
     pub fn deposit<'a>(
-        ctx: Context<'_, '_, 'a, 'a, Deposit<'a>>,
+        ctx: Context<'a, Deposit<'a>>,
         deposit_request_hash: [u8; 32],
         destination_hash: [u8; 32],
         amount: u64,
@@ -72,11 +72,11 @@ pub mod escrow {
         instructions::escrow::reserve(ctx, recipient, quote_hash, source_amount)
     }
 
-    pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
+    pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
         instructions::escrow::release(ctx)
     }
 
-    pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
+    pub fn refund<'a>(ctx: Context<'a, Refund<'a>>) -> Result<()> {
         instructions::escrow::refund(ctx)
     }
 

@@ -189,9 +189,12 @@ for cluster in "${CLUSTERS[@]}"; do
     BEFORE="$(solana-verify get-program-hash "$PID" --url "$URL" 2>/dev/null | tail -1)"
     ok "on-chain hash before: $BEFORE"
 
-    ( cd "$SRC/contracts/svm/source" && solana-verify build --library-name "$prog" >/dev/null 2>&1 )
+    ( cd "$SRC/contracts/svm/source" && solana-verify build --library-name "$prog" --arch v3 2>&1 ) >"$WORKROOT/build.log" || true
     ART="$SRC/contracts/svm/source/target/deploy/$prog.so"
-    [ -f "$ART" ] || { bad "container build produced no artifact"; continue; }
+    [ -f "$ART" ] || { bad "container build produced no artifact"; tail -4 "$WORKROOT/build.log"; continue; }
+    # Byte 48 of the ELF header holds the SBPF version. Clusters refuse anything below v3.
+    SBPF="$(od -An -tu1 -j48 -N1 "$ART" | tr -d ' ')"
+    [ "$SBPF" -ge 3 ] 2>/dev/null || { bad "container build is SBPF v$SBPF, clusters accept only v3"; continue; }
     BUILT="$(solana-verify get-executable-hash "$ART" 2>/dev/null | tail -1)"
     ok "container build hash : $BUILT"
 
@@ -263,7 +266,7 @@ for cluster in "${CLUSTERS[@]}"; do
     # "submitted" from the exit code alone, so a run that had uploaded nothing looked identical
     # to one that had, and the only symptom was is_verified never changing.
     VOUT="$(cd "$SRC/contracts/svm/source" && solana-verify verify-from-repo "$REPO_URL" \
-        --commit-hash "$COMMIT" --program-id "$PID" --library-name "$prog" \
+        --commit-hash "$COMMIT" --program-id "$PID" --library-name "$prog" --arch v3 \
         --mount-path contracts/svm/source --url "$URL" \
         --keypair "$SVM_AUTHORITY_KEYPAIR" -y 2>&1)"
     if echo "$VOUT" | grep -q "Program hash matches"; then

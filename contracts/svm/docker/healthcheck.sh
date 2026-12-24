@@ -11,7 +11,7 @@ set -euo pipefail
 DOCKER_DIR="/contracts/svm/docker"
 ESCROW_DIR="/contracts/svm/source"
 RPC_PORT="${RPC_PORT:-8899}"
-RPC_URL="http://127.0.0.1:${RPC_PORT}"
+RPC_URL="http://$(hostname -i | awk '{print $1}'):${RPC_PORT}"
 
 # shellcheck source=/dev/null
 source "${DOCKER_DIR}/accounts.sh"

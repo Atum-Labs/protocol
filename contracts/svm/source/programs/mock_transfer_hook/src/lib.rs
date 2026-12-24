@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::{program::invoke_signed, system_instruction};
+use anchor_lang::solana_program::{
+    program::{invoke, invoke_signed},
+    system_instruction,
+};
 use spl_discriminator::SplDiscriminate;
-use spl_tlv_account_resolution::{account::ExtraAccountMeta, state::ExtraAccountMetaList};
+use spl_tlv_account_resolution::{
+    account::ExtraAccountMeta, seeds::Seed, state::ExtraAccountMetaList,
+};
 use spl_transfer_hook_interface::instruction::ExecuteInstruction;
 
 declare_id!("HekWAieNQ7T8xa1Wtq3tn3T8a7obiWusq6kXmWHLBmR1");
@@ -25,6 +30,10 @@ pub mod mock_transfer_hook {
         require!(!signed, ErrorCode::HookReceivedSigner);
         // An issuer's hook may refuse a 0 transfer, so this one does: the escrow must never send one.
         require!(amount > 0, ErrorCode::ZeroAmountTransfer);
+        msg!(
+            "Mock TransferHook: extra accounts: {}",
+            ctx.remaining_accounts.len()
+        );
 
         Ok(())
     }
@@ -53,20 +62,67 @@ pub mod mock_transfer_hook {
         init_extra_account_meta_list(&ctx, &[meta])
     }
 
-    /// A list that names `account` as a writable extra account that does not sign, such as an
-    /// account of the program that sends the transfer.
-    pub fn initialize_extra_account_meta_list_with_writable(
-        ctx: Context<InitializeExtraAccountMetaList>,
-        account: Pubkey,
+    /// Replaces the list the way an issuer can at any time: `extras` as fixed addresses, then
+    /// `derived` PDAs of this program with the seeds `["extra", index]`.
+    pub fn set_extra_account_meta_list(
+        ctx: Context<SetExtraAccountMetaList>,
+        extras: Vec<HookExtra>,
+        derived: u8,
     ) -> Result<()> {
-        let meta = ExtraAccountMeta::new_with_pubkey(
-            &spl_tlv_account_resolution::solana_pubkey::Pubkey::new_from_array(account.to_bytes()),
-            false,
-            true,
-        )
-        .map_err(|_| ProgramError::InvalidArgument)?;
-        init_extra_account_meta_list(&ctx, &[meta])
+        let mut metas = Vec::with_capacity(extras.len() + derived as usize);
+        for extra in &extras {
+            metas.push(
+                ExtraAccountMeta::new_with_pubkey(
+                    &extra.pubkey,
+                    extra.is_signer,
+                    extra.is_writable,
+                )
+                .map_err(|_| ProgramError::InvalidArgument)?,
+            );
+        }
+        for index in 0..derived {
+            let seeds = [
+                Seed::Literal {
+                    bytes: b"extra".to_vec(),
+                },
+                Seed::Literal { bytes: vec![index] },
+            ];
+            metas.push(
+                ExtraAccountMeta::new_with_seeds(&seeds, false, false)
+                    .map_err(|_| ProgramError::InvalidArgument)?,
+            );
+        }
+
+        let list = ctx.accounts.extra_account_meta_list.to_account_info();
+        let size = ExtraAccountMetaList::size_of(metas.len())
+            .map_err(|_| ProgramError::InvalidAccountData)?;
+        let missing = Rent::get()?
+            .minimum_balance(size)
+            .saturating_sub(list.lamports());
+        if missing > 0 {
+            invoke(
+                &system_instruction::transfer(ctx.accounts.payer.key, list.key, missing),
+                &[
+                    ctx.accounts.payer.to_account_info(),
+                    list.clone(),
+                    ctx.accounts.system_program.to_account_info(),
+                ],
+            )?;
+        }
+        list.resize(size)?;
+        let mut data = list.try_borrow_mut_data()?;
+        data.fill(0);
+        ExtraAccountMetaList::init::<ExecuteInstruction>(&mut data, &metas)
+            .map_err(|_| ProgramError::InvalidAccountData)?;
+        Ok(())
     }
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct HookExtra {
+    pub pubkey: Pubkey,
+    pub is_signer: bool,
+    pub is_writable: bool,
 }
 
 fn init_extra_account_meta_list(
@@ -157,6 +213,21 @@ pub struct InitializeExtraAccountMetaList<'info> {
     pub payer: Signer<'info>,
 
     /// System program
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct SetExtraAccountMetaList<'info> {
+    /// CHECK: This program's list for `mint`, created by an initialize instruction.
+    #[account(mut, owner = crate::ID, seeds = [b"extra-account-metas", mint.key().as_ref()], bump)]
+    pub extra_account_meta_list: UncheckedAccount<'info>,
+
+    /// CHECK: The mint account
+    pub mint: UncheckedAccount<'info>,
+
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
     pub system_program: Program<'info, System>,
 }
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::sysvar::instructions;
 use anchor_lang::AccountDeserialize;
 use anchor_spl::{
     associated_token::{self, get_associated_token_address_with_program_id, AssociatedToken},
     memo::{self, BuildMemo, Memo},
     token_interface::{self as token, CloseAccount, Mint, TokenAccount, TokenInterface},
 };
+use solana_sdk_ids::sysvar::instructions;
 
 use crate::constants::{
     DEPOSIT_SIGNING_LABEL, EMPTY_DESTINATION_HASH, REFUND_SIGNING_LABEL, RELEASE_SIGNING_LABEL,
@@ -220,8 +220,10 @@ pub struct Release<'info> {
     )]
     pub treasurer: UncheckedAccount<'info>,
     /// Treasury ATA - created if missing (even for fee=0)
+    // `dup` because the recipient may be the treasurer, and then both ATAs are one account.
     #[account(
         init_if_needed,
+        dup,
         payer = payer,
         associated_token::mint = mint,
         associated_token::authority = treasurer,
@@ -307,7 +309,7 @@ fn prepare_depositor_ata<'info>(
     }
     if depositor_ata.owner == &System::id() {
         associated_token::create(CpiContext::new(
-            associated_token_program.to_account_info(),
+            associated_token_program.key(),
             associated_token::Create {
                 payer: payer.to_account_info(),
                 associated_token: depositor_ata.to_account_info(),
@@ -330,10 +332,7 @@ fn prepare_depositor_ata<'info>(
 // Token-2022 refuses a credit to an account that requires memos unless the previous sibling
 // instruction is a memo, so this must run immediately before the transfer it covers.
 fn memo_before_credit(memo_program: &Program<Memo>, memo: &[u8]) -> Result<()> {
-    memo::build_memo(
-        CpiContext::new(memo_program.to_account_info(), BuildMemo {}),
-        memo,
-    )
+    memo::build_memo(CpiContext::new(memo_program.key(), BuildMemo {}), memo)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -375,7 +374,7 @@ fn compute_release_settlement(
 
 #[allow(clippy::too_many_arguments)]
 pub fn deposit<'a>(
-    ctx: Context<'_, '_, 'a, 'a, Deposit<'a>>,
+    ctx: Context<'a, Deposit<'a>>,
     deposit_request_hash: [u8; 32],
     destination_hash: [u8; 32],
     amount: u64,
@@ -654,7 +653,7 @@ pub fn reserve(
 
 // No transfer fee check here or in refund: blocking settlement on a fee scheduled after deposit
 // would strand every open deposit of the mint. security.md has the runbook for a fee change.
-pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
+pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
     let deposit = &ctx.accounts.deposit;
 
     // 1. Recipient is validated by account constraint (deposit.recipient must be set)
@@ -760,7 +759,7 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
 
     // 8. Close Escrow ATA
     token::close_account(CpiContext::new_with_signer(
-        ctx.accounts.token_program.to_account_info(),
+        ctx.accounts.token_program.key(),
         CloseAccount {
             account: ctx.accounts.escrow_ata.to_account_info(),
             destination: ctx.accounts.payer.to_account_info(),
@@ -782,7 +781,7 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
     Ok(())
 }
 
-pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
+pub fn refund<'a>(ctx: Context<'a, Refund<'a>>) -> Result<()> {
     let deposit = &ctx.accounts.deposit;
     // 1. Signature Verification. Binds the offchain quote hash (matches EVM/Tron); it is zero for a
     //    deposit that was never reserved.
@@ -845,7 +844,7 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
 
     // Close Escrow ATA
     token::close_account(CpiContext::new_with_signer(
-        ctx.accounts.token_program.to_account_info(),
+        ctx.accounts.token_program.key(),
         CloseAccount {
             account: ctx.accounts.escrow_ata.to_account_info(),
             destination: ctx.accounts.payer.to_account_info(),

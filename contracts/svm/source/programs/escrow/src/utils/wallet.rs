@@ -44,7 +44,6 @@ mod tests {
             &mut data,
             &owner,
             false,
-            0,
         ))
     }
 

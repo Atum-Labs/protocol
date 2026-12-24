@@ -249,7 +249,9 @@ else
 fi
 
 # 3. what version is live?
+# A program deployed with Anchor 0.32.1 keeps its IDL in the legacy account.
 anchor idl fetch "$ESC" --provider.cluster "$CLUSTER" >/tmp/_idl.json 2>/dev/null
+[ -s /tmp/_idl.json ] || anchor legacy-idl fetch "$ESC" --provider.cluster "$CLUSTER" >/tmp/_idl.json 2>/dev/null
 if [ -s /tmp/_idl.json ]; then
   V=$(python3 -c "
 import json;d=json.load(open('/tmp/_idl.json'))

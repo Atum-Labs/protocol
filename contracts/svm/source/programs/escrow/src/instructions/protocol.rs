@@ -39,12 +39,12 @@ pub struct InitializeProtocol<'info> {
         executable,
         address = crate::ID
     )]
-    pub program: AccountInfo<'info>,
+    pub program: UncheckedAccount<'info>,
 
     /// The program metadata account. For loader-v3 this is ProgramData PDA; for
     /// loader-v4 this is the executable program account itself.
     /// CHECK: Validated in `verify_upgrade_authority`.
-    pub program_data: AccountInfo<'info>,
+    pub program_data: UncheckedAccount<'info>,
 
     pub system_program: Program<'info, System>,
 
