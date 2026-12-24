@@ -467,9 +467,11 @@ pub fn deposit<'a>(
         !mint_fee_config_info.data_is_empty(),
         ErrorCode::MintNotAllowed
     );
-    let mint_fee_config_data = mint_fee_config_info.try_borrow_data()?;
-    let mint_fee_config = MintFeeConfig::try_deserialize(&mut &mint_fee_config_data[..])
-        .map_err(|_| ErrorCode::MintNotAllowed)?;
+    // Scoped so the borrow ends before the token transfer: a hook may list this account as writable.
+    let mint_fee_config = {
+        let data = mint_fee_config_info.try_borrow_data()?;
+        MintFeeConfig::try_deserialize(&mut &data[..]).map_err(|_| ErrorCode::MintNotAllowed)?
+    };
     // After the allowlist check, so an unlisted mint still reports MintNotAllowed.
     check_pinned_delegate(live_delegate, &mint_fee_config.permanent_delegate)?;
     let mint_decimals = ctx.accounts.mint.decimals;

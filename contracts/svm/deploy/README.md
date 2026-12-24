@@ -324,7 +324,9 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    cluster, and without v5's `protocol_config` and `mint_fee_config` in it a v0 deposit plus reserve
    overruns 1232 B. The script tables v5's `event_authority` too: without it 8 bytes stay free, and a
    recipient that is not the payer does not fit.
-5. **Allow the mints.** Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
+5. **Allow the mints.** First confirm who can change the escrow's on-chain IDL. That is the
+   program's upgrade authority, so `solana program show <v5 escrow id> --url "$SOLANA_RPC_URL"` must
+   print the expected key. Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
    (Step 6c, `configure-token.ts`). For a Token-2022 mint with a permanent delegate, review the key
    and pass it as `--permanent-delegate`. Rerunning with a new reviewed key re-pins it.
 6. **Turnkey program allowlists.** Add the v5 program id beside v4 to `allowedPrograms` in each
@@ -1023,7 +1025,7 @@ cd "$(git rev-parse --show-toplevel)/contracts/svm/source" && anchor build
 
 Anchor tells you to rebuild itself — *"Please rebuild the program to update the generated
 artifacts."* The IDL carries the program ID, so a stale `target/idl/*.json` re-introduces the old one
-into every admin script that calls `Program.fetchIdl`.
+into every admin script that reads the on-chain IDL.
 
 **Expect `cargo test -p escrow` to break here, and that is correct.** The program ID is a member of
 every signature preimage (`crate::ID.as_ref()`), so changing `declare_id!` changes every digest.
@@ -1236,9 +1238,8 @@ then `initialize_protocol` — because the mainnet authority is an off-curve Squ
 script can sign for.
 
 `anchor deploy` in 1.2.2 uploads the IDL to the Program Metadata program, not to the `anchor:idl`
-account that Anchor 0.32.1 used. `solana-admin-utils` calls `Program.fetchIdl` from the 0.32.1 client,
-which reads only the old account, so the admin scripts abort against a program deployed this way until
-they read the new one. `anchor legacy-idl` works only while the deployed binary is a 0.32.1 build.
+account that Anchor 0.32.1 used. The admin scripts read the new account first, and the old one only
+when the program has no new one. `anchor legacy-idl` works only while the deployed binary is a 0.32.1 build.
 
 ---
 
@@ -1534,6 +1535,10 @@ npx ts-node scripts/configure-token.ts \
   --fee-percentage 20000 --min-fee 0 --max-fee 250000000 \
   --rpc "$SOLANA_RPC_URL"
 ```
+
+The script stops before signing when the on-chain IDL's token config definitions differ from the
+repo copy in `idl-history/`, and names each one that differs. It takes v4 for the escrow
+`../deployments-v4.json` records on the cluster, and v5 for any other.
 
 Add `--permanent-delegate <reviewed key>` for a Token-2022 mint with a permanent delegate.
 
