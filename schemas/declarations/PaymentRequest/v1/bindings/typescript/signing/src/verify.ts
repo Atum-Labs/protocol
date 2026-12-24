@@ -17,6 +17,7 @@ import { verifyEd25519Proof } from "@atum-labs/ld-data-integrity";
 import { hashPaymentRequest, type Cryptosuite, type HashResult } from "./hash.js";
 import { parseDetachedJws } from "./jws.js";
 import { decodeStellarAccount } from "./strkey.js";
+import { stripCredentials } from "./strip-credentials.js";
 import { tronAddressOf } from "./tron.js";
 import {
   SECP256K1_RECOVERY_CONTEXT_URL,
@@ -290,7 +291,9 @@ async function canonicalHashes(
   const verificationMethod = parseRequiredString(proof, "verificationMethod");
   const proofPurpose = parseRequiredString(proof, "proofPurpose");
 
-  return await hashPaymentRequest(doc, {
+  // The signer hashed the request without its credentials, and `presentation` is attached after
+  // signing, so the same members come off here. The wire @context stays: it is part of the hash.
+  return await hashPaymentRequest(stripCredentials(doc), {
     cryptosuite,
     proofOptions: {
       type: cryptosuite,

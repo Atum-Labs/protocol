@@ -40,6 +40,7 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
+import { isPdaInitialized } from "./solana-admin-utils.ts";
 
 import { assertClusterLabel } from "./solana-admin-utils.ts";
 
@@ -664,8 +665,13 @@ async function initializeEscrowProtocol(
   const protocolConfig = getProtocolConfigAddress(ESCROW_PROGRAM_ID);
 
   // Check if already initialized
-  const existingConfig = await connection.getAccountInfo(protocolConfig);
-  if (existingConfig !== null) {
+  const initialized = await isPdaInitialized(
+    connection,
+    protocolConfig,
+    ESCROW_PROGRAM_ID,
+    "ProtocolConfig"
+  );
+  if (initialized) {
     console.log(
       "  Protocol already initialized, verifying existing configuration..."
     );
@@ -900,8 +906,13 @@ async function initializeFulfillmentProxyProtocol(
   const protocolConfig = getProtocolConfigAddress(FULFILLMENT_PROXY_PROGRAM_ID);
 
   // Check if already initialized
-  const existingConfig = await connection.getAccountInfo(protocolConfig);
-  if (existingConfig !== null) {
+  const initialized = await isPdaInitialized(
+    connection,
+    protocolConfig,
+    FULFILLMENT_PROXY_PROGRAM_ID,
+    "ProtocolConfig"
+  );
+  if (initialized) {
     console.log(
       "  Fulfillment Proxy already initialized, verifying existing configuration..."
     );

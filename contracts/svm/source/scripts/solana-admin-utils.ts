@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync, inflateSync } from "node:zlib";
 
 import * as anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 
 export type SolanaProgramName = "escrow" | "fulfillment_proxy";
 
@@ -308,6 +309,39 @@ export async function loadVerifiedProgramInfo(args: {
     idl,
     onchainIdl,
   };
+}
+
+/**
+ * Whether the program has created its `accountName` account at this PDA. Anyone can send lamports to
+ * a PDA first, which leaves it System owned and empty, and the program can still create it.
+ */
+export async function isPdaInitialized(
+  connection: Connection,
+  pda: PublicKey,
+  programId: PublicKey,
+  accountName: "ProtocolConfig" | "MintFeeConfig"
+): Promise<boolean> {
+  const account = await connection.getAccountInfo(pda);
+  if (
+    account === null ||
+    (account.owner.equals(SystemProgram.programId) && account.data.length === 0)
+  ) {
+    return false;
+  }
+  const discriminator = createHash("sha256")
+    .update(`account:${accountName}`)
+    .digest()
+    .subarray(0, 8);
+  if (
+    !account.owner.equals(programId) ||
+    !account.data.subarray(0, 8).equals(discriminator)
+  ) {
+    throw new Error(
+      `${pda.toBase58()} is not a ${accountName} of program ${programId.toBase58()}: ` +
+        `owner ${account.owner.toBase58()}, ${account.data.length} bytes`
+    );
+  }
+  return true;
 }
 
 export async function fetchProtocolConfig(

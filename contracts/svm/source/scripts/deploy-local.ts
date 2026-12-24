@@ -20,6 +20,7 @@ import {
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import BN from "bn.js";
+import { isPdaInitialized } from "./solana-admin-utils.ts";
 import type { Escrow } from "../target/types/escrow";
 import type { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 
@@ -532,9 +533,14 @@ async function initializeProtocols(
 
   // Initialize Escrow protocol config
   const escrowConfig = getProtocolConfigAddress(escrowProgramId);
-  const escrowConfigInfo = await connection.getAccountInfo(escrowConfig);
+  const escrowInitialized = await isPdaInitialized(
+    connection,
+    escrowConfig,
+    escrowProgramId,
+    "ProtocolConfig"
+  );
   const escrowProgram = new Program<Escrow>(escrowIdl, provider);
-  if (escrowConfigInfo === null) {
+  if (!escrowInitialized) {
     console.log("\nInitializing Escrow protocol config...");
     const programData = await getProgramDataAddress(
       connection,
@@ -591,8 +597,13 @@ async function initializeProtocols(
 
   // Initialize FulfillmentProxy protocol config
   const fpConfig = getProtocolConfigAddress(fpProgramId);
-  const fpConfigInfo = await connection.getAccountInfo(fpConfig);
-  if (fpConfigInfo === null) {
+  const fpInitialized = await isPdaInitialized(
+    connection,
+    fpConfig,
+    fpProgramId,
+    "ProtocolConfig"
+  );
+  if (!fpInitialized) {
     console.log("Initializing FulfillmentProxy protocol config...");
     if (!(await connection.getAccountInfo(LOCAL_PREDECESSOR_PROXY))) {
       throw new Error(
@@ -658,8 +669,13 @@ async function allowMints(
     );
 
     // Allowlist if not already
-    const existing = await connection.getAccountInfo(mintFeeConfig);
-    if (existing === null) {
+    const allowed = await isPdaInitialized(
+      connection,
+      mintFeeConfig,
+      programId,
+      "MintFeeConfig"
+    );
+    if (!allowed) {
       await escrowProgram.methods
         // Classic SPL mints, which have no permanent delegate.
         .allowMint(PublicKey.default)

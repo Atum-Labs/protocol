@@ -29,6 +29,7 @@
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
 | `18_event_cpi.ts`                  | Events as inner instructions       | 6     |
 | `19_escrow_idl_check.ts`           | On-chain IDL check in admin script | 7     |
+| `20_pda_init_check.ts`             | Admin scripts: pre-funded PDAs     | 4     |
 
 ## Running Tests
 
