@@ -1537,6 +1537,9 @@ npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" --mint "$MINT"
 # (or (none)) with deposit_allowed = true
 ```
 
+A mint that is not allowlisted yet, or was disallowed, is allowlisted and gets its fees in one
+transaction, with one signature printed. A deposit can then never land at a zero fee in between.
+
 Safe to re-run: it skips `allowMint` when the mint is already allowlisted, re-pins the permanent
 delegate when `--permanent-delegate` differs from the pinned key, and updates fees. On a v5 escrow a
 mint with a permanent delegate needs `--permanent-delegate` on every run —

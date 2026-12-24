@@ -27,6 +27,7 @@
 | `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
+| `18_mint_config_script.ts`         | Allow a mint and set its fees      | 6     |
 
 ## Running Tests
 
@@ -371,6 +372,19 @@ fails with `MintNotAllowed`, and skips the release and refund flows.
 
 Keep only JSON under `tests/fixtures/`: the unquoted `tests/**/*.ts` glob in `Anchor.toml` is
 expanded by `sh`, so a `.ts` file there would replace the whole suite with that one file.
+
+### 18. Mint Config Script (6 tests)
+
+Runs `configureMint`, the function `scripts/configure-token.ts` sends its transactions with.
+
+| Test | Description                                               |
+| ---- | --------------------------------------------------------- |
+| 18.1 | New mint allowed and given its fees in one transaction    |
+| 18.2 | Re-allowed mint given its fees in one transaction         |
+| 18.3 | Mint stays disallowed when its fees are refused           |
+| 18.4 | Mint already allowed only gets its fees updated           |
+| 18.5 | Permanent delegate pinned, and re-pinned after it changed |
+| 18.6 | v4 escrow: mint allowed without a delegate argument |
 
 ## Writing New Tests
 
