@@ -708,18 +708,23 @@ export async function sendV0WithLookupTable(
     payer: feePayer.publicKey,
     recentSlot: await connection.getSlot("finalized"),
   });
-  const extendIx = AddressLookupTableProgram.extendLookupTable({
-    payer: feePayer.publicKey,
-    authority: feePayer.publicKey,
-    lookupTable,
-    addresses: [...lookupKeys.values()],
-  });
-  await sendAndConfirmTransaction(
-    connection,
-    new Transaction().add(createIx, extendIx),
-    [feePayer],
-    { commitment: "confirmed" }
-  );
+  // One legacy transaction holds about 30 addresses, so a long hook list takes several extends.
+  const addresses = [...lookupKeys.values()];
+  for (let at = 0; at < addresses.length; at += 20) {
+    const tx = new Transaction();
+    if (at === 0) tx.add(createIx);
+    tx.add(
+      AddressLookupTableProgram.extendLookupTable({
+        payer: feePayer.publicKey,
+        authority: feePayer.publicKey,
+        lookupTable,
+        addresses: addresses.slice(at, at + 20),
+      })
+    );
+    await sendAndConfirmTransaction(connection, tx, [feePayer], {
+      commitment: "confirmed",
+    });
+  }
 
   // Addresses added by extend are usable only from the next slot on.
   const extendedAt = await connection.getSlot("confirmed");
@@ -1362,6 +1367,8 @@ export async function setupTransferHookMint(
     hookSigner?: PublicKey;
     /** Adds a PermanentDelegate extension naming this key, pinned when the mint is allowlisted. */
     permanentDelegate?: PublicKey;
+    /** Stores a PermissionedBurn extension naming this key, before the TransferHook one. */
+    permissionedBurn?: PublicKey;
   } = {}
 ): Promise<{
   mint: PublicKey;
@@ -1378,7 +1385,9 @@ export async function setupTransferHookMint(
   if (options.permanentDelegate) {
     extensions.push(ExtensionType.PermanentDelegate);
   }
-  const mintLen = getMintLen(extensions);
+  const mintLen =
+    getMintLen(extensions) +
+    (options.permissionedBurn ? PERMISSIONED_BURN_ENTRY_LEN : 0);
   const lamports =
     await anchorProvider.connection.getMinimumBalanceForRentExemption(mintLen);
 
@@ -1395,6 +1404,14 @@ export async function setupTransferHookMint(
       programId: TOKEN_2022_PROGRAM_ID,
     })
   );
+  if (options.permissionedBurn) {
+    tx.add(
+      initializePermissionedBurnIx(
+        mintKeypair.publicKey,
+        options.permissionedBurn
+      )
+    );
+  }
 
   // 2. Initialize TransferHook extension
   tx.add(
@@ -1513,6 +1530,77 @@ export async function setupTransferHookMint(
   };
 }
 
+// Two bytes of type, two of length, then the authority.
+const PERMISSIONED_BURN_ENTRY_LEN = 36;
+
+// @solana/spl-token has no builder for it: instruction 46, sub-instruction 0, the authority.
+function initializePermissionedBurnIx(
+  mint: PublicKey,
+  burnAuthority: PublicKey
+): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: TOKEN_2022_PROGRAM_ID,
+    keys: [{ pubkey: mint, isSigner: false, isWritable: true }],
+    data: Buffer.concat([Buffer.from([46, 0]), burnAuthority.toBuffer()]),
+  });
+}
+
+export interface HookExtra {
+  pubkey: PublicKey;
+  isSigner: boolean;
+  isWritable: boolean;
+}
+
+/** `count` read-only accounts at fixed addresses. */
+export function fixedHookExtras(count: number): HookExtra[] {
+  return Array.from({ length: count }, () => ({
+    pubkey: Keypair.generate().publicKey,
+    isSigner: false,
+    isWritable: false,
+  }));
+}
+
+/**
+ * Replaces a mint's hook list with `extras`, then `derived` PDAs of the mock hook. Returns the
+ * remaining accounts a transfer of the mint now needs.
+ */
+export async function setTransferHookExtras(
+  mint: PublicKey,
+  extraAccountMetaList: PublicKey,
+  extras: HookExtra[],
+  derived = 0
+): Promise<AccountMeta[]> {
+  await new Program<MockTransferHook>(mockTransferHookIdl, provider).methods
+    .setExtraAccountMetaList(extras, derived)
+    .accountsPartial({
+      extraAccountMetaList,
+      mint,
+      payer: provider.wallet.publicKey,
+      systemProgram: SystemProgram.programId,
+    })
+    .rpc();
+  const list = await provider.connection.getAccountInfo(extraAccountMetaList);
+  // The entry count follows the 8 byte discriminator and the 4 byte length.
+  expect(list!.data.readUInt32LE(12)).to.equal(extras.length + derived);
+  const pdas = Array.from(
+    { length: derived },
+    (_, index) =>
+      PublicKey.findProgramAddressSync(
+        [Buffer.from("extra"), Buffer.from([index])],
+        MOCK_TRANSFER_HOOK_PROGRAM_ID
+      )[0]
+  );
+  return [
+    ...buildTransferHookRemainingAccounts(extraAccountMetaList),
+    ...extras.map(({ pubkey, isWritable }) => ({
+      pubkey,
+      isSigner: false,
+      isWritable,
+    })),
+    ...pdas.map((pubkey) => ({ pubkey, isSigner: false, isWritable: false })),
+  ];
+}
+
 export function buildTransferHookRemainingAccounts(
   extraAccountMetaList: PublicKey,
   extraAccounts: PublicKey[] = []
@@ -1562,8 +1650,11 @@ export const DEPOSIT_COMPUTE_UNIT_LIMIT = 400_000;
  * The compute-budget instruction to prepend to every `deposit` call's `preInstructions`.
  * Prepended rather than appended so the raised limit is in force for the whole transaction.
  */
-export function depositComputeBudgetIx(): anchor.web3.TransactionInstruction {
-  return anchor.web3.ComputeBudgetProgram.setComputeUnitLimit({
-    units: DEPOSIT_COMPUTE_UNIT_LIMIT,
-  });
+export function depositComputeBudgetIx(
+  units = DEPOSIT_COMPUTE_UNIT_LIMIT
+): anchor.web3.TransactionInstruction {
+  return anchor.web3.ComputeBudgetProgram.setComputeUnitLimit({ units });
 }
+
+/** The most a transaction may request. Long transfer hook lists need more than a plain deposit. */
+export const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;

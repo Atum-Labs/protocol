@@ -422,8 +422,14 @@ cost only when there is a surplus to return.
 
 For a mint with a transfer hook program, the hook's validation account, its extra accounts and the
 hook program go in `remaining_accounts`; every transfer forwards them. A signer among them other than
-the transfer authority fails with `HookAccountSignerNotAllowed`, since the hook would receive it able
-to sign.
+the transfer authority fails with `HookAccountSignerNotAllowed`. The transfer helper also passes every
+hook account as a non signer.
+
+A hook list costs heap on every transfer, and one instruction has 32 KiB. `release` makes up to three
+transfers (net, fee and surplus) and is tested with 8 extra accounts at fixed addresses, or 7 derived
+from seeds, which cost more heap. With 8 derived accounts a `release` with a fee and a surplus runs out
+of heap. `refund` and the proxy's payments make one transfer and are tested with 15. A deposit that
+cannot be released for this reason can still be refunded.
 
 Set the compute unit limit from a simulation. A release that creates several token accounts and also
 returns a surplus can need more than the default 200,000.

@@ -474,7 +474,7 @@ describe("18. Events are inner instructions", () => {
         other,
         pause.keys.at(-1)!,
       ]);
-      expect(customCode(wrongAuthority.err)).to.equal(2006); // ConstraintSeeds
+      expect(customCode(wrongAuthority.err)).to.equal(2012); // ConstraintAddress
       // Anchor does not check `program`: the self-call names the program's own id. A runtime that
       // needs the account refuses the call, any other records the event all the same.
       const wrongProgram = await withKeys([...pause.keys.slice(0, -1), other]);

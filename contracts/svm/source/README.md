@@ -18,9 +18,9 @@ signatures.
 
 | Tool    | Version   | Notes                                                                                                                                                      |
 | ------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rust    | stable    | Via [rustup](https://rustup.rs)                                                                                                                            |
-| Solana  | **2.3.0** | `sh -c "$(curl -sSfL https://release.anza.xyz/v2.3.0/install)"` — Solana 3.x is **not** compatible with Anchor 0.32.1 (Token-2022 TransferHook CPI breaks) |
-| Anchor  | 0.32.1    | Via AVM: `cargo install --git https://github.com/coral-xyz/anchor avm && avm install 0.32.1 && avm use 0.32.1`                                             |
+| Rust    | 1.89+     | Via [rustup](https://rustup.rs)                                                                                                                            |
+| Solana  | **4.4.2** | `sh -c "$(curl -sSfL https://release.anza.xyz/v4.4.2/install)"` |
+| Anchor  | 1.2.2     | `cargo install anchor-cli --version 1.2.2 --locked`. Builds SBPF v3, the only version clusters accept for new deploys and upgrades |
 | Node.js | 18+       |                                                                                                                                                            |
 | pnpm    | 10.x      | `npm install -g pnpm`                                                                                                                                      |
 
@@ -41,7 +41,7 @@ anchor keys sync
 anchor build
 
 # Run tests
-anchor test
+anchor test --validator legacy
 ```
 
 ## Documentation

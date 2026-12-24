@@ -45,7 +45,6 @@ mod tests {
             &mut data,
             &owner,
             false,
-            0,
         ))
         .is_ok()
     }
