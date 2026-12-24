@@ -242,7 +242,7 @@ export TOKEN_CONFIG_AUTHORITY="$ADMIN"
 export TREASURER="$ADMIN"
 export PAUSER="$ADMIN"
 
-export DEFAULT_ADMIN_DELAY_SECONDS=0      # make this a decision, not a default; see Step 5
+export DEFAULT_ADMIN_DELAY_SECONDS=86400  # one day, for the escrow and the proxy; see Step 5
 # Leave REVOKE_UPGRADE_AUTHORITY unset: the deploy keeps the upgrade authority by default.
 
 export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
@@ -313,7 +313,8 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    and the 13 hash anchors (re-derived out of band) to that id. The committed source keeps the
    legacy id until then.
 3. **`initialize_protocol`** (Step 6a) with the cluster's `ESCROW_CLUSTER_ID`. Confirm the
-   `ProtocolConfig` reads `signature_domain_version` **5**.
+   `ProtocolConfig` reads `signature_domain_version` **5** and `default_admin_delay_seconds`
+   **86400** (`read-state.ts`).
 4. **Lookup table.** Add the v5 escrow's addresses to the cluster's **existing** table with
    `ESCROW_ID=<v5 escrow id> create-address-lookup-table.ts --table <existing> --mint <mint>` per
    mint ("Later: adding a mint to an existing ALT" in 6b, `FP_ID` still the v4 proxy). `--keypair`
@@ -1192,7 +1193,7 @@ Enumerated from `scripts/deploy.ts` itself, not from its header comment — the 
 | `TOKEN_CONFIG_AUTHORITY` | `$ADMIN` | ditto | **the deployer** (`:276`) |
 | `TREASURER` | `$ADMIN` | ditto | **the deployer** (`:281`) |
 | `PAUSER` | `$ADMIN` | ditto | **the deployer** (`:285`) |
-| `DEFAULT_ADMIN_DELAY_SECONDS` | `0` | seconds for the two-step admin transfer | **`"0"`** (`:291`) — see below |
+| `DEFAULT_ADMIN_DELAY_SECONDS` | `86400` | seconds for the two-step admin transfer, escrow and proxy | `"86400"` — see below |
 | `REVOKE_UPGRADE_AUTHORITY` | *(unset)* | `"true"` permanently revokes the upgrade authority | the authority is kept |
 | `SKIP_REVOKE_AUTHORITY` | *(never set)* | obsolete | `deploy.ts` refuses to run if it is set |
 | `SKIP_BUILD` / `SKIP_DEPLOY` | *(unset)* | `"true"` to skip those phases (`:300-301`) | both run |
@@ -1220,12 +1221,10 @@ that can rotate the other three, and the only one that can unpause.
 > so every deposit would then fail — permanently, because the next phase of the same script revokes
 > upgrade authority. Set it explicitly. (Verified: the live devnet config's tag reads `devnet`.)
 
-> **`DEFAULT_ADMIN_DELAY_SECONDS` defaults to `0`, and this is your chance not to repeat the EVM/TVM mistake.**
-> EVM and TVM both went live with a **1-second** admin-transfer delay, which is effectively no delay
-> and is still open as a concern on all 9 live contracts. SVM takes the value as a deploy-time
-> argument, so a real delay costs nothing here. `0` on devnet is defensible for iteration speed —
-> but make it a decision, not an inherited default, and use a genuine delay (e.g. `86400`) for
-> anything production-facing.
+> **`DEFAULT_ADMIN_DELAY_SECONDS` is one day (`86400`) for the escrow and the proxy.** A new admin can
+> accept one day after the nomination, and must accept within the 7 days after that. So both
+> `*-rotate-all-roles` scripts take two runs: the first nominates and prints when to come back, the
+> second accepts. The current admin can drop a nomination with `cancel_default_admin_transfer`.
 
 For mainnet, do it by hand instead — `anchor deploy -p <prog> --program-keypair … --provider.cluster …`
 then `initialize_protocol` — because the mainnet authority is an off-curve Squads PDA that no TS
@@ -1257,7 +1256,8 @@ Run by `deploy.ts` phase 3. Verified on-chain rather than taken from the script'
 Assert the sizes rather than reading the script's own report — a wrong-but-plausible size is the
 failure this table exists to catch.
 
-Re-run initialization without redeploying — idempotent via `init_if_needed`:
+Re-run initialization without redeploying — idempotent via `init_if_needed`. The settings must match the
+live config, so set `DEFAULT_ADMIN_DELAY_SECONDS=0` for one that was initialized with no delay:
 
 ```bash
 SKIP_BUILD=true SKIP_DEPLOY=true npx ts-node scripts/deploy.ts
@@ -1709,7 +1709,7 @@ done
 ### Before assigning v2 traffic
 
 Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
-cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
+cluster's approved v4 predecessor and `DEFAULT_ADMIN_DELAY_SECONDS=86400`. Deployment does not change traffic. The predecessor
 must enforce its settler allowlist before v2 starts taking traffic because v2 honors
 the predecessor's quote-only marker.
 

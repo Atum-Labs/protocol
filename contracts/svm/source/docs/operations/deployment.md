@@ -76,7 +76,7 @@ yarn deploy
 | `TREASURER`                   | No       | Treasurer pubkey (defaults to deployer)                                  |
 | `PAUSER`                      | No       | Pauser pubkey (defaults to deployer)                                     |
 | `ESCROW_CLUSTER_ID`           | No       | UTF-8 label encoded into escrow `cluster_id` (defaults from RPC cluster) |
-| `DEFAULT_ADMIN_DELAY_SECONDS` | No       | Admin transfer delay (defaults to 0)                                     |
+| `DEFAULT_ADMIN_DELAY_SECONDS` | No       | Admin transfer delay in seconds (defaults to 86400, one day)             |
 | `SKIP_BUILD`                  | No       | Set to "true" to skip anchor build                                       |
 | `REVOKE_UPGRADE_AUTHORITY`    | No       | Set to "true" to permanently revoke the upgrade authority (default keeps it) |
 

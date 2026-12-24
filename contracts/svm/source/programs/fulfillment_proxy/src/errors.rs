@@ -63,4 +63,11 @@ pub enum ErrorCode {
 
     #[msg("The predecessor proxy must be a different, nonzero program address")]
     InvalidPredecessorProxy,
+
+    /// The nominee accepted more than `DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS` after the accept time.
+    #[msg("Admin transfer expired - nominate the admin again")]
+    AdminTransferExpired,
+
+    #[msg("No admin transfer is pending")]
+    NoPendingAdminTransfer,
 }
