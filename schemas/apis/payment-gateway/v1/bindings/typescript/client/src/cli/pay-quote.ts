@@ -4,6 +4,7 @@
  * runs in-process under test.
  */
 
+import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
 import type { PaymentGatewayClient } from '../index';
 import type {
   AwardedQuote,
@@ -207,14 +208,16 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     assertSelfSelected(quoteRequest);
     if (params.identity) assertCliCanSignIdentity(namespace, provider);
     // Every check that needs no key runs before the person is asked for one.
-    const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
-    if (problem !== undefined) {
+    const assertAwardable = async () => {
+      const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
+      if (problem === undefined) return;
       const expired = !isAwarded(quote) && awardDeadlineOf(quote) <= now();
       throw new Error(
         `quote ${quote.quote_id} cannot be awarded: ${problem}` +
-          (expired ? `. ${OPEN_NEW_QUOTE_REQUEST}` : ''),
+          (expired ? `. ${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
       );
-    }
+    };
+    await assertAwardable();
 
     if (params.confirm) {
       const answer = await terminal.ask(
@@ -252,6 +255,8 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     // Here rather than only inside awardQuote, so a credential it cannot present is reported as
     // nothing sent.
     await originator?.check();
+    // The quote can expire while the person confirms or types the key.
+    await assertAwardable();
 
     sent = true;
     const result = await client.awardQuote({
@@ -299,10 +304,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     });
   } catch (error) {
     printCliError(error, terminal, gatewayLine(client));
-    if (getErrorResponse(error)?.code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
+    const code = getErrorResponse(error)?.code;
+    if (code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
       // Retrying cannot help: the quote request is spent.
       terminal.write(await alreadyAwardedAdvice(client, quoteRequestId));
-    } else if (sent) {
+    } else if (sent && code !== 'QUOTES_EXPIRED') {
       const flag =
         requestId === defaultAwardRequestId(quote.quote_id) ? '' : ` --request-id ${requestId}`;
       const command = params.retryCommand ?? `award-quote ${quoteRequestId} ${quote.quote_id}`;
@@ -312,8 +318,19 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
   }
 }
 
-/** The next step once no quote of a quote request can be awarded any more. */
-export const OPEN_NEW_QUOTE_REQUEST = 'Open a new quote request.';
+/** The next step once a quote has expired. A direct deposit may already be in the escrow. */
+export function expiredAdvice(
+  quoteRequestId: string,
+  quoteRequest: CreateQuoteRequest | undefined,
+): string {
+  if (!depositsAsOriginator(quoteRequest?.executor)) return 'Open a new quote request.';
+  return (
+    `If you funded the deposit, do not fund again. Run \`quote-status ${quoteRequestId}\`: if no ` +
+    'quote was awarded, award another open quote with the source_amount you funded, if the quote ' +
+    "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
+    'refundUnreserved. A new quote request needs a new deposit_nonce.'
+  );
+}
 
 export function alreadyAwardedMessage(
   quoteRequestId: string,

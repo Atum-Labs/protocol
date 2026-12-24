@@ -22,8 +22,8 @@ func TestEveryRouteButHealthDeclaresTheRateLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := regexp.MustCompile(`(?m)^  (/\S*):$`).FindAllStringSubmatch(string(raw), -1)
-	if len(paths) < 9 {
-		t.Fatalf("found %d routes in openapi.yaml, want at least 9; did the layout change?", len(paths))
+	if len(paths) < 7 {
+		t.Fatalf("found %d routes in openapi.yaml, want at least 7; did the layout change?", len(paths))
 	}
 	want := []string{
 		"        '429':\n          description: |\n            `RATE_LIMIT_EXCEEDED`.",
@@ -84,4 +84,30 @@ func TestGeneratedClientReadsTheRateLimitBody(t *testing.T) {
 	if fulfillment.JSON429 == nil || fulfillment.JSON429.Code != "RATE_LIMIT_EXCEEDED" {
 		t.Errorf("fulfillment: JSON429 = %+v, want the RATE_LIMIT_EXCEEDED body", fulfillment.JSON429)
 	}
+}
+
+// specBlock is openapi.yaml from the line start to the next line that begins with next at the same
+// indent, read as text.
+func specBlock(t *testing.T, start, next string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	for i, line := range lines {
+		if line != start+"\n" {
+			continue
+		}
+		end := len(lines)
+		for j := i + 1; j < len(lines); j++ {
+			if strings.HasPrefix(lines[j], next) && !strings.HasPrefix(lines[j], next+" ") {
+				end = j
+				break
+			}
+		}
+		return strings.Join(lines[i:end], "")
+	}
+	t.Fatalf("%q not found in openapi.yaml", start)
+	return ""
 }

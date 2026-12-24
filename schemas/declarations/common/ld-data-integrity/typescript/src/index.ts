@@ -42,7 +42,7 @@ export type {
 
 export { computeContentHash } from "./content-hash.js";
 
-export { buildSecp256k1JWS, parseSecp256k1JWS } from "./jws.js";
+export { buildSecp256k1JWS, parseSecp256k1JWS, secp256k1ProofJWS } from "./jws.js";
 export type { JWSHeader } from "./jws.js";
 
 export { recoverSecp256k1Signer, secp256k1ESRecoveryFromDER } from "./recovery.js";
