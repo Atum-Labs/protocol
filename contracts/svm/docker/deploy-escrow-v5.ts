@@ -18,8 +18,8 @@ import BN from "bn.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ARTIFACT_FILENAME = path.join(REPO_ROOT, "deployment-addresses.json");
-// Keep equal to deploy-local.ts: the v5 program reports the same domain version.
-const SIGNATURE_DOMAIN_VERSION = 5;
+// What the v5 program stamps. The v4 escrow beside it reports 5.
+const SIGNATURE_DOMAIN_VERSION = 6;
 const CLUSTER_ID = "localnet";
 const FEE_PERCENTAGE_6 = 20_000;
 const MIN_FEE_6 = 1;

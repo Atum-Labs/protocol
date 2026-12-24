@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.
 - The bundled EVM escrow encoding's ABI gains the `PayoutHeld(token, to, amount)` error, which a fulfillment proxy returns when the `ReceivePolicyGuard` address's balance of the token rose during a payout: on Tempo, a payout the recipient's receive policy held instead of crediting the recipient. No function, event or signature changed, so payments made through this package are unchanged.
 - The bundled Solana escrow encoding's v5 escrow and v2 fulfillment proxy IDLs add `event_authority` (the PDA `["__event_authority"]` of the program) and `program` at the end of every instruction that emits an event, because both programs now emit their events as inner instructions instead of log lines. `initialize_protocol` names its program account `escrow_program` in the escrow and `fulfillment_proxy_program` in the proxy. The v4 IDLs are unchanged. This package builds no escrow instructions, so its payments are unchanged.
+- The bundled Solana escrow encoding adds `computeReleaseHashV3`, the release message of the v5
+  escrow (signature domain version 6), which also binds the recipient and the amount the escrow
+  stored at reserve. `computeReleaseHashV2` now throws `InvalidEscrowDomainError` for version 6 and
+  above. This package signs no releases, so its payments are unchanged.
 
 ### Deprecated
 

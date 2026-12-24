@@ -48,12 +48,13 @@ const DEPLOYED_PROGRAMS = [
 // compared against what the chain reports -- never what gets written).
 //
 // v3 bound quote_hash into the reserve/release/refund preimages (CORE-2118); v4 adds
-// keccak256(destination) to the deposit preimage (CORE-2120).
+// keccak256(destination) to the deposit preimage (CORE-2120); v5 adds source_amount to reserve;
+// v6 adds recipient and amount to release.
 //
 // NOTE: this is the third place the version is written down, after
 // programs/escrow/src/state.rs and the Go/TS encoders. Deriving it from the IDL would
 // remove the drift -- see the comment in deploy-local.ts.
-const ESCROW_SIGNATURE_DOMAIN_VERSION = 5;
+const ESCROW_SIGNATURE_DOMAIN_VERSION = 6;
 // The proxy needs a predecessor. Start the validator with the two predecessor accounts in
 // tests/fixtures, see docs/operations/deployment.md.
 const LOCAL_PREDECESSOR_PROXY = new PublicKey(

@@ -367,15 +367,17 @@ describe("7. Edge Cases", () => {
       .rpc();
 
     // Try to release after refund
+    const recipient = await generateFundedKeypair();
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
       releaseMessage
     );
-    const recipient = await generateFundedKeypair();
     const recipientAta = await getOrCreateAssociatedTokenAccount(
       mint,
       recipient.publicKey
@@ -455,6 +457,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -635,6 +639,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -715,6 +721,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -782,6 +790,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -810,6 +820,8 @@ describe("7. Edge Cases", () => {
       const secondReleaseMessage = await createMessage("release", [
         depositHash,
         quoteHashFor(depositHash),
+        recipient.publicKey.toBuffer(),
+        DEPOSIT_AMOUNT.toBuffer("le", 8),
       ]);
       await escrowProgram.methods
         .release()
@@ -944,6 +956,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -1028,6 +1042,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1146,6 +1162,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1293,6 +1311,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -1464,6 +1484,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -1622,6 +1644,8 @@ describe("7. Edge Cases", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,

@@ -32,7 +32,7 @@ build they would refuse. It then runs the escrow's
 `scripts/deploy-local.ts` each start — deploy programs → `initialize_protocol`
 (`cluster_id="localnet"`, signature-domain v5) → create USDC/USDT mints →
 allowlist them. Then `deploy-escrow-v5.ts` deploys the v5 escrow at its own id
-beside v4, initializes its `ProtocolConfig` the same way, allowlists the same
+beside v4, initializes its `ProtocolConfig` the same way (signature-domain v6), allowlists the same
 mints and adds `programs.escrowV5` to `deployment-addresses.json`. v5 shares the
 v4 fulfillment proxy. Then it airdrops SOL and mints USDC/USDT to the test accounts, and
 serves `deployment-addresses.json` over HTTP on port 80.

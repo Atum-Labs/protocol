@@ -215,6 +215,8 @@ describe("8. Replay Protection", () => {
     const releaseMessage = await createMessage("release", [
       message,
       quoteHashFor(message),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,

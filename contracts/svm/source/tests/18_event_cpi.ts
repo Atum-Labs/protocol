@@ -292,6 +292,8 @@ describe("18. Events are inner instructions", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseBuilder = escrowProgram.methods.release().accountsPartial({
       protocolConfig,

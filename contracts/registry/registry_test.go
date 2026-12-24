@@ -56,7 +56,10 @@ func TestSignatureDomainsMatchTheContractSource(t *testing.T) {
 
 	// Only the newest version per chain follows today's source. Older versions keep the domain
 	// they were deployed with, so a future domain bump must not rewrite them.
-	r := mustLoad(t)
+	r, err := LoadWithOverlay("overlays/localnet")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, chain := range r.Chains() {
 		c, _ := r.Chain(chain)
 		for _, v := range c.Versions[len(c.Versions)-1:] {
@@ -67,8 +70,13 @@ func TestSignatureDomainsMatchTheContractSource(t *testing.T) {
 					t.Errorf("%s %s: signature %+v, want stellarDomainVersion %d only", chain, v.ID, s, stellar)
 				}
 			case strings.HasPrefix(chain, "solana:"):
-				if s.SVMDomainVersion != svm || s.EIP712Name != "" {
-					t.Errorf("%s %s: signature %+v, want svmDomainVersion %d only", chain, v.ID, s, svm)
+				// The source is the v5 escrow. The v4 escrows stamp 5.
+				want := svm
+				if v.ID == "v4" {
+					want = 5
+				}
+				if s.SVMDomainVersion != want || s.EIP712Name != "" {
+					t.Errorf("%s %s: signature %+v, want svmDomainVersion %d", chain, v.ID, s, want)
 				}
 			default:
 				if s.EIP712Name != string(m[1]) || s.EIP712Version != string(m[2]) || s.SVMDomainVersion != 0 {

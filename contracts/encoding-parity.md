@@ -15,7 +15,7 @@ Witness shapes covered:
 | Reserve | `depositId`, `quoteHash`, `settler`, `sourceAmount` |
 | Release, Refund | eleven members, including `quoteHash`, `depositRequestHash` and `destinationHash` |
 
-The deployed Solana programs verify at `signature_domain_version` 5.
+The deployed Solana v4 programs verify at `signature_domain_version` 5, and the v5 escrow at 6.
 
 ## EVM and TVM
 
@@ -71,7 +71,9 @@ layout, asserted by more than one implementation.
 | Deposit | includes `deposit_request_hash` and `destination_hash` | Rust `ANCHOR_DEPOSIT_V4_DEVNET`, Go `v4_destination_test.go`, TS `v4-destination.test.ts` |
 | Destination hash | `keccak256(destination)`, identical to EVM and TVM for the same string | same three files |
 | Reserve | includes `quote_hash` and `source_amount` (LE u64) | Rust `reserve_hash_matches_the_documented_v5_layout`, Go `v3_sourceamount_test.go`, TS `v5-source-amount.test.ts` |
-| Release, Refund | `deposit_hash` and `quote_hash` | one literal per leg at domain versions 3 and 5, shared by Rust `tests/encoder_anchors.rs`, Go `v2_quotehash_test.go` and TS `v4-destination.test.ts` |
+| Release | `deposit_hash`, `quote_hash`, `recipient` and `amount` (LE u64) | the version 6 anchors below. Go `v2_quotehash_test.go` and TS `v4-destination.test.ts` pin the two hash layout of versions 3 to 5 |
+| Refund | `deposit_hash` and `quote_hash` | the version 6 anchors below, and one literal each at domain versions 3 and 5, shared by Rust `tests/encoder_anchors.rs`, Go `v2_quotehash_test.go` and TS `v4-destination.test.ts` |
+| Every leg at domain version 6 | the layouts above | one literal per leg, shared by Rust `tests/encoder_anchors.rs`, Go `v6_anchors_test.go` and TS `v6-anchors.test.ts` |
 | Reserve signature verification | the reserve anchor above, signed with ed25519 | sender-auth Go `reserve_auth_test.go` and TS `reserve-auth.test.ts`, reading `schemas/declarations/PaymentRequest/v1/conformance/reserve-auth-vectors.json` |
 
 v5 escrows sign readable text, v4 escrows sign the raw hash, chosen per escrow. A v5 signer signs

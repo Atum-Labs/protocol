@@ -58,16 +58,15 @@ const ANCHOR_DEPOSIT_V4_RAW_DESTINATION_FED =
 /**
  * The domain-version-3 quote-hash anchors, derived out of band from the documented layout. Inputs:
  * cluster "test", the real program ID, version 3, deposit_hash 0x11, recipient 0x22, quote_hash 0x33.
- * Identical to the literals Go pins in TestSolanaV2QuoteHashLayout. The program reproduces the
- * release and refund values in `contracts/svm/source/programs/escrow/tests/encoder_anchors.rs`.
- * The reserve value is the retired layout (no `source_amount`); the current reserve anchor is
- * pinned in `v5-source-amount.test.ts`.
+ * Identical to the literals Go pins in TestSolanaV2QuoteHashLayout. The program reproduces the refund
+ * value in `contracts/svm/source/programs/escrow/tests/encoder_anchors.rs`. The anchors of the version
+ * it stamps are in `v6-anchors.test.ts`.
  */
 const ANCHOR_RESERVE_V3 = 'c9eaa290e13b1f46e72025806e6770494b324697d91bd844531dbfa1e84957ec';
 const ANCHOR_RELEASE_V3 = 'f36c58efe96114e152ea68242ae176d6d0915155db834596b437ff90403b422d';
 const ANCHOR_REFUND_V3 = '749ed0f68c7e49b52dca8479aa0dfb9a61d355754fb6ed2ff432a2367175f594';
 
-/** The same release and refund inputs at domain version 5, the version the program stamps today. */
+/** The same release and refund inputs at domain version 5, the version the deployed v4 escrows stamp. */
 const ANCHOR_RELEASE_V5 = '64d43a5fa2dd3cfa93bb47fb00affffb3dfaa1597174d3de2b646f34ae5c57fe';
 const ANCHOR_REFUND_V5 = '584a935d3088e3f30b1a47a4ac453f9a15f190b0a069781f69804af5a0995123';
 
@@ -258,7 +257,7 @@ describe('quote-hash witnesses (domain version 3)', () => {
   });
 });
 
-describe('release and refund at the current domain version (5)', () => {
+describe('release and refund at domain version 5', () => {
   const depositHash = filled(0x11);
   const quoteHash = filled(0x33);
   const domain: EscrowDomain = { ...testV3Domain(), signatureDomainVersion: 5 };

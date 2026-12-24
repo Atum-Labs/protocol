@@ -339,10 +339,8 @@ export const MOCK_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
 export const DELEGATE_CAPACITY = new anchor.BN(1000 * 10 ** MINT_DECIMALS); // 1000 tokens
 export const MAX_TRANSFER_SIZE = new anchor.BN(100 * 10 ** MINT_DECIMALS); // 100 tokens
 export const DEPOSIT_AMOUNT = new anchor.BN(50 * 10 ** MINT_DECIMALS); // 50 tokens
-// Mirrors ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION. Bumped 3 -> 4 by CORE-2120: destination_hash
-// entered the deposit preimage, so every deposit hash changes and a v3 signature must not replay against
-// a v4 program.
-export const ESCROW_SIGNATURE_DOMAIN_VERSION = 5;
+// Mirrors ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION, the version initialize_protocol stamps.
+export const ESCROW_SIGNATURE_DOMAIN_VERSION = 6;
 
 function fixedSizeUtf8Bytes(value: string, length: number): Buffer {
   const bytes = Buffer.from(value, "utf8");

@@ -757,6 +757,8 @@ describe("11 Pause + RBAC", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519 = releaseSigIx(releaser, releaseMessage);
     const recipientAta = await getOrCreateAssociatedTokenAccount(

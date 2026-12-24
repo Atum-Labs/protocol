@@ -36,13 +36,13 @@ var (
 	// Used by reserve, release, and refund encoders.
 	ErrZeroDepositHash = errors.New("deposit hash cannot be zero")
 
-	// ErrZeroQuoteHash is returned when the V2 reserve quote hash is all zeros.
-	// The on-chain reserve rejects an empty quote_hash with ErrorCode::QuoteHashCannotBeEmpty;
-	// release and refund bind the stored value (zero for a never-reserved refund), so they
+	// ErrZeroQuoteHash is returned when the V2 or V3 reserve or the V3 release quote hash is all zeros.
+	// The on-chain reserve rejects an empty quote_hash with ErrorCode::QuoteHashCannotBeEmpty.
+	// The V2 release and refund bind the stored value (zero for a never-reserved refund), so they
 	// do not enforce this.
 	ErrZeroQuoteHash = errors.New("quote hash cannot be zero")
 
-	// ErrZeroSourceAmount is returned when the V3 reserve source amount is zero.
+	// ErrZeroSourceAmount is returned when the V3 reserve or release source amount is zero.
 	// The on-chain reserve rejects it (AmountCannotBeZero): reserving zero would narrow the
 	// deposit to nothing, so release would consume the deposit and pay the settler nothing while
 	// the payer's funds returned as surplus — a settled payment that moved no value.

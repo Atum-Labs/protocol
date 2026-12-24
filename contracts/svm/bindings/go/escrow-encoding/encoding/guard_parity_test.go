@@ -122,6 +122,25 @@ func TestGuardParity(t *testing.T) {
 			_, err := ComputeReserveHashV3(validReserveParams(t), [32]byte{9}, 0, validDomain)
 			return err
 		},
+		"computeReleaseHashV2/signatureDomainVersion/six": func() error {
+			_, err := ComputeReleaseHashV2(EscrowReleaseParams{DepositHash: [32]byte{7}}, [32]byte{9}, atVersion(validDomain, 6))
+			return err
+		},
+		"computeReleaseHashV3/signatureDomainVersion/five": func() error {
+			return releaseHashV3Err(t, atVersion(validDomain, 5), [32]byte{7}, [32]byte{9}, mustPubkey(t, 6), 1)
+		},
+		"computeReleaseHashV3/depositHash/zero": func() error {
+			return releaseHashV3Err(t, atVersion(validDomain, 6), [32]byte{}, [32]byte{9}, mustPubkey(t, 6), 1)
+		},
+		"computeReleaseHashV3/quoteHash/zero": func() error {
+			return releaseHashV3Err(t, atVersion(validDomain, 6), [32]byte{7}, [32]byte{}, mustPubkey(t, 6), 1)
+		},
+		"computeReleaseHashV3/recipient/zero": func() error {
+			return releaseHashV3Err(t, atVersion(validDomain, 6), [32]byte{7}, [32]byte{9}, Pubkey{}, 1)
+		},
+		"computeReleaseHashV3/amount/zero": func() error {
+			return releaseHashV3Err(t, atVersion(validDomain, 6), [32]byte{7}, [32]byte{9}, mustPubkey(t, 6), 0)
+		},
 		"pubkeyFromHex/hex/oddLength": func() error {
 			_, err := PubkeyFromHex("abc")
 			return err
@@ -200,6 +219,17 @@ func depositHashErr(t *testing.T, d EscrowDomain, mutate func(*EscrowDepositPara
 	p := validDepositParams(t)
 	mutate(&p)
 	_, err := ComputeDepositHash(p, d)
+	return err
+}
+
+func atVersion(d EscrowDomain, version uint8) EscrowDomain {
+	d.SignatureDomainVersion = version
+	return d
+}
+
+func releaseHashV3Err(t *testing.T, d EscrowDomain, depositHash, quoteHash [32]byte, recipient Pubkey, amount uint64) error {
+	t.Helper()
+	_, err := ComputeReleaseHashV3(EscrowReleaseParams{DepositHash: depositHash}, quoteHash, recipient, amount, d)
 	return err
 }
 
