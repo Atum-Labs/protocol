@@ -115,6 +115,8 @@ jobs:
               # catalog reaches Go through the generated catalog_data.go, which is.
               - 'schemas/apis/error/v1/README.md'
               - 'schemas/apis/error/v1/openapi.yaml'
+              # The schema validator embeds these files and its tests check them; none is a .go file.
+              - 'schemas/metaschema/**'
               # The contract registry's chain files, and the deployments files its tests check them
               # against, are JSON, so a registry-only or deployments-only PR would skip its tests.
               - 'contracts/registry/**'
