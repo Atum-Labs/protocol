@@ -944,6 +944,8 @@ describe("9. PDA Interactions", () => {
     const releaseMessage = await createMessage("release", [
       depositMessage,
       quoteHashFor(depositMessage),
+      pdaRecipient.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseSig = releaseSigIx(releaser, releaseMessage);
 

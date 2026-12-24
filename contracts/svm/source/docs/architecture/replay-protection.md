@@ -168,11 +168,11 @@ Escrow signatures are domain-separated using the on-chain values in `ProtocolCon
 Post-deposit signatures include the `deposit_hash` payload to bind them to a specific deposit
 instance:
 
-| Action  | Payload                   |
-| ------- | ------------------------- |
-| Reserve | `recipient, deposit_hash` |
-| Release | `deposit_hash`            |
-| Refund  | `deposit_hash`            |
+| Action  | Payload                                              |
+| ------- | ---------------------------------------------------- |
+| Reserve | `recipient, deposit_hash, quote_hash, source_amount` |
+| Release | `deposit_hash, quote_hash, recipient, amount`        |
+| Refund  | `deposit_hash, quote_hash`                           |
 
 Upon settlement (`release` or `refund`), the `DepositInfo` and `escrow_ata` accounts are closed.
 

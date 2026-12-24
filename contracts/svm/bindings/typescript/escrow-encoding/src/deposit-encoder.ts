@@ -52,6 +52,8 @@ export interface EscrowDepositParams {
  *   domain v1, v2:  computeDepositHash   + computeReserveHash   / computeReleaseHash   / computeRefundHash
  *   domain v3:      computeDepositHash   + computeReserveHashV2 / computeReleaseHashV2 / computeRefundHashV2
  *   domain v4:      computeDepositHashV2 + computeReserveHashV2 / computeReleaseHashV2 / computeRefundHashV2
+ *   domain v5:      computeDepositHashV2 + computeReserveHashV3 / computeReleaseHashV2 / computeRefundHashV2
+ *   domain v6:      computeDepositHashV2 + computeReserveHashV3 / computeReleaseHashV3 / computeRefundHashV2
  *
  * Each suffix counts revisions of ITS OWN witness; deposit changed one revision later than the other
  * three.

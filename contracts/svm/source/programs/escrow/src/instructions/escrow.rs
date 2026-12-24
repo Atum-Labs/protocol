@@ -664,11 +664,13 @@ pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
     // 1. Recipient is validated by account constraint (deposit.recipient must be set)
     let recipient = ctx.accounts.recipient.key();
 
-    // 2. Signature Verification (binds the offchain quote hash attested at reserve)
+    // 2. Signature Verification (binds the quote hash, recipient and charge stored at reserve)
     let expected_message = compute_release_hash(
         &ctx.accounts.protocol_config,
         deposit.deposit_hash,
         deposit.quote_hash,
+        recipient,
+        deposit.amount,
     );
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,

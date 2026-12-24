@@ -24,7 +24,7 @@
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 16    |
 | `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 18    |
 | `12_token2022_integration.ts`      | Token-2022 support                 | 30    |
-| `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
+| `13_signature_domain.ts`           | Signature-domain hardening         | 9     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
 | `18_event_cpi.ts`                  | Events as inner instructions       | 6     |
@@ -321,7 +321,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.23 | Release when the recipient is the treasurer                          |
 | 12.24 | Deposit and release when the hook lists the mint's fee config as writable |
 
-### 13. Signature Domain (8 tests)
+### 13. Signature Domain (9 tests)
 
 | Test | Description                                      |
 | ---- | ------------------------------------------------ |
@@ -333,6 +333,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 13.6 | Reject release signature with wrong version byte |
 | 13.7 | Reject refund signature with wrong `program_id`  |
 | 13.8 | Refuse a label that does not match the genesis hash |
+| 13.9 | A release binds the stored recipient and amount |
 
 ### 16. Signed Text Forms (11 tests)
 

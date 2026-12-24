@@ -358,6 +358,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -461,6 +463,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -581,6 +585,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       wrongQuoteHash,
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -620,6 +626,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      depositor.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       releaser,
@@ -915,6 +923,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseEd25519Instruction = releaseSigIx(
       invalidReleaser,
@@ -1120,6 +1130,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -1218,6 +1230,8 @@ describe("4. Post-Deposit Flows", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()

@@ -222,7 +222,12 @@ describe("17. One use per reserver and quote hash", () => {
       mint,
       recipient.publicKey
     );
-    const message = await createMessage("release", [d.depositHash, quoteHash]);
+    const message = await createMessage("release", [
+      d.depositHash,
+      quoteHash,
+      recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
+    ]);
     await escrowProgram.methods
       .release()
       .accountsPartial({

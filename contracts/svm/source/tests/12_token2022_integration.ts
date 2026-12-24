@@ -359,6 +359,8 @@ describe("12 Token-2022 Integration", () => {
     const releaseMessage = await createMessage("release", [
       d.depositHash,
       quoteHashFor(d.depositHash),
+      d.recipient.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const builder = escrowProgram.methods
       .release()

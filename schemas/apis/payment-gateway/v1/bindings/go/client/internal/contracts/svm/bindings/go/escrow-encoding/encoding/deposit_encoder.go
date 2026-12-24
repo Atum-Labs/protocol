@@ -64,6 +64,8 @@ type EscrowDepositParams struct {
 //	domain v1, v2:  ComputeDepositHash   + ComputeReserveHash   / ComputeReleaseHash   / ComputeRefundHash
 //	domain v3:      ComputeDepositHash   + ComputeReserveHashV2 / ComputeReleaseHashV2 / ComputeRefundHashV2
 //	domain v4:      ComputeDepositHashV2 + ComputeReserveHashV2 / ComputeReleaseHashV2 / ComputeRefundHashV2
+//	domain v5:      ComputeDepositHashV2 + ComputeReserveHashV3 / ComputeReleaseHashV2 / ComputeRefundHashV2
+//	domain v6:      ComputeDepositHashV2 + ComputeReserveHashV3 / ComputeReleaseHashV3 / ComputeRefundHashV2
 //
 // Each suffix counts revisions of ITS OWN witness; deposit simply changed one revision later than the
 // other three, because the quote hash did not touch the deposit preimage.
