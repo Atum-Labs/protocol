@@ -21,7 +21,7 @@ func main() {
 	flag.Parse()
 
 	if len(flag.Args()) < 1 {
-		fmt.Println("Usage: go run schema-validator.go [--examples|--context-sync] <directory>")
+		fmt.Println("Usage: go run . [--examples|--context-sync] <directory>")
 		os.Exit(1)
 	}
 
@@ -570,10 +570,11 @@ func isJSONSchemaFile(path string) bool {
 }
 
 func validateJSONSchema(data []byte) error {
-	schemaLoader := gojsonschema.NewBytesLoader(data)
-	metaSchemaURL := "https://json-schema.org/draft/2020-12/schema"
-	metaSchemaLoader := gojsonschema.NewReferenceLoader(metaSchemaURL)
-	result, err := gojsonschema.Validate(metaSchemaLoader, schemaLoader)
+	metaSchema, err := loadMetaSchema()
+	if err != nil {
+		return fmt.Errorf("failed to load the JSON Schema meta-schema: %w", err)
+	}
+	result, err := metaSchema.Validate(gojsonschema.NewBytesLoader(data))
 	if err != nil {
 		return fmt.Errorf("failed to validate JSON Schema: %w", err)
 	}
