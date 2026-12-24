@@ -6,6 +6,7 @@ import { keccak256 } from "ethers";
 
 import { hashPaymentRequest, type Cryptosuite } from "./hash.js";
 import { SECP256K1_RECOVERY_CONTEXT_URL } from "./canonicalize.js";
+import { stripCredentials } from "./strip-credentials.js";
 
 // Required top-level PaymentRequest fields, mirroring the Go typed parse
 // (SchemaJson `required`) so both languages reject the same malformed docs.
@@ -91,65 +92,36 @@ export async function computeRequestHash(
 }
 
 // stripDocForRequestHash mirrors the Go stripDocForRequestHash EXACTLY: the
-// inner-PR signing strip set (proof, @context, and ALL credential carriers —
-// verifiableCredential / presentation / originator_auth / nested
-// sender_auth.verifiable_credential) PLUS every
-// sender_auth.signed_messages[*].signature. message_prehash / message / payload
-// are preserved.
-//
-// Closing this full set in TS is load-bearing: the TS ld-signing sign path
-// strips only @context + proof (verifiableCredential via the lib option), a
-// SMALLER set than Go. request_hash is recomputed by the verifier over the
-// RECEIVED inner PR, which by design carries a spliced PRE
-// `presentation` — so a smaller TS strip would diverge request_hash across
-// languages. Non-mutating.
+// inner-PR signing strip set (proof, @context, and the credentials
+// stripCredentials removes) PLUS every sender_auth.signed_messages[*].signature.
+// message_prehash / message / payload are preserved. The verifier recomputes
+// request_hash over the RECEIVED inner PR, which by design carries a spliced PRE
+// `presentation`. Non-mutating.
 function stripDocForRequestHash(
   doc: Record<string, unknown>
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(doc)) {
-    if (
-      k === "proof" ||
-      k === "@context" ||
-      k === "verifiableCredential" ||
-      k === "presentation" ||
-      k === "originator_auth"
-    ) {
-      continue;
-    }
-    out[k] = v;
-  }
-  if (out.sender_auth && typeof out.sender_auth === "object") {
-    out.sender_auth = stripSenderAuth(
-      out.sender_auth as Record<string, unknown>
-    );
-  }
+  const { proof: _proof, "@context": _context, ...out } = stripCredentials(doc);
+  out.sender_auth &&= stripSignedMessageSignatures(out.sender_auth);
   return out;
 }
 
-// stripSenderAuth removes the deprecated nested verifiable_credential and every
-// signed_messages[*].signature, preserving the rest of the authorization
-// (message_scheme, and each message's message / message_prehash / payload).
-// Non-mutating. Combines the two Go helpers (stripNestedVerifiableCredential +
-// stripSignedMessageSignatures) that both apply to sender_auth.
-function stripSenderAuth(
-  sa: Record<string, unknown>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(sa)) {
-    if (k === "verifiable_credential") {
-      continue;
-    }
-    out[k] = v;
+// stripSignedMessageSignatures removes every signed_messages[*].signature,
+// preserving the rest of the authorization (message_scheme, and each message's
+// message / message_prehash / payload). Non-mutating. Mirror of the Go
+// stripSignedMessageSignatures.
+function stripSignedMessageSignatures(senderAuth: unknown): unknown {
+  const messages = (senderAuth as { signed_messages?: unknown }).signed_messages;
+  if (!Array.isArray(messages)) {
+    return senderAuth;
   }
-  if (Array.isArray(out.signed_messages)) {
-    out.signed_messages = (out.signed_messages as unknown[]).map((msg) => {
+  return {
+    ...(senderAuth as Record<string, unknown>),
+    signed_messages: messages.map((msg: unknown) => {
       if (!msg || typeof msg !== "object") {
         return msg;
       }
       const { signature: _signature, ...rest } = msg as Record<string, unknown>;
       return rest;
-    });
-  }
-  return out;
+    }),
+  };
 }

@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
+import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
+import { preparePaymentRequestProof } from "./prepare-payment-request.js";
+import { signPaymentRequestEd25519 } from "./sign-ed25519.js";
 import { verifyPaymentRequest } from "./verify.js";
 import { computeRequestHash } from "./request-hash.js";
 
@@ -149,5 +153,41 @@ describe("conformance: request_hash of an originator-executed deposit (Go<->TS g
       readFileSync(resolve(fixturesDir, "..", "request-hash-direct-deposit-golden.json"), "utf-8")
     ) as { request: string; want: string };
     expect(await computeRequestHash(JSON.parse(golden.request))).toBe(golden.want);
+  });
+});
+
+// A request's proof leaves out presentation, verifiableCredential, originator_auth and
+// sender_auth.verifiable_credential. Mirrors TestConformance_RequestProofLeavesCredentialsOut, over
+// the same vectors, so the two languages leave out the same members, signing and verifying.
+describe("conformance: the request proof leaves credentials out", () => {
+  const { request, secp256k1, ed25519 } = JSON.parse(
+    readFileSync(resolve(fixturesDir, "..", "request-proof-credentials-vectors.json"), "utf-8")
+  ) as {
+    request: PaymentRequest;
+    secp256k1: { signing_input: string; proof: { verificationMethod: string } };
+    ed25519: { proof: { verificationMethod: string } };
+  };
+
+  it("secp256k1: signs the same digest as Go, and verifies", async () => {
+    const { signingInput } = await preparePaymentRequestProof(request, {
+      verificationMethod: secp256k1.proof.verificationMethod,
+      created: PINNED_CREATED,
+    });
+    expect("0x" + toHex(signingInput)).toBe(secp256k1.signing_input);
+
+    const res = await verifyPaymentRequest({ ...request, proof: secp256k1.proof });
+    expect(res.signerAddress).toBe(HARDHAT_ACCOUNT_0);
+  });
+
+  it("ed25519: gives the same proof as Go, and verifies", async () => {
+    const { secretKey } = nacl.sign.keyPair.fromSeed(new Uint8Array(32));
+    const signed = await signPaymentRequestEd25519(request, secretKey, {
+      verificationMethod: ed25519.proof.verificationMethod,
+      created: PINNED_CREATED,
+    });
+    expect(signed.proof).toEqual(ed25519.proof);
+
+    const res = await verifyPaymentRequest({ ...request, proof: ed25519.proof });
+    expect(toHex(res.ed25519PublicKey as Uint8Array)).toBe(ZERO_SEED_PUB_HEX);
   });
 });
