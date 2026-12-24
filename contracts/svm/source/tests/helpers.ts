@@ -1128,6 +1128,17 @@ export function emittedEvents(
     .map((data) => data.subarray(8));
 }
 
+/** Asserts that `call` is refused by the program with the Anchor error `code`. */
+export async function expectAnchorError(call: Promise<string>, code: string) {
+  let error: any;
+  try {
+    await call;
+  } catch (err) {
+    error = err;
+  }
+  expect(error?.error?.errorCode?.code, String(error)).to.equal(code);
+}
+
 export async function findProgramEvent<T = any>(
   program: Program<any>,
   signature: string,

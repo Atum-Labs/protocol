@@ -37,6 +37,13 @@ pub struct DefaultAdminTransferred {
     pub new_admin: Pubkey,
 }
 
+/// Emitted when the admin cancels a nomination, or raises the delay while one is pending.
+#[event]
+pub struct DefaultAdminTransferCanceled {
+    pub current_admin: Pubkey,
+    pub pending_admin: Pubkey,
+}
+
 #[event]
 pub struct DefaultAdminDelayUpdated {
     pub old_delay_seconds: u32,

@@ -526,8 +526,14 @@ describe("18. Events are inner instructions", () => {
       "reserved",
       "released",
       "refunded",
+      "defaultAdminTransferCanceled",
     ],
-    proxy: ["protocolInitialized", "fulfilled", "strictFulfilled"],
+    proxy: [
+      "protocolInitialized",
+      "fulfilled",
+      "strictFulfilled",
+      "defaultAdminTransferCanceled",
+    ],
   };
 
   it("18.6. Every other event of both programs is an inner instruction and not a log line", async () => {

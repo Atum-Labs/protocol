@@ -264,6 +264,86 @@ export type FulfillmentProxy = {
       ]
     },
     {
+      "name": "cancelDefaultAdminTransfer",
+      "discriminator": [
+        168,
+        66,
+        4,
+        252,
+        222,
+        45,
+        51,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "defaultAdmin",
+          "signer": true
+        },
+        {
+          "name": "protocolConfig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "fulfill",
       "discriminator": [
         143,
@@ -1551,6 +1631,19 @@ export type FulfillmentProxy = {
       ]
     },
     {
+      "name": "defaultAdminTransferCanceled",
+      "discriminator": [
+        14,
+        151,
+        96,
+        182,
+        238,
+        191,
+        190,
+        216
+      ]
+    },
+    {
       "name": "defaultAdminTransferred",
       "discriminator": [
         204,
@@ -1755,6 +1848,16 @@ export type FulfillmentProxy = {
       "code": 6019,
       "name": "invalidPredecessorProxy",
       "msg": "The predecessor proxy must be a different, nonzero program address"
+    },
+    {
+      "code": 6020,
+      "name": "adminTransferExpired",
+      "msg": "Admin transfer expired - nominate the admin again"
+    },
+    {
+      "code": 6021,
+      "name": "noPendingAdminTransfer",
+      "msg": "No admin transfer is pending"
     }
   ],
   "types": [
@@ -1820,6 +1923,25 @@ export type FulfillmentProxy = {
           {
             "name": "acceptAfterTs",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaultAdminTransferCanceled",
+      "docs": [
+        "Emitted when the admin cancels a nomination, or raises the delay while one is pending."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "currentAdmin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pendingAdmin",
+            "type": "pubkey"
           }
         ]
       }
