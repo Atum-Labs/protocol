@@ -66,7 +66,7 @@ pub enum ErrorCode {
     MintNotAllowed,
     #[msg("Transfer-fee mints are not allowed")]
     TransferFeeMintNotAllowed,
-    #[msg("Fee percentage exceeds 100%")]
+    #[msg("Fee percentage must be below 100%")]
     FeePercentageTooHigh,
     #[msg("Minimum fee cannot exceed maximum fee")]
     MinFeeGreaterThanMaxFee,
@@ -93,13 +93,11 @@ pub enum ErrorCode {
     // APPENDED, NOT INSERTED. Anchor assigns error codes by declaration order, so adding a variant
     // mid-enum renumbers every later one — a silent ABI break for any offchain matcher keyed on the
     // numeric code. New variants go at the end.
-    /// min_fee_6 truncates to zero atoms at this mint's decimals, so the configured floor would
-    /// silently not exist. Mirrors EVM/TVM `MinFeeNotRepresentable`.
+    /// min_fee_6 is not a whole number of atoms at this mint's decimals, or exceeds u64 atoms.
     #[msg("Minimum fee is not representable in this mint's decimals")]
     MinFeeNotRepresentable,
 
-    /// max_fee_6 truncates to zero atoms at this mint's decimals, so the cap would clamp every fee
-    /// to zero. Mirrors EVM/TVM `MaxFeeNotRepresentable`.
+    /// max_fee_6 is not a whole number of atoms at this mint's decimals, or exceeds u64 atoms.
     #[msg("Maximum fee is not representable in this mint's decimals")]
     MaxFeeNotRepresentable,
 
@@ -180,4 +178,23 @@ pub enum ErrorCode {
     /// A deposit has already consumed this reserver and quote hash.
     #[msg("A deposit already consumed this reserver and quote hash")]
     QuoteHashAlreadyActive,
+
+    /// The nominee accepted more than `DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS` after the accept time.
+    #[msg("Admin transfer expired - nominate the admin again")]
+    AdminTransferExpired,
+
+    #[msg("No admin transfer is pending")]
+    NoPendingAdminTransfer,
+
+    /// The recipient or treasurer is an account of this program, a token account or a mint, so what
+    /// it is paid could never be spent.
+    #[msg("The payout account must be a wallet, not a program account, token account or mint")]
+    InvalidPayoutWallet,
+
+    #[msg("The cluster id must be mainnet, devnet, testnet or localnet")]
+    InvalidClusterId,
+
+    /// Fees need 10^decimals to fit in a u128.
+    #[msg("Mints with more than 38 decimals are not allowed")]
+    MintDecimalsTooHigh,
 }

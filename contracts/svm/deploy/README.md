@@ -161,9 +161,9 @@ Read off the chain, not copied from the deployment records:
 
 > **`ESCROW_CLUSTER_ID` is a separate decision from the endpoint, and it is WRITE-ONCE on chain.**
 > `deploy.ts` falls back to inferring it by string-matching the RPC URL for `mainnet`/`devnet`/
-> `testnet`, so a private or aliased endpoint whose hostname carries neither word silently stamps the
-> wrong tag into `ProtocolConfig` — permanently. Set it explicitly, as the template does. The Alchemy
-> hostnames above do contain the word, which is luck rather than a guarantee.
+> `testnet`, then refuses a label that does not match the cluster's genesis hash, before it deploys
+> anything. A cluster with an unknown genesis hash must use `localnet`. Set it explicitly, as the
+> template does.
 
 Write the pair into a per-network env file so a shell can be re-armed without re-deciding:
 
@@ -242,7 +242,7 @@ export TOKEN_CONFIG_AUTHORITY="$ADMIN"
 export TREASURER="$ADMIN"
 export PAUSER="$ADMIN"
 
-export DEFAULT_ADMIN_DELAY_SECONDS=0      # make this a decision, not a default; see Step 5
+export DEFAULT_ADMIN_DELAY_SECONDS=86400  # one day, for the escrow and the proxy; see Step 5
 # Leave REVOKE_UPGRADE_AUTHORITY unset: the deploy keeps the upgrade authority by default.
 
 export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
@@ -311,9 +311,11 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
 2. **Fresh program keypair** (Step 2c), custodied outside the repo. At deploy set the escrow's
    `declare_id!`, its four `Anchor.toml` tables, `PROGRAM_ID_BYTES` (`derive.py --sync-id-bytes`)
    and the 13 hash anchors (re-derived out of band) to that id. The committed source keeps the
-   legacy id until then.
+   legacy id until then. A v2 proxy built beside it needs the same id in `ESCROW_PROGRAM_ID`
+   (`programs/fulfillment_proxy/src/utils/recipient.rs`), which a unit test compares.
 3. **`initialize_protocol`** (Step 6a) with the cluster's `ESCROW_CLUSTER_ID`. Confirm the
-   `ProtocolConfig` reads `signature_domain_version` **5**.
+   `ProtocolConfig` reads `signature_domain_version` **5** and `default_admin_delay_seconds`
+   **86400** (`read-state.ts`).
 4. **Lookup table.** Add the v5 escrow's addresses to the cluster's **existing** table with
    `ESCROW_ID=<v5 escrow id> create-address-lookup-table.ts --table <existing> --mint <mint>` per
    mint ("Later: adding a mint to an existing ALT" in 6b, `FP_ID` still the v4 proxy). `--keypair`
@@ -934,6 +936,7 @@ FILES=(
   Anchor.toml
   programs/escrow/src/lib.rs
   programs/fulfillment_proxy/src/lib.rs
+  programs/fulfillment_proxy/src/utils/recipient.rs
   programs/escrow/src/utils/signatures.rs
 )
 
@@ -1192,7 +1195,7 @@ Enumerated from `scripts/deploy.ts` itself, not from its header comment — the 
 | `TOKEN_CONFIG_AUTHORITY` | `$ADMIN` | ditto | **the deployer** (`:276`) |
 | `TREASURER` | `$ADMIN` | ditto | **the deployer** (`:281`) |
 | `PAUSER` | `$ADMIN` | ditto | **the deployer** (`:285`) |
-| `DEFAULT_ADMIN_DELAY_SECONDS` | `0` | seconds for the two-step admin transfer | **`"0"`** (`:291`) — see below |
+| `DEFAULT_ADMIN_DELAY_SECONDS` | `86400` | seconds for the two-step admin transfer, escrow and proxy | `"86400"` — see below |
 | `REVOKE_UPGRADE_AUTHORITY` | *(unset)* | `"true"` permanently revokes the upgrade authority | the authority is kept |
 | `SKIP_REVOKE_AUTHORITY` | *(never set)* | obsolete | `deploy.ts` refuses to run if it is set |
 | `SKIP_BUILD` / `SKIP_DEPLOY` | *(unset)* | `"true"` to skip those phases (`:300-301`) | both run |
@@ -1215,17 +1218,13 @@ that can rotate the other three, and the only one that can unpause.
 > **`ESCROW_CLUSTER_ID` is write-once and there is no setter.** Omit it and `detectCluster`
 > (`deploy.ts:407-416`) string-matches the RPC URL: it looks for `mainnet`, `devnet`, `testnet`,
 > `127.0.0.1`/`localhost` — and **falls through to `"devnet"` for anything unrecognised**. So a
-> private or aliased mainnet endpoint whose hostname lacks the word "mainnet" silently stamps
-> `cluster_id = "devnet"` into `ProtocolConfig`. That value is a member of every signature preimage,
-> so every deposit would then fail — permanently, because the next phase of the same script revokes
-> upgrade authority. Set it explicitly. (Verified: the live devnet config's tag reads `devnet`.)
+> private or aliased mainnet endpoint whose hostname lacks the word "mainnet" infers `devnet`, and the
+> script stops because the genesis hash is mainnet's. Set it explicitly. (Verified: the live devnet config's tag reads `devnet`.)
 
-> **`DEFAULT_ADMIN_DELAY_SECONDS` defaults to `0`, and this is your chance not to repeat the EVM/TVM mistake.**
-> EVM and TVM both went live with a **1-second** admin-transfer delay, which is effectively no delay
-> and is still open as a concern on all 9 live contracts. SVM takes the value as a deploy-time
-> argument, so a real delay costs nothing here. `0` on devnet is defensible for iteration speed —
-> but make it a decision, not an inherited default, and use a genuine delay (e.g. `86400`) for
-> anything production-facing.
+> **`DEFAULT_ADMIN_DELAY_SECONDS` is one day (`86400`) for the escrow and the proxy.** A new admin can
+> accept one day after the nomination, and must accept within the 7 days after that. So both
+> `*-rotate-all-roles` scripts take two runs: the first nominates and prints when to come back, the
+> second accepts. The current admin can drop a nomination with `cancel_default_admin_transfer`.
 
 For mainnet, do it by hand instead — `anchor deploy -p <prog> --program-keypair … --provider.cluster …`
 then `initialize_protocol` — because the mainnet authority is an off-curve Squads PDA that no TS
@@ -1257,7 +1256,8 @@ Run by `deploy.ts` phase 3. Verified on-chain rather than taken from the script'
 Assert the sizes rather than reading the script's own report — a wrong-but-plausible size is the
 failure this table exists to catch.
 
-Re-run initialization without redeploying — idempotent via `init_if_needed`:
+Re-run initialization without redeploying — idempotent via `init_if_needed`. The settings must match the
+live config, so set `DEFAULT_ADMIN_DELAY_SECONDS=0` for one that was initialized with no delay:
 
 ```bash
 SKIP_BUILD=true SKIP_DEPLOY=true npx ts-node scripts/deploy.ts
@@ -1310,11 +1310,12 @@ table that is silently wrong on every deposit. Run it only after the flip, i.e. 
 
 `--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
 deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
-signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
-(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
-**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
-two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
-required rather than an optimisation.
+signature it is **1378 bytes** without the table (146 over the 1232 limit) and **1135 bytes** with it
+(97 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1188 bytes** with the table (44 bytes of headroom). These sizes assume the recipient wallet pays
+for the transaction. Any other recipient adds 32 bytes, so the longest form is then 1220 bytes. The
+settler is the only signer, so the two-signature row is a what-if. A deposit alone fits a legacy
+transaction. That is why the ALT is required rather than an optimisation.
 
 The table must also hold the reserver and releaser keys: `deposit` takes them as read-only accounts
 so the lookup table can compress them. Set `SOLANA_ALT_RESERVER` and `SOLANA_ALT_RELEASER` to their
@@ -1585,7 +1586,8 @@ those would satisfy the emptiness check without authorising anything.
 > Enabling enforcement against an **empty** allowlist makes `strict_fulfill` revert
 > `UnauthorizedSettler` for *every* settler, including the real ones. The allowlist is readable, so
 > the script's `assertSafeOrdering` refuses that rather than warning about it — but do not rely on a
-> guard you could have avoided tripping.
+> guard you could have avoided tripping. A v2 proxy refuses it on chain too, with
+> `AuthorizedSettlerListEmpty`.
 >
 > A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
 > overlap. Its roster members can write a marker shared by all v2 settlers, so each signer must use
@@ -1712,7 +1714,7 @@ done
 ### Before assigning v2 traffic
 
 Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
-cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
+cluster's approved v4 predecessor and `DEFAULT_ADMIN_DELAY_SECONDS=86400`. Deployment does not change traffic. The predecessor
 must enforce its settler allowlist before v2 starts taking traffic because v2 honors
 the predecessor's quote-only marker.
 

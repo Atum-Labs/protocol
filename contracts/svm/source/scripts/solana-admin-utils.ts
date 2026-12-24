@@ -17,6 +17,16 @@ const KNOWN_GENESIS_CLUSTERS: Record<string, string> = {
   "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY": "testnet",
 };
 
+/** Refuses a cluster label that does not match the genesis hash the RPC endpoint reports. */
+export function assertClusterLabel(label: string, genesisHash: string): void {
+  const actual = KNOWN_GENESIS_CLUSTERS[genesisHash] ?? "localnet";
+  if (label !== actual) {
+    throw new Error(
+      `ESCROW_CLUSTER_ID is "${label}", but genesis hash ${genesisHash} is ${actual}.`
+    );
+  }
+}
+
 export type VerifiedProgramInfo = {
   cluster: string;
   label: string;
@@ -251,13 +261,14 @@ export async function fetchProtocolConfig(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   program: any,
   protocolConfig: PublicKey,
-  label: string
+  label: string,
+  commitment: "confirmed" | "finalized" = "finalized"
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
   try {
     return await program.account.protocolConfig.fetch(
       protocolConfig,
-      "finalized"
+      commitment
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -265,6 +276,40 @@ export async function fetchProtocolConfig(
       `Unable to read live ${label} ProtocolConfig ${protocolConfig.toBase58()}. Aborting before mutation. ${message}`
     );
   }
+}
+
+// Same value as DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS in both programs.
+const ADMIN_TRANSFER_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+
+/** What a rotation must do next: nominate `newAdmin`, wait out the delay, or accept. */
+export function nextAdminTransferStep(
+  config: {
+    pendingDefaultAdmin: PublicKey | null;
+    pendingDefaultAdminAcceptAfterTs: anchor.BN | null;
+  },
+  newAdmin: PublicKey,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): "begin" | "wait" | "accept" {
+  const acceptAfter = config.pendingDefaultAdminAcceptAfterTs?.toNumber();
+  if (
+    acceptAfter === undefined ||
+    !config.pendingDefaultAdmin?.equals(newAdmin) ||
+    nowSeconds > acceptAfter + ADMIN_TRANSFER_WINDOW_SECONDS
+  ) {
+    return "begin";
+  }
+  return nowSeconds < acceptAfter ? "wait" : "accept";
+}
+
+/** Tells the operator when to rerun a rotation that has to wait out the admin transfer delay. */
+export function printAdminTransferWait(acceptAfterSeconds: number): void {
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+  console.log("Not finished: default_admin has not moved yet.");
+  console.log(
+    `Run this command again after ${iso(acceptAfterSeconds)} and before ${iso(
+      acceptAfterSeconds + ADMIN_TRANSFER_WINDOW_SECONDS
+    )}.`
+  );
 }
 
 export function formatNullablePubkey(value: unknown): string {

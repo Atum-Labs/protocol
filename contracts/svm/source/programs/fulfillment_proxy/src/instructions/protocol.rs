@@ -6,8 +6,8 @@ use std::str::FromStr;
 use crate::errors::ErrorCode;
 use crate::events::{
     AuthorizedSettlerAdded, AuthorizedSettlerRemoved, DefaultAdminDelayUpdated,
-    DefaultAdminTransferBegun, DefaultAdminTransferred, Paused, PauserUpdated, ProtocolInitialized,
-    SettlerAllowlistEnforcementSet, Unpaused,
+    DefaultAdminTransferBegun, DefaultAdminTransferCanceled, DefaultAdminTransferred, Paused,
+    PauserUpdated, ProtocolInitialized, SettlerAllowlistEnforcementSet, Unpaused,
 };
 use crate::state::ProtocolConfig;
 
@@ -43,6 +43,34 @@ pub struct InitializeProtocol<'info> {
     pub program_data: AccountInfo<'info>,
 
     pub system_program: Program<'info, System>,
+
+    /// The proxy this deployment replaces.
+    /// CHECK: Validated in `check_predecessor`.
+    pub predecessor_proxy: UncheckedAccount<'info>,
+
+    /// The predecessor's `protocol_config`.
+    /// CHECK: Validated in `check_predecessor`.
+    pub predecessor_config: UncheckedAccount<'info>,
+}
+
+/// Requires another executable program that owns an initialized proxy config. The escrow's config
+/// shares the seed and discriminator, so the size tells the two apart.
+fn check_predecessor(program: &AccountInfo, config: &AccountInfo) -> Result<()> {
+    let (config_address, _) = Pubkey::find_program_address(&[ProtocolConfig::SEED], program.key);
+    require!(
+        program.key != &crate::ID
+            && program.executable
+            && config.key == &config_address
+            && config.owner == program.key,
+        ErrorCode::InvalidPredecessorProxy
+    );
+    let data = config.try_borrow_data()?;
+    require!(
+        [ProtocolConfig::PREDECESSOR_SIZE, ProtocolConfig::SIZE].contains(&data.len())
+            && data.starts_with(ProtocolConfig::DISCRIMINATOR),
+        ErrorCode::InvalidPredecessorProxy
+    );
+    Ok(())
 }
 
 pub fn initialize_protocol(
@@ -50,7 +78,6 @@ pub fn initialize_protocol(
     default_admin: Pubkey,
     pauser: Pubkey,
     default_admin_delay_seconds: u32,
-    predecessor_proxy: Pubkey,
 ) -> Result<()> {
     let config = &ctx.accounts.protocol_config;
     if config.predecessor_proxy != Pubkey::default() {
@@ -63,12 +90,16 @@ pub fn initialize_protocol(
         ctx.accounts.authority.key(),
     )?;
 
-    require!(
-        predecessor_proxy != Pubkey::default() && predecessor_proxy != crate::ID,
-        ErrorCode::InvalidPredecessorProxy
-    );
+    for role in [default_admin, pauser] {
+        require_keys_neq!(role, Pubkey::default(), ErrorCode::RoleAccountNotSet);
+    }
+    check_predecessor(
+        &ctx.accounts.predecessor_proxy,
+        &ctx.accounts.predecessor_config,
+    )?;
 
     // Initialize config.
+    let predecessor_proxy = ctx.accounts.predecessor_proxy.key();
     let config = &mut ctx.accounts.protocol_config;
     config.default_admin = default_admin;
     config.pauser = pauser;
@@ -224,6 +255,7 @@ pub struct SetRoleKey<'info> {
 }
 
 pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
+    require_keys_neq!(new_pauser, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let old_pauser = config.pauser;
     config.pauser = new_pauser;
@@ -244,6 +276,11 @@ pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
 /// flips it on after the allowlist is provisioned, and can flip it back off for an instant rollback.
 pub fn set_enforce_settler_allowlist(ctx: Context<SetRoleKey>, enforced: bool) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
+    // Removing the last settler while enforced stays possible, to withdraw a compromised one.
+    require!(
+        !enforced || !config.authorized_settlers.is_empty(),
+        ErrorCode::AuthorizedSettlerListEmpty
+    );
     config.enforce_settler_allowlist = enforced;
 
     emit!(SettlerAllowlistEnforcementSet { enforced });
@@ -253,6 +290,7 @@ pub fn set_enforce_settler_allowlist(ctx: Context<SetRoleKey>, enforced: bool) -
 
 /// Add a settler to the strict_fulfill allowlist (idempotent; bounded by MAX_AUTHORIZED_SETTLERS).
 pub fn add_authorized_settler(ctx: Context<SetRoleKey>, settler: Pubkey) -> Result<()> {
+    require_keys_neq!(settler, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     if config.authorized_settlers.contains(&settler) {
         return Ok(());
@@ -305,6 +343,7 @@ pub fn begin_default_admin_transfer(
     ctx: Context<BeginDefaultAdminTransfer>,
     new_admin: Pubkey,
 ) -> Result<()> {
+    require_keys_neq!(new_admin, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
 
@@ -343,6 +382,16 @@ pub struct AcceptDefaultAdminTransfer<'info> {
     pub protocol_config: Account<'info, ProtocolConfig>,
 }
 
+/// Accepts from `accept_after` until the window closes, both ends included.
+fn check_admin_transfer_window(now: i64, accept_after: i64) -> Result<()> {
+    require!(now >= accept_after, ErrorCode::AdminTransferNotReady);
+    let expires_at = accept_after
+        .checked_add(ProtocolConfig::DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS)
+        .ok_or(ErrorCode::TimestampOverflow)?;
+    require!(now <= expires_at, ErrorCode::AdminTransferExpired);
+    Ok(())
+}
+
 pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
@@ -351,10 +400,7 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         .pending_default_admin_accept_after_ts
         .ok_or(ErrorCode::Unauthorized)?;
 
-    require!(
-        clock.unix_timestamp >= accept_after,
-        ErrorCode::AdminTransferNotReady
-    );
+    check_admin_transfer_window(clock.unix_timestamp, accept_after)?;
 
     let old_admin = config.default_admin;
     let new_admin = ctx.accounts.pending_admin.key();
@@ -367,6 +413,32 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         old_admin,
         new_admin
     });
+
+    Ok(())
+}
+
+// ============================================================================
+// Cancel Default Admin Transfer
+// ============================================================================
+
+/// Drops the pending nomination, if any.
+fn clear_pending_admin_transfer(config: &mut ProtocolConfig) {
+    config.pending_default_admin_accept_after_ts = None;
+    if let Some(pending_admin) = config.pending_default_admin.take() {
+        emit!(DefaultAdminTransferCanceled {
+            current_admin: config.default_admin,
+            pending_admin,
+        });
+    }
+}
+
+pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+    let config = &mut ctx.accounts.protocol_config;
+    require!(
+        config.pending_default_admin.is_some(),
+        ErrorCode::NoPendingAdminTransfer
+    );
+    clear_pending_admin_transfer(config);
 
     Ok(())
 }
@@ -393,8 +465,14 @@ pub fn set_default_admin_delay_seconds(
     ctx: Context<SetDefaultAdminDelay>,
     new_delay_seconds: u32,
 ) -> Result<()> {
-    let old_delay_seconds = ctx.accounts.protocol_config.default_admin_delay_seconds;
-    ctx.accounts.protocol_config.default_admin_delay_seconds = new_delay_seconds;
+    let config = &mut ctx.accounts.protocol_config;
+    let old_delay_seconds = config.default_admin_delay_seconds;
+    config.default_admin_delay_seconds = new_delay_seconds;
+
+    // A nomination made under the shorter delay must not outlive the increase.
+    if new_delay_seconds > old_delay_seconds {
+        clear_pending_admin_transfer(config);
+    }
 
     emit!(DefaultAdminDelayUpdated {
         old_delay_seconds,
@@ -402,4 +480,32 @@ pub fn set_default_admin_delay_seconds(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_transfer_window_opens_at_accept_after_and_closes_seven_days_later() {
+        let accept_after = 1_700_000_000;
+        let last = accept_after + 604_800;
+        assert!(check_admin_transfer_window(accept_after, accept_after).is_ok());
+        assert!(check_admin_transfer_window(last, accept_after).is_ok());
+
+        for (now, accept_after, expected) in [
+            (
+                accept_after - 1,
+                accept_after,
+                ErrorCode::AdminTransferNotReady,
+            ),
+            (last + 1, accept_after, ErrorCode::AdminTransferExpired),
+            (i64::MAX, i64::MAX, ErrorCode::TimestampOverflow),
+        ] {
+            assert_eq!(
+                check_admin_transfer_window(now, accept_after).unwrap_err(),
+                expected.into()
+            );
+        }
+    }
 }

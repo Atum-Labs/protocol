@@ -43,14 +43,12 @@ pub mod fulfillment_proxy {
         default_admin: Pubkey,
         pauser: Pubkey,
         default_admin_delay_seconds: u32,
-        predecessor_proxy: Pubkey,
     ) -> Result<()> {
         instructions::protocol::initialize_protocol(
             ctx,
             default_admin,
             pauser,
             default_admin_delay_seconds,
-            predecessor_proxy,
         )
     }
 
@@ -88,6 +86,10 @@ pub mod fulfillment_proxy {
 
     pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -> Result<()> {
         instructions::protocol::accept_default_admin_transfer(ctx)
+    }
+
+    pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+        instructions::protocol::cancel_default_admin_transfer(ctx)
     }
 
     pub fn set_default_admin_delay_seconds(

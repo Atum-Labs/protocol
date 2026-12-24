@@ -15,9 +15,8 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | ----------------------------- | ---------- | ----------------------------------------- |
 | `default_admin`               | `Pubkey`   | Admin role key                            |
 | `token_config_authority`      | `Pubkey`   | Mint config role key                      |
-| `treasurer`                   | `Pubkey`   | Fee recipient                             |
 | `pauser`                      | `Pubkey`   | Pause authority                           |
-| `cluster_id`                  | `[u8; 32]` | 32-byte signing-domain cluster identifier |
+| `cluster_id`                  | `[u8; 32]` | `mainnet`, `devnet`, `testnet` or `localnet`, padded with zeros |
 | `default_admin_delay_seconds` | `u32`      | Admin transfer delay                      |
 
 | Account           | Type    | Mut | Description                               |
@@ -27,6 +26,12 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `program_data`    | Account |     | Program data account                      |
 | `program`         | Program |     | Escrow program (executable validation)    |
 | `system_program`  | Program |     | System program                            |
+| `treasurer`       | Account |     | Wallet that receives fees                 |
+
+An unset role fails with `RoleAccountNotSet`, here and in every role setter. A treasurer that is this
+program, an account of it, a token account or a mint fails with `InvalidPayoutWallet`. Any other
+`cluster_id` fails with `InvalidClusterId`, and the deploy script also compares it with the cluster's
+genesis hash.
 
 `cluster_id` is stored on `ProtocolConfig` and used as part of the escrow signature domain.
 `signature_domain_version` is written by the program during initialization and is not admin supplied.
@@ -53,14 +58,15 @@ Resumes protocol operations. Only callable by default_admin. The pauser cannot u
 
 Updates role keys. Only callable by default_admin.
 
-| Parameter | Type     | Description      |
-| --------- | -------- | ---------------- |
-| `new_key` | `Pubkey` | New role address |
+| Parameter | Type     | Description                                                |
+| --------- | -------- | ---------------------------------------------------------- |
+| `new_key` | `Pubkey` | New role address. `set_treasurer` takes the account instead |
 
 | Account           | Type   | Mut | Description                                |
 | ----------------- | ------ | --- | ------------------------------------------ |
 | `protocol_config` | PDA    | Yes | Protocol config                            |
 | `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
+| `new_treasurer`   | Account |    | Only `set_treasurer`: the new fee wallet   |
 
 ### begin_default_admin_transfer
 
@@ -77,16 +83,28 @@ Initiates two-step admin transfer with configurable delay.
 
 ### accept_default_admin_transfer
 
-Completes admin transfer after delay. Only callable by pending admin.
+Completes admin transfer after delay. Only callable by pending admin. Fails with
+`AdminTransferNotReady` before the accept time and with `AdminTransferExpired` more than 7 days after it.
 
 | Account           | Type   | Mut | Description                                        |
 | ----------------- | ------ | --- | -------------------------------------------------- |
 | `protocol_config` | PDA    | Yes | Protocol config                                    |
 | `pending_admin`   | Signer |     | Must match `protocol_config.pending_default_admin` |
 
+### cancel_default_admin_transfer
+
+Drops the pending nomination and emits `DefaultAdminTransferCanceled`. Only callable by default_admin.
+Fails with `NoPendingAdminTransfer` when nothing is pending.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
+
 ### set_default_admin_delay_seconds
 
-Updates the delay for admin transfers. Only callable by default_admin.
+Updates the delay for admin transfers. Only callable by default_admin. Raising it also drops a pending
+nomination and emits `DefaultAdminTransferCanceled`. The deploy script sets 86400 (one day).
 
 | Parameter           | Type  | Description          |
 | ------------------- | ----- | -------------------- |
@@ -101,7 +119,7 @@ Updates the delay for admin transfers. Only callable by default_admin.
 
 ### allow_mint
 
-Adds a mint to the allowlist with zero fees and pins its permanent delegate. A deposit takes its fee from the schedule in force when it is made, so one made while the fees are zero keeps a zero fee even after `set_mint_fee_config` lands. Send both instructions in one transaction, as `scripts/configure-token.ts` does. Rejects Token-2022 mints whose TransferFeeConfig can charge a fee (nonzero basis points and nonzero maximum fee) in `newer_transfer_fee`, or in `older_transfer_fee` while it is still in force (the current epoch is before `newer_transfer_fee.epoch`), mints that carry any extension outside the accepted set in `architecture/security.md` (`MintExtensionNotAllowed`), and mints whose extension list the program cannot read. `set_mint_fee_config` and `deposit` run the same checks. Also rejects a mint whose live permanent delegate is not `expected_permanent_delegate` (`PermanentDelegateChanged`), so the key pinned is the one reviewed even if the issuer rotates before the transaction lands.
+Adds a mint to the allowlist with zero fees and pins its permanent delegate. A deposit takes its fee from the schedule in force when it is made, so one made while the fees are zero keeps a zero fee even after `set_mint_fee_config` lands. Send both instructions in one transaction, as `scripts/configure-token.ts` does. Rejects Token-2022 mints whose TransferFeeConfig can charge a fee (nonzero basis points and nonzero maximum fee) in `newer_transfer_fee`, or in `older_transfer_fee` while it is still in force (the current epoch is before `newer_transfer_fee.epoch`), mints that carry any extension outside the accepted set in `architecture/security.md` (`MintExtensionNotAllowed`), and mints whose extension list the program cannot read. `set_mint_fee_config` and `deposit` run the same checks. Also rejects a mint whose live permanent delegate is not `expected_permanent_delegate` (`PermanentDelegateChanged`), so the key pinned is the one reviewed even if the issuer rotates before the transaction lands. A mint with more than 38 decimals fails with `MintDecimalsTooHigh`.
 
 | Parameter                     | Type     | Description                                                                                  |
 | ----------------------------- | -------- | -------------------------------------------------------------------------------------------- |
@@ -128,11 +146,13 @@ Removes a mint from allowlist. Existing deposits remain releasable/refundable. T
 
 ### set_mint_fee_config
 
-Configures fee parameters for an allowlisted mint.
+Configures fee parameters for an allowlisted mint. A minimum or maximum that is not a whole number of
+atoms at the mint's decimals, or exceeds `u64` atoms, fails with `MinFeeNotRepresentable` or
+`MaxFeeNotRepresentable`.
 
 | Parameter          | Type  | Description                          |
 | ------------------ | ----- | ------------------------------------ |
-| `fee_percentage_6` | `u64` | Fee % × 1e6 (max 100_000_000 = 100%) |
+| `fee_percentage_6` | `u64` | Fee % × 1e6 (must be below 100_000_000 = 100%) |
 | `min_fee_6`        | `u64` | Min fee in 6-decimal units           |
 | `max_fee_6`        | `u64` | Max fee in 6-decimal units           |
 
@@ -166,7 +186,8 @@ Resets fee parameters to zero. Mint stays allowlisted.
 
 ### create_delegate
 
-Creates an `EscrowDelegate` account and approves SPL token delegation to the delegate PDA.
+Creates an `EscrowDelegate` account and approves SPL token delegation to the delegate PDA. Applies the
+mint checks `deposit` applies, so it fails on a mint that no deposit could use.
 
 | Parameter            | Type     | Description                                      |
 | -------------------- | -------- | ------------------------------------------------ |
@@ -361,6 +382,11 @@ Sets the recipient for an existing deposit via Ed25519 signature from reserver. 
 | `quote_lock`      | PDA | Yes | Permanent marker for `(reserver, quote_hash)` |
 | `payer`           | Signer | Yes | Pays the marker's rent |
 | `system_program`  | Program | | System program |
+| `recipient_wallet` | Account | | Must be the `recipient` parameter |
+
+An unset recipient fails with `RoleAccountNotSet`. This program, an account of it (every open
+deposit included), a token account or a mint fails with `InvalidPayoutWallet`. An account that is already
+closed looks like a wallet and cannot be detected.
 
 **Payload:** `recipient, deposit_hash, quote_hash, source_amount`
 
@@ -371,7 +397,8 @@ take it as an account. A deposit refunded before reserve never creates a marker.
 9-byte marker locks the rent-exempt minimum for each successful reserve.
 
 The one-signature atomic transaction with both witnesses in v0 text envelopes measures
-1,187 of 1,232 bytes when the existing cluster lookup table contains both role keys.
+1,188 of 1,232 bytes when the existing cluster lookup table contains both role keys and the
+recipient pays for the transaction. A recipient that is not the payer adds 32 bytes.
 Clients must check the serialized size if they add transfer-hook accounts or other instructions.
 
 ### release
@@ -477,7 +504,7 @@ Fee configuration for an allowlisted mint.
 | Field              | Type     | Description                   |
 | ------------------ | -------- | ----------------------------- |
 | `mint`             | `Pubkey` | Token mint                    |
-| `fee_percentage_6` | `u64`    | Fee % × 1e6 (max 100_000_000) |
+| `fee_percentage_6` | `u64`    | Fee % × 1e6 (< 100_000_000)   |
 | `min_fee_6`        | `u64`    | Min fee in 6-decimal units    |
 | `max_fee_6`        | `u64`    | Max fee in 6-decimal units    |
 | `permanent_delegate` | `Pubkey` | Key pinned by `allow_mint` or `pin_mint_permanent_delegate`, `Pubkey::default()` when pinned with none. Not updated when the issuer clears the delegate |
@@ -571,7 +598,7 @@ declared.
 | `6025` | `AdminTransferNotReady` | Admin transfer not ready - delay not elapsed |
 | `6026` | `MintNotAllowed` | Mint not in allowlist |
 | `6027` | `TransferFeeMintNotAllowed` | Transfer-fee mints are not allowed |
-| `6028` | `FeePercentageTooHigh` | Fee percentage exceeds 100% |
+| `6028` | `FeePercentageTooHigh` | Fee percentage must be below 100% |
 | `6029` | `MinFeeGreaterThanMaxFee` | Minimum fee cannot exceed maximum fee |
 | `6030` | `MaxFeeSetButPercentageZero` | Maximum fee requires non-zero percentage |
 | `6031` | `FeeExceedsAmount` | Computed fee exceeds deposit amount |
@@ -598,6 +625,11 @@ declared.
 | `6052` | `HookAccountSignerNotAllowed` | A transfer hook account other than the transfer authority is a signer |
 | `6053` | `PermanentDelegateChanged` | The mint's permanent delegate is not the pinned key |
 | `6054` | `QuoteHashAlreadyActive` | A deposit already consumed this reserver and quote hash |
+| `6055` | `AdminTransferExpired` | Admin transfer expired - nominate the admin again |
+| `6056` | `NoPendingAdminTransfer` | No admin transfer is pending |
+| `6057` | `InvalidPayoutWallet` | The payout account must be a wallet, not a program account, token account or mint |
+| `6058` | `InvalidClusterId` | The cluster id must be mainnet, devnet, testnet or localnet |
+| `6059` | `MintDecimalsTooHigh` | Mints with more than 38 decimals are not allowed |
 
 <!-- END GENERATED ERROR TABLE -->
 
@@ -625,6 +657,7 @@ codes after them do not move, and so a client decoding an older transaction stil
 | `ProtocolInitialized`         | `default_admin`, `token_config_authority`, `treasurer`, `pauser`, `cluster_id`, `signature_domain_version`, `default_admin_delay_seconds` |
 | `DefaultAdminTransferBegun`   | `current_admin`, `pending_admin`, `accept_after_ts`                                                                                       |
 | `DefaultAdminTransferred`     | `old_admin`, `new_admin`                                                                                                                  |
+| `DefaultAdminTransferCanceled`| `current_admin`, `pending_admin`                                                                                                          |
 | `Paused`                      | `by`                                                                                                                                      |
 | `Unpaused`                    | `by`                                                                                                                                      |
 | `TokenConfigAuthorityUpdated` | `old_authority`, `new_authority`                                                                                                          |

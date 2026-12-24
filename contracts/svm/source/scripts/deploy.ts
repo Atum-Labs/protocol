@@ -21,7 +21,7 @@
  * - TOKEN_CONFIG_AUTHORITY: Token config authority pubkey (optional, defaults to deployer)
  * - TREASURER: Treasurer pubkey (optional, defaults to deployer)
  * - PAUSER: Pauser pubkey (optional, defaults to deployer)
- * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 0)
+ * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 86400)
  * - SOLANA_DEPLOY_ARGS: forwarded to `solana program deploy` after `--` (see the guide's
  *   mainnet note; --buffer / --use-rpc / --with-compute-unit-price / --max-sign-attempts)
  * - SKIP_BUILD: Set to "true" to skip anchor build (optional)
@@ -40,6 +40,8 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
+
+import { assertClusterLabel } from "./solana-admin-utils.ts";
 
 const PREDECESSOR_CONFIG_SIZE = 636;
 
@@ -179,6 +181,11 @@ async function main(): Promise<void> {
     commitment: "confirmed",
     ...(wsEndpoint ? { wsEndpoint } : {}),
   });
+  // The label is written once with no setter, so check it before anything is deployed.
+  assertClusterLabel(
+    decodeFixedSizeUtf8Bytes(config.escrowClusterId),
+    await connection.getGenesisHash()
+  );
   const predecessor = config.escrowOnly
     ? null
     : await readPredecessorProxy(connection);
@@ -394,7 +401,7 @@ function loadConfig(): DeploymentConfig {
   const escrowClusterId = fixedSizeUtf8Bytes(escrowClusterIdLabel, 32);
 
   const defaultAdminDelaySeconds = parseInt(
-    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "0",
+    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "86400",
     10
   );
   if (isNaN(defaultAdminDelaySeconds) || defaultAdminDelaySeconds < 0) {
@@ -689,7 +696,6 @@ async function initializeEscrowProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.tokenConfigAuthority,
-      config.treasurer,
       config.pauser,
       Array.from(config.escrowClusterId),
       config.defaultAdminDelaySeconds
@@ -700,6 +706,7 @@ async function initializeEscrowProtocol(
       program: ESCROW_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      treasurer: config.treasurer,
     })
     .rpc();
 
@@ -937,8 +944,7 @@ async function initializeFulfillmentProxyProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.pauser,
-      config.defaultAdminDelaySeconds,
-      predecessor
+      config.defaultAdminDelaySeconds
     )
     .accountsPartial({
       authority: config.deployer.publicKey,
@@ -946,6 +952,8 @@ async function initializeFulfillmentProxyProtocol(
       program: FULFILLMENT_PROXY_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      predecessorProxy: predecessor,
+      predecessorConfig: getProtocolConfigAddress(predecessor),
     })
     .rpc();
 

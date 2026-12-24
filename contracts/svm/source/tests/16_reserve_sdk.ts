@@ -299,6 +299,7 @@ describe("16. SDK-built reserve", () => {
         sourceAmount
       )
       .accountsPartial({
+        recipientWallet: recipient,
         deposit: award.deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

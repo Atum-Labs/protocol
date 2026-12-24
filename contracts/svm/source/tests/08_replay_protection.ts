@@ -203,6 +203,7 @@ describe("8. Replay Protection", () => {
     await escrowProgram.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(message)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         protocolConfig,
         deposit,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1587,6 +1588,7 @@ describe("8. Replay Protection", () => {
       await escrowProgram.methods
         .reserve(recipientA, Array.from(quoteHashFor(msgA)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipientA,
           protocolConfig,
           deposit: depositB,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
