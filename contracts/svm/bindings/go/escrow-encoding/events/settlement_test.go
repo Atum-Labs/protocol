@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -15,6 +16,20 @@ var (
 	depositedFields = []string{"deposit_hash", "depositor", "reserver", "releaser", "amount",
 		"fee_amount", "nonce", "issued_at", "deadline"}
 )
+
+// Each served escrow layout with the fields it appends after the v4 ones.
+var escrowLayouts = []struct {
+	name     string
+	path     string
+	appended map[string][]string
+}{
+	{"v4", escrowV4IDLPath, nil},
+	{"v5", escrowIDLPath, map[string][]string{
+		"Refunded":  {"mint"},
+		"Released":  {"mint", "surplus_token_account"},
+		"Deposited": {"mint"},
+	}},
+}
 
 func TestSettlementDiscriminators_MatchTheIDL(t *testing.T) {
 	idl := loadIDL(t, escrowIDLPath)
@@ -27,7 +42,15 @@ func TestSettlementDiscriminators_MatchTheIDL(t *testing.T) {
 }
 
 func TestDecodeSettlement_AgreesWithTheIDLLayout(t *testing.T) {
-	idl := loadIDL(t, escrowIDLPath)
+	for _, layout := range escrowLayouts {
+		t.Run(layout.name, func(t *testing.T) {
+			testDecodeSettlement(t, loadIDL(t, layout.path), layout.appended)
+		})
+	}
+}
+
+func testDecodeSettlement(t *testing.T, idl anchorIDL, appended map[string][]string) {
+	t.Helper()
 	for _, tc := range []struct {
 		event  string
 		fields []string
@@ -38,9 +61,9 @@ func TestDecodeSettlement_AgreesWithTheIDLLayout(t *testing.T) {
 		{"Refunded", refundedFields, RefundedDiscriminator, RefundedLen, SettlementRefunded},
 		{"Released", releasedFields, ReleasedDiscriminator, ReleasedLen, SettlementReleased},
 	} {
-		body, want := idlBody(t, idl, tc.event, tc.fields)
-		if len(body) != tc.length {
-			t.Fatalf("IDL %s body is %d bytes, decoder expects %d", tc.event, len(body), tc.length)
+		body, want := idlBody(t, idl, tc.event, slices.Concat(tc.fields, appended[tc.event]))
+		if v4Len := len(body) - 32*len(appended[tc.event]); v4Len != tc.length {
+			t.Fatalf("IDL %s body is %d bytes up to the v4 fields, decoder expects %d", tc.event, v4Len, tc.length)
 		}
 		s, err := DecodeSettlement(tagged(tc.tag, body))
 		if err != nil {
@@ -54,6 +77,9 @@ func TestDecodeSettlement_AgreesWithTheIDLLayout(t *testing.T) {
 		}
 		if !bytes.Equal(s.QuoteHash[:], want["quote_hash"]) {
 			t.Errorf("%s: quote_hash = %x, IDL layout puts %x there", tc.event, s.QuoteHash, want["quote_hash"])
+		}
+		if mint := want["mint"]; mint != nil && bytes.Equal(s.QuoteHash[:], mint) {
+			t.Errorf("%s: quote_hash was read from the mint", tc.event)
 		}
 		var wantAmount uint64
 		if tc.kind == SettlementRefunded {
@@ -82,14 +108,18 @@ func TestDepositedDiscriminator_MatchesTheIDL(t *testing.T) {
 
 // The pre-v4 escrow emitted the same Deposited layout, so deposits it took decode the same way.
 func TestDecodeDeposited_AgreesWithTheIDLLayout(t *testing.T) {
-	for _, path := range []string{escrowIDLPath, escrowPreV4IDLPath} {
+	for _, tc := range []struct {
+		path     string
+		appended []string
+	}{{escrowIDLPath, []string{"mint"}}, {escrowV4IDLPath, nil}, {escrowPreV4IDLPath, nil}} {
+		path := tc.path
 		idl := loadIDL(t, path)
 		if got := idlDiscriminator(t, idl, "Deposited"); got != DepositedDiscriminator {
 			t.Fatalf("%s: Deposited tag %x, decoder expects %x", path, got, DepositedDiscriminator)
 		}
-		body, want := idlBody(t, idl, "Deposited", depositedFields)
-		if len(body) != DepositedLen {
-			t.Fatalf("%s: IDL Deposited body is %d bytes, decoder expects %d", path, len(body), DepositedLen)
+		body, want := idlBody(t, idl, "Deposited", slices.Concat(depositedFields, tc.appended))
+		if v4Len := len(body) - 32*len(tc.appended); v4Len != DepositedLen {
+			t.Fatalf("%s: IDL Deposited body is %d bytes up to the v4 fields, decoder expects %d", path, v4Len, DepositedLen)
 		}
 		d, err := DecodeDeposited(tagged(DepositedDiscriminator, body))
 		if err != nil {
@@ -141,7 +171,7 @@ func TestDecodeSettlement_IgnoresTrailingBytes(t *testing.T) {
 		t.Fatalf("kind = %d, err = %v, want SettlementReleased", s.Kind, err)
 	}
 
-	idlRefunded, want := idlBody(t, loadIDL(t, escrowIDLPath), "Refunded", refundedFields)
+	idlRefunded, want := idlBody(t, loadIDL(t, escrowV4IDLPath), "Refunded", refundedFields)
 	s, err = DecodeSettlement(tagged(RefundedDiscriminator, append(idlRefunded, bytes.Repeat([]byte{0xee}, 16)...)))
 	if err != nil || s.Kind != SettlementRefunded {
 		t.Fatalf("refunded: kind = %d, err = %v, want SettlementRefunded", s.Kind, err)

@@ -562,6 +562,12 @@ export type Escrow = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -2685,6 +2691,19 @@ export type Escrow = {
       ]
     },
     {
+      "name": "delegateCreated",
+      "discriminator": [
+        114,
+        232,
+        181,
+        224,
+        94,
+        45,
+        5,
+        74
+      ]
+    },
+    {
       "name": "delegateRenounced",
       "discriminator": [
         101,
@@ -3281,6 +3300,42 @@ export type Escrow = {
       }
     },
     {
+      "name": "delegateCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegateSigner",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "remainingCapacity",
+            "type": "u64"
+          },
+          {
+            "name": "maxTransferSize",
+            "type": "u64"
+          },
+          {
+            "name": "expiration",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "delegateRenounced",
       "type": {
         "kind": "struct",
@@ -3449,6 +3504,10 @@ export type Escrow = {
           {
             "name": "deadline",
             "type": "u64"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
           }
         ]
       }
@@ -3837,6 +3896,10 @@ export type Escrow = {
                 32
               ]
             }
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
           }
         ]
       }
@@ -3904,6 +3967,18 @@ export type Escrow = {
                 32
               ]
             }
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "surplusTokenAccount",
+            "docs": [
+              "The token account the surplus was sent to, the depositor's or the treasury's.",
+              "`Pubkey::default()` when `surplus_amount` is 0."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -3971,12 +4046,16 @@ export type Escrow = {
             "docs": [
               "Scaled from the deposit-time snapshot to `source_amount`, NOT recomputed from the live",
               "`MintFeeConfig`: the rate is frozen at deposit and only the amount it applies to narrows.",
-              "`Reserve` carries neither the mint nor the fee config, so recomputation is not merely avoided",
+              "`Reserve` does not carry the fee config, so recomputation is not merely avoided",
               "here, it is structurally impossible. Supersedes the ceiling-based value the `Deposited` event",
               "carried. See `reserve` for why it is scaled, and for the min/max clamp that is deliberately",
               "not re-evaluated against the smaller amount."
             ],
             "type": "u64"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
           }
         ]
       }

@@ -112,6 +112,17 @@ pub struct MintFeesCleared {
 // ============================================================================
 
 #[event]
+pub struct DelegateCreated {
+    pub authority: Pubkey,
+    pub delegate: Pubkey,
+    pub delegate_signer: Pubkey,
+    pub mint: Pubkey,
+    pub remaining_capacity: u64,
+    pub max_transfer_size: u64,
+    pub expiration: u64,
+}
+
+#[event]
 pub struct DelegateRevoked {
     pub authority: Pubkey,
     pub delegate: Pubkey,
@@ -140,6 +151,7 @@ pub struct Deposited {
     pub nonce: u64,
     pub issued_at: u64,
     pub deadline: u64,
+    pub mint: Pubkey,
 }
 
 #[event]
@@ -153,11 +165,12 @@ pub struct Reserved {
     pub source_amount: u64,
     /// Scaled from the deposit-time snapshot to `source_amount`, NOT recomputed from the live
     /// `MintFeeConfig`: the rate is frozen at deposit and only the amount it applies to narrows.
-    /// `Reserve` carries neither the mint nor the fee config, so recomputation is not merely avoided
+    /// `Reserve` does not carry the fee config, so recomputation is not merely avoided
     /// here, it is structurally impossible. Supersedes the ceiling-based value the `Deposited` event
     /// carried. See `reserve` for why it is scaled, and for the min/max clamp that is deliberately
     /// not re-evaluated against the smaller amount.
     pub fee_amount: u64,
+    pub mint: Pubkey,
 }
 
 /// APPEND-ONLY. Anchor derives an event's discriminator from its NAME, not its layout, so a field
@@ -183,6 +196,10 @@ pub struct Released {
     pub net_amount: u64,
     /// Appended, not inserted — see the note above.
     pub quote_hash: [u8; 32],
+    pub mint: Pubkey,
+    /// The token account the surplus was sent to, the depositor's or the treasury's.
+    /// `Pubkey::default()` when `surplus_amount` is 0.
+    pub surplus_token_account: Pubkey,
 }
 
 /// APPEND-ONLY — see the note on `Released`.
@@ -193,4 +210,5 @@ pub struct Refunded {
     pub amount: u64,
     /// Appended, not inserted — see the note above.
     pub quote_hash: [u8; 32],
+    pub mint: Pubkey,
 }

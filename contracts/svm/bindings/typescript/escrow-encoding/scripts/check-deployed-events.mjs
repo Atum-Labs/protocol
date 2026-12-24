@@ -9,16 +9,16 @@
  * two things:
  *
  *   - Layout: every event's discriminator is in the IDL and its payload length is the IDL's.
- *   - Values: the money events (Deposited, Reserved, Released, Refunded, Fulfilled,
- *     StrictFulfilled) decoded with the IDL agree with what the transaction shows independently --
+ *   - Values: DelegateCreated and the money events (Deposited, Reserved, Released, Refunded,
+ *     Fulfilled, StrictFulfilled) decoded with the IDL agree with what the transaction shows independently --
  *     the token transfers, the balances, the deposit PDA, the instruction's args and accounts --
  *     and with the same deposit's other events in the scan. A length match alone would pass two
  *     swapped u64 fields.
  *
  * It reports every event the IDL declares: OK, MISMATCH, or UNVERIFIED when the transactions read
  * held none. It exits 1 on any layout or value mismatch, an unknown discriminator, a REQUIRED event
- * left UNVERIFIED, or no events at all: a check that compared nothing is not a pass. A money-event
- * field no transaction let it check is listed as length-only; the other events are layout-only.
+ * left UNVERIFIED, or no events at all: a check that compared nothing is not a pass. A field of those
+ * events no transaction let it check is listed as length-only; the other events are layout-only.
  *
  * Program ids come from deployments-v4.json, NOT from the IDL's `address`: that is the crate's
  * declare_id!, and the served v4 programs were deployed under their own keypairs per cluster.

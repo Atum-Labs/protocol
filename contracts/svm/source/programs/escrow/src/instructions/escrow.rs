@@ -547,6 +547,7 @@ pub fn deposit<'a>(
         nonce,
         issued_at,
         deadline,
+        mint: ctx.accounts.mint.key(),
     });
     Ok(())
 }
@@ -650,6 +651,7 @@ pub fn reserve(
         quote_hash,
         source_amount,
         fee_amount,
+        mint: deposit.mint,
     });
     Ok(())
 }
@@ -739,6 +741,7 @@ pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
     //    surplus it cannot take goes to the treasury instead of blocking the payout above.
     let surplus_to_treasury = settlement.surplus_amount > 0
         && !accepts_plain_credit(&ctx.accounts.depositor_ata.to_account_info())?;
+    let mut surplus_token_account = Pubkey::default();
     if settlement.surplus_amount > 0 {
         let surplus_to = if surplus_to_treasury {
             msg!("Surplus sent to the treasury: the depositor token account refuses plain credits");
@@ -747,6 +750,7 @@ pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
             memo_before_credit(&ctx.accounts.memo_program, b"atum escrow surplus")?;
             ctx.accounts.depositor_ata.to_account_info()
         };
+        surplus_token_account = surplus_to.key();
         transfer::transfer_checked(
             ctx.accounts.token_program.to_account_info(),
             ctx.accounts.escrow_ata.to_account_info(),
@@ -780,6 +784,8 @@ pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
         surplus_amount: settlement.surplus_amount,
         fee_amount: settlement.fee_amount,
         net_amount: settlement.net_amount,
+        mint: deposit.mint,
+        surplus_token_account,
     });
     Ok(())
 }
@@ -861,6 +867,7 @@ pub fn refund<'a>(ctx: Context<'a, Refund<'a>>) -> Result<()> {
         quote_hash: deposit.quote_hash,
         depositor: deposit.depositor,
         amount: deposit_amount,
+        mint: deposit.mint,
     });
     Ok(())
 }

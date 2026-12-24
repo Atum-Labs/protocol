@@ -137,6 +137,9 @@ describe("5. Fulfillment Proxy Protocol", () => {
       "ProtocolInitialized"
     );
     expect(initialized.pauser.equals(pauserKeypair.publicKey)).to.equal(true);
+    expect(initialized.predecessorProxy.toBase58()).to.equal(
+      TEST_PREDECESSOR_PROXY.toBase58()
+    );
 
     const config = await program.account.protocolConfig.fetch(protocolConfig);
     expect(config.defaultAdmin.toString()).to.equal(

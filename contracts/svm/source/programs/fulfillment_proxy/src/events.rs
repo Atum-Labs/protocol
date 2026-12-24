@@ -6,6 +6,7 @@ pub struct ProtocolInitialized {
     pub default_admin: Pubkey,
     pub pauser: Pubkey,
     pub default_admin_delay_seconds: u32,
+    pub predecessor_proxy: Pubkey,
 }
 
 #[event]
@@ -68,14 +69,17 @@ pub struct AuthorizedSettlerRemoved {
     pub settler: Pubkey,
 }
 
+/// APPEND-ONLY: readers decode by position and the tag comes from the name.
 #[event]
 pub struct Fulfilled {
     pub quote_hash: [u8; 32],
     pub to: Pubkey,
     pub token: Pubkey,
     pub amount: u64,
+    pub settler: Pubkey,
 }
 
+/// APPEND-ONLY: readers decode by position and the tag comes from the name.
 #[event]
 pub struct StrictFulfilled {
     pub quote_hash: [u8; 32],
@@ -85,4 +89,5 @@ pub struct StrictFulfilled {
     pub nonce: u64,
     pub issued_at: u64,
     pub deadline: u64,
+    pub settler: Pubkey,
 }

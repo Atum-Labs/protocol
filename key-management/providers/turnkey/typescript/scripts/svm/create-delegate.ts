@@ -196,6 +196,7 @@ async function main(): Promise<void> {
   }
 
   const [protocolConfig] = PublicKey.findProgramAddressSync([Buffer.from('protocol_config')], escrowProgram);
+  const [eventAuthority] = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], escrowProgram);
   const [mintFeeConfig] = PublicKey.findProgramAddressSync(
     [Buffer.from('mint_fee_config'), mint.toBuffer()],
     escrowProgram,
@@ -283,6 +284,9 @@ async function main(): Promise<void> {
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       { pubkey: ASSOCIATED_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      // The v5 escrow emits its event through these two. The v4 escrow ignores them.
+      { pubkey: eventAuthority, isSigner: false, isWritable: false },
+      { pubkey: escrowProgram, isSigner: false, isWritable: false },
     ],
     data,
   });

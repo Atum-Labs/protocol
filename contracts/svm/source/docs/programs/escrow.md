@@ -696,17 +696,23 @@ takes two more accounts at the end of its declared list, before any transfer hoo
 
 | Event               | Fields                                     |
 | ------------------- | ------------------------------------------ |
+| `DelegateCreated`   | `authority`, `delegate`, `delegate_signer`, `mint`, `remaining_capacity`, `max_transfer_size`, `expiration` |
 | `DelegateRevoked`   | `authority`, `delegate`, `delegate_signer` |
 | `DelegateRenounced` | `authority`, `delegate`, `delegate_signer` |
 
 ### Escrow Lifecycle
 
-| Event       | Fields                                                                                                                     |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `Deposited` | `deposit_hash`, `depositor`, `reserver`, `releaser`, `amount`, `fee_amount`, `nonce`, `issued_at`, `deadline`              |
-| `Reserved`  | `deposit_hash`, `recipient`, `quote_hash`                                                                                  |
-| `Released`  | `deposit_hash`, `quote_hash`, `recipient`, `gross_amount`, `intended_amount`, `surplus_amount`, `fee_amount`, `net_amount` |
-| `Refunded`  | `deposit_hash`, `quote_hash`, `depositor`, `amount`                                                                        |
+Fields are listed in wire order. New ones are only ever added at the end.
+
+| Event       | Fields |
+| ----------- | ------ |
+| `Deposited` | `deposit_hash`, `depositor`, `reserver`, `releaser`, `amount`, `fee_amount`, `nonce`, `issued_at`, `deadline`, `mint` |
+| `Reserved`  | `deposit_hash`, `recipient`, `quote_hash`, `source_amount`, `fee_amount`, `mint` |
+| `Released`  | `deposit_hash`, `recipient`, `gross_amount`, `intended_amount`, `surplus_amount`, `fee_amount`, `net_amount`, `quote_hash`, `mint`, `surplus_token_account` |
+| `Refunded`  | `deposit_hash`, `depositor`, `amount`, `quote_hash`, `mint` |
+
+`surplus_token_account` is the token account the surplus was sent to: the depositor's, or the
+treasury's when the depositor's refuses plain credits. It is all zero when `surplus_amount` is 0.
 
 ## Related Documentation
 
