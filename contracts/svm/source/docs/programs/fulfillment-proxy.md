@@ -71,16 +71,28 @@ Initiates two-step admin transfer with configurable delay.
 
 ### accept_default_admin_transfer
 
-Completes admin transfer after delay. Only callable by pending admin.
+Completes admin transfer after delay. Only callable by pending admin. Fails with
+`AdminTransferNotReady` before the accept time and with `AdminTransferExpired` more than 7 days after it.
 
 | Account           | Type   | Mut | Description                                        |
 | ----------------- | ------ | --- | -------------------------------------------------- |
 | `protocol_config` | PDA    | Yes | Protocol config                                    |
 | `pending_admin`   | Signer |     | Must match `protocol_config.pending_default_admin` |
 
+### cancel_default_admin_transfer
+
+Drops the pending nomination and emits `DefaultAdminTransferCanceled`. Only callable by default_admin.
+Fails with `NoPendingAdminTransfer` when nothing is pending.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
+
 ### set_default_admin_delay_seconds
 
-Updates the delay for admin transfers. Only callable by default_admin.
+Updates the delay for admin transfers. Only callable by default_admin. Raising it also drops a pending
+nomination and emits `DefaultAdminTransferCanceled`. The deploy script sets 86400 (one day).
 
 | Parameter           | Type  | Description          |
 | ------------------- | ----- | -------------------- |
@@ -275,6 +287,8 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 | `6017` | `TimestampOverflow` | A timestamp calculation overflowed |
 | `6018` | `NonExactTransfer` | Recipient did not receive the exact fulfillment amount |
 | `6019` | `InvalidPredecessorProxy` | The predecessor proxy must be a different, nonzero program address |
+| `6020` | `AdminTransferExpired` | Admin transfer expired - nominate the admin again |
+| `6021` | `NoPendingAdminTransfer` | No admin transfer is pending |
 
 <!-- END GENERATED ERROR TABLE -->
 

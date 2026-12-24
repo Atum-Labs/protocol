@@ -21,7 +21,7 @@
  * - TOKEN_CONFIG_AUTHORITY: Token config authority pubkey (optional, defaults to deployer)
  * - TREASURER: Treasurer pubkey (optional, defaults to deployer)
  * - PAUSER: Pauser pubkey (optional, defaults to deployer)
- * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 0)
+ * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 86400)
  * - SOLANA_DEPLOY_ARGS: forwarded to `solana program deploy` after `--` (see the guide's
  *   mainnet note; --buffer / --use-rpc / --with-compute-unit-price / --max-sign-attempts)
  * - SKIP_BUILD: Set to "true" to skip anchor build (optional)
@@ -394,7 +394,7 @@ function loadConfig(): DeploymentConfig {
   const escrowClusterId = fixedSizeUtf8Bytes(escrowClusterIdLabel, 32);
 
   const defaultAdminDelaySeconds = parseInt(
-    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "0",
+    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "86400",
     10
   );
   if (isNaN(defaultAdminDelaySeconds) || defaultAdminDelaySeconds < 0) {

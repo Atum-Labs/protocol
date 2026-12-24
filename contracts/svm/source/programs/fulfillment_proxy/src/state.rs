@@ -40,6 +40,9 @@ pub struct ProtocolConfig {
 impl ProtocolConfig {
     pub const SEED: &'static [u8] = b"protocol_config";
 
+    /// How long a nominated admin can accept, counted from `pending_default_admin_accept_after_ts`.
+    pub const DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS: i64 = 7 * 24 * 60 * 60;
+
     /// Maximum number of authorized settlers held inline in the config.
     pub const MAX_AUTHORIZED_SETTLERS: usize = 16;
 

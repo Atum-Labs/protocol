@@ -129,6 +129,9 @@ done
 # cluster_id is written ONCE into ProtocolConfig and has no setter. Inferring it is how you end up
 # redeploying at a new program id to fix a label.
 [ -n "${ESCROW_CLUSTER_ID:-}" ] || bad "ESCROW_CLUSTER_ID must be EXPLICIT — never let deploy.ts infer it"
+# An svm.env written earlier can still carry 0. Unset is fine, deploy.ts defaults to 86400.
+[ "${DEFAULT_ADMIN_DELAY_SECONDS:-86400}" = "86400" ] \
+  || bad "DEFAULT_ADMIN_DELAY_SECONDS=$DEFAULT_ADMIN_DELAY_SECONDS, expected 86400 (one day). Update svm.env"
 
 # ESCROW_CLUSTER_ID is written ONCE into ProtocolConfig and there is no setter, so a
 # wrong value is permanent. Checking only that it is non-empty was a false green on
