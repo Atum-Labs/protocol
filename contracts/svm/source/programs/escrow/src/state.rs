@@ -119,7 +119,7 @@ impl QuoteLock {
 pub struct MintFeeConfig {
     /// The mint this config applies to
     pub mint: Pubkey,
-    /// Fee percentage scaled by 1e6 (1_000_000 = 1%, max 100_000_000 = 100%)
+    /// Fee percentage scaled by 1e6 (1_000_000 = 1%, must be below 100_000_000 = 100%)
     pub fee_percentage_6: u64,
     /// Minimum fee in 6-decimal normalized units
     pub min_fee_6: u64,
@@ -174,6 +174,10 @@ pub struct ProtocolConfig {
 
 impl ProtocolConfig {
     pub const SEED: &'static [u8] = b"protocol_config";
+
+    /// How long a nominated admin can accept, counted from `pending_default_admin_accept_after_ts`.
+    pub const DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS: i64 = 7 * 24 * 60 * 60;
+
     // Bump whenever the signature preimage layout changes. v3 adds `quote_hash` to the
     // reserve/release/refund preimages. Read only at initialize_protocol (no setter), so a bump
     // takes effect only on a fresh config init, not an in-place program upgrade.

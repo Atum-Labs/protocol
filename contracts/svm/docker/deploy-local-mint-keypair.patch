@@ -8,13 +8,33 @@
 # must be deterministic. When the env vars are unset the behavior is unchanged
 # (random mint), so devnet/testnet deploys are untouched.
 #
+# Also uploads programs through the RPC: a validator on the Docker host has no TPU the container can reach.
+#
 # Applied at Docker build time only (`patch -p1`); the committed solana-escrow
 # submodule stays clean. FOLLOW-UP: upstream this env-gated tweak to
 # solana-escrow so the patch can be dropped.
 #
 --- a/scripts/deploy-local.ts	2026-06-03 12:21:54
 +++ b/scripts/deploy-local.ts	2026-06-03 12:22:23
-@@ -687,12 +687,20 @@
+@@ -422,16 +422,17 @@
+     if (existingProgram.owner.equals(UPGRADEABLE_LOADER_PROGRAM_ID)) {
+       runCommand(
+         "solana",
+         [
+           "program",
+           "deploy",
++          "--use-rpc",
+           "--url",
+           rpcUrl,
+           "--keypair",
+           anchorWalletPath,
+           "--program-id",
+           programKeypairPath,
+           programBinaryPath,
+         ],
+         env,
+         `solana program deploy ${program.fileBase} (redeploy-legacy-loader)`
+@@ -687,12 +688,20 @@
  }> {
    console.log("\nDeploying SPL token mints...");
  
@@ -36,7 +56,7 @@
    );
  
    const usdtMint = await createMint(
-@@ -700,7 +708,8 @@
+@@ -700,7 +709,8 @@
      payer,
      payer.publicKey,
      payer.publicKey,
@@ -46,7 +66,7 @@
    );
  
    const usdcAccount = await getOrCreateAssociatedTokenAccount(
-@@ -748,6 +757,20 @@
+@@ -748,6 +758,20 @@
    };
  }
  

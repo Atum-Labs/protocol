@@ -56,29 +56,34 @@ async function main(): Promise<void> {
   const connection = new Connection(rpcUrl, "confirmed");
 
   if ((await connection.getAccountInfo(programId, "confirmed")) === null) {
-    console.log(`\n> solana program-v4 deploy escrow v5 ${programId.toBase58()}`);
+    console.log(`\n> solana program deploy escrow v5 ${programId.toBase58()}`);
     execFileSync(
       "solana",
       [
-        "program-v4",
+        "program",
         "deploy",
+        "--use-rpc",
         "--url",
         rpcUrl,
         "--keypair",
         walletPath,
-        "--program-keypair",
+        "--program-id",
         programKeypairPath,
         programBinaryPath,
       ],
       { stdio: "inherit" }
     );
-    // A loader-v4 program is not callable in the slot it was deployed in.
+    // A program is not callable in the slot it was deployed in.
     const deployedAt = await connection.getSlot("confirmed");
     while ((await connection.getSlot("confirmed")) <= deployedAt + 1) {
       await new Promise((r) => setTimeout(r, 200));
     }
   }
 
+  const [programData] = PublicKey.findProgramAddressSync(
+    [programId.toBuffer()],
+    new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
+  );
   const provider = new anchor.AnchorProvider(connection, new anchor.Wallet(payer), {
     commitment: "confirmed",
   });
@@ -87,14 +92,14 @@ async function main(): Promise<void> {
 
   if ((await connection.getAccountInfo(protocolConfig)) === null) {
     await program.methods
-      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
+      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
       .accountsPartial({
         authority: payer.publicKey,
         protocolConfig,
         program: programId,
-        // Loader-v4 keeps the program data in the program account itself.
-        programData: programId,
+        programData,
         systemProgram: SystemProgram.programId,
+        treasurer: payer.publicKey,
       })
       .rpc();
     console.log("Escrow v5 protocol config initialized.");

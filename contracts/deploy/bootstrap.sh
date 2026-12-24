@@ -195,7 +195,7 @@ export DEFAULT_ADMIN="$ADMIN"
 export TOKEN_CONFIG_AUTHORITY="$ADMIN"
 export TREASURER="$ADMIN"
 export PAUSER="$ADMIN"
-export DEFAULT_ADMIN_DELAY_SECONDS=0    # make this a decision, not a default; see the guide
+export DEFAULT_ADMIN_DELAY_SECONDS=86400  # one day; see the guide
 # Revocation is OPT-IN: leave REVOKE_UPGRADE_AUTHORITY unset to keep both programs upgradeable
 # (the default). Set it to true ONLY to freeze them permanently, and read pre-finalize.sh first.
 # Do NOT add SKIP_REVOKE_AUTHORITY -- it is obsolete and deploy.ts refuses on any presence of it.

@@ -5,10 +5,15 @@ use std::str::FromStr;
 
 use crate::errors::ErrorCode;
 use crate::events::{
-    DefaultAdminDelayUpdated, DefaultAdminTransferBegun, DefaultAdminTransferred, Paused,
-    PauserUpdated, ProtocolInitialized, TokenConfigAuthorityUpdated, TreasurerUpdated, Unpaused,
+    DefaultAdminDelayUpdated, DefaultAdminTransferBegun, DefaultAdminTransferCanceled,
+    DefaultAdminTransferred, Paused, PauserUpdated, ProtocolInitialized,
+    TokenConfigAuthorityUpdated, TreasurerUpdated, Unpaused,
 };
 use crate::state::ProtocolConfig;
+use crate::utils::wallet::check_payout_wallet;
+
+/// The clusters `cluster_id` may name, stored as UTF-8 padded with zeros.
+const CLUSTER_LABELS: [&str; 4] = ["mainnet", "devnet", "testnet", "localnet"];
 
 // ============================================================================
 // Initialize Protocol
@@ -34,21 +39,31 @@ pub struct InitializeProtocol<'info> {
         executable,
         address = crate::ID
     )]
-    pub program: AccountInfo<'info>,
+    pub program: UncheckedAccount<'info>,
 
     /// The program metadata account. For loader-v3 this is ProgramData PDA; for
     /// loader-v4 this is the executable program account itself.
     /// CHECK: Validated in `verify_upgrade_authority`.
-    pub program_data: AccountInfo<'info>,
+    pub program_data: UncheckedAccount<'info>,
 
     pub system_program: Program<'info, System>,
+
+    /// The wallet that receives fees.
+    /// CHECK: Validated by `check_payout_wallet`.
+    pub treasurer: UncheckedAccount<'info>,
+}
+
+fn is_known_cluster(cluster_id: &[u8; 32]) -> bool {
+    CLUSTER_LABELS.iter().any(|label| {
+        let (name, padding) = cluster_id.split_at(label.len());
+        name == label.as_bytes() && padding.iter().all(|b| *b == 0)
+    })
 }
 
 pub fn initialize_protocol(
     ctx: Context<InitializeProtocol>,
     default_admin: Pubkey,
     token_config_authority: Pubkey,
-    treasurer: Pubkey,
     pauser: Pubkey,
     cluster_id: [u8; 32],
     default_admin_delay_seconds: u32,
@@ -65,7 +80,14 @@ pub fn initialize_protocol(
         ctx.accounts.authority.key(),
     )?;
 
+    for role in [default_admin, token_config_authority, pauser] {
+        require_keys_neq!(role, Pubkey::default(), ErrorCode::RoleAccountNotSet);
+    }
+    check_payout_wallet(&ctx.accounts.treasurer)?;
+    require!(is_known_cluster(&cluster_id), ErrorCode::InvalidClusterId);
+
     // Initialize config
+    let treasurer = ctx.accounts.treasurer.key();
     let config = &mut ctx.accounts.protocol_config;
     config.default_admin = default_admin;
     config.token_config_authority = token_config_authority;
@@ -222,6 +244,11 @@ pub struct SetRoleKey<'info> {
 }
 
 pub fn set_token_config_authority(ctx: Context<SetRoleKey>, new_authority: Pubkey) -> Result<()> {
+    require_keys_neq!(
+        new_authority,
+        Pubkey::default(),
+        ErrorCode::RoleAccountNotSet
+    );
     let config = &mut ctx.accounts.protocol_config;
     let old_authority = config.token_config_authority;
     config.token_config_authority = new_authority;
@@ -234,7 +261,27 @@ pub fn set_token_config_authority(ctx: Context<SetRoleKey>, new_authority: Pubke
     Ok(())
 }
 
-pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<()> {
+#[derive(Accounts)]
+pub struct SetTreasurer<'info> {
+    pub default_admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [ProtocolConfig::SEED],
+        bump,
+        constraint = protocol_config.default_admin == default_admin.key()
+            @ ErrorCode::Unauthorized
+    )]
+    pub protocol_config: Account<'info, ProtocolConfig>,
+
+    /// The wallet that will receive fees.
+    /// CHECK: Validated by `check_payout_wallet`.
+    pub new_treasurer: UncheckedAccount<'info>,
+}
+
+pub fn set_treasurer(ctx: Context<SetTreasurer>) -> Result<()> {
+    check_payout_wallet(&ctx.accounts.new_treasurer)?;
+    let new_treasurer = ctx.accounts.new_treasurer.key();
     let config = &mut ctx.accounts.protocol_config;
     let old_treasurer = config.treasurer;
     config.treasurer = new_treasurer;
@@ -248,6 +295,7 @@ pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<
 }
 
 pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
+    require_keys_neq!(new_pauser, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let old_pauser = config.pauser;
     config.pauser = new_pauser;
@@ -282,6 +330,7 @@ pub fn begin_default_admin_transfer(
     ctx: Context<BeginDefaultAdminTransfer>,
     new_admin: Pubkey,
 ) -> Result<()> {
+    require_keys_neq!(new_admin, Pubkey::default(), ErrorCode::RoleAccountNotSet);
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
 
@@ -320,6 +369,16 @@ pub struct AcceptDefaultAdminTransfer<'info> {
     pub protocol_config: Account<'info, ProtocolConfig>,
 }
 
+/// Accepts from `accept_after` until the window closes, both ends included.
+fn check_admin_transfer_window(now: i64, accept_after: i64) -> Result<()> {
+    require!(now >= accept_after, ErrorCode::AdminTransferNotReady);
+    let expires_at = accept_after
+        .checked_add(ProtocolConfig::DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS)
+        .ok_or(ErrorCode::TimestampOverflow)?;
+    require!(now <= expires_at, ErrorCode::AdminTransferExpired);
+    Ok(())
+}
+
 pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -> Result<()> {
     let config = &mut ctx.accounts.protocol_config;
     let clock = Clock::get()?;
@@ -328,10 +387,7 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         .pending_default_admin_accept_after_ts
         .ok_or(ErrorCode::Unauthorized)?;
 
-    require!(
-        clock.unix_timestamp >= accept_after,
-        ErrorCode::AdminTransferNotReady
-    );
+    check_admin_transfer_window(clock.unix_timestamp, accept_after)?;
 
     let old_admin = config.default_admin;
     let new_admin = ctx.accounts.pending_admin.key();
@@ -344,6 +400,32 @@ pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -
         old_admin,
         new_admin,
     });
+
+    Ok(())
+}
+
+// ============================================================================
+// Cancel Default Admin Transfer
+// ============================================================================
+
+/// Drops the pending nomination, if any.
+fn clear_pending_admin_transfer(config: &mut ProtocolConfig) {
+    config.pending_default_admin_accept_after_ts = None;
+    if let Some(pending_admin) = config.pending_default_admin.take() {
+        emit!(DefaultAdminTransferCanceled {
+            current_admin: config.default_admin,
+            pending_admin,
+        });
+    }
+}
+
+pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+    let config = &mut ctx.accounts.protocol_config;
+    require!(
+        config.pending_default_admin.is_some(),
+        ErrorCode::NoPendingAdminTransfer
+    );
+    clear_pending_admin_transfer(config);
 
     Ok(())
 }
@@ -370,8 +452,14 @@ pub fn set_default_admin_delay_seconds(
     ctx: Context<SetDefaultAdminDelay>,
     new_delay_seconds: u32,
 ) -> Result<()> {
-    let old_delay_seconds = ctx.accounts.protocol_config.default_admin_delay_seconds;
-    ctx.accounts.protocol_config.default_admin_delay_seconds = new_delay_seconds;
+    let config = &mut ctx.accounts.protocol_config;
+    let old_delay_seconds = config.default_admin_delay_seconds;
+    config.default_admin_delay_seconds = new_delay_seconds;
+
+    // A nomination made under the shorter delay must not outlive the increase.
+    if new_delay_seconds > old_delay_seconds {
+        clear_pending_admin_transfer(config);
+    }
 
     emit!(DefaultAdminDelayUpdated {
         old_delay_seconds,
@@ -379,4 +467,51 @@ pub fn set_default_admin_delay_seconds(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cluster_id(label: &str) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..label.len()].copy_from_slice(label.as_bytes());
+        id
+    }
+
+    #[test]
+    fn only_known_cluster_labels_are_accepted() {
+        for label in CLUSTER_LABELS {
+            assert!(is_known_cluster(&cluster_id(label)), "{label}");
+        }
+        for label in ["", "main", "mainnet-beta", "Mainnet", "devnet2", " devnet"] {
+            assert!(!is_known_cluster(&cluster_id(label)), "{label}");
+        }
+        let mut trailing = cluster_id("devnet");
+        trailing[31] = 1;
+        assert!(!is_known_cluster(&trailing));
+    }
+
+    #[test]
+    fn admin_transfer_window_opens_at_accept_after_and_closes_seven_days_later() {
+        let accept_after = 1_700_000_000;
+        let last = accept_after + 604_800;
+        assert!(check_admin_transfer_window(accept_after, accept_after).is_ok());
+        assert!(check_admin_transfer_window(last, accept_after).is_ok());
+
+        for (now, accept_after, expected) in [
+            (
+                accept_after - 1,
+                accept_after,
+                ErrorCode::AdminTransferNotReady,
+            ),
+            (last + 1, accept_after, ErrorCode::AdminTransferExpired),
+            (i64::MAX, i64::MAX, ErrorCode::TimestampOverflow),
+        ] {
+            assert_eq!(
+                check_admin_transfer_window(now, accept_after).unwrap_err(),
+                expected.into()
+            );
+        }
+    }
 }

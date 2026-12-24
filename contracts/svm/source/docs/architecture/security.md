@@ -37,7 +37,7 @@ default_admin is the Squads vault, no script in this repo can sign an unpause un
 - initialize_protocol, pause, unpause
 - allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config, pin_mint_permanent_delegate
 - set_token_config_authority, set_treasurer, set_pauser
-- begin/accept_default_admin_transfer, set_default_admin_delay_seconds
+- begin/accept/cancel_default_admin_transfer, set_default_admin_delay_seconds
 
 Pauser rotation allowed while paused for recovery.
 
@@ -48,14 +48,18 @@ Pauser rotation allowed while paused for recovery.
 ### Fulfillment Proxy — Allowed While Paused
 
 - initialize_protocol, pause, unpause, set_pauser
-- begin/accept_default_admin_transfer, set_default_admin_delay_seconds
+- begin/accept/cancel_default_admin_transfer, set_default_admin_delay_seconds
 
 ## Admin Transfer
 
 Two-step process with configurable delay:
 
 1. Current admin calls `begin_default_admin_transfer(new_admin)`
-2. After delay, new admin calls `accept_default_admin_transfer()`
+2. After delay, new admin calls `accept_default_admin_transfer()`, within 7 days
+
+The current admin can drop a pending nomination with `cancel_default_admin_transfer()`. Raising the
+delay drops it too, so a nomination made under a shorter delay cannot be accepted later. The deploy
+script sets a one day delay on both programs, `initialize_protocol` stores whatever it is given.
 
 ## Token Security
 
@@ -103,7 +107,7 @@ An extension list the program cannot read counts as refusing plain credits, so a
 | Extension                                                   | Accepted risk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `TransferFeeConfig`                                         | Only while no slot can charge, see "Transfer fee mints"                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `TransferHook`                                              | A hook set later needs its accounts on every transfer, and a hook that refuses transfers stops settlement for the mint until the issuer changes it. The escrow refuses a signer in `remaining_accounts` other than the transfer authority (`HookAccountSignerNotAllowed`). The fulfillment proxy doesn't check it yet: the check ships with the next proxy deployment. A transaction always marks its fee payer a signer, so without this a hook naming the payer would get its signature. The check reads whether the account signed the transaction, not the flag the hook asks for, so a hook whose list names any such signer, even read only, also stops settlement for the mint                                                                                                                                                                                     |
+| `TransferHook`                                              | A hook set later needs its accounts on every transfer, and a hook that refuses transfers stops settlement for the mint until the issuer changes it. The escrow refuses a signer in `remaining_accounts` other than the transfer authority (`HookAccountSignerNotAllowed`). The fulfillment proxy has no such check. In both programs the transfer helper passes every hook account as a non signer, so a hook naming the transaction's fee payer never gets its signature. The escrow check reads whether the account signed the transaction, not the flag the hook asks for, so a hook whose list names any such signer, even read only, also stops settlement for the mint                                                                                                                                                                                     |
 | `Pausable`                                                  | While the mint is paused, every deposit, release, refund and fulfill in it reverts, so funds stay locked until the issuer unpauses                                                                                                                                                                                                                                                                                                                                                              |
 | `MintCloseAuthority`                                        | Closing needs zero supply, so the mint cannot be closed while the escrow holds any of it                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `DefaultAccountState`                                       | New token accounts can start frozen. While the default is Frozen every deposit reverts, since each one opens a new escrow account, and a release reverts when it credits a new frozen recipient or treasury account. A new frozen depositor account sends the release surplus to the treasury but makes refund revert until the depositor account exists and is thawed, or the default is no longer Frozen. While the default is Frozen, a fulfill to a recipient with no token account reverts |

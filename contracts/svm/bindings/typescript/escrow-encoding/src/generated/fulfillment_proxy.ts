@@ -168,6 +168,54 @@ export type FulfillmentProxy = {
       ]
     },
     {
+      "name": "cancelDefaultAdminTransfer",
+      "discriminator": [
+        168,
+        66,
+        4,
+        252,
+        222,
+        45,
+        51,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "defaultAdmin",
+          "signer": true
+        },
+        {
+          "name": "protocolConfig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "fulfill",
       "discriminator": [
         143,
@@ -427,6 +475,18 @@ export type FulfillmentProxy = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "predecessorProxy",
+          "docs": [
+            "The proxy this deployment replaces."
+          ]
+        },
+        {
+          "name": "predecessorConfig",
+          "docs": [
+            "The predecessor's `protocol_config`."
+          ]
         }
       ],
       "args": [
@@ -441,10 +501,6 @@ export type FulfillmentProxy = {
         {
           "name": "defaultAdminDelaySeconds",
           "type": "u32"
-        },
-        {
-          "name": "predecessorProxy",
-          "type": "pubkey"
         }
       ]
     },
@@ -965,7 +1021,7 @@ export type FulfillmentProxy = {
             ],
             "program": {
               "kind": "account",
-              "path": "protocol_config.predecessor_proxy",
+              "path": "protocolConfig.predecessorProxy",
               "account": "protocolConfig"
             }
           }
@@ -1006,7 +1062,7 @@ export type FulfillmentProxy = {
             ],
             "program": {
               "kind": "account",
-              "path": "protocol_config.predecessor_proxy",
+              "path": "protocolConfig.predecessorProxy",
               "account": "protocolConfig"
             }
           }
@@ -1164,6 +1220,19 @@ export type FulfillmentProxy = {
         45,
         38,
         165
+      ]
+    },
+    {
+      "name": "defaultAdminTransferCanceled",
+      "discriminator": [
+        14,
+        151,
+        96,
+        182,
+        238,
+        191,
+        190,
+        216
       ]
     },
     {
@@ -1370,7 +1439,32 @@ export type FulfillmentProxy = {
     {
       "code": 6019,
       "name": "invalidPredecessorProxy",
-      "msg": "The predecessor proxy must be a different, nonzero program address"
+      "msg": "The predecessor must be another program with an initialized proxy config"
+    },
+    {
+      "code": 6020,
+      "name": "adminTransferExpired",
+      "msg": "Admin transfer expired - nominate the admin again"
+    },
+    {
+      "code": 6021,
+      "name": "noPendingAdminTransfer",
+      "msg": "No admin transfer is pending"
+    },
+    {
+      "code": 6022,
+      "name": "roleAccountNotSet",
+      "msg": "A required role or settler key was left unset"
+    },
+    {
+      "code": 6023,
+      "name": "authorizedSettlerListEmpty",
+      "msg": "Add a settler before enforcing the settler allowlist"
+    },
+    {
+      "code": 6024,
+      "name": "invalidRecipient",
+      "msg": "The recipient must be a wallet, not a program account, token account or mint"
     }
   ],
   "types": [
@@ -1436,6 +1530,25 @@ export type FulfillmentProxy = {
           {
             "name": "acceptAfterTs",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaultAdminTransferCanceled",
+      "docs": [
+        "Emitted when the admin cancels a nomination, or raises the delay while one is pending."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "currentAdmin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pendingAdmin",
+            "type": "pubkey"
           }
         ]
       }

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { gunzipSync, inflateSync } from "node:zlib";
 
 import * as anchor from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
@@ -16,6 +17,16 @@ const KNOWN_GENESIS_CLUSTERS: Record<string, string> = {
   EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG: "devnet",
   "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY": "testnet",
 };
+
+/** Refuses a cluster label that does not match the genesis hash the RPC endpoint reports. */
+export function assertClusterLabel(label: string, genesisHash: string): void {
+  const actual = KNOWN_GENESIS_CLUSTERS[genesisHash] ?? "localnet";
+  if (label !== actual) {
+    throw new Error(
+      `ESCROW_CLUSTER_ID is "${label}", but genesis hash ${genesisHash} is ${actual}.`
+    );
+  }
+}
 
 export type VerifiedProgramInfo = {
   cluster: string;
@@ -134,6 +145,55 @@ function idlName(idl: unknown): string | undefined {
   return typeof metadata?.name === "string" ? metadata.name : undefined;
 }
 
+const PROGRAM_METADATA_ID = new PublicKey(
+  "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S"
+);
+const METADATA_HEADER_LENGTH = 96;
+
+/** Where Anchor 1.x stores a program's IDL. Only the program's upgrade authority can create it. */
+export function idlMetadataAddress(programId: PublicKey): PublicKey {
+  const seed = Buffer.alloc(16);
+  seed.write("idl");
+  return PublicKey.findProgramAddressSync(
+    [programId.toBuffer(), seed],
+    PROGRAM_METADATA_ID
+  )[0];
+}
+
+/** The IDL in a Program Metadata account, or null when the program has no such account. */
+export async function fetchMetadataIdl(
+  connection: Connection,
+  programId: PublicKey
+): Promise<unknown> {
+  const address = idlMetadataAddress(programId);
+  const account = await connection.getAccountInfo(address, "finalized");
+  if (!account) return null;
+  const { data } = account;
+  const fail = (reason: string) =>
+    new Error(`IDL metadata account ${address.toBase58()} ${reason}`);
+  if (!account.owner.equals(PROGRAM_METADATA_ID)) {
+    throw fail("is not owned by the Program Metadata program");
+  }
+  if (
+    data.length < METADATA_HEADER_LENGTH ||
+    data[0] !== 2 ||
+    !programId.toBuffer().equals(data.subarray(1, 33))
+  ) {
+    throw fail("does not hold metadata of this program");
+  }
+  // Header bytes 83 to 86: encoding, compression, format, data source. 87 to 90: data length.
+  // The format is not checked, since writers may leave it unset.
+  const [encoding, compression, , source] = data.subarray(83, 87);
+  if (encoding !== 1 || source !== 0 || compression! > 2) {
+    throw fail("does not store the IDL as text in the account");
+  }
+  const end = METADATA_HEADER_LENGTH + data.readUInt32LE(87);
+  if (end > data.length) throw fail("is truncated");
+  const packed = data.subarray(METADATA_HEADER_LENGTH, end);
+  const unpack = [(raw: Buffer) => raw, gunzipSync, inflateSync][compression!]!;
+  return JSON.parse(unpack(packed).toString("utf-8"));
+}
+
 async function fetchOnchainIdl(
   connection: Connection,
   programId: PublicKey,
@@ -144,7 +204,10 @@ async function fetchOnchainIdl(
     new anchor.Wallet(Keypair.generate()),
     { commitment: "finalized" }
   );
-  const idl = await anchor.Program.fetchIdl(programId, provider);
+  // The metadata account wins: the older `anchor:idl` account stays behind, frozen, after an upgrade.
+  const idl =
+    (await fetchMetadataIdl(connection, programId)) ??
+    (await anchor.Program.fetchIdl(programId, provider));
   if (!idl) {
     throw new Error(
       `${
@@ -251,13 +314,14 @@ export async function fetchProtocolConfig(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   program: any,
   protocolConfig: PublicKey,
-  label: string
+  label: string,
+  commitment: "confirmed" | "finalized" = "finalized"
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
   try {
     return await program.account.protocolConfig.fetch(
       protocolConfig,
-      "finalized"
+      commitment
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -265,6 +329,40 @@ export async function fetchProtocolConfig(
       `Unable to read live ${label} ProtocolConfig ${protocolConfig.toBase58()}. Aborting before mutation. ${message}`
     );
   }
+}
+
+// Same value as DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS in both programs.
+const ADMIN_TRANSFER_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+
+/** What a rotation must do next: nominate `newAdmin`, wait out the delay, or accept. */
+export function nextAdminTransferStep(
+  config: {
+    pendingDefaultAdmin: PublicKey | null;
+    pendingDefaultAdminAcceptAfterTs: anchor.BN | null;
+  },
+  newAdmin: PublicKey,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): "begin" | "wait" | "accept" {
+  const acceptAfter = config.pendingDefaultAdminAcceptAfterTs?.toNumber();
+  if (
+    acceptAfter === undefined ||
+    !config.pendingDefaultAdmin?.equals(newAdmin) ||
+    nowSeconds > acceptAfter + ADMIN_TRANSFER_WINDOW_SECONDS
+  ) {
+    return "begin";
+  }
+  return nowSeconds < acceptAfter ? "wait" : "accept";
+}
+
+/** Tells the operator when to rerun a rotation that has to wait out the admin transfer delay. */
+export function printAdminTransferWait(acceptAfterSeconds: number): void {
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+  console.log("Not finished: default_admin has not moved yet.");
+  console.log(
+    `Run this command again after ${iso(acceptAfterSeconds)} and before ${iso(
+      acceptAfterSeconds + ADMIN_TRANSFER_WINDOW_SECONDS
+    )}.`
+  );
 }
 
 export function formatNullablePubkey(value: unknown): string {

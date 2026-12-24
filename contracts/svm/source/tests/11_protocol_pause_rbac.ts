@@ -39,6 +39,7 @@ import {
   ZERO_QUOTE_HASH,
   destinationHash,
   depositComputeBudgetIx,
+  expectAnchorError,
 } from "./helpers";
 import {
   getAssociatedTokenAddress,
@@ -581,6 +582,7 @@ describe("11 Pause + RBAC", () => {
       await program.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -736,6 +738,7 @@ describe("11 Pause + RBAC", () => {
     await program.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1238,6 +1241,92 @@ describe("11 Pause + RBAC", () => {
       .rpc();
   });
 
+  it("11.12b rejects unset roles and a treasurer that cannot spend", async () => {
+    const accounts = {
+      defaultAdmin: provider.wallet.publicKey,
+      protocolConfig,
+    };
+    const unset = PublicKey.default;
+    for (const call of [
+      program.methods.setPauser(unset),
+      program.methods.setTokenConfigAuthority(unset),
+      program.methods.beginDefaultAdminTransfer(unset),
+    ]) {
+      await expectAnchorError(
+        call.accountsPartial(accounts).rpc(),
+        "RoleAccountNotSet"
+      );
+    }
+
+    const setTreasurer = (newTreasurer: PublicKey) =>
+      program.methods
+        .setTreasurer()
+        .accountsPartial({ ...accounts, newTreasurer })
+        .rpc();
+    const { mint, authorityTokenAccount } = await setupMintAndFund();
+    await expectAnchorError(setTreasurer(unset), "RoleAccountNotSet");
+    for (const refused of [protocolConfig, mint, authorityTokenAccount]) {
+      await expectAnchorError(setTreasurer(refused), "InvalidPayoutWallet");
+    }
+
+    const other = Keypair.generate().publicKey;
+    await setTreasurer(other);
+    const config = await program.account.protocolConfig.fetch(protocolConfig);
+    expect(config.treasurer.toBase58()).to.equal(other.toBase58());
+    await setTreasurer(treasurerKeypair.publicKey);
+  });
+
+  const beginTransfer = (newAdmin: PublicKey) =>
+    program.methods
+      .beginDefaultAdminTransfer(newAdmin)
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
+      .rpc();
+
+  const acceptTransfer = (nominee: Keypair) =>
+    program.methods
+      .acceptDefaultAdminTransfer()
+      .accountsPartial({ pendingAdmin: nominee.publicKey, protocolConfig })
+      .signers([nominee])
+      .rpc();
+
+  const cancelTransfer = (signer: PublicKey, signers: Keypair[] = []) =>
+    program.methods
+      .cancelDefaultAdminTransfer()
+      .accountsPartial({ defaultAdmin: signer, protocolConfig })
+      .signers(signers)
+      .rpc();
+
+  const setAdminDelay = (seconds: number) =>
+    program.methods
+      .setDefaultAdminDelaySeconds(seconds)
+      .accountsPartial({
+        defaultAdmin: provider.wallet.publicKey,
+        protocolConfig,
+      })
+      .rpc();
+
+  // The nomination is gone, the admin is unchanged, and the event names the dropped nominee.
+  const expectCanceled = async (signature: string, nominee: PublicKey) => {
+    const event = await findProgramEvent(
+      program,
+      signature,
+      "defaultAdminTransferCanceled"
+    );
+    expect(event.currentAdmin.toBase58()).to.equal(
+      provider.wallet.publicKey.toBase58()
+    );
+    expect(event.pendingAdmin.toBase58()).to.equal(nominee.toBase58());
+    const config = await program.account.protocolConfig.fetch(protocolConfig);
+    expect(config.pendingDefaultAdmin).to.equal(null);
+    expect(config.pendingDefaultAdminAcceptAfterTs).to.equal(null);
+    expect(config.defaultAdmin.toBase58()).to.equal(
+      provider.wallet.publicKey.toBase58()
+    );
+  };
+
   it("11.13b reject premature admin transfer acceptance (delay > 0)", async () => {
     // Set a non-zero delay (e.g., 60 seconds)
     await program.methods
@@ -1274,44 +1363,51 @@ describe("11 Pause + RBAC", () => {
       );
     }
 
-    // Clean up: reset delay to 0 and complete the transfer
-    // First cancel by initiating a new transfer to the original admin
-    await program.methods
-      .beginDefaultAdminTransfer(provider.wallet.publicKey)
-      .accountsPartial({
-        defaultAdmin: provider.wallet.publicKey,
-        protocolConfig,
-      })
-      .rpc();
+    // Clean up: drop the nomination and reset the delay
+    await cancelTransfer(provider.wallet.publicKey);
+    await setAdminDelay(0);
+  });
 
-    // Reset delay to 0 so we can accept immediately
-    await program.methods
-      .setDefaultAdminDelaySeconds(0)
-      .accountsPartial({
-        defaultAdmin: provider.wallet.publicKey,
-        protocolConfig,
-      })
-      .rpc();
+  it("11.13c cancel drops a pending admin nomination", async () => {
+    const nominee = await generateFundedKeypair();
+    await expectAnchorError(
+      cancelTransfer(provider.wallet.publicKey),
+      "NoPendingAdminTransfer"
+    );
 
-    // Note: after setting delay to 0, new transfers will have immediate acceptance
-    // but the pending transfer still has its original accept_after_ts
-    // So just clear the pending admin by starting a fresh transfer with delay=0
-    await program.methods
-      .beginDefaultAdminTransfer(provider.wallet.publicKey)
-      .accountsPartial({
-        defaultAdmin: provider.wallet.publicKey,
-        protocolConfig,
-      })
-      .rpc();
+    await beginTransfer(nominee.publicKey);
+    await expectAnchorError(
+      cancelTransfer(nominee.publicKey, [nominee]),
+      "Unauthorized"
+    );
+    await expectCanceled(
+      await cancelTransfer(provider.wallet.publicKey),
+      nominee.publicKey
+    );
+    await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+  });
 
-    // Accept immediately
-    await program.methods
-      .acceptDefaultAdminTransfer()
-      .accountsPartial({
-        pendingAdmin: provider.wallet.publicKey,
-        protocolConfig,
-      })
-      .rpc();
+  it("11.13d raising the admin delay drops a pending nomination", async () => {
+    const nominee = await generateFundedKeypair();
+    const pending = async () =>
+      (
+        await program.account.protocolConfig.fetch(protocolConfig)
+      ).pendingDefaultAdmin?.toBase58();
+
+    // The same or a shorter delay keeps the nomination.
+    await setAdminDelay(60);
+    await beginTransfer(nominee.publicKey);
+    await setAdminDelay(60);
+    expect(await pending()).to.equal(nominee.publicKey.toBase58());
+    await setAdminDelay(0);
+    expect(await pending()).to.equal(nominee.publicKey.toBase58());
+
+    // Nominated with no delay, so only the cleared nomination stops the accept.
+    await beginTransfer(nominee.publicKey);
+    await expectCanceled(await setAdminDelay(60), nominee.publicKey);
+    await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+
+    await setAdminDelay(0);
   });
 
   // ============================================================
@@ -1342,8 +1438,9 @@ describe("11 Pause + RBAC", () => {
     // Non-admin cannot set treasurer
     try {
       await program.methods
-        .setTreasurer(randomSigner.publicKey)
+        .setTreasurer()
         .accountsPartial({
+          newTreasurer: randomSigner.publicKey,
           defaultAdmin: randomSigner.publicKey,
           protocolConfig,
         })

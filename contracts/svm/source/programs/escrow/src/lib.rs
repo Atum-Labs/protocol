@@ -44,7 +44,7 @@ pub mod escrow {
     // Escrow instructions
     #[allow(clippy::too_many_arguments)]
     pub fn deposit<'a>(
-        ctx: Context<'_, '_, 'a, 'a, Deposit<'a>>,
+        ctx: Context<'a, Deposit<'a>>,
         deposit_request_hash: [u8; 32],
         destination_hash: [u8; 32],
         amount: u64,
@@ -72,11 +72,11 @@ pub mod escrow {
         instructions::escrow::reserve(ctx, recipient, quote_hash, source_amount)
     }
 
-    pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
+    pub fn release<'a>(ctx: Context<'a, Release<'a>>) -> Result<()> {
         instructions::escrow::release(ctx)
     }
 
-    pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
+    pub fn refund<'a>(ctx: Context<'a, Refund<'a>>) -> Result<()> {
         instructions::escrow::refund(ctx)
     }
 
@@ -86,7 +86,6 @@ pub mod escrow {
         ctx: Context<InitializeProtocol>,
         default_admin: Pubkey,
         token_config_authority: Pubkey,
-        treasurer: Pubkey,
         pauser: Pubkey,
         cluster_id: [u8; 32],
         default_admin_delay_seconds: u32,
@@ -95,7 +94,6 @@ pub mod escrow {
             ctx,
             default_admin,
             token_config_authority,
-            treasurer,
             pauser,
             cluster_id,
             default_admin_delay_seconds,
@@ -117,8 +115,8 @@ pub mod escrow {
         instructions::protocol::set_token_config_authority(ctx, new_authority)
     }
 
-    pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<()> {
-        instructions::protocol::set_treasurer(ctx, new_treasurer)
+    pub fn set_treasurer(ctx: Context<SetTreasurer>) -> Result<()> {
+        instructions::protocol::set_treasurer(ctx)
     }
 
     pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {
@@ -134,6 +132,10 @@ pub mod escrow {
 
     pub fn accept_default_admin_transfer(ctx: Context<AcceptDefaultAdminTransfer>) -> Result<()> {
         instructions::protocol::accept_default_admin_transfer(ctx)
+    }
+
+    pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+        instructions::protocol::cancel_default_admin_transfer(ctx)
     }
 
     pub fn set_default_admin_delay_seconds(

@@ -21,8 +21,8 @@
  * - TOKEN_CONFIG_AUTHORITY: Token config authority pubkey (optional, defaults to deployer)
  * - TREASURER: Treasurer pubkey (optional, defaults to deployer)
  * - PAUSER: Pauser pubkey (optional, defaults to deployer)
- * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 0)
- * - SOLANA_DEPLOY_ARGS: forwarded to `solana program deploy` after `--` (see the guide's
+ * - DEFAULT_ADMIN_DELAY_SECONDS: Admin transfer delay in seconds (optional, defaults to 86400)
+ * - SOLANA_DEPLOY_ARGS: forwarded to `anchor program deploy` (see the guide's
  *   mainnet note; --buffer / --use-rpc / --with-compute-unit-price / --max-sign-attempts)
  * - SKIP_BUILD: Set to "true" to skip anchor build (optional)
  * - REVOKE_UPGRADE_AUTHORITY: "true" to PERMANENTLY revoke the upgrade authority after
@@ -40,6 +40,8 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
+
+import { assertClusterLabel } from "./solana-admin-utils.ts";
 
 const PREDECESSOR_CONFIG_SIZE = 636;
 
@@ -89,7 +91,10 @@ function requireProgramId(envVar: string, label: string): PublicKey {
     throw new Error(`${envVar}="${raw}" is not a valid base58 Solana address`);
   }
   const retired = RETIRED_PROGRAM_IDS.get(id.toBase58());
-  if (retired && process.env.ALLOW_RETIRED_PROGRAM_IDS?.toLowerCase() !== "true") {
+  if (
+    retired &&
+    process.env.ALLOW_RETIRED_PROGRAM_IDS?.toLowerCase() !== "true"
+  ) {
     throw new Error(
       `${envVar} names ${id.toBase58()}, which is the ${retired} program id.\n` +
         `  Those programs are live on devnet, testnet AND mainnet, so pointing at them will ` +
@@ -103,7 +108,10 @@ function requireProgramId(envVar: string, label: string): PublicKey {
 }
 
 const ESCROW_PROGRAM_ID = requireProgramId("ESCROW_ID", "Escrow");
-const FULFILLMENT_PROXY_PROGRAM_ID = requireProgramId("FP_ID", "FulfillmentProxy");
+const FULFILLMENT_PROXY_PROGRAM_ID = requireProgramId(
+  "FP_ID",
+  "FulfillmentProxy"
+);
 // Must match the on-chain ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION, which
 // initialize_protocol hardcodes (the passed value is ignored, so this is only ever
 // compared against what the chain reports -- never what gets written).
@@ -179,6 +187,11 @@ async function main(): Promise<void> {
     commitment: "confirmed",
     ...(wsEndpoint ? { wsEndpoint } : {}),
   });
+  // The label is written once with no setter, so check it before anything is deployed.
+  assertClusterLabel(
+    decodeFixedSizeUtf8Bytes(config.escrowClusterId),
+    await connection.getGenesisHash()
+  );
   const predecessor = config.escrowOnly
     ? null
     : await readPredecessorProxy(connection);
@@ -204,8 +217,8 @@ async function main(): Promise<void> {
   const cluster = detectCluster(config.rpcUrl);
   if (!config.skipDeploy) {
     console.log("\n[2/4] Deploying programs...");
-    // `anchor deploy [-- <SOLANA_ARGS>]` forwards to `solana program deploy`, and
-    // without that passthrough none of the flags that decide whether a mainnet
+    // `anchor program deploy` takes --use-rpc itself and the rest after `--`. `anchor deploy`
+    // ignores --use-rpc. Without this passthrough none of the flags that decide whether a mainnet
     // upload succeeds were reachable: --buffer (resume a failed upload into the
     // SAME buffer, so a retry costs no extra rent), --use-rpc (send writes via the
     // RPC rather than validator TPUs, which usually fail from a laptop),
@@ -215,6 +228,7 @@ async function main(): Promise<void> {
     const extraDeployArgs = (process.env.SOLANA_DEPLOY_ARGS ?? "")
       .split(/\s+/)
       .filter((a) => a.length > 0);
+    const uploadArgs = extraDeployArgs.filter((a) => a !== "--use-rpc");
     if (cluster === "mainnet" && extraDeployArgs.length === 0) {
       console.warn(
         "  WARNING: deploying to mainnet with no SOLANA_DEPLOY_ARGS.\n" +
@@ -227,16 +241,18 @@ async function main(): Promise<void> {
     runCommand(
       "anchor",
       [
+        "program",
         "deploy",
         "--provider.cluster",
         cluster,
         "--provider.wallet",
         keypairPath,
-        ...(extraDeployArgs.length > 0 ? ["--", ...extraDeployArgs] : []),
+        ...(extraDeployArgs.includes("--use-rpc") ? ["--use-rpc"] : []),
+        ...(uploadArgs.length > 0 ? ["--", ...uploadArgs] : []),
       ],
       anchorEnv,
-      `anchor deploy${
-        extraDeployArgs.length ? ` -- ${extraDeployArgs.join(" ")}` : ""
+      `anchor program deploy${
+        extraDeployArgs.length ? ` with ${extraDeployArgs.join(" ")}` : ""
       }`
     );
   } else {
@@ -394,7 +410,7 @@ function loadConfig(): DeploymentConfig {
   const escrowClusterId = fixedSizeUtf8Bytes(escrowClusterIdLabel, 32);
 
   const defaultAdminDelaySeconds = parseInt(
-    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "0",
+    process.env.DEFAULT_ADMIN_DELAY_SECONDS ?? "86400",
     10
   );
   if (isNaN(defaultAdminDelaySeconds) || defaultAdminDelaySeconds < 0) {
@@ -601,13 +617,16 @@ async function verifyDeployment(connection: Connection): Promise<void> {
     ["Fulfillment Proxy", FULFILLMENT_PROXY_PROGRAM_ID, proxyInfo] as const,
   ]) {
     console.log(
-      `      ${label}: owner ${info.owner.toBase58()}, ${info.data.length} bytes, ` +
-        `${info.lamports / 1e9} SOL`
+      `      ${label}: owner ${info.owner.toBase58()}, ${
+        info.data.length
+      } bytes, ` + `${info.lamports / 1e9} SOL`
     );
     const programData = getProgramDataAddress(id);
     const pd = await connection.getAccountInfo(programData);
     if (!pd) {
-      console.log(`      ${label}: no ProgramData account — not an upgradeable program`);
+      console.log(
+        `      ${label}: no ProgramData account — not an upgradeable program`
+      );
       continue;
     }
     // ProgramData layout: 4-byte enum, 8-byte slot, 1-byte Option<Pubkey>, 32-byte authority.
@@ -616,7 +635,9 @@ async function verifyDeployment(connection: Connection): Promise<void> {
     const authority = hasAuthority
       ? new PublicKey(pd.data.subarray(13, 45)).toBase58()
       : "NONE (immutable)";
-    console.log(`      ${label}: last deployed in slot ${slot}, upgrade authority ${authority}`);
+    console.log(
+      `      ${label}: last deployed in slot ${slot}, upgrade authority ${authority}`
+    );
   }
 }
 
@@ -689,7 +710,6 @@ async function initializeEscrowProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.tokenConfigAuthority,
-      config.treasurer,
       config.pauser,
       Array.from(config.escrowClusterId),
       config.defaultAdminDelaySeconds
@@ -700,6 +720,7 @@ async function initializeEscrowProtocol(
       program: ESCROW_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      treasurer: config.treasurer,
     })
     .rpc();
 
@@ -937,8 +958,7 @@ async function initializeFulfillmentProxyProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.pauser,
-      config.defaultAdminDelaySeconds,
-      predecessor
+      config.defaultAdminDelaySeconds
     )
     .accountsPartial({
       authority: config.deployer.publicKey,
@@ -946,6 +966,8 @@ async function initializeFulfillmentProxyProtocol(
       program: FULFILLMENT_PROXY_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      predecessorProxy: predecessor,
+      predecessorConfig: getProtocolConfigAddress(predecessor),
     })
     .rpc();
 
@@ -1070,7 +1092,9 @@ async function revokeUpgradeAuthority(
   }
 
   if (config.escrowOnly) {
-    console.log("  Leaving the Fulfillment Proxy upgrade authority as it is (ESCROW_ONLY=true)");
+    console.log(
+      "  Leaving the Fulfillment Proxy upgrade authority as it is (ESCROW_ONLY=true)"
+    );
     return;
   }
   // Revoke fulfillment proxy program upgrade authority

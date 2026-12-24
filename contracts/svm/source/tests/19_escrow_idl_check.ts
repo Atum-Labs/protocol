@@ -3,13 +3,17 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { deflateSync } from "node:zlib";
+import { deflateSync, gzipSync } from "node:zlib";
 import type { Connection } from "@solana/web3.js";
 import {
   assertEscrowIdlMatchesRepo,
   escrowVersion,
   readRepoEscrowIdl,
 } from "../scripts/escrow-idl-check";
+import {
+  fetchMetadataIdl,
+  idlMetadataAddress,
+} from "../scripts/solana-admin-utils";
 import {
   escrowProgram,
   provider,
@@ -41,7 +45,26 @@ describe("19. Escrow IDL check", () => {
     }
   });
 
-  // Anchor's IDL account: discriminator, authority, length, zlib data.
+  const METADATA_PROGRAM = new PublicKey(
+    "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S"
+  );
+
+  // Program Metadata account: a 96 byte header, then the data.
+  function metadataAccountData(idl: Idl, compression = 2): Buffer {
+    const text = Buffer.from(JSON.stringify(idl));
+    const data = [text, gzipSync(text), deflateSync(text)][compression]!;
+    const header = Buffer.alloc(96);
+    header[0] = 2;
+    escrowProgram.programId.toBuffer().copy(header, 1);
+    header[65] = 1;
+    header[66] = 1;
+    header.write("idl", 67);
+    header.set([1, compression, 1, 0], 83);
+    header.writeUInt32LE(data.length, 87);
+    return Buffer.concat([header, data]);
+  }
+
+  // The account Anchor 0.32.1 used: discriminator, authority, length, zlib data.
   function idlAccountData(idl: Idl): Buffer {
     const data = deflateSync(Buffer.from(JSON.stringify(idl)));
     const length = Buffer.alloc(4);
@@ -49,19 +72,34 @@ describe("19. Escrow IDL check", () => {
     return Buffer.concat([Buffer.alloc(40), length, data]);
   }
 
-  // Runs configure-token against the local validator, with `idl` served as the escrow's IDL account.
-  async function runConfigureToken(idl: Idl, mint: PublicKey) {
+  // Runs configure-token against the local validator, with `idl` served from the metadata account
+  // and `oldIdl` from the account Anchor 0.32.1 used.
+  async function runConfigureToken(
+    { idl, oldIdl }: { idl?: Idl; oldIdl?: Idl },
+    mint: PublicKey
+  ) {
     const [base] = PublicKey.findProgramAddressSync(
       [],
       escrowProgram.programId
     );
-    const idlAddress = (
-      await PublicKey.createWithSeed(
-        base,
-        "anchor:idl",
-        escrowProgram.programId
-      )
-    ).toBase58();
+    const oldAddress = await PublicKey.createWithSeed(
+      base,
+      "anchor:idl",
+      escrowProgram.programId
+    );
+    const served = new Map<string, { data: Buffer; owner: PublicKey } | null>([
+      [
+        idlMetadataAddress(escrowProgram.programId).toBase58(),
+        idl && { data: metadataAccountData(idl), owner: METADATA_PROGRAM },
+      ],
+      [
+        oldAddress.toBase58(),
+        oldIdl && {
+          data: idlAccountData(oldIdl),
+          owner: escrowProgram.programId,
+        },
+      ],
+    ]);
     const methods: string[] = [];
     const server = http.createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -70,14 +108,17 @@ describe("19. Escrow IDL check", () => {
       const call = JSON.parse(body);
       methods.push(call.method);
       res.setHeader("content-type", "application/json");
-      if (call.method === "getAccountInfo" && call.params[0] === idlAddress) {
-        const value = {
-          data: [idlAccountData(idl).toString("base64"), "base64"],
-          executable: false,
-          lamports: 1,
-          owner: escrowProgram.programId.toBase58(),
-          rentEpoch: 0,
-        };
+      if (call.method === "getAccountInfo" && served.has(call.params[0])) {
+        const account = served.get(call.params[0]);
+        const value = account
+          ? {
+              data: [account.data.toString("base64"), "base64"],
+              executable: false,
+              lamports: 1,
+              owner: account.owner.toBase58(),
+              rentEpoch: 0,
+            }
+          : null;
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -141,7 +182,7 @@ describe("19. Escrow IDL check", () => {
       name: "allowMint",
       discriminator: [9, 9, 9, 9, 9, 9, 9, 9],
     });
-    const { code, output } = await runConfigureToken(idl, mint);
+    const { code, output } = await runConfigureToken({ idl }, mint);
     expect(code, output).to.equal(0);
     const config = await escrowProgram.account.mintFeeConfig.fetch(
       getMintFeeConfigAddress(mint, escrowProgram.programId)
@@ -154,7 +195,11 @@ describe("19. Escrow IDL check", () => {
     const mint = await newMint();
     const idl = repoIdl();
     named(idl.instructions, "allow_mint").accounts[3].signer = true;
-    const { code, output, methods } = await runConfigureToken(idl, mint);
+    // The old account still matches, so stopping proves the metadata account is the one compared.
+    const { code, output, methods } = await runConfigureToken(
+      { idl, oldIdl: repoIdl() },
+      mint
+    );
     expect(code).to.not.equal(0);
     expect(output).to.contain("allow_mint (instructions)");
     expect(methods).to.include("getAccountInfo");
@@ -236,5 +281,71 @@ describe("19. Escrow IDL check", () => {
     expect(
       await escrowVersion(connection, SVM_ROOT, Keypair.generate().publicKey)
     ).to.equal("v5");
+  });
+
+  it("19.6 configure-token reads the older IDL account when there is no metadata account", async () => {
+    const mint = await newMint();
+    const { code, output } = await runConfigureToken(
+      { oldIdl: repoIdl() },
+      mint
+    );
+    expect(code, output).to.equal(0);
+    const changed = repoIdl();
+    named(changed.instructions, "allow_mint").args = [];
+    const stopped = await runConfigureToken({ oldIdl: changed }, mint);
+    expect(stopped.code).to.not.equal(0);
+    expect(stopped.output).to.contain("allow_mint (instructions)");
+  });
+
+  it("19.7 reads each compression and refuses a metadata account it cannot trust", async () => {
+    const read = (data: Buffer | null, owner = METADATA_PROGRAM) =>
+      fetchMetadataIdl(
+        {
+          getAccountInfo: async () => data && { data, owner },
+        } as unknown as Connection,
+        escrowProgram.programId
+      );
+    expect(await read(null)).to.equal(null);
+    for (const compression of [0, 1, 2]) {
+      expect(await read(metadataAccountData(repoIdl(), compression))).to.eql(
+        repoIdl()
+      );
+    }
+    // Some writers leave the format byte unset.
+    const noFormat = metadataAccountData(repoIdl());
+    noFormat[85] = 0;
+    expect(await read(noFormat)).to.eql(repoIdl());
+    // Spare bytes after the data are not part of it.
+    const padded = Buffer.concat([
+      metadataAccountData(repoIdl(), 0),
+      Buffer.alloc(32),
+    ]);
+    expect(await read(padded)).to.eql(repoIdl());
+
+    const refuses = async (data: Buffer, reason: string, owner?: PublicKey) => {
+      const error = await read(data, owner).then(
+        () => undefined,
+        (e: Error) => e
+      );
+      expect(error?.message).to.contain(reason);
+    };
+    const withByte = (offset: number, value: number) => {
+      const data = metadataAccountData(repoIdl());
+      data[offset] = value;
+      return data;
+    };
+    const good = metadataAccountData(repoIdl());
+    await refuses(good, "not owned", escrowProgram.programId);
+    await refuses(good.subarray(0, 95), "does not hold metadata");
+    await refuses(withByte(0, 1), "does not hold metadata");
+    await refuses(withByte(1, good[1]! ^ 1), "does not hold metadata");
+    for (const [offset, value] of [
+      [83, 3],
+      [84, 3],
+      [86, 1],
+    ] as const) {
+      await refuses(withByte(offset, value), "does not store the IDL as text");
+    }
+    await refuses(good.subarray(0, good.length - 1), "is truncated");
   });
 });

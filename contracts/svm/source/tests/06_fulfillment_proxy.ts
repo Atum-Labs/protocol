@@ -36,12 +36,21 @@ import {
   REPLAY_HORIZON_SECS,
   TEST_PREDECESSOR_PROXY,
   topUp,
+  depositComputeBudgetIx,
+  fixedHookExtras,
+  sendV0WithLookupTable,
+  setTransferHookExtras,
+  MAX_COMPUTE_UNIT_LIMIT,
+  ensureProtocolInitialized,
+  expectAnchorError,
+  findProgramEvent,
 } from "./helpers";
 import {
   createTransferInstruction,
   getAccount as splGetAccount,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
   getAssociatedTokenAddress,
+  getAssociatedTokenAddressSync,
   transferChecked,
 } from "@solana/spl-token";
 import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
@@ -805,17 +814,37 @@ describe("6. Fulfillment Proxy", () => {
     });
 
     for (const fixture of [
-      { name: "quote-only", quote: Buffer.alloc(32, 0xab), settlerScoped: false },
-      { name: "settler-scoped", quote: Buffer.alloc(32, 0xac), settlerScoped: true },
+      {
+        name: "quote-only",
+        quote: Buffer.alloc(32, 0xab),
+        settlerScoped: false,
+      },
+      {
+        name: "settler-scoped",
+        quote: Buffer.alloc(32, 0xac),
+        settlerScoped: true,
+      },
     ]) {
       it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker`, async () => {
         const seeds = [Buffer.from("strict_fulfilled"), fixture.quote];
-        if (fixture.settlerScoped) seeds.push(Buffer.from(settler.publicKey.toBytes()));
-        const [previousMarker] = PublicKey.findProgramAddressSync(seeds, TEST_PREDECESSOR_PROXY);
-        const previousAccount = await provider.connection.getAccountInfo(previousMarker);
-        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
-        const currentMarker = deriveStrictFulfillment(fixture.quote, settler.publicKey);
-        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        if (fixture.settlerScoped)
+          seeds.push(Buffer.from(settler.publicKey.toBytes()));
+        const [previousMarker] = PublicKey.findProgramAddressSync(
+          seeds,
+          TEST_PREDECESSOR_PROXY
+        );
+        const previousAccount = await provider.connection.getAccountInfo(
+          previousMarker
+        );
+        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(
+          true
+        );
+        const currentMarker = deriveStrictFulfillment(
+          fixture.quote,
+          settler.publicKey
+        );
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be
+          .null;
         const fromBefore = await getAccount(provider.connection, settlerAta);
         const toBefore = await getAccount(provider.connection, toAta);
 
@@ -830,7 +859,8 @@ describe("6. Fulfillment Proxy", () => {
         const toAfter = await getAccount(provider.connection, toAta);
         expect(fromAfter.amount).to.equal(fromBefore.amount);
         expect(toAfter.amount).to.equal(toBefore.amount);
-        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be
+          .null;
       });
     }
 
@@ -860,6 +890,28 @@ describe("6. Fulfillment Proxy", () => {
         paymentId,
         timingArgs: createStrictFulfillTimingArgs(),
       });
+    });
+
+    it("6.5.15b. Should create a strict fulfillment marker at a prefunded address", async () => {
+      const paymentId = createPaymentId();
+      const marker = deriveStrictFulfillment(paymentId, settler.publicKey);
+      await sendAndConfirmTransaction(
+        provider.connection,
+        new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: provider.wallet.publicKey,
+            toPubkey: marker,
+            // Below the marker's rent, so creating it also tops the address up.
+            lamports:
+              await provider.connection.getMinimumBalanceForRentExemption(0),
+          })
+        ),
+        [provider.wallet.payer!]
+      );
+      await runStrictFulfill({ paymentId });
+      expect(
+        (await provider.connection.getAccountInfo(marker))?.owner.toBase58()
+      ).to.equal(fulfillmentProgram.programId.toBase58());
     });
 
     for (const fixture of [
@@ -1301,6 +1353,170 @@ describe("6. Fulfillment Proxy", () => {
         })
         .rpc();
     });
+
+    const beginTransfer = (newAdmin: PublicKey) =>
+      fulfillmentProgram.methods
+        .beginDefaultAdminTransfer(newAdmin)
+        .accountsPartial({
+          defaultAdmin: provider.wallet.publicKey,
+          protocolConfig,
+        })
+        .rpc();
+
+    const acceptTransfer = (nominee: Keypair) =>
+      fulfillmentProgram.methods
+        .acceptDefaultAdminTransfer()
+        .accountsPartial({ pendingAdmin: nominee.publicKey, protocolConfig })
+        .signers([nominee])
+        .rpc();
+
+    const cancelTransfer = (signer: PublicKey, signers: Keypair[] = []) =>
+      fulfillmentProgram.methods
+        .cancelDefaultAdminTransfer()
+        .accountsPartial({ defaultAdmin: signer, protocolConfig })
+        .signers(signers)
+        .rpc();
+
+    const setAdminDelay = (seconds: number) =>
+      fulfillmentProgram.methods
+        .setDefaultAdminDelaySeconds(seconds)
+        .accountsPartial({
+          defaultAdmin: provider.wallet.publicKey,
+          protocolConfig,
+        })
+        .rpc();
+
+    // The nomination is gone, the admin is unchanged, and the event names the dropped nominee.
+    const expectCanceled = async (signature: string, nominee: PublicKey) => {
+      const event = await findProgramEvent(
+        fulfillmentProgram,
+        signature,
+        "defaultAdminTransferCanceled"
+      );
+      expect(event.currentAdmin.toBase58()).to.equal(
+        provider.wallet.publicKey.toBase58()
+      );
+      expect(event.pendingAdmin.toBase58()).to.equal(nominee.toBase58());
+      const config = await fulfillmentProgram.account.protocolConfig.fetch(protocolConfig);
+      expect(config.pendingDefaultAdmin).to.equal(null);
+      expect(config.pendingDefaultAdminAcceptAfterTs).to.equal(null);
+      expect(config.defaultAdmin.toBase58()).to.equal(
+        provider.wallet.publicKey.toBase58()
+      );
+    };
+
+    it("6.6.5. Should drop a pending nomination on cancel", async () => {
+      const nominee = await generateFundedKeypair();
+      await expectAnchorError(
+        cancelTransfer(provider.wallet.publicKey),
+        "NoPendingAdminTransfer"
+      );
+
+      await beginTransfer(nominee.publicKey);
+      await expectAnchorError(
+        cancelTransfer(nominee.publicKey, [nominee]),
+        "Unauthorized"
+      );
+      await expectCanceled(
+        await cancelTransfer(provider.wallet.publicKey),
+        nominee.publicKey
+      );
+      await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+    });
+
+    it("6.6.6. Should drop a pending nomination when the admin delay is raised", async () => {
+      const nominee = await generateFundedKeypair();
+      const pending = async () =>
+        (
+          await fulfillmentProgram.account.protocolConfig.fetch(protocolConfig)
+        ).pendingDefaultAdmin?.toBase58();
+
+      // The same or a shorter delay keeps the nomination.
+      await setAdminDelay(60);
+      await beginTransfer(nominee.publicKey);
+      await setAdminDelay(60);
+      expect(await pending()).to.equal(nominee.publicKey.toBase58());
+      await setAdminDelay(0);
+      expect(await pending()).to.equal(nominee.publicKey.toBase58());
+
+      // Nominated with no delay, so only the cleared nomination stops the accept.
+      await beginTransfer(nominee.publicKey);
+      await expectCanceled(await setAdminDelay(60), nominee.publicKey);
+      await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+
+      await setAdminDelay(0);
+    });
+  });
+
+  describe("6.9. Refused recipients and quote hashes", () => {
+    const deliver = (
+      strict: boolean,
+      recipient: PublicKey,
+      quoteHash = createPaymentId()
+    ) => {
+      const accounts = {
+        protocolConfig,
+        settler: settler.publicKey,
+        payer: settler.publicKey,
+        fromAta: settlerAta,
+        toAta: getAssociatedTokenAddressSync(mint, recipient, true),
+        to: recipient,
+        mint,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      };
+      const call = strict
+        ? fulfillmentProgram.methods
+            .strictFulfillV2(
+              ...createStrictFulfillArgs(
+                quoteHash,
+                DEPOSIT_AMOUNT,
+                createStrictFulfillTimingArgs()
+              )
+            )
+            .accountsPartial(accounts)
+        : fulfillmentProgram.methods
+            .fulfill(Array.from(quoteHash), DEPOSIT_AMOUNT)
+            .accountsPartial(accounts);
+      return call.signers([settler]).rpc();
+    };
+
+    for (const strict of [false, true]) {
+      const name = strict ? "strict_fulfill_v2" : "fulfill";
+
+      it(`6.9.1. ${name} refuses a recipient that cannot spend`, async () => {
+        const escrowConfig = await ensureProtocolInitialized(
+          escrowProgram,
+          provider
+        );
+        const before = (await getAccount(provider.connection, settlerAta))
+          .amount;
+        for (const recipient of [
+          PublicKey.default,
+          fulfillmentProgram.programId,
+          protocolConfig,
+          escrowConfig,
+          settlerAta,
+          mint,
+        ]) {
+          await expectAnchorError(
+            deliver(strict, recipient),
+            "InvalidRecipient"
+          );
+        }
+        expect(
+          (await getAccount(provider.connection, settlerAta)).amount
+        ).to.equal(before);
+      });
+
+      it(`6.9.2. ${name} refuses a zero quote hash`, async () => {
+        await expectAnchorError(
+          deliver(strict, to.publicKey, Buffer.alloc(32)),
+          "QuoteHashCannotBeEmpty"
+        );
+      });
+    }
   });
 
   describe("6.7. Token-2022 TransferHook", () => {
@@ -1443,6 +1659,119 @@ describe("6. Fulfillment Proxy", () => {
           ])
           .signers([settler])
           .rpc()
+      );
+    });
+  });
+
+  describe("6.7b. Token-2022 TransferHook, long and hostile lists", () => {
+    // A fresh hooked mint held by the settler, and both ways the proxy pays with it.
+    const hookedPayments = async (
+      options: Parameters<typeof setupTransferHookMint>[4] = {}
+    ) => {
+      const setup = await setupTransferHookMint(
+        escrowProgram,
+        provider,
+        provider.wallet.payer as Keypair,
+        settler,
+        { skipAllowlist: true, ...options }
+      );
+      const toAta = await getAssociatedTokenAddress(
+        setup.mint,
+        to.publicKey,
+        false,
+        TOKEN_2022_PROGRAM_ID
+      );
+      const accounts = {
+        protocolConfig,
+        settler: settler.publicKey,
+        payer: settler.publicKey,
+        fromAta: setup.depositorAta,
+        toAta,
+        to: to.publicKey,
+        mint: setup.mint,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      };
+      const pay = async (
+        remainingAccounts: anchor.web3.AccountMeta[],
+        expected: anchor.BN
+      ) => {
+        const calls = [
+          fulfillmentProgram.methods
+            .fulfill(Array.from(createPaymentId()), DEPOSIT_AMOUNT)
+            .accountsPartial(accounts),
+          fulfillmentProgram.methods
+            .strictFulfillV2(
+              ...createStrictFulfillArgs(
+                createPaymentId(),
+                DEPOSIT_AMOUNT,
+                createStrictFulfillTimingArgs()
+              )
+            )
+            .accountsPartial(accounts),
+        ];
+        for (const call of calls) {
+          const tx = await call
+            .remainingAccounts(remainingAccounts)
+            .preInstructions([depositComputeBudgetIx(MAX_COMPUTE_UNIT_LIMIT)])
+            .transaction();
+          // A new lookup table takes many slots to become usable, so only long lists use one.
+          if (remainingAccounts.length > 4) {
+            await sendV0WithLookupTable(tx.instructions, [settler]);
+          } else {
+            await provider.sendAndConfirm(tx, [settler]);
+          }
+        }
+        const credited = await splGetAccount(
+          provider.connection,
+          toAta,
+          undefined,
+          TOKEN_2022_PROGRAM_ID
+        );
+        expect(credited.amount.toString()).to.equal(expected.toString());
+      };
+      return { ...setup, pay };
+    };
+    const both = DEPOSIT_AMOUNT.muln(2);
+
+    it("6.7.4. Should pay when the hook lists 15 accounts", async () => {
+      const { mint, extraAccountMetaList, pay } = await hookedPayments();
+      await pay(
+        await setTransferHookExtras(
+          mint,
+          extraAccountMetaList,
+          fixedHookExtras(15)
+        ),
+        both
+      );
+    });
+
+    it("6.7.5. Should pay with a mint that stores PermissionedBurn before TransferHook", async () => {
+      const { mint, extraAccountMetaList, pay } = await hookedPayments({
+        permissionedBurn: Keypair.generate().publicKey,
+      });
+      const data = (await provider.connection.getAccountInfo(mint))!.data;
+      // The first extension entry starts after the 165 byte base and the account type.
+      expect(data.readUInt16LE(166)).to.equal(28);
+      await pay(buildTransferHookRemainingAccounts(extraAccountMetaList), both);
+    });
+
+    it("6.7.6. Should clear the signer flag on every account a hook list names", async () => {
+      const { mint, extraAccountMetaList, pay } = await hookedPayments();
+      const flagged = (pubkey: PublicKey) => ({
+        pubkey,
+        isSigner: true,
+        isWritable: true,
+      });
+      // The wallet pays the transaction, so it signs, and the mock hook fails if it gets a signer.
+      // The second account does not sign, so a flag the proxy kept would fail its own CPI.
+      await pay(
+        await setTransferHookExtras(mint, extraAccountMetaList, [
+          flagged(provider.wallet.publicKey),
+          flagged(Keypair.generate().publicKey),
+        ]),
+        both
       );
     });
   });

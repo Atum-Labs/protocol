@@ -29,7 +29,7 @@ One concern per commit: feature, fix, refactor, docs, or test.
 
 **Checklist:**
 
-- [ ] Tests pass (`anchor test`)
+- [ ] Tests pass (`anchor test --validator legacy`)
 - [ ] Code formatted (`pnpm lint`)
 - [ ] Commits focused and well-described
 - [ ] Documentation updated if needed

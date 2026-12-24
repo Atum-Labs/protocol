@@ -181,7 +181,7 @@ func TestRecoverPermit2EOAAgreesWithTheVectors(t *testing.T) {
 // byte longer is refused before any chain read. Mirrors the TS "the signature length bound".
 func TestDepositorSignatureLengthBound(t *testing.T) {
 	v := readDepositorSignatureVectors(t)
-	require.Equal(t, 65536, v.SignatureMaxLength, "the veri-fill route's maxLength")
+	require.Equal(t, 65536, v.SignatureMaxLength, "the library's signature length bound")
 	i := -1
 	for j, c := range v.Vectors {
 		if c.Name == "contract-magic-verified" {

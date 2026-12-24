@@ -16,14 +16,19 @@ solana config set --url localhost --keypair ~/.config/solana/localnet.json
 solana airdrop 2
 
 # Build, deploy, and test
-anchor test --provider.cluster localnet
+anchor test --validator legacy
 ```
 
 ### Using deploy-local Script
 
-For local development with mock tokens:
+For local development with mock tokens, start the validator with a stand-in predecessor proxy, which
+the fulfillment proxy needs at initialization:
 
 ```bash
+solana-test-validator --reset --quiet \
+  --account DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd tests/fixtures/predecessor-proxy-program.json \
+  --account 4LJjYR3Udy5Kn3Bw7EknNcrCgEB37riJyUiifdztTV7Z tests/fixtures/predecessor-proxy-config.json &
+
 ANCHOR_WALLET=~/.config/solana/localnet.json \
 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 \
 npx ts-node scripts/deploy-local.ts
@@ -76,7 +81,7 @@ yarn deploy
 | `TREASURER`                   | No       | Treasurer pubkey (defaults to deployer)                                  |
 | `PAUSER`                      | No       | Pauser pubkey (defaults to deployer)                                     |
 | `ESCROW_CLUSTER_ID`           | No       | UTF-8 label encoded into escrow `cluster_id` (defaults from RPC cluster) |
-| `DEFAULT_ADMIN_DELAY_SECONDS` | No       | Admin transfer delay (defaults to 0)                                     |
+| `DEFAULT_ADMIN_DELAY_SECONDS` | No       | Admin transfer delay in seconds (defaults to 86400, one day)             |
 | `SKIP_BUILD`                  | No       | Set to "true" to skip anchor build                                       |
 | `REVOKE_UPGRADE_AUTHORITY`    | No       | Set to "true" to permanently revoke the upgrade authority (default keeps it) |
 
@@ -158,6 +163,10 @@ Verify: program is deployed, upgrade authority is correct, data length matches e
 anchor idl upgrade <PROGRAM_ID> --filepath target/idl/<program_name>.json --provider.cluster <cluster>
 ```
 
+This writes to the Program Metadata program. A program built with Anchor 1.2.2 has no instructions for the
+`anchor:idl` account that Anchor 0.32.1 used, so that account can no longer be updated or closed after the
+upgrade. To recover its rent, run `anchor legacy-idl close <PROGRAM_ID>` before the binary upgrade.
+
 ## Program Upgrades
 
 | Action             | Command                                                                                     |
@@ -167,7 +176,7 @@ anchor idl upgrade <PROGRAM_ID> --filepath target/idl/<program_name>.json --prov
 | Transfer authority | `solana program set-upgrade-authority <PROGRAM_ID> --new-upgrade-authority <NEW_AUTHORITY>` |
 | Make immutable     | `solana program set-upgrade-authority <PROGRAM_ID> --final`                                 |
 
-**Warning:** Making a program immutable is irreversible.
+**Warning:** Making a program immutable is irreversible. Clusters refuse it for a program below SBPF v3.
 
 To move the live v4 programs to a newer build without changing their IDs or accounts, follow
 [Upgrading the live Solana programs in place](upgrade-in-place.md).
