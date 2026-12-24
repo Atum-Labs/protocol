@@ -83,16 +83,28 @@ Initiates two-step admin transfer with configurable delay.
 
 ### accept_default_admin_transfer
 
-Completes admin transfer after delay. Only callable by pending admin.
+Completes admin transfer after delay. Only callable by pending admin. Fails with
+`AdminTransferNotReady` before the accept time and with `AdminTransferExpired` more than 7 days after it.
 
 | Account           | Type   | Mut | Description                                        |
 | ----------------- | ------ | --- | -------------------------------------------------- |
 | `protocol_config` | PDA    | Yes | Protocol config                                    |
 | `pending_admin`   | Signer |     | Must match `protocol_config.pending_default_admin` |
 
+### cancel_default_admin_transfer
+
+Drops the pending nomination and emits `DefaultAdminTransferCanceled`. Only callable by default_admin.
+Fails with `NoPendingAdminTransfer` when nothing is pending.
+
+| Account           | Type   | Mut | Description                                |
+| ----------------- | ------ | --- | ------------------------------------------ |
+| `protocol_config` | PDA    | Yes | Protocol config                            |
+| `default_admin`   | Signer |     | Must match `protocol_config.default_admin` |
+
 ### set_default_admin_delay_seconds
 
-Updates the delay for admin transfers. Only callable by default_admin.
+Updates the delay for admin transfers. Only callable by default_admin. Raising it also drops a pending
+nomination and emits `DefaultAdminTransferCanceled`. The deploy script sets 86400 (one day).
 
 | Parameter           | Type  | Description          |
 | ------------------- | ----- | -------------------- |
@@ -613,9 +625,11 @@ declared.
 | `6052` | `HookAccountSignerNotAllowed` | A transfer hook account other than the transfer authority is a signer |
 | `6053` | `PermanentDelegateChanged` | The mint's permanent delegate is not the pinned key |
 | `6054` | `QuoteHashAlreadyActive` | A deposit already consumed this reserver and quote hash |
-| `6055` | `InvalidPayoutWallet` | The payout account must be a wallet, not a program account, token account or mint |
-| `6056` | `InvalidClusterId` | The cluster id must be mainnet, devnet, testnet or localnet |
-| `6057` | `MintDecimalsTooHigh` | Mints with more than 38 decimals are not allowed |
+| `6055` | `AdminTransferExpired` | Admin transfer expired - nominate the admin again |
+| `6056` | `NoPendingAdminTransfer` | No admin transfer is pending |
+| `6057` | `InvalidPayoutWallet` | The payout account must be a wallet, not a program account, token account or mint |
+| `6058` | `InvalidClusterId` | The cluster id must be mainnet, devnet, testnet or localnet |
+| `6059` | `MintDecimalsTooHigh` | Mints with more than 38 decimals are not allowed |
 
 <!-- END GENERATED ERROR TABLE -->
 
@@ -643,6 +657,7 @@ codes after them do not move, and so a client decoding an older transaction stil
 | `ProtocolInitialized`         | `default_admin`, `token_config_authority`, `treasurer`, `pauser`, `cluster_id`, `signature_domain_version`, `default_admin_delay_seconds` |
 | `DefaultAdminTransferBegun`   | `current_admin`, `pending_admin`, `accept_after_ts`                                                                                       |
 | `DefaultAdminTransferred`     | `old_admin`, `new_admin`                                                                                                                  |
+| `DefaultAdminTransferCanceled`| `current_admin`, `pending_admin`                                                                                                          |
 | `Paused`                      | `by`                                                                                                                                      |
 | `Unpaused`                    | `by`                                                                                                                                      |
 | `TokenConfigAuthorityUpdated` | `old_authority`, `new_authority`                                                                                                          |

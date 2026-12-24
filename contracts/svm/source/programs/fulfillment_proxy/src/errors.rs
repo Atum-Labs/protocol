@@ -64,6 +64,13 @@ pub enum ErrorCode {
     #[msg("The predecessor must be another program with an initialized proxy config")]
     InvalidPredecessorProxy,
 
+    /// The nominee accepted more than `DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS` after the accept time.
+    #[msg("Admin transfer expired - nominate the admin again")]
+    AdminTransferExpired,
+
+    #[msg("No admin transfer is pending")]
+    NoPendingAdminTransfer,
+
     #[msg("A required role or settler key was left unset")]
     RoleAccountNotSet,
 

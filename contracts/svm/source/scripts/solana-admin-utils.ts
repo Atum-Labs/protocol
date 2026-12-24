@@ -261,13 +261,14 @@ export async function fetchProtocolConfig(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   program: any,
   protocolConfig: PublicKey,
-  label: string
+  label: string,
+  commitment: "confirmed" | "finalized" = "finalized"
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
   try {
     return await program.account.protocolConfig.fetch(
       protocolConfig,
-      "finalized"
+      commitment
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -275,6 +276,40 @@ export async function fetchProtocolConfig(
       `Unable to read live ${label} ProtocolConfig ${protocolConfig.toBase58()}. Aborting before mutation. ${message}`
     );
   }
+}
+
+// Same value as DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS in both programs.
+const ADMIN_TRANSFER_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+
+/** What a rotation must do next: nominate `newAdmin`, wait out the delay, or accept. */
+export function nextAdminTransferStep(
+  config: {
+    pendingDefaultAdmin: PublicKey | null;
+    pendingDefaultAdminAcceptAfterTs: anchor.BN | null;
+  },
+  newAdmin: PublicKey,
+  nowSeconds = Math.floor(Date.now() / 1000)
+): "begin" | "wait" | "accept" {
+  const acceptAfter = config.pendingDefaultAdminAcceptAfterTs?.toNumber();
+  if (
+    acceptAfter === undefined ||
+    !config.pendingDefaultAdmin?.equals(newAdmin) ||
+    nowSeconds > acceptAfter + ADMIN_TRANSFER_WINDOW_SECONDS
+  ) {
+    return "begin";
+  }
+  return nowSeconds < acceptAfter ? "wait" : "accept";
+}
+
+/** Tells the operator when to rerun a rotation that has to wait out the admin transfer delay. */
+export function printAdminTransferWait(acceptAfterSeconds: number): void {
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+  console.log("Not finished: default_admin has not moved yet.");
+  console.log(
+    `Run this command again after ${iso(acceptAfterSeconds)} and before ${iso(
+      acceptAfterSeconds + ADMIN_TRANSFER_WINDOW_SECONDS
+    )}.`
+  );
 }
 
 export function formatNullablePubkey(value: unknown): string {

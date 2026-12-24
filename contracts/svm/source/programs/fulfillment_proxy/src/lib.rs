@@ -88,6 +88,10 @@ pub mod fulfillment_proxy {
         instructions::protocol::accept_default_admin_transfer(ctx)
     }
 
+    pub fn cancel_default_admin_transfer(ctx: Context<SetRoleKey>) -> Result<()> {
+        instructions::protocol::cancel_default_admin_transfer(ctx)
+    }
+
     pub fn set_default_admin_delay_seconds(
         ctx: Context<SetDefaultAdminDelay>,
         new_delay_seconds: u32,

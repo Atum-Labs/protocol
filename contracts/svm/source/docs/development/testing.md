@@ -17,12 +17,12 @@
 | `03_deposit_lifecycle.ts`          | Deposit → reserve → release/refund | 11    |
 | `04_post_deposit_flows.ts`         | Post-deposit state transitions     | 15    |
 | `05_fulfillment_proxy_protocol.ts` | Fulfillment proxy protocol RBAC    | 10    |
-| `06_fulfillment_proxy.ts`          | Fulfillment proxy integration      | 26    |
+| `06_fulfillment_proxy.ts`          | Fulfillment proxy integration      | 36    |
 | `07_edge_cases.ts`                 | Edge case handling                 | 21    |
 | `08_replay_protection.ts`          | Replay protection algorithm        | 11    |
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
 | `10_protocol_fees.ts`              | Fee calculation + settlement       | 16    |
-| `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 16    |
+| `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 18    |
 | `12_token2022_integration.ts`      | Token-2022 support                 | 23    |
 | `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
@@ -169,7 +169,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | --------------- | -------------------------------------------------------------------------------- |
 | `6.1`-`6.4`     | Core fulfill/strict flows, deadline checks, account validation, payer behavior   |
 | `6.5.*`         | Strict fulfillment suite (marker, temporal guards, event assertions)             |
-| `6.6.1`-`6.6.4` | Non-strict compatibility + pause/admin controls                                  |
+| `6.6.1`-`6.6.6` | Non-strict compatibility + pause/admin controls, nomination cancel and delay raise |
 | `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, and refusal of a signing hook account other than the settler |
 | `6.8.*`         | Token-2022 TransferFee: short credit rejected, zero fee credits exactly          |
 | `6.9.*`         | Refused recipients and a zero quote hash, for both fulfill instructions          |
@@ -265,7 +265,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 10.13 | Reject max_fee_6 > 0 without percentage          |
 | 10.14 | Reject create_delegate when mint not allowlisted |
 
-### 11. Protocol Pause + RBAC (16 tests)
+### 11. Protocol Pause + RBAC (18 tests)
 
 | Test   | Description                                 |
 | ------ | ------------------------------------------- |
@@ -284,6 +284,8 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.12b | Reject unset roles and a treasurer that cannot spend |
 | 11.13  | Admin transfer while paused (delay=0)       |
 | 11.13b | Reject premature admin transfer (delay > 0) |
+| 11.13c | Cancel drops a pending admin nomination     |
+| 11.13d | Raising the delay drops a pending nomination |
 | 11.14  | Unauthorized role/config changes rejected   |
 
 ### 12. Token-2022 Integration (23 tests)

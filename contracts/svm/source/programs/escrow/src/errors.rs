@@ -179,6 +179,13 @@ pub enum ErrorCode {
     #[msg("A deposit already consumed this reserver and quote hash")]
     QuoteHashAlreadyActive,
 
+    /// The nominee accepted more than `DEFAULT_ADMIN_TRANSFER_WINDOW_SECONDS` after the accept time.
+    #[msg("Admin transfer expired - nominate the admin again")]
+    AdminTransferExpired,
+
+    #[msg("No admin transfer is pending")]
+    NoPendingAdminTransfer,
+
     /// The recipient or treasurer is an account of this program, a token account or a mint, so what
     /// it is paid could never be spent.
     #[msg("The payout account must be a wallet, not a program account, token account or mint")]

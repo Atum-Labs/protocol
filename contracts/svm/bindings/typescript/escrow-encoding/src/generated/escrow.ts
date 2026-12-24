@@ -213,6 +213,54 @@ export type Escrow = {
       ]
     },
     {
+      "name": "cancelDefaultAdminTransfer",
+      "discriminator": [
+        168,
+        66,
+        4,
+        252,
+        222,
+        45,
+        51,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "defaultAdmin",
+          "signer": true
+        },
+        {
+          "name": "protocolConfig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "clearMintFeeConfig",
       "discriminator": [
         147,
@@ -2485,6 +2533,19 @@ export type Escrow = {
       ]
     },
     {
+      "name": "defaultAdminTransferCanceled",
+      "discriminator": [
+        14,
+        151,
+        96,
+        182,
+        238,
+        191,
+        190,
+        216
+      ]
+    },
+    {
       "name": "defaultAdminTransferred",
       "discriminator": [
         204,
@@ -2997,16 +3058,26 @@ export type Escrow = {
     },
     {
       "code": 6055,
+      "name": "adminTransferExpired",
+      "msg": "Admin transfer expired - nominate the admin again"
+    },
+    {
+      "code": 6056,
+      "name": "noPendingAdminTransfer",
+      "msg": "No admin transfer is pending"
+    },
+    {
+      "code": 6057,
       "name": "invalidPayoutWallet",
       "msg": "The payout account must be a wallet, not a program account, token account or mint"
     },
     {
-      "code": 6056,
+      "code": 6058,
       "name": "invalidClusterId",
       "msg": "The cluster id must be mainnet, devnet, testnet or localnet"
     },
     {
-      "code": 6057,
+      "code": 6059,
       "name": "mintDecimalsTooHigh",
       "msg": "Mints with more than 38 decimals are not allowed"
     }
@@ -3044,6 +3115,25 @@ export type Escrow = {
           {
             "name": "acceptAfterTs",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaultAdminTransferCanceled",
+      "docs": [
+        "Emitted when the admin cancels a nomination, or raises the delay while one is pending."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "currentAdmin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pendingAdmin",
+            "type": "pubkey"
           }
         ]
       }

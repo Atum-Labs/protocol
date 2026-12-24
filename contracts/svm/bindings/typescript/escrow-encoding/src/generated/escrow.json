@@ -207,6 +207,54 @@
       ]
     },
     {
+      "name": "cancel_default_admin_transfer",
+      "discriminator": [
+        168,
+        66,
+        4,
+        252,
+        222,
+        45,
+        51,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "default_admin",
+          "signer": true
+        },
+        {
+          "name": "protocol_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "clear_mint_fee_config",
       "discriminator": [
         147,
@@ -2479,6 +2527,19 @@
       ]
     },
     {
+      "name": "DefaultAdminTransferCanceled",
+      "discriminator": [
+        14,
+        151,
+        96,
+        182,
+        238,
+        191,
+        190,
+        216
+      ]
+    },
+    {
       "name": "DefaultAdminTransferred",
       "discriminator": [
         204,
@@ -2991,16 +3052,26 @@
     },
     {
       "code": 6055,
+      "name": "AdminTransferExpired",
+      "msg": "Admin transfer expired - nominate the admin again"
+    },
+    {
+      "code": 6056,
+      "name": "NoPendingAdminTransfer",
+      "msg": "No admin transfer is pending"
+    },
+    {
+      "code": 6057,
       "name": "InvalidPayoutWallet",
       "msg": "The payout account must be a wallet, not a program account, token account or mint"
     },
     {
-      "code": 6056,
+      "code": 6058,
       "name": "InvalidClusterId",
       "msg": "The cluster id must be mainnet, devnet, testnet or localnet"
     },
     {
-      "code": 6057,
+      "code": 6059,
       "name": "MintDecimalsTooHigh",
       "msg": "Mints with more than 38 decimals are not allowed"
     }
@@ -3038,6 +3109,25 @@
           {
             "name": "accept_after_ts",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DefaultAdminTransferCanceled",
+      "docs": [
+        "Emitted when the admin cancels a nomination, or raises the delay while one is pending."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "current_admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pending_admin",
+            "type": "pubkey"
           }
         ]
       }

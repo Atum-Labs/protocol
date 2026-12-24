@@ -38,6 +38,7 @@ import {
   topUp,
   ensureProtocolInitialized,
   expectAnchorError,
+  findProgramEvent,
 } from "./helpers";
 import {
   createTransferInstruction,
@@ -1303,6 +1304,99 @@ describe("6. Fulfillment Proxy", () => {
           protocolConfig,
         })
         .rpc();
+    });
+
+    const beginTransfer = (newAdmin: PublicKey) =>
+      fulfillmentProgram.methods
+        .beginDefaultAdminTransfer(newAdmin)
+        .accountsPartial({
+          defaultAdmin: provider.wallet.publicKey,
+          protocolConfig,
+        })
+        .rpc();
+
+    const acceptTransfer = (nominee: Keypair) =>
+      fulfillmentProgram.methods
+        .acceptDefaultAdminTransfer()
+        .accountsPartial({ pendingAdmin: nominee.publicKey, protocolConfig })
+        .signers([nominee])
+        .rpc();
+
+    const cancelTransfer = (signer: PublicKey, signers: Keypair[] = []) =>
+      fulfillmentProgram.methods
+        .cancelDefaultAdminTransfer()
+        .accountsPartial({ defaultAdmin: signer, protocolConfig })
+        .signers(signers)
+        .rpc();
+
+    const setAdminDelay = (seconds: number) =>
+      fulfillmentProgram.methods
+        .setDefaultAdminDelaySeconds(seconds)
+        .accountsPartial({
+          defaultAdmin: provider.wallet.publicKey,
+          protocolConfig,
+        })
+        .rpc();
+
+    // The nomination is gone, the admin is unchanged, and the event names the dropped nominee.
+    const expectCanceled = async (signature: string, nominee: PublicKey) => {
+      const event = await findProgramEvent(
+        fulfillmentProgram,
+        signature,
+        "defaultAdminTransferCanceled"
+      );
+      expect(event.currentAdmin.toBase58()).to.equal(
+        provider.wallet.publicKey.toBase58()
+      );
+      expect(event.pendingAdmin.toBase58()).to.equal(nominee.toBase58());
+      const config = await fulfillmentProgram.account.protocolConfig.fetch(protocolConfig);
+      expect(config.pendingDefaultAdmin).to.equal(null);
+      expect(config.pendingDefaultAdminAcceptAfterTs).to.equal(null);
+      expect(config.defaultAdmin.toBase58()).to.equal(
+        provider.wallet.publicKey.toBase58()
+      );
+    };
+
+    it("6.6.5. Should drop a pending nomination on cancel", async () => {
+      const nominee = await generateFundedKeypair();
+      await expectAnchorError(
+        cancelTransfer(provider.wallet.publicKey),
+        "NoPendingAdminTransfer"
+      );
+
+      await beginTransfer(nominee.publicKey);
+      await expectAnchorError(
+        cancelTransfer(nominee.publicKey, [nominee]),
+        "Unauthorized"
+      );
+      await expectCanceled(
+        await cancelTransfer(provider.wallet.publicKey),
+        nominee.publicKey
+      );
+      await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+    });
+
+    it("6.6.6. Should drop a pending nomination when the admin delay is raised", async () => {
+      const nominee = await generateFundedKeypair();
+      const pending = async () =>
+        (
+          await fulfillmentProgram.account.protocolConfig.fetch(protocolConfig)
+        ).pendingDefaultAdmin?.toBase58();
+
+      // The same or a shorter delay keeps the nomination.
+      await setAdminDelay(60);
+      await beginTransfer(nominee.publicKey);
+      await setAdminDelay(60);
+      expect(await pending()).to.equal(nominee.publicKey.toBase58());
+      await setAdminDelay(0);
+      expect(await pending()).to.equal(nominee.publicKey.toBase58());
+
+      // Nominated with no delay, so only the cleared nomination stops the accept.
+      await beginTransfer(nominee.publicKey);
+      await expectCanceled(await setAdminDelay(60), nominee.publicKey);
+      await expectAnchorError(acceptTransfer(nominee), "Unauthorized");
+
+      await setAdminDelay(0);
     });
   });
 

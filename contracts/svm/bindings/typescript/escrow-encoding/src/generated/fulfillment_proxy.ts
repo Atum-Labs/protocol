@@ -168,6 +168,54 @@ export type FulfillmentProxy = {
       ]
     },
     {
+      "name": "cancelDefaultAdminTransfer",
+      "discriminator": [
+        168,
+        66,
+        4,
+        252,
+        222,
+        45,
+        51,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "defaultAdmin",
+          "signer": true
+        },
+        {
+          "name": "protocolConfig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "fulfill",
       "discriminator": [
         143,
@@ -1175,6 +1223,19 @@ export type FulfillmentProxy = {
       ]
     },
     {
+      "name": "defaultAdminTransferCanceled",
+      "discriminator": [
+        14,
+        151,
+        96,
+        182,
+        238,
+        191,
+        190,
+        216
+      ]
+    },
+    {
       "name": "defaultAdminTransferred",
       "discriminator": [
         204,
@@ -1382,16 +1443,26 @@ export type FulfillmentProxy = {
     },
     {
       "code": 6020,
+      "name": "adminTransferExpired",
+      "msg": "Admin transfer expired - nominate the admin again"
+    },
+    {
+      "code": 6021,
+      "name": "noPendingAdminTransfer",
+      "msg": "No admin transfer is pending"
+    },
+    {
+      "code": 6022,
       "name": "roleAccountNotSet",
       "msg": "A required role or settler key was left unset"
     },
     {
-      "code": 6021,
+      "code": 6023,
       "name": "authorizedSettlerListEmpty",
       "msg": "Add a settler before enforcing the settler allowlist"
     },
     {
-      "code": 6022,
+      "code": 6024,
       "name": "invalidRecipient",
       "msg": "The recipient must be a wallet, not a program account, token account or mint"
     }
@@ -1459,6 +1530,25 @@ export type FulfillmentProxy = {
           {
             "name": "acceptAfterTs",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaultAdminTransferCanceled",
+      "docs": [
+        "Emitted when the admin cancels a nomination, or raises the delay while one is pending."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "currentAdmin",
+            "type": "pubkey"
+          },
+          {
+            "name": "pendingAdmin",
+            "type": "pubkey"
           }
         ]
       }
