@@ -8,24 +8,10 @@ import (
 	"time"
 )
 
-const (
-	PaymentGatewayIdTokenScopes = "paymentGatewayIdToken.Scopes"
-)
-
 // Defines values for ChainFinalityConfigCommitment.
 const (
 	Confirmed ChainFinalityConfigCommitment = "confirmed"
 	Finalized ChainFinalityConfigCommitment = "finalized"
-)
-
-// Defines values for DepositValidityReason.
-const (
-	DepositValidityReasonDepositMismatch     DepositValidityReason = "deposit_mismatch"
-	DepositValidityReasonDepositMissing      DepositValidityReason = "deposit_missing"
-	DepositValidityReasonDepositUnverifiable DepositValidityReason = "deposit_unverifiable"
-	DepositValidityReasonMalformed           DepositValidityReason = "malformed"
-	DepositValidityReasonUnsupportedChain    DepositValidityReason = "unsupported_chain"
-	DepositValidityReasonVerified            DepositValidityReason = "verified"
 )
 
 // Defines values for DepositVerdictOutcome.
@@ -71,23 +57,6 @@ const (
 	RefundSignatureResponseErrorRELEASEALREADYSIGNED   RefundSignatureResponseError = "RELEASE_ALREADY_SIGNED"
 	RefundSignatureResponseErrorSIGNATUREERROR         RefundSignatureResponseError = "SIGNATURE_ERROR"
 	RefundSignatureResponseErrorUNSUPPORTEDCHAIN       RefundSignatureResponseError = "UNSUPPORTED_CHAIN"
-)
-
-// Defines values for SignatureValidityPath.
-const (
-	SignatureValidityPathContract SignatureValidityPath = "contract"
-	SignatureValidityPathEoa      SignatureValidityPath = "eoa"
-	SignatureValidityPathNone     SignatureValidityPath = "none"
-)
-
-// Defines values for SignatureValidityReason.
-const (
-	SignatureValidityReasonContractSignatureRejected SignatureValidityReason = "contract_signature_rejected"
-	SignatureValidityReasonMalformed                 SignatureValidityReason = "malformed"
-	SignatureValidityReasonSignatureUnverifiable     SignatureValidityReason = "signature_unverifiable"
-	SignatureValidityReasonSignerMismatch            SignatureValidityReason = "signer_mismatch"
-	SignatureValidityReasonUnsupportedChain          SignatureValidityReason = "unsupported_chain"
-	SignatureValidityReasonVerified                  SignatureValidityReason = "verified"
 )
 
 // Defines values for VerdictSignatureScheme.
@@ -169,73 +138,6 @@ type ChainFinalityConfig struct {
 // ChainFinalityConfigCommitment Solana read commitment the verifier confirms at before signing.
 // Omitted for block-depth chains (EVM/Tron).
 type ChainFinalityConfigCommitment string
-
-// DepositValidityReason Why the deposit is, or is not, the one asked about. Only `verified` is valid.
-//
-// `verified`: the escrow stores `deposit_hash` at `deposit_id`.
-// `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
-// or it was already released or refunded.
-// `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
-// the deposit was reserved.
-// `deposit_unverifiable`: the chain was not read, or the read failed or ran out of time.
-// Nothing is known about the deposit.
-// `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
-// `escrow` is not one it is configured with.
-// `malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is
-// zero.
-//
-// A consumer that needs the deposit MUST treat every value but `verified`, including any
-// value this enum does not list, as "not shown to be there".
-type DepositValidityReason string
-
-// DepositValidityRequest One direct deposit to check: the escrow and chain it was made on, its id, and the hash
-// the escrow stores for it until it is reserved.
-type DepositValidityRequest struct {
-	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>`. Any other
-	// namespace, or a chain this instance does not serve, is answered with
-	// `unsupported_chain`.
-	ChainId string `json:"chain_id"`
-
-	// DepositHash The 32-byte hash `getDepositHash(deposit_id)` must return: for a deposit nobody has
-	// reserved, the hash of the tuple the escrow stored when the deposit was made.
-	DepositHash string `json:"deposit_hash"`
-
-	// DepositId The 32-byte deposit id, the escrow's key for the deposit.
-	DepositId string `json:"deposit_id"`
-
-	// Escrow The escrow the deposit was made on, in any address spelling the chain accepts. It
-	// selects one of the escrows this service is configured with for `chain_id`: any other
-	// address is answered with `unsupported_chain`, and a value that is not an address with
-	// `malformed`.
-	Escrow string `json:"escrow"`
-}
-
-// DepositValidityResponse The verdict on one direct deposit (`POST /v1/deposit-validity`). It is not a
-// `DepositVerdict`: that one is signed, names the block it observed and judges a payment's
-// deposit, while this answer is unsigned, is about the latest block, and only compares the
-// stored hash with the unreserved hash the caller derived.
-type DepositValidityResponse struct {
-	// Reason Why the deposit is, or is not, the one asked about. Only `verified` is valid.
-	//
-	// `verified`: the escrow stores `deposit_hash` at `deposit_id`.
-	// `deposit_missing`: the escrow stores nothing at `deposit_id`: no deposit was made there,
-	// or it was already released or refunded.
-	// `deposit_mismatch`: the escrow stores another hash at `deposit_id`, for example because
-	// the deposit was reserved.
-	// `deposit_unverifiable`: the chain was not read, or the read failed or ran out of time.
-	// Nothing is known about the deposit.
-	// `unsupported_chain`: `chain_id` is not an `eip155` chain this instance serves, or
-	// `escrow` is not one it is configured with.
-	// `malformed`: a member cannot be read as its type, or `deposit_id` or `deposit_hash` is
-	// zero.
-	//
-	// A consumer that needs the deposit MUST treat every value but `verified`, including any
-	// value this enum does not list, as "not shown to be there".
-	Reason DepositValidityReason `json:"reason"`
-
-	// Valid True exactly when `reason` is `verified`.
-	Valid bool `json:"valid"`
-}
 
 // DepositVerdict A signed attestation of what this service observed about a payment's escrow deposit
 // on the SOURCE chain, so a consumer can act on the signature instead of repeating the
@@ -2175,33 +2077,6 @@ type ReserveLocation struct {
 	TransactionHash string `json:"transaction_hash"`
 }
 
-// ReserveSignatureValidityRequest One reserve signature to check: the reserver, the reserve digest it signed, the
-// signature, and the escrow that will verify it at deposit.
-type ReserveSignatureValidityRequest struct {
-	// Account The reserver the deposit authorization names, whose signature the escrow checks. EVM
-	// hex on `eip155:*`, and on `tron:*` base58check or hex, with or without the 0x41
-	// prefix byte.
-	Account string `json:"account"`
-
-	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-	// `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-	// answered with `unsupported_chain`.
-	ChainId string `json:"chain_id"`
-
-	// Digest The 32-byte reserve digest the reserver signed, `reserve_auth.message`.
-	Digest string `json:"digest"`
-
-	// Escrow The escrow the reserve digest is bound to (its EIP-712 or TIP-712
-	// `verifyingContract`), in any address spelling the chain accepts. It selects one of the
-	// escrows this service is configured with for `chain_id`: any other address is answered
-	// with `unsupported_chain`, and a value that is not an address with `malformed`.
-	Escrow string `json:"escrow"`
-
-	// Signature `reserve_auth.signature`, passed to `isValidSignature` exactly as sent. At most
-	// 65536 characters, the `0x` included; a longer one is answered `malformed`.
-	Signature string `json:"signature"`
-}
-
 // SettlementReport The awarded settler's signed statement that it gave up on fulfilling this payment: a
 // SettlementResult declaration with phase FULFILLMENT and outcome ERROR, and the
 // SettlementResultEnvelope holder VP whose proof.challenge is that declaration's content
@@ -2222,114 +2097,6 @@ type SettlementReport struct {
 
 	// SettlementResultJson The SettlementResult declaration JSON, exactly as signed.
 	SettlementResultJson string `json:"settlement_result_json"`
-}
-
-// SignatureValidityPath The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
-// depositor signature, the escrow for a reserve signature. `eoa`: the signer is recovered
-// from the signature. `contract`: the account has code, and the verifying contract asks
-// its `isValidSignature`. `none`: no branch was reached, because the request could not be
-// evaluated or the account's code could not be read.
-type SignatureValidityPath string
-
-// SignatureValidityReason Why the signature is, or is not, valid. Only `verified` is valid. The verifying contract
-// is Permit2 for a depositor signature and the escrow for a reserve signature.
-//
-// `verified`: the signature recovers to the account, or the account's `isValidSignature`
-// returned the magic value when called from the verifying contract.
-// `signer_mismatch`: the account has no code, and the signature does not recover to it with
-// the verifying contract's spelling. The verifying contract would refuse it.
-// `contract_signature_rejected`: the account has code, and `isValidSignature` reverted or
-// returned anything but the magic value. The verifying contract would refuse it.
-// `signature_unverifiable`: a chain read the rule needs failed. Nothing is known about the
-// signature.
-// `unsupported_chain`: `chain_id` is not an `eip155` or `tron` chain this instance serves,
-// no Permit2 is configured for it, or a reserve check names an escrow it is not configured
-// with.
-// `malformed`: a member cannot be read as its type, or `signature` is longer than its
-// `maxLength`.
-//
-// A consumer MUST refuse on `signer_mismatch`, `contract_signature_rejected` and
-// `malformed`. The verifying contract refuses the first two. A `malformed` value breaks the
-// spelling the signed message requires or the route's length bound, and is chosen by the
-// submitter alone, so admitting it would let a submitter skip this check by respelling or
-// padding a signature. `signature_unverifiable`, `unsupported_chain`, and any value this
-// enum does not list are not refusals, so a consumer built against this set degrades safely
-// if it grows.
-type SignatureValidityReason string
-
-// SignatureValidityRequest One depositor signature to check: the payment's source chain and account, and
-// `signed_messages[0]` of its `sender_auth`, the message Permit2 checks. The Permit2 the
-// contract path calls from is not a member: it comes from this service's configuration,
-// never from the caller.
-type SignatureValidityRequest struct {
-	// Account The depositor, the permit owner Permit2 checks the signature for: the payment's
-	// `source.account`. EVM hex on `eip155:*`, and on `tron:*` base58check or hex, with or
-	// without the 0x41 prefix byte.
-	Account string `json:"account"`
-
-	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-	// `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-	// answered with `unsupported_chain`.
-	ChainId string `json:"chain_id"`
-
-	// Digest The 32-byte digest the depositor signed, `signed_messages[0].message`.
-	Digest string `json:"digest"`
-
-	// Signature `signed_messages[0].signature`, passed to `isValidSignature` exactly as sent. A
-	// contract account's signature is opaque: a multi-owner Safe's is 65 bytes per owner,
-	// and one approved on chain is empty (`0x`). At most 65536 characters, the `0x`
-	// included, which is 32767 bytes; a longer one is answered `malformed`.
-	Signature string `json:"signature"`
-}
-
-// SignatureValidityResponse The verdict on one signature: a depositor signature (`POST /v1/signature-validity`) or a
-// reserve signature (`POST /v1/reserve-signature-validity`).
-type SignatureValidityResponse struct {
-	// BlockNumber Height of the block of the last chain read the verdict used, as a base-10 string:
-	// the `isValidSignature` call when one was made, otherwise the code read. The two
-	// reads are separate and each is at the latest block, so the code read can be earlier.
-	// Absent when the chain was not read (the signature recovers to the account,
-	// `unsupported_chain`, `malformed`) and when the reader could not report the block. It
-	// records what the answer is about, and is not a promise that the answer still holds.
-	//
-	// A STRING, not a JSON number, for the same reason as `FulfillmentVerdict.block_number`.
-	BlockNumber *string `json:"block_number,omitempty"`
-
-	// Path The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
-	// depositor signature, the escrow for a reserve signature. `eoa`: the signer is recovered
-	// from the signature. `contract`: the account has code, and the verifying contract asks
-	// its `isValidSignature`. `none`: no branch was reached, because the request could not be
-	// evaluated or the account's code could not be read.
-	Path SignatureValidityPath `json:"path"`
-
-	// Reason Why the signature is, or is not, valid. Only `verified` is valid. The verifying contract
-	// is Permit2 for a depositor signature and the escrow for a reserve signature.
-	//
-	// `verified`: the signature recovers to the account, or the account's `isValidSignature`
-	// returned the magic value when called from the verifying contract.
-	// `signer_mismatch`: the account has no code, and the signature does not recover to it with
-	// the verifying contract's spelling. The verifying contract would refuse it.
-	// `contract_signature_rejected`: the account has code, and `isValidSignature` reverted or
-	// returned anything but the magic value. The verifying contract would refuse it.
-	// `signature_unverifiable`: a chain read the rule needs failed. Nothing is known about the
-	// signature.
-	// `unsupported_chain`: `chain_id` is not an `eip155` or `tron` chain this instance serves,
-	// no Permit2 is configured for it, or a reserve check names an escrow it is not configured
-	// with.
-	// `malformed`: a member cannot be read as its type, or `signature` is longer than its
-	// `maxLength`.
-	//
-	// A consumer MUST refuse on `signer_mismatch`, `contract_signature_rejected` and
-	// `malformed`. The verifying contract refuses the first two. A `malformed` value breaks the
-	// spelling the signed message requires or the route's length bound, and is chosen by the
-	// submitter alone, so admitting it would let a submitter skip this check by respelling or
-	// padding a signature. `signature_unverifiable`, `unsupported_chain`, and any value this
-	// enum does not list are not refusals, so a consumer built against this set degrades safely
-	// if it grows.
-	Reason SignatureValidityReason `json:"reason"`
-
-	// Valid True exactly when `reason` is `verified`.
-	Valid bool `json:"valid"`
 }
 
 // SignedMessage The EIP-3009 authorization carried on the fulfillment authorization.
@@ -2915,17 +2682,8 @@ type VerifyFulfillmentResponse struct {
 // never against the catalog.
 type VerifyFulfillmentResponseError string
 
-// CheckDepositValidityJSONRequestBody defines body for CheckDepositValidity for application/json ContentType.
-type CheckDepositValidityJSONRequestBody = DepositValidityRequest
-
 // VerifyFulfillmentJSONRequestBody defines body for VerifyFulfillment for application/json ContentType.
 type VerifyFulfillmentJSONRequestBody = VerifyFulfillmentRequest
 
 // GenerateRefundSignatureJSONRequestBody defines body for GenerateRefundSignature for application/json ContentType.
 type GenerateRefundSignatureJSONRequestBody = RefundSignatureRequest
-
-// CheckReserveSignatureValidityJSONRequestBody defines body for CheckReserveSignatureValidity for application/json ContentType.
-type CheckReserveSignatureValidityJSONRequestBody = ReserveSignatureValidityRequest
-
-// CheckSignatureValidityJSONRequestBody defines body for CheckSignatureValidity for application/json ContentType.
-type CheckSignatureValidityJSONRequestBody = SignatureValidityRequest

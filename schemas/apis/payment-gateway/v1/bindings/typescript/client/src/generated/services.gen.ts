@@ -687,15 +687,19 @@ holds no deposit at the award's \`payment_id\` yet. Nothing was created. If you 
 funded it yet, fund the deposit of exactly the chosen quote's \`source_amount\`, wait until
 it is mined, and send the same award again. If you already funded a different amount
 under this quote request, or took the deposit back, do not fund again: the escrow takes
-one deposit per payer and \`deposit_nonce\`. Award another open quote whose
-\`source_amount\` is what you funded, or take the deposit back with \`refundUnreserved\`
-and open a new quote request with a new \`deposit_nonce\`.
+one deposit per payer and \`deposit_nonce\`. The same holds if your deposit is mined and
+this answer persists: the deposit does not match the award. Check the quote request's
+status first. If no quote was awarded, take the deposit back with \`refundUnreserved\` and
+open a new quote request with a new \`deposit_nonce\`, or, if you funded a different
+amount, award another open quote whose \`source_amount\` is what you funded.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
-request. A direct deposit you already funded stays in the escrow until you award another
-quote of this quote request with the same \`source_amount\`, or the payer takes it back
-with \`refundUnreserved\`.
+request. A direct deposit you already funded stays in the escrow, so do not fund again.
+Check the quote request's status first. If no quote was awarded, award another open quote
+whose \`source_amount\` is what you funded, if the quote request's \`fulfillment_deadline\`
+has not passed, or take the deposit back with \`refundUnreserved\`. A new quote request
+needs a new \`deposit_nonce\`.
 
 With \`wait=true\`, \`INSUFFICIENT_FUNDS\` or \`MISSING_TOKEN_APPROVAL\`: the paying account
 could not fund the deposit: its source token balance, or its Permit2 approval, is below
