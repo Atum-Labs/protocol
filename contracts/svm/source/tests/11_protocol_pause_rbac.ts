@@ -582,6 +582,7 @@ describe("11 Pause + RBAC", () => {
       await program.methods
         .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet: recipient,
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -737,6 +738,7 @@ describe("11 Pause + RBAC", () => {
     await program.methods
       .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient.publicKey,
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -1239,6 +1241,41 @@ describe("11 Pause + RBAC", () => {
       .rpc();
   });
 
+  it("11.12b rejects unset roles and a treasurer that cannot spend", async () => {
+    const accounts = {
+      defaultAdmin: provider.wallet.publicKey,
+      protocolConfig,
+    };
+    const unset = PublicKey.default;
+    for (const call of [
+      program.methods.setPauser(unset),
+      program.methods.setTokenConfigAuthority(unset),
+      program.methods.beginDefaultAdminTransfer(unset),
+    ]) {
+      await expectAnchorError(
+        call.accountsPartial(accounts).rpc(),
+        "RoleAccountNotSet"
+      );
+    }
+
+    const setTreasurer = (newTreasurer: PublicKey) =>
+      program.methods
+        .setTreasurer()
+        .accountsPartial({ ...accounts, newTreasurer })
+        .rpc();
+    const { mint, authorityTokenAccount } = await setupMintAndFund();
+    await expectAnchorError(setTreasurer(unset), "RoleAccountNotSet");
+    for (const refused of [protocolConfig, mint, authorityTokenAccount]) {
+      await expectAnchorError(setTreasurer(refused), "InvalidPayoutWallet");
+    }
+
+    const other = Keypair.generate().publicKey;
+    await setTreasurer(other);
+    const config = await program.account.protocolConfig.fetch(protocolConfig);
+    expect(config.treasurer.toBase58()).to.equal(other.toBase58());
+    await setTreasurer(treasurerKeypair.publicKey);
+  });
+
   const beginTransfer = (newAdmin: PublicKey) =>
     program.methods
       .beginDefaultAdminTransfer(newAdmin)
@@ -1401,8 +1438,9 @@ describe("11 Pause + RBAC", () => {
     // Non-admin cannot set treasurer
     try {
       await program.methods
-        .setTreasurer(randomSigner.publicKey)
+        .setTreasurer()
         .accountsPartial({
+          newTreasurer: randomSigner.publicKey,
           defaultAdmin: randomSigner.publicKey,
           protocolConfig,
         })

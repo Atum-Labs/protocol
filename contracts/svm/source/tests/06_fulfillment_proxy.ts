@@ -41,6 +41,7 @@ import {
   sendV0WithLookupTable,
   setTransferHookExtras,
   MAX_COMPUTE_UNIT_LIMIT,
+  ensureProtocolInitialized,
   expectAnchorError,
   findProgramEvent,
 } from "./helpers";
@@ -49,6 +50,7 @@ import {
   getAccount as splGetAccount,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
   getAssociatedTokenAddress,
+  getAssociatedTokenAddressSync,
   transferChecked,
 } from "@solana/spl-token";
 import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
@@ -1444,6 +1446,77 @@ describe("6. Fulfillment Proxy", () => {
 
       await setAdminDelay(0);
     });
+  });
+
+  describe("6.9. Refused recipients and quote hashes", () => {
+    const deliver = (
+      strict: boolean,
+      recipient: PublicKey,
+      quoteHash = createPaymentId()
+    ) => {
+      const accounts = {
+        protocolConfig,
+        settler: settler.publicKey,
+        payer: settler.publicKey,
+        fromAta: settlerAta,
+        toAta: getAssociatedTokenAddressSync(mint, recipient, true),
+        to: recipient,
+        mint,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      };
+      const call = strict
+        ? fulfillmentProgram.methods
+            .strictFulfillV2(
+              ...createStrictFulfillArgs(
+                quoteHash,
+                DEPOSIT_AMOUNT,
+                createStrictFulfillTimingArgs()
+              )
+            )
+            .accountsPartial(accounts)
+        : fulfillmentProgram.methods
+            .fulfill(Array.from(quoteHash), DEPOSIT_AMOUNT)
+            .accountsPartial(accounts);
+      return call.signers([settler]).rpc();
+    };
+
+    for (const strict of [false, true]) {
+      const name = strict ? "strict_fulfill_v2" : "fulfill";
+
+      it(`6.9.1. ${name} refuses a recipient that cannot spend`, async () => {
+        const escrowConfig = await ensureProtocolInitialized(
+          escrowProgram,
+          provider
+        );
+        const before = (await getAccount(provider.connection, settlerAta))
+          .amount;
+        for (const recipient of [
+          PublicKey.default,
+          fulfillmentProgram.programId,
+          protocolConfig,
+          escrowConfig,
+          settlerAta,
+          mint,
+        ]) {
+          await expectAnchorError(
+            deliver(strict, recipient),
+            "InvalidRecipient"
+          );
+        }
+        expect(
+          (await getAccount(provider.connection, settlerAta)).amount
+        ).to.equal(before);
+      });
+
+      it(`6.9.2. ${name} refuses a zero quote hash`, async () => {
+        await expectAnchorError(
+          deliver(strict, to.publicKey, Buffer.alloc(32)),
+          "QuoteHashCannotBeEmpty"
+        );
+      });
+    }
   });
 
   describe("6.7. Token-2022 TransferHook", () => {

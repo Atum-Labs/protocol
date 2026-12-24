@@ -86,7 +86,6 @@ pub mod escrow {
         ctx: Context<InitializeProtocol>,
         default_admin: Pubkey,
         token_config_authority: Pubkey,
-        treasurer: Pubkey,
         pauser: Pubkey,
         cluster_id: [u8; 32],
         default_admin_delay_seconds: u32,
@@ -95,7 +94,6 @@ pub mod escrow {
             ctx,
             default_admin,
             token_config_authority,
-            treasurer,
             pauser,
             cluster_id,
             default_admin_delay_seconds,
@@ -117,8 +115,8 @@ pub mod escrow {
         instructions::protocol::set_token_config_authority(ctx, new_authority)
     }
 
-    pub fn set_treasurer(ctx: Context<SetRoleKey>, new_treasurer: Pubkey) -> Result<()> {
-        instructions::protocol::set_treasurer(ctx, new_treasurer)
+    pub fn set_treasurer(ctx: Context<SetTreasurer>) -> Result<()> {
+        instructions::protocol::set_treasurer(ctx)
     }
 
     pub fn set_pauser(ctx: Context<SetRoleKey>, new_pauser: Pubkey) -> Result<()> {

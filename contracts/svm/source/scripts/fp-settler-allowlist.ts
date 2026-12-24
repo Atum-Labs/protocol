@@ -47,6 +47,7 @@
  *   --settler <pubkey>          Settler to add/remove.
  *   --send                      Broadcast. Without it nothing is sent.
  *   --allow-empty-allowlist     Override the outage guards described above. Read them first.
+ *                               A v2 proxy still refuses enforce-on over an empty allowlist.
  *   --confirm-v2-drained        Confirm v2 cannot receive traffic and all v2 assignments have drained.
  */
 

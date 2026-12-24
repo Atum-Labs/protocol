@@ -7,7 +7,7 @@ use crate::events::{
     MintAllowed, MintDisallowed, MintFeesCleared, MintFeesUpdated, MintPermanentDelegatePinned,
 };
 use crate::state::{MintFeeConfig, ProtocolConfig};
-use crate::utils::fees::validate_mint_fee_config;
+use crate::utils::fees::{validate_mint_fee_config, MAX_MINT_DECIMALS};
 use crate::utils::mint::{check_escrowable_mint, check_expected_delegate};
 
 #[derive(Accounts)]
@@ -42,6 +42,10 @@ pub struct AllowMint<'info> {
 /// Pins `expected_permanent_delegate`, `Pubkey::default()` for a mint with no delegate, so the
 /// key pinned is the one the caller reviewed even if the issuer rotates before this lands.
 pub fn allow_mint(ctx: Context<AllowMint>, expected_permanent_delegate: Pubkey) -> Result<()> {
+    require!(
+        ctx.accounts.mint_account.decimals <= MAX_MINT_DECIMALS,
+        ErrorCode::MintDecimalsTooHigh
+    );
     let live = check_escrowable_mint(&ctx.accounts.mint_account.to_account_info())?;
     let delegate = check_expected_delegate(live, expected_permanent_delegate)?;
 

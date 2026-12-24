@@ -92,13 +92,14 @@ async function main(): Promise<void> {
 
   if ((await connection.getAccountInfo(protocolConfig)) === null) {
     await program.methods
-      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
+      .initializeProtocol(payer.publicKey, payer.publicKey, payer.publicKey, clusterIdBytes(), 0)
       .accountsPartial({
         authority: payer.publicKey,
         protocolConfig,
         program: programId,
         programData,
         systemProgram: SystemProgram.programId,
+        treasurer: payer.publicKey,
       })
       .rpc();
     console.log("Escrow v5 protocol config initialized.");

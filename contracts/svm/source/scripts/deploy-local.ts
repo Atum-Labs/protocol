@@ -54,6 +54,11 @@ const DEPLOYED_PROGRAMS = [
 // programs/escrow/src/state.rs and the Go/TS encoders. Deriving it from the IDL would
 // remove the drift -- see the comment in deploy-local.ts.
 const ESCROW_SIGNATURE_DOMAIN_VERSION = 5;
+// The proxy needs a predecessor. Start the validator with the two predecessor accounts in
+// tests/fixtures, see docs/operations/deployment.md.
+const LOCAL_PREDECESSOR_PROXY = new PublicKey(
+  "DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd"
+);
 const ESCROW_LOCAL_CLUSTER_ID = fixedSizeUtf8Bytes("localnet", 32);
 
 async function main(): Promise<void> {
@@ -539,7 +544,6 @@ async function initializeProtocols(
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // token_config_authority
-        authority.publicKey, // treasurer
         authority.publicKey, // pauser
         Array.from(ESCROW_LOCAL_CLUSTER_ID), // cluster_id
         0 // default_admin_delay_seconds
@@ -550,6 +554,7 @@ async function initializeProtocols(
         program: escrowProgramId,
         programData,
         systemProgram: SystemProgram.programId,
+        treasurer: authority.publicKey,
       })
       .rpc();
     console.log("Escrow protocol config initialized.");
@@ -589,14 +594,18 @@ async function initializeProtocols(
   const fpConfigInfo = await connection.getAccountInfo(fpConfig);
   if (fpConfigInfo === null) {
     console.log("Initializing FulfillmentProxy protocol config...");
+    if (!(await connection.getAccountInfo(LOCAL_PREDECESSOR_PROXY))) {
+      throw new Error(
+        "The validator has no predecessor proxy. Start it as docs/operations/deployment.md shows."
+      );
+    }
     const fpProgram = new Program<FulfillmentProxy>(fpIdl, provider);
     const programData = await getProgramDataAddress(connection, fpProgramId);
     await fpProgram.methods
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // pauser
-        0, // default_admin_delay_seconds
-        Keypair.generate().publicKey // This local deployment has no predecessor.
+        0 // default_admin_delay_seconds
       )
       .accountsPartial({
         authority: authority.publicKey,
@@ -604,6 +613,8 @@ async function initializeProtocols(
         program: fpProgramId,
         programData,
         systemProgram: SystemProgram.programId,
+        predecessorProxy: LOCAL_PREDECESSOR_PROXY,
+        predecessorConfig: getProtocolConfigAddress(LOCAL_PREDECESSOR_PROXY),
       })
       .rpc();
     console.log("FulfillmentProxy protocol config initialized.");

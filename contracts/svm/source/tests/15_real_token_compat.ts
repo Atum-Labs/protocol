@@ -430,6 +430,7 @@ describe("15 Real Token Compatibility", () => {
               RESERVED_AMOUNT
             )
             .accountsPartial({
+              recipientWallet: recipient.publicKey,
               deposit,
               protocolConfig,
               instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,

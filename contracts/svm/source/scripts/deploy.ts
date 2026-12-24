@@ -41,6 +41,8 @@ import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
 
+import { assertClusterLabel } from "./solana-admin-utils.ts";
+
 const PREDECESSOR_CONFIG_SIZE = 636;
 
 const __filename = fileURLToPath(import.meta.url);
@@ -185,6 +187,11 @@ async function main(): Promise<void> {
     commitment: "confirmed",
     ...(wsEndpoint ? { wsEndpoint } : {}),
   });
+  // The label is written once with no setter, so check it before anything is deployed.
+  assertClusterLabel(
+    decodeFixedSizeUtf8Bytes(config.escrowClusterId),
+    await connection.getGenesisHash()
+  );
   const predecessor = config.escrowOnly
     ? null
     : await readPredecessorProxy(connection);
@@ -703,7 +710,6 @@ async function initializeEscrowProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.tokenConfigAuthority,
-      config.treasurer,
       config.pauser,
       Array.from(config.escrowClusterId),
       config.defaultAdminDelaySeconds
@@ -714,6 +720,7 @@ async function initializeEscrowProtocol(
       program: ESCROW_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      treasurer: config.treasurer,
     })
     .rpc();
 
@@ -951,8 +958,7 @@ async function initializeFulfillmentProxyProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.pauser,
-      config.defaultAdminDelaySeconds,
-      predecessor
+      config.defaultAdminDelaySeconds
     )
     .accountsPartial({
       authority: config.deployer.publicKey,
@@ -960,6 +966,8 @@ async function initializeFulfillmentProxyProtocol(
       program: FULFILLMENT_PROXY_PROGRAM_ID,
       programData,
       systemProgram: SystemProgram.programId,
+      predecessorProxy: predecessor,
+      predecessorConfig: getProtocolConfigAddress(predecessor),
     })
     .rpc();
 
