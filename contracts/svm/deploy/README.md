@@ -161,9 +161,9 @@ Read off the chain, not copied from the deployment records:
 
 > **`ESCROW_CLUSTER_ID` is a separate decision from the endpoint, and it is WRITE-ONCE on chain.**
 > `deploy.ts` falls back to inferring it by string-matching the RPC URL for `mainnet`/`devnet`/
-> `testnet`, so a private or aliased endpoint whose hostname carries neither word silently stamps the
-> wrong tag into `ProtocolConfig` — permanently. Set it explicitly, as the template does. The Alchemy
-> hostnames above do contain the word, which is luck rather than a guarantee.
+> `testnet`, then refuses a label that does not match the cluster's genesis hash, before it deploys
+> anything. A cluster with an unknown genesis hash must use `localnet`. Set it explicitly, as the
+> template does.
 
 Write the pair into a per-network env file so a shell can be re-armed without re-deciding:
 
@@ -311,7 +311,8 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
 2. **Fresh program keypair** (Step 2c), custodied outside the repo. At deploy set the escrow's
    `declare_id!`, its four `Anchor.toml` tables, `PROGRAM_ID_BYTES` (`derive.py --sync-id-bytes`)
    and the 13 hash anchors (re-derived out of band) to that id. The committed source keeps the
-   legacy id until then.
+   legacy id until then. A v2 proxy built beside it needs the same id in `ESCROW_PROGRAM_ID`
+   (`programs/fulfillment_proxy/src/utils/recipient.rs`), which a unit test compares.
 3. **`initialize_protocol`** (Step 6a) with the cluster's `ESCROW_CLUSTER_ID`. Confirm the
    `ProtocolConfig` reads `signature_domain_version` **5** and `default_admin_delay_seconds`
    **86400** (`read-state.ts`).
@@ -453,8 +454,11 @@ atum-verify-all svm   # anchor build + IDL parity + 21 program-sourced tests
 > rename upstream surfaces as a failure instead of a silent pass. The same reasoning is why
 > `atum-verify-all` exits `2` rather than `0` when a stage could not run.
 
-Pinned in `Anchor.toml`: anchor **0.32.1**, solana **2.3.0**, pnpm. Confirm your toolchain matches —
-a different anchor version changes the build and therefore the deployed bytecode.
+Pinned in `Anchor.toml`: anchor **1.2.2**, solana **4.4.2**, pnpm. Confirm your toolchain matches:
+a different anchor version changes the build and therefore the deployed bytecode. Clusters accept only
+SBPF v3 for a deploy or an upgrade, and Anchor 1.2.2 builds it by default. The deployed v4 programs keep
+running, but upgrading one needs an SBPF v3 build of its source. `--final` is also refused for a program
+below SBPF v3, so the deployed v4 programs cannot be frozen as they are.
 
 Confirm the on-main constants before trusting anything downstream:
 
@@ -719,7 +723,7 @@ SOL (287,176 B). Rent is ~6.96e-6 SOL/byte and the v4 builds are larger — escr
 >   --use-rpc --with-compute-unit-price 50000 --max-sign-attempts 100"
 > ```
 >
-> `deploy.ts` forwards `SOLANA_DEPLOY_ARGS` to `solana program deploy` after `anchor deploy --`, and
+> `deploy.ts` forwards `SOLANA_DEPLOY_ARGS` to `anchor program deploy` (`anchor deploy` ignores `--use-rpc`), and
 > **warns if you deploy to mainnet without it**. Each flag earns its place:
 >
 > | flag | why |
@@ -878,7 +882,7 @@ and expected once the deploy is done.
 
 #### Propagating the IDs — two scripted steps; do not use `anchor keys sync` or `keys list`
 
-Verified against anchor-cli **0.32.1**, both by reading `cli/src/lib.rs` and by running the commands
+Observed with anchor-cli **0.32.1** (line numbers are from that version), both by reading `cli/src/lib.rs` and by running the commands
 on throwaway copies. The real tree was not modified.
 
 **`anchor keys list` is not read-only.** It resolves each ID through `Program::pubkey()` →
@@ -935,6 +939,7 @@ FILES=(
   Anchor.toml
   programs/escrow/src/lib.rs
   programs/fulfillment_proxy/src/lib.rs
+  programs/fulfillment_proxy/src/utils/recipient.rs
   programs/escrow/src/utils/signatures.rs
 )
 
@@ -1216,10 +1221,8 @@ that can rotate the other three, and the only one that can unpause.
 > **`ESCROW_CLUSTER_ID` is write-once and there is no setter.** Omit it and `detectCluster`
 > (`deploy.ts:407-416`) string-matches the RPC URL: it looks for `mainnet`, `devnet`, `testnet`,
 > `127.0.0.1`/`localhost` — and **falls through to `"devnet"` for anything unrecognised**. So a
-> private or aliased mainnet endpoint whose hostname lacks the word "mainnet" silently stamps
-> `cluster_id = "devnet"` into `ProtocolConfig`. That value is a member of every signature preimage,
-> so every deposit would then fail — permanently, because the next phase of the same script revokes
-> upgrade authority. Set it explicitly. (Verified: the live devnet config's tag reads `devnet`.)
+> private or aliased mainnet endpoint whose hostname lacks the word "mainnet" infers `devnet`, and the
+> script stops because the genesis hash is mainnet's. Set it explicitly. (Verified: the live devnet config's tag reads `devnet`.)
 
 > **`DEFAULT_ADMIN_DELAY_SECONDS` is one day (`86400`) for the escrow and the proxy.** A new admin can
 > accept one day after the nomination, and must accept within the 7 days after that. So both
@@ -1230,8 +1233,10 @@ For mainnet, do it by hand instead — `anchor deploy -p <prog> --program-keypai
 then `initialize_protocol` — because the mainnet authority is an off-curve Squads PDA that no TS
 script can sign for.
 
-`anchor deploy` in 0.32.1 uploads the IDL automatically. Do not skip it: `solana-admin-utils`
-calls `Program.fetchIdl` and every admin script aborts without an on-chain IDL.
+`anchor deploy` in 1.2.2 uploads the IDL to the Program Metadata program, not to the `anchor:idl`
+account that Anchor 0.32.1 used. `solana-admin-utils` calls `Program.fetchIdl` from the 0.32.1 client,
+which reads only the old account, so the admin scripts abort against a program deployed this way until
+they read the new one. `anchor legacy-idl` works only while the deployed binary is a 0.32.1 build.
 
 ---
 
@@ -1310,11 +1315,12 @@ table that is silently wrong on every deposit. Run it only after the flip, i.e. 
 
 `--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
 deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
-signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
-(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
-**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
-two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
-required rather than an optimisation.
+signature it is **1378 bytes** without the table (146 over the 1232 limit) and **1135 bytes** with it
+(97 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1188 bytes** with the table (44 bytes of headroom). These sizes assume the recipient wallet pays
+for the transaction. Any other recipient adds 32 bytes, so the longest form is then 1220 bytes. The
+settler is the only signer, so the two-signature row is a what-if. A deposit alone fits a legacy
+transaction. That is why the ALT is required rather than an optimisation.
 
 The table must also hold the reserver and releaser keys: `deposit` takes them as read-only accounts
 so the lookup table can compress them. Set `SOLANA_ALT_RESERVER` and `SOLANA_ALT_RELEASER` to their
@@ -1582,7 +1588,8 @@ those would satisfy the emptiness check without authorising anything.
 > Enabling enforcement against an **empty** allowlist makes `strict_fulfill` revert
 > `UnauthorizedSettler` for *every* settler, including the real ones. The allowlist is readable, so
 > the script's `assertSafeOrdering` refuses that rather than warning about it — but do not rely on a
-> guard you could have avoided tripping.
+> guard you could have avoided tripping. A v2 proxy refuses it on chain too, with
+> `AuthorizedSettlerListEmpty`.
 >
 > A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
 > overlap. Its roster members can write a marker shared by all v2 settlers, so each signer must use
@@ -1632,16 +1639,19 @@ upgraded to container-built bytes first — which is possible solely because the
 ### The order that works
 
 ```bash
-# 1. build in the container, not with a bare `anchor build`
-solana-verify build --library-name escrow
+# 1. build in the container, not with a bare `anchor build`. Clusters accept only SBPF v3
+solana-verify build --library-name escrow --arch v3
 
 # 2. deploy THAT artifact (the normal Step 5 driver, or `solana program deploy` for an upgrade)
 # 3. register, which writes the on-chain PDA and submits the remote build
-solana-verify verify-from-repo https://github.com/Atum-Labs/protocol   --commit-hash <sha> --program-id "$ESCROW_ID" --library-name escrow   --mount-path contracts/svm/source --url "$SOLANA_RPC_URL"
+solana-verify verify-from-repo https://github.com/Atum-Labs/protocol   --commit-hash <sha> --program-id "$ESCROW_ID" --library-name escrow --arch v3   --mount-path contracts/svm/source --url "$SOLANA_RPC_URL"
 
 # 4. confirm, then and only then consider freezing
 curl -s "https://verify.osec.io/status/$ESCROW_ID"
 ```
+
+**Rehearse the container build before relying on it.** The build image must carry Solana 4.4.2. The image
+list in solana-verify 0.6.1 stops at 4.3.0, so pass the image with `--base-image` or use a newer release.
 
 **The commit you register must be reachable from a branch or tag**, not merely exist. osec *clones*
 the repo, and a clone cannot see what no ref points at — while GitHub's API happily serves orphaned

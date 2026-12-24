@@ -8,7 +8,7 @@ use anchor_spl::{
 use crate::errors::ErrorCode;
 use crate::events::{Fulfilled, StrictFulfilled};
 use crate::state::{ProtocolConfig, StrictFulfillment};
-use crate::utils::{replay::check_time_window, transfer};
+use crate::utils::{recipient::check_recipient, replay::check_time_window, transfer};
 
 /// `StrictFulfilled.nonce` for a `strict_fulfill_v2`. The instruction takes no nonce, so the event
 /// reports 0 in that field. The field stays so the event keeps the layout every decoder reads.
@@ -30,12 +30,11 @@ fn require_exact_credit(
     Ok(())
 }
 
-pub fn fulfill<'a>(
-    ctx: Context<'_, '_, 'a, 'a, Fulfill<'a>>,
-    quote_hash: [u8; 32],
-    amount: u64,
-) -> Result<()> {
+pub fn fulfill<'a>(ctx: Context<'a, Fulfill<'a>>, quote_hash: [u8; 32], amount: u64) -> Result<()> {
     require!(amount > 0, ErrorCode::AmountCannotBeZero);
+    // A zero hash matches no deposit, so the payment could never be claimed.
+    require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
+    check_recipient(&ctx.accounts.to)?;
 
     let to_balance_before = ctx.accounts.to_ata.amount;
     transfer::transfer_checked(
@@ -62,7 +61,7 @@ pub fn fulfill<'a>(
 }
 
 pub fn strict_fulfill_v2<'a>(
-    ctx: Context<'_, '_, 'a, 'a, StrictFulfillV2<'a>>,
+    ctx: Context<'a, StrictFulfillV2<'a>>,
     quote_hash: [u8; 32],
     issued_at: u64,
     amount: u64,
@@ -88,6 +87,7 @@ pub fn strict_fulfill_v2<'a>(
     require!(amount > 0, ErrorCode::AmountCannotBeZero);
     // CORE-2116: reject an empty quote hash so the zero-slot strict marker can't be consumed.
     require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
+    check_recipient(&ctx.accounts.to)?;
 
     // A prior deployment may have used either marker layout. Checking both read-only accounts
     // before the transfer covers payments already made there. The predecessor does not read
@@ -179,7 +179,7 @@ pub struct Fulfill<'info> {
     )]
     pub to_ata: InterfaceAccount<'info, TokenAccount>,
 
-    /// CHECK: The recipient account.
+    /// CHECK: The recipient wallet, validated by `check_recipient`.
     pub to: UncheckedAccount<'info>,
     pub mint: InterfaceAccount<'info, Mint>,
     pub token_program: Interface<'info, TokenInterface>,
@@ -228,7 +228,7 @@ pub struct StrictFulfillV2<'info> {
     )]
     pub to_ata: InterfaceAccount<'info, TokenAccount>,
 
-    /// CHECK: The recipient account.
+    /// CHECK: The recipient wallet, validated by `check_recipient`.
     pub to: UncheckedAccount<'info>,
     pub mint: InterfaceAccount<'info, Mint>,
     pub token_program: Interface<'info, TokenInterface>,

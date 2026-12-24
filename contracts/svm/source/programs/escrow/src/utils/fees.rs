@@ -170,6 +170,20 @@ pub fn rescale_reserved_fee(fee_amount: u64, reserved: u64, deposit_amount: u64)
     u64::try_from(scaled).map_err(|_| ErrorCode::FeeArithmeticFailed.into())
 }
 
+/// The most decimals `compute_fee` can handle, since 10^39 overflows a u128.
+pub const MAX_MINT_DECIMALS: u8 = 38;
+
+/// A 6-decimal fee in token atoms, `None` when it has a remainder or does not fit in a u64.
+fn to_exact_atoms(fee_6: u64, mint_decimals: u8) -> Option<u64> {
+    let scaled = 10u128
+        .checked_pow(mint_decimals as u32)?
+        .checked_mul(fee_6 as u128)?;
+    if scaled % FEE_6_SCALE != 0 {
+        return None;
+    }
+    u64::try_from(scaled / FEE_6_SCALE).ok()
+}
+
 /// Validate mint fee config parameters
 /// `mint_decimals` is required, not optional: a fee expressed in 6-decimal normalized units can
 /// truncate to ZERO atoms on a low-decimal mint, and `compute_fee` would then either lose a
@@ -178,21 +192,18 @@ pub fn rescale_reserved_fee(fee_amount: u64, reserved: u64, deposit_amount: u64)
 /// as "This prevents silent rounding to zero for low-decimal tokens"); this is that guard ported, so
 /// the unrepresentable state cannot be STORED rather than being papered over at compute time.
 ///
-/// The zeroing window is `1 <= fee_6 < 10^(6 - decimals)`, which is empty at 6 decimals and above —
-/// so this rejects nothing on USDC/USDT and is purely a low-decimal guard.
+/// A fee must be a whole number of atoms and fit in `u64` atoms. At 6 decimals every value does.
 pub fn validate_mint_fee_config(
     fee_percentage_6: u64,
     min_fee_6: u64,
     max_fee_6: u64,
     mint_decimals: u8,
 ) -> Result<()> {
-    // If fee_percentage_6 > 0 → require <= 100%
-    if fee_percentage_6 > 0 {
-        require!(
-            fee_percentage_6 <= 100_000_000,
-            ErrorCode::FeePercentageTooHigh
-        );
-    }
+    // compute_fee refuses every deposit whose fee reaches its amount, so 100% can never work.
+    require!(
+        (fee_percentage_6 as u128) < FEE_PERCENTAGE_SCALE,
+        ErrorCode::FeePercentageTooHigh
+    );
 
     // If both min and max set → require min <= max
     if min_fee_6 > 0 && max_fee_6 > 0 {
@@ -204,23 +215,15 @@ pub fn validate_mint_fee_config(
         require!(fee_percentage_6 > 0, ErrorCode::MaxFeeSetButPercentageZero);
     }
 
-    // Representability, mirroring Escrow.setTokenConfig. Same truncating conversion compute_fee
-    // uses, so a config that passes here cannot round to zero atoms there.
-    let decimals_factor = 10u128.pow(mint_decimals as u32);
-    if min_fee_6 > 0 {
-        let min_fee_atoms = (min_fee_6 as u128)
-            .checked_mul(decimals_factor)
-            .ok_or(ErrorCode::FeeArithmeticFailed)?
-            / FEE_6_SCALE;
-        require!(min_fee_atoms > 0, ErrorCode::MinFeeNotRepresentable);
-    }
-    if max_fee_6 > 0 {
-        let max_fee_atoms = (max_fee_6 as u128)
-            .checked_mul(decimals_factor)
-            .ok_or(ErrorCode::FeeArithmeticFailed)?
-            / FEE_6_SCALE;
-        require!(max_fee_atoms > 0, ErrorCode::MaxFeeNotRepresentable);
-    }
+    // A fee compute_fee would round down or could not narrow to u64 is refused.
+    require!(
+        min_fee_6 == 0 || to_exact_atoms(min_fee_6, mint_decimals).is_some(),
+        ErrorCode::MinFeeNotRepresentable
+    );
+    require!(
+        max_fee_6 == 0 || to_exact_atoms(max_fee_6, mint_decimals).is_some(),
+        ErrorCode::MaxFeeNotRepresentable
+    );
 
     Ok(())
 }
@@ -548,6 +551,44 @@ mod cross_vm_fee_parity_tests {
 
         // The production configs must keep passing: USDC/USDT at 6 decimals, 0.02%, $250 cap.
         assert!(validate_mint_fee_config(20_000, 0, 250_000_000, 6).is_ok());
+    }
+
+    #[test]
+    fn config_refuses_fees_no_deposit_could_pay() {
+        let refused = |fee, min, max, decimals, code: ErrorCode| {
+            assert_eq!(
+                validate_mint_fee_config(fee, min, max, decimals).unwrap_err(),
+                code.into(),
+                "fee {fee} min {min} max {max} decimals {decimals}"
+            );
+        };
+        assert!(validate_mint_fee_config(99_999_999, 0, 0, 6).is_ok());
+        refused(100_000_000, 0, 0, 6, ErrorCode::FeePercentageTooHigh);
+        refused(
+            100_000_000,
+            0,
+            1_000_000,
+            6,
+            ErrorCode::FeePercentageTooHigh,
+        );
+
+        // A remainder in atoms.
+        assert!(validate_mint_fee_config(20_000, 1_990_000, 2_000_000, 2).is_ok());
+        refused(0, 1_999_999, 0, 0, ErrorCode::MinFeeNotRepresentable);
+        refused(20_000, 0, 1_999_999, 2, ErrorCode::MaxFeeNotRepresentable);
+
+        // Above u64 atoms, then above u128 before scaling.
+        assert!(validate_mint_fee_config(0, 18_446_744, 0, 18).is_ok());
+        refused(0, 18_446_745, 0, 18, ErrorCode::MinFeeNotRepresentable);
+        refused(20_000, 0, 18_446_745, 18, ErrorCode::MaxFeeNotRepresentable);
+        refused(
+            0,
+            u64::MAX,
+            0,
+            MAX_MINT_DECIMALS,
+            ErrorCode::MinFeeNotRepresentable,
+        );
+        assert!(10u128.checked_pow(MAX_MINT_DECIMALS as u32 + 1).is_none());
     }
 
     #[test]

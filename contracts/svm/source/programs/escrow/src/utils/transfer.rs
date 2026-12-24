@@ -34,10 +34,8 @@ pub fn transfer_checked<'a>(
     .map_err(Into::into)
 }
 
-/// Refuses a signer in `remaining_accounts` other than the transfer authority. Token-2022 hands a hook
-/// every account its extra-account list names with the list's flags, and strips the signer flag only
-/// from the source, mint, destination and authority. A hook naming the fee payer would otherwise get
-/// the payer's signature, since a transaction marks its fee payer a signer whatever the client sets.
+/// Refuses a signer in `remaining_accounts` other than the transfer authority. The transfer helper
+/// already clears the signer flag of every hook account, so this is a second barrier.
 fn require_no_hook_signer(remaining_accounts: &[AccountInfo], authority: &Pubkey) -> Result<()> {
     require!(
         remaining_accounts
@@ -61,7 +59,7 @@ mod tests {
             .zip(lamports.iter_mut())
             .zip(data.iter_mut())
             .map(|(((key, is_signer), lamports), data)| {
-                AccountInfo::new(key, *is_signer, true, lamports, data, &owner, false, 0)
+                AccountInfo::new(key, *is_signer, true, lamports, data, &owner, false)
             })
             .collect();
         require_no_hook_signer(&infos, authority)

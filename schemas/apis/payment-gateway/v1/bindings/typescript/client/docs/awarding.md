@@ -323,7 +323,8 @@ same award again, or, once its `award_deadline` has passed, continue as below.
 #### If the quote expires after you fund
 
 If you have not awarded it, the deposit can pay another open quote of the same quote request only if
-its `source_amount` is the same. Otherwise take the deposit back from the payer's account with the
+its `source_amount` is the same and the quote request's `fulfillment_deadline` has not passed.
+Otherwise take the deposit back from the payer's account with the
 escrow's `refundUnreserved`, then open a new quote request with a new `depositNonce`, as
 [Getting the deposit back](../README.md#funding-the-deposit-yourself) shows. Nothing returns it on
 its own. A refund races a settler's reservation, and whichever lands first wins.

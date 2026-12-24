@@ -331,7 +331,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -597,7 +597,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -931,7 +931,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -1003,6 +1003,12 @@ export type Escrow = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "treasurer",
+          "docs": [
+            "The wallet that receives fees."
+          ]
         }
       ],
       "args": [
@@ -1012,10 +1018,6 @@ export type Escrow = {
         },
         {
           "name": "tokenConfigAuthority",
-          "type": "pubkey"
-        },
-        {
-          "name": "treasurer",
           "type": "pubkey"
         },
         {
@@ -1165,7 +1167,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -1244,7 +1246,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1413,7 +1415,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1726,12 +1728,12 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.authority",
+                "path": "escrowDelegate.authority",
                 "account": "escrowDelegate"
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -1776,7 +1778,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "deposit.deposit_hash",
+                "path": "deposit.depositHash",
                 "account": "depositInfo"
               }
             ]
@@ -1865,6 +1867,12 @@ export type Escrow = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "recipientWallet",
+          "docs": [
+            "The wallet the `recipient` argument names, so the handler can refuse one that cannot be paid."
+          ]
         }
       ],
       "args": [
@@ -1957,12 +1965,12 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.authority",
+                "path": "escrowDelegate.authority",
                 "account": "escrowDelegate"
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ]
@@ -1999,7 +2007,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "escrow_delegate.allowed_mint",
+                "path": "escrowDelegate.allowedMint",
                 "account": "escrowDelegate"
               }
             ],
@@ -2183,7 +2191,7 @@ export type Escrow = {
               },
               {
                 "kind": "account",
-                "path": "mint_fee_config.mint",
+                "path": "mintFeeConfig.mint",
                 "account": "mintFeeConfig"
               }
             ]
@@ -2358,14 +2366,15 @@ export type Escrow = {
               }
             ]
           }
-        }
-      ],
-      "args": [
+        },
         {
           "name": "newTreasurer",
-          "type": "pubkey"
+          "docs": [
+            "The wallet that will receive fees."
+          ]
         }
-      ]
+      ],
+      "args": []
     },
     {
       "name": "unpause",
@@ -2915,7 +2924,7 @@ export type Escrow = {
     {
       "code": 6028,
       "name": "feePercentageTooHigh",
-      "msg": "Fee percentage exceeds 100%"
+      "msg": "Fee percentage must be below 100%"
     },
     {
       "code": 6029,
@@ -3056,6 +3065,21 @@ export type Escrow = {
       "code": 6056,
       "name": "noPendingAdminTransfer",
       "msg": "No admin transfer is pending"
+    },
+    {
+      "code": 6057,
+      "name": "invalidPayoutWallet",
+      "msg": "The payout account must be a wallet, not a program account, token account or mint"
+    },
+    {
+      "code": 6058,
+      "name": "invalidClusterId",
+      "msg": "The cluster id must be mainnet, devnet, testnet or localnet"
+    },
+    {
+      "code": 6059,
+      "name": "mintDecimalsTooHigh",
+      "msg": "Mints with more than 38 decimals are not allowed"
     }
   ],
   "types": [
@@ -3386,7 +3410,7 @@ export type Escrow = {
           {
             "name": "feePercentage6",
             "docs": [
-              "Fee percentage scaled by 1e6 (1_000_000 = 1%, max 100_000_000 = 100%)"
+              "Fee percentage scaled by 1e6 (1_000_000 = 1%, must be below 100_000_000 = 100%)"
             ],
             "type": "u64"
           },
