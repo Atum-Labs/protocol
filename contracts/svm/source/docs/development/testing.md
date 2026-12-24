@@ -27,6 +27,7 @@
 | `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
+| `20_pda_init_check.ts`             | Admin scripts: pre-funded PDAs     | 4     |
 
 ## Running Tests
 
