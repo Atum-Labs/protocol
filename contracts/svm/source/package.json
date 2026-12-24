@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "format": "prettier --write .",
     "build": "anchor build",
-    "test": "anchor test",
+    "test": "anchor test --validator legacy",
     "deploy:local": "ts-node scripts/deploy-local.ts",
     "deploy": "ts-node scripts/deploy.ts",
     "rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",

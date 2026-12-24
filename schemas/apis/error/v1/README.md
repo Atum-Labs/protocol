@@ -78,7 +78,7 @@ Prefixes also group by the subsystem that failed:
 Suffixes group by outcome, so read them as `*_SUFFIX` rather than `SUFFIX_*`:
 
 - **`*_UNAVAILABLE`** (5) - a dependency is down (e.g. `SERVICE_UNAVAILABLE`)
-- **`*_EXPIRED`** (6) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
+- **`*_EXPIRED`** (7) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
 - **`*_NOT_FOUND`** (7) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
 - **`*_TIMEOUT`** (2) - `COUNTERPARTY_TIMEOUT`, `VERIFICATION_TIMEOUT`
 - **`*_MISMATCH`** (8) - e.g. `IDEMPOTENCY_TERMS_MISMATCH`, `AMOUNT_MISMATCH`, `PERMIT_AMOUNT_MISMATCH`, `SESSION_SIGNER_MISMATCH`
@@ -157,10 +157,15 @@ depends on whether the payer funded under this quote request:
   same award again.
 - **Already funded a different amount, or took the deposit back:** do not fund
   again. The escrow takes one deposit per payer and `deposit_nonce`, so a second
-  one reverts with `NonceAlreadyUsed`. If another open quote of this quote request
-  has exactly the `source_amount` you funded, award that quote. Otherwise take the
-  deposit back with `refundUnreserved` (if you have not yet) and open a new quote
-  request with a new `deposit_nonce`.
+  one reverts with `NonceAlreadyUsed`. Check the quote request's status first: if a
+  quote was awarded, that award may hold the deposit. If none was and another open
+  quote of this quote request has exactly the `source_amount` you funded, award that
+  quote. Otherwise take the deposit back with `refundUnreserved` (if you have not
+  yet) and open a new quote request with a new `deposit_nonce`.
+- **Mined, but the answer stays the same:** the deposit does not match the award, for
+  example because it was made with another `deposit_nonce`. Do not fund again. Check
+  the quote request's status, and if no quote was awarded, take the deposit back with
+  `refundUnreserved` and open a new quote request with a new `deposit_nonce`.
 
 ### Limit refusals
 

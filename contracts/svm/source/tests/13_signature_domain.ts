@@ -31,6 +31,7 @@ import {
   destinationHash,
   depositComputeBudgetIx,
 } from "./helpers";
+import { assertClusterLabel } from "../scripts/solana-admin-utils";
 import { createTransferInstruction } from "@solana/spl-token";
 import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 
@@ -210,6 +211,7 @@ describe("13. Signature Domain", () => {
     const builder = escrowProgram.methods
       .reserve(recipient, Array.from(quoteHashFor(fixture.depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipient,
         deposit: fixture.deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -445,5 +447,21 @@ describe("13. Signature Domain", () => {
     );
 
     await expectRefundResult(fixture, wrongMessage, "InvalidMessage");
+  });
+
+  it("13.8 refuses a cluster label that does not match the genesis hash", () => {
+    const mainnet = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    const unknown = PublicKey.default.toBase58();
+    assertClusterLabel("mainnet", mainnet);
+    assertClusterLabel("localnet", unknown);
+    for (const [label, genesisHash] of [
+      ["devnet", mainnet],
+      ["mainnet-beta", mainnet],
+      ["mainnet", unknown],
+    ] as const) {
+      expect(() => assertClusterLabel(label, genesisHash)).to.throw(
+        "ESCROW_CLUSTER_ID"
+      );
+    }
   });
 });

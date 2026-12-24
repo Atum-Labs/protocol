@@ -19,7 +19,7 @@ git clone git@github.com:Atum-Labs/solana-escrow.git
 cd solana-escrow
 yarn install
 anchor build
-anchor test
+anchor test --validator legacy
 ```
 
 All tests passing confirms a successful setup.

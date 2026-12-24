@@ -12,19 +12,19 @@
 
 | Suite                              | Description                        | Tests |
 | ---------------------------------- | ---------------------------------- | ----- |
-| `01_protocol_setup.ts`             | Protocol initialization            | 3     |
+| `01_protocol_setup.ts`             | Protocol initialization            | 4     |
 | `02_delegate_lifecycle.ts`         | Delegate create/revoke/renounce    | 18    |
 | `03_deposit_lifecycle.ts`          | Deposit → reserve → release/refund | 11    |
 | `04_post_deposit_flows.ts`         | Post-deposit state transitions     | 15    |
-| `05_fulfillment_proxy_protocol.ts` | Fulfillment proxy protocol RBAC    | 8     |
-| `06_fulfillment_proxy.ts`          | Fulfillment proxy integration      | 32    |
+| `05_fulfillment_proxy_protocol.ts` | Fulfillment proxy protocol RBAC    | 10    |
+| `06_fulfillment_proxy.ts`          | Fulfillment proxy integration      | 40    |
 | `07_edge_cases.ts`                 | Edge case handling                 | 21    |
 | `08_replay_protection.ts`          | Replay protection algorithm        | 11    |
 | `09_pda_interactions.ts`           | PDA account interactions           | 9     |
-| `10_protocol_fees.ts`              | Fee calculation + settlement       | 14    |
-| `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 17    |
-| `12_token2022_integration.ts`      | Token-2022 support                 | 23    |
-| `13_signature_domain.ts`           | Signature-domain hardening         | 7     |
+| `10_protocol_fees.ts`              | Fee calculation + settlement       | 16    |
+| `11_protocol_pause_rbac.ts`        | Pause + RBAC flows                 | 18    |
+| `12_token2022_integration.ts`      | Token-2022 support                 | 28    |
+| `13_signature_domain.ts`           | Signature-domain hardening         | 8     |
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
 
@@ -32,15 +32,15 @@
 
 ```bash
 # Full suite
-anchor test
+anchor test --validator legacy
 
 # Skip build (faster)
-anchor test --skip-build
+anchor test --validator legacy --skip-build
 
 # Specific file: edit Anchor.toml
 [scripts]
 test = "pnpm ts-mocha -p ./tsconfig.json -t 1000000 tests/**/06*.ts"
-# Then: anchor test --skip-build
+# Then: anchor test --validator legacy --skip-build
 # Revert Anchor.toml when done
 
 # Direct execution (without anchor test)
@@ -82,11 +82,12 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 
 ## Test Coverage
 
-### 1. Protocol Setup (3 tests)
+### 1. Protocol Setup (4 tests)
 
 | Test | Description                                                                                     |
 | ---- | ----------------------------------------------------------------------------------------------- |
 | 1.1  | Reject initialize_protocol by non-upgrade authority                                             |
+| 1.1b | Reject unset roles, an unusable treasurer and an unknown cluster |
 | 1.2  | Initialize ProtocolConfig with correct field values, `cluster_id`, and signature-domain version |
 | 1.3  | Reject duplicate initialization (idempotency)                                                   |
 
@@ -147,12 +148,14 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 4.14 | Release after delegate renounced             |
 | 4.15 | Refund after delegate revoked                |
 
-### 5. Fulfillment Proxy Protocol (8 tests)
+### 5. Fulfillment Proxy Protocol (10 tests)
 
 | Test | Description                                                     |
 | ---- | --------------------------------------------------------------- |
 | 5.1  | Reject initialize_protocol by non-upgrade authority             |
+| 5.1b | Reject unset roles at initialization                            |
 | 5.2  | Initialize fulfillment proxy ProtocolConfig                     |
+| 5.2b | Reject unset roles in the setters                               |
 | 5.3  | Reject duplicate initialization                                 |
 | 5.4  | Pause by pauser or default_admin, unpause by default_admin only |
 | 5.5  | Rotate pauser while paused (recovery)                           |
@@ -160,15 +163,16 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 5.7  | Reject set_default_admin_delay_seconds by non-admin             |
 | 5.8  | Reject begin_default_admin_transfer by non-admin                |
 
-### 6. Fulfillment Proxy (32 tests)
+### 6. Fulfillment Proxy (40 tests)
 
 | Group           | Coverage focus                                                                   |
 | --------------- | -------------------------------------------------------------------------------- |
 | `6.1`-`6.4`     | Core fulfill/strict flows, deadline checks, account validation, payer behavior   |
 | `6.5.*`         | Strict fulfillment suite (marker, temporal guards, event assertions)             |
 | `6.6.1`-`6.6.6` | Non-strict compatibility + pause/admin controls, nomination cancel and delay raise |
-| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, and refusal of a signing hook account other than the settler |
+| `6.7.*`         | Token-2022 TransferHook forwarding for `fulfill` and `strict_fulfill_v2`, hook lists of 15 accounts, a mint with `PermissionedBurn`, and a signing fee payer never reaching the hook as a signer |
 | `6.8.*`         | Token-2022 TransferFee: short credit rejected, zero fee credits exactly          |
+| `6.9.*`         | Refused recipients and a zero quote hash, for both fulfill instructions          |
 
 #### 6.5 Strict Fulfillment Coverage (Required)
 
@@ -240,7 +244,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 9.8  | Init PDA recipient ATA with distinct payer                |
 | 9.9  | Init authority ATA in create_delegate with distinct payer |
 
-### 10. Protocol Fees (14 tests)
+### 10. Protocol Fees (16 tests)
 
 | Test  | Description                                      |
 | ----- | ------------------------------------------------ |
@@ -254,12 +258,14 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 10.8  | Refund charges no fee                            |
 | 10.9  | Reject FeeExceedsAmount at deposit               |
 | 10.10 | Atomic fallback for tiny amounts                 |
-| 10.11 | Reject fee_percentage_6 > 100%                   |
+| 10.11 | Reject fee_percentage_6 of 100%                  |
+| 10.11b | Reject fees with a remainder in atoms or above u64 atoms |
+| 10.11c | Reject a mint with 39 decimals |
 | 10.12 | Reject min_fee_6 > max_fee_6                     |
 | 10.13 | Reject max_fee_6 > 0 without percentage          |
 | 10.14 | Reject create_delegate when mint not allowlisted |
 
-### 11. Protocol Pause + RBAC (17 tests)
+### 11. Protocol Pause + RBAC (18 tests)
 
 | Test   | Description                                 |
 | ------ | ------------------------------------------- |
@@ -275,13 +281,14 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 11.10  | Mint config allowed while paused            |
 | 11.11  | Pauser rotation while paused                |
 | 11.12  | Pauser rotation while unpaused              |
+| 11.12b | Reject unset roles and a treasurer that cannot spend |
 | 11.13  | Admin transfer while paused (delay=0)       |
 | 11.13b | Reject premature admin transfer (delay > 0) |
 | 11.13c | Cancel drops a pending admin nomination     |
 | 11.13d | Raising the delay drops a pending nomination |
 | 11.14  | Unauthorized role/config changes rejected   |
 
-### 12. Token-2022 Integration (23 tests)
+### 12. Token-2022 Integration (28 tests)
 
 | Test  | Description                                                          |
 | ----- | -------------------------------------------------------------------- |
@@ -305,8 +312,12 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 12.17 | Revoke closes the record of a frozen account, classic and Token-2022 |
 | 12.18 | Revoke refuses the token program that does not own the mint          |
 | 12.19 | Revoke closes the record after the mint is closed                    |
+| 12.20 | Release with fee and surplus, hook lists 8 fixed or derived accounts |
+| 12.21 | Refund after the hook list grows to 15 accounts                      |
+| 12.22 | Deposit when the hook list flags an account that does not sign       |
+| 12.23 | Release when the recipient is the treasurer                          |
 
-### 13. Signature Domain (7 tests)
+### 13. Signature Domain (8 tests)
 
 | Test | Description                                      |
 | ---- | ------------------------------------------------ |
@@ -317,6 +328,7 @@ npx ts-mocha -p tsconfig.json -t 1000000 tests/08_replay_protection.ts
 | 13.5 | Reject reserve signature with wrong `cluster_id` |
 | 13.6 | Reject release signature with wrong version byte |
 | 13.7 | Reject refund signature with wrong `program_id`  |
+| 13.8 | Refuse a label that does not match the genesis hash |
 
 ### 16. Signed Text Forms (11 tests)
 
@@ -353,9 +365,9 @@ differ from the chain are `mint_authority` (bytes 0..36), rewritten to a key der
 extension are untouched. `rentEpoch` is written as 0 because JSON cannot carry mainnet's `u64::MAX`.
 The suite needs no network, so it runs in CI with the rest of `anchor test`.
 
-The local validator runs its bundled Token-2022 program (v7.0.0 in Solana 2.3.0), not the mainnet
-deployment (v11.0.0). The suite proves the program works with the real mint state, not against the
-mainnet Token-2022 binary.
+The local validator runs the mainnet Token-2022 program, not the one bundled with Solana (10.0.0 in
+4.4.2). `Anchor.toml` loads it from `tests/fixtures/programs/mainnet_token_2022.so` and records its
+slot and sha256. To refresh it, dump the program from mainnet, trim the trailing zeros and update both.
 
 **Refreshing.** `pnpm fixtures:real-mints [--mainnet-rpc <url>] [--devnet-rpc <url>] [--only <name,...>]`
 rewrites every fixture, or only the named rows. It fails, writing nothing for that row, when a mint is

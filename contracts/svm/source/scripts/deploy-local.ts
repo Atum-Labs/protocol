@@ -28,9 +28,6 @@ const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 const ARTIFACT_FILENAME = path.join(REPO_ROOT, "deployment-addresses.json");
 const KEYPAIR_DIRECTORY = path.join(REPO_ROOT, ".keys");
-const LOADER_V4_PROGRAM_ID = new PublicKey(
-  "LoaderV411111111111111111111111111111111111"
-);
 const UPGRADEABLE_LOADER_PROGRAM_ID = new PublicKey(
   "BPFLoaderUpgradeab1e11111111111111111111111"
 );
@@ -57,6 +54,11 @@ const DEPLOYED_PROGRAMS = [
 // programs/escrow/src/state.rs and the Go/TS encoders. Deriving it from the IDL would
 // remove the drift -- see the comment in deploy-local.ts.
 const ESCROW_SIGNATURE_DOMAIN_VERSION = 5;
+// The proxy needs a predecessor. Start the validator with the two predecessor accounts in
+// tests/fixtures, see docs/operations/deployment.md.
+const LOCAL_PREDECESSOR_PROXY = new PublicKey(
+  "DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd"
+);
 const ESCROW_LOCAL_CLUSTER_ID = fixedSizeUtf8Bytes("localnet", 32);
 
 async function main(): Promise<void> {
@@ -97,7 +99,7 @@ async function main(): Promise<void> {
     ensureCanonicalProgramKeypairs(programIds);
     runCommand("anchor", ["build"], anchorEnv, "anchor build");
     ensureCanonicalProgramKeypairs(programIds);
-    await deployProgramsV4(
+    await deployPrograms(
       connection,
       anchorEnv,
       rpcUrl,
@@ -116,7 +118,7 @@ async function main(): Promise<void> {
     runCommand("anchor", ["keys", "sync"], anchorEnv, "anchor keys sync");
     runCommand("anchor", ["build"], anchorEnv, "anchor build (post keys sync)");
     programIds = readProgramIds();
-    await deployProgramsV4(
+    await deployPrograms(
       connection,
       anchorEnv,
       rpcUrl,
@@ -332,7 +334,7 @@ function ensureCanonicalProgramKeypairs(programIds: LocalnetProgramIds): void {
   }
 }
 
-async function deployProgramsV4(
+async function deployPrograms(
   connection: Connection,
   env: NodeJS.ProcessEnv,
   rpcUrl: string,
@@ -379,47 +381,10 @@ async function deployProgramsV4(
       "confirmed"
     );
 
-    if (!existingProgram) {
-      runCommand(
-        "solana",
-        [
-          "program-v4",
-          "deploy",
-          "--url",
-          rpcUrl,
-          "--keypair",
-          anchorWalletPath,
-          "--program-keypair",
-          programKeypairPath,
-          programBinaryPath,
-        ],
-        env,
-        `solana program-v4 deploy ${program.fileBase} (new)`
-      );
-      continue;
-    }
-
-    if (existingProgram.owner.equals(LOADER_V4_PROGRAM_ID)) {
-      runCommand(
-        "solana",
-        [
-          "program-v4",
-          "deploy",
-          "--url",
-          rpcUrl,
-          "--keypair",
-          anchorWalletPath,
-          "--program-id",
-          expectedAddress,
-          programBinaryPath,
-        ],
-        env,
-        `solana program-v4 deploy ${program.fileBase} (redeploy-v4)`
-      );
-      continue;
-    }
-
-    if (existingProgram.owner.equals(UPGRADEABLE_LOADER_PROGRAM_ID)) {
+    if (
+      !existingProgram ||
+      existingProgram.owner.equals(UPGRADEABLE_LOADER_PROGRAM_ID)
+    ) {
       runCommand(
         "solana",
         [
@@ -434,7 +399,7 @@ async function deployProgramsV4(
           programBinaryPath,
         ],
         env,
-        `solana program deploy ${program.fileBase} (redeploy-legacy-loader)`
+        `solana program deploy ${program.fileBase}`
       );
       continue;
     }
@@ -444,7 +409,7 @@ async function deployProgramsV4(
         `Unsupported program owner for ${
           program.fileBase
         }: ${existingProgram.owner.toBase58()}`,
-        `Expected ${LOADER_V4_PROGRAM_ID.toBase58()} or ${UPGRADEABLE_LOADER_PROGRAM_ID.toBase58()}.`,
+        `Expected ${UPGRADEABLE_LOADER_PROGRAM_ID.toBase58()}.`,
       ].join("\n")
     );
   }
@@ -529,10 +494,6 @@ async function getProgramDataAddress(
   if (!programAccount) {
     throw new Error(`Program account not found: ${programId.toBase58()}`);
   }
-  if (programAccount.owner.equals(LOADER_V4_PROGRAM_ID)) {
-    // Loader-v4 stores metadata and code in the program account itself.
-    return programId;
-  }
   const [programData] = PublicKey.findProgramAddressSync(
     [programId.toBuffer()],
     new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111")
@@ -583,7 +544,6 @@ async function initializeProtocols(
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // token_config_authority
-        authority.publicKey, // treasurer
         authority.publicKey, // pauser
         Array.from(ESCROW_LOCAL_CLUSTER_ID), // cluster_id
         0 // default_admin_delay_seconds
@@ -594,6 +554,7 @@ async function initializeProtocols(
         program: escrowProgramId,
         programData,
         systemProgram: SystemProgram.programId,
+        treasurer: authority.publicKey,
       })
       .rpc();
     console.log("Escrow protocol config initialized.");
@@ -633,14 +594,18 @@ async function initializeProtocols(
   const fpConfigInfo = await connection.getAccountInfo(fpConfig);
   if (fpConfigInfo === null) {
     console.log("Initializing FulfillmentProxy protocol config...");
+    if (!(await connection.getAccountInfo(LOCAL_PREDECESSOR_PROXY))) {
+      throw new Error(
+        "The validator has no predecessor proxy. Start it as docs/operations/deployment.md shows."
+      );
+    }
     const fpProgram = new Program<FulfillmentProxy>(fpIdl, provider);
     const programData = await getProgramDataAddress(connection, fpProgramId);
     await fpProgram.methods
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // pauser
-        0, // default_admin_delay_seconds
-        Keypair.generate().publicKey // This local deployment has no predecessor.
+        0 // default_admin_delay_seconds
       )
       .accountsPartial({
         authority: authority.publicKey,
@@ -648,6 +613,8 @@ async function initializeProtocols(
         program: fpProgramId,
         programData,
         systemProgram: SystemProgram.programId,
+        predecessorProxy: LOCAL_PREDECESSOR_PROXY,
+        predecessorConfig: getProtocolConfigAddress(LOCAL_PREDECESSOR_PROXY),
       })
       .rpc();
     console.log("FulfillmentProxy protocol config initialized.");

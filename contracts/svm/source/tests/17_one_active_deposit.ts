@@ -188,7 +188,12 @@ describe("17. One use per reserver and quote hash", () => {
     return { deposit, depositHash, escrowAta, reserver };
   }
 
-  function reserveCall(d: Opened, quoteHash: Buffer, recipient: PublicKey) {
+  function reserveCall(
+    d: Opened,
+    quoteHash: Buffer,
+    recipient: PublicKey,
+    recipientWallet = recipient
+  ) {
     return createMessage("reserve", [
       recipient.toBuffer(),
       d.depositHash,
@@ -198,6 +203,7 @@ describe("17. One use per reserver and quote hash", () => {
       escrowProgram.methods
         .reserve(recipient, Array.from(quoteHash), DEPOSIT_AMOUNT)
         .accountsPartial({
+          recipientWallet,
           deposit: d.deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -371,5 +377,30 @@ describe("17. One use per reserver and quote hash", () => {
     const d = await openDeposit(reserverA);
     await reserveCall(d, q, Keypair.generate().publicKey);
     await refund(d, q);
+  });
+
+  it("17.7. Reserve refuses a recipient that cannot be paid", async () => {
+    const q = quote("17.8");
+    const d = await openDeposit(reserverA);
+    const other = await openDeposit(reserverB);
+    await expectCode(reserveCall(d, q, PublicKey.default), "RoleAccountNotSet");
+    for (const recipient of [
+      d.deposit,
+      other.deposit,
+      protocolConfig,
+      authorityAta,
+      mint,
+    ]) {
+      await expectCode(reserveCall(d, q, recipient), "InvalidPayoutWallet");
+    }
+
+    const wallet = Keypair.generate().publicKey;
+    await expectCode(
+      reserveCall(d, q, wallet, Keypair.generate().publicKey),
+      "InvalidPublicKey"
+    );
+    await reserveCall(d, q, wallet);
+    await refund(d, q);
+    await refund(other, Buffer.alloc(32, 0));
   });
 });
