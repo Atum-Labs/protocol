@@ -26,7 +26,7 @@ func TestDirectDepositNotFound_IsACataloguedCode(t *testing.T) {
 }
 
 func TestDirectDepositNotFound_IsAPublic409ThatKeepsTheRequestID(t *testing.T) {
-	const detail = "deposit-validity: deposit_missing"
+	const detail = "deposit check: deposit_missing"
 
 	pub := New(CodeDirectDepositNotFound, detail, "req_direct_1", SchemaJsonDomainPAYMENTGATEWAY, nil).ToErrorResponse()
 
@@ -51,22 +51,16 @@ func TestDirectDepositNotFound_IsAPublic409ThatKeepsTheRequestID(t *testing.T) {
 	}
 }
 
-// The payer is told that nothing happened and to fund the deposit only if it has not yet, never to take a
-// deposit back: a deposit that is there after all still pays this award, and a second deposit under the
-// same deposit_nonce reverts, so "fund" alone would loop a payer that already funded another amount.
-func TestDirectDepositNotFound_MessageSaysNothingHappenedAndToFundOnlyOnce(t *testing.T) {
-	msg := strings.ToLower(catalog.Entries[directDepositNotFound].PublicMessage)
-	for _, want := range []string{
-		"nothing was awarded or charged",
-		"if you have not funded it yet, fund the deposit",
-		"do not fund again",
-	} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("public_message does not say %q: %q", want, msg)
-		}
-	}
-	if strings.Contains(msg, "take back") || strings.Contains(msg, "refund") {
-		t.Errorf("public_message tells the payer to take the deposit back, which this code must not do: %q", msg)
+// The refund is offered only once waiting cannot help, because a deposit that is not mined yet still
+// pays this award, and only if no quote was awarded, because that award may hold the deposit.
+func TestDirectDepositNotFound_MessageSaysWhenToTakeTheDepositBack(t *testing.T) {
+	const want = "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not " +
+		"funded it, fund the quote's exact source_amount. Do not fund twice: send the award again once your deposit " +
+		"is mined. If this persists, check the quote request's status: if no quote was awarded, take the deposit back " +
+		"with refundUnreserved, or, if you funded another amount, award an open quote with that source_amount. If you " +
+		"took it back, open a new quote request with a new deposit_nonce."
+	if got := catalog.Entries[directDepositNotFound].PublicMessage; got != want {
+		t.Errorf("public_message = %q, want %q", got, want)
 	}
 }
 

@@ -12,10 +12,10 @@ import { getChainAdapter } from '../chain-adapters';
 import type { ChainDefaults } from '../chain-adapters/types';
 import { EXIT_ERROR } from './payment-outcome';
 import {
-  OPEN_NEW_QUOTE_REQUEST,
   alreadyAwardedMessage,
   assertSelfSelected,
   awardableQuotes,
+  expiredAdvice,
   payQuote,
   pickQuote,
   quoteHeader,
@@ -252,7 +252,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)` +
         batchError +
         leftOut.map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`).join('') +
-        (expired ? `\n${OPEN_NEW_QUOTE_REQUEST}` : ''),
+        (expired ? `\n${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
     );
   };
 
@@ -308,7 +308,9 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       terminal.write('');
       const picked = await pickQuote(terminal, awardable, now, tokens);
       if (!picked.quote) {
-        terminal.write(picked.expired ? OPEN_NEW_QUOTE_REQUEST : 'Nothing signed.');
+        terminal.write(
+          picked.expired ? expiredAdvice(quoteRequestId, quoteRequest) : 'Nothing signed.',
+        );
         return EXIT_ERROR;
       }
       quote = picked.quote;

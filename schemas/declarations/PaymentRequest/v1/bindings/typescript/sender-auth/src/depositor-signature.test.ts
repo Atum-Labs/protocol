@@ -110,7 +110,7 @@ describe('the signature length bound', () => {
   const base = vectors.find((v) => v.name === 'contract-magic-verified')!;
   const atBound = '0x' + 'ab'.repeat((fixture.signatureMaxLength - 2) / 2);
 
-  it("is the veri-fill route's maxLength", () => {
+  it('is 65536 characters', () => {
     expect(fixture.signatureMaxLength).toBe(65536);
     expect(base).toBeDefined();
   });

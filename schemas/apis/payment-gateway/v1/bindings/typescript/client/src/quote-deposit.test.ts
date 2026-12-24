@@ -399,9 +399,10 @@ describe('prepareQuoteDeposit', () => {
   it('returns no deposit once the award_deadline has passed', async () => {
     const quoteRequest = await client.prepareQuoteRequest(terms());
     const expired = quote(quoteRequest, { awardWithinSeconds: -1 });
+    // Nothing is funded yet, so the refusal has no deposit to talk about.
     await expect(
       client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: expired })),
-    ).rejects.toThrow(/award_deadline .* has passed/);
+    ).rejects.toThrow(/award_deadline \S+ has passed$/);
   });
 
   it('returns no deposit for a quote already awarded, before or after its award_deadline', async () => {
@@ -470,7 +471,7 @@ describe('prepareQuoteDeposit', () => {
       const now = () => (gateway.requests.length > sent ? deadline : deadline - 1);
       await expect(
         client.prepareQuoteDeposit(depositParams(quoteRequest, { quote: chosen, now })),
-      ).rejects.toThrow(new RegExp(`${name} .* has passed`));
+      ).rejects.toThrow(new RegExp(`${name} \\S+ has passed$`));
       expect(gateway.requests).toHaveLength(sent + 1);
     },
   );
@@ -616,6 +617,42 @@ describe('awardQuote for a direct deposit', () => {
     expect(awards()).toHaveLength(0);
   });
 
+  it.each([
+    ['with its depositId', true],
+    ['without a depositId', false],
+  ])(
+    'tells a payer that may have funded what to do when the quote has expired, %s',
+    async (_label, passDepositId) => {
+      const quoteRequest = await client.prepareQuoteRequest(terms());
+      const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+      const expired = quote(quoteRequest, { awardWithinSeconds: -1 });
+      const deadline = expired.fulfillment_quote.award_deadline as string;
+      const sent = gateway.requests.length;
+      const sign = jest.fn();
+
+      await expect(
+        client.awardQuote(
+          awardParams(quoteRequest, {
+            quote: expired,
+            selectorSigner: { sign },
+            ...(passDepositId ? { depositId: deposit.depositId } : {}),
+          }),
+        ),
+      ).rejects.toThrow(
+        new Error(
+          `payment-gateway-client: the quote's award_deadline ${deadline} has passed. ` +
+            'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a ' +
+            'quote carries awarded_payment_id, retry the award with that quote and the same ' +
+            'requestId; if none does, award another open quote with the source_amount you funded, ' +
+            "if the quote request's fulfillment_deadline has not passed, or take the deposit back " +
+            'with refundUnreserved. A new quote request needs a new depositNonce',
+        ),
+      );
+      expect(sign).not.toHaveBeenCalled();
+      expect(gateway.requests).toHaveLength(sent);
+    },
+  );
+
   it('replays an awarded quote after its award_deadline', async () => {
     const quoteRequest = await client.prepareQuoteRequest(terms());
     const expired = quote(quoteRequest, { awardWithinSeconds: -1 });
@@ -667,6 +704,10 @@ describe('awardQuote for a direct deposit', () => {
       const unawarded = { ...quote(quoteRequest), awarded_payment_id: null };
       const award = client.awardQuote(awardParams(quoteRequest, { quote: unawarded }));
       await expect(award).rejects.toThrow('do not fund again: read getQuoteRequestStatus');
+      // Another quote of the request would be refused the same way.
+      await expect(award).rejects.toThrow(
+        /if none does, take the deposit back with refundUnreserved$/,
+      );
       await expect(award).rejects.not.toThrow('prepareDirectDepositRequest');
       await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.not.toThrow(
         'do not fund again',
