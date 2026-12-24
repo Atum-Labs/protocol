@@ -28,6 +28,7 @@
 | `15_real_token_compat.ts`          | Real mainnet/devnet mints          | 35    |
 | `16_signed_text_forms.ts`          | Signed text: bare, v1, v0 forms    | 11    |
 | `19_escrow_idl_check.ts`           | On-chain IDL check in admin script | 7     |
+| `20_pda_init_check.ts`             | Admin scripts: pre-funded PDAs     | 4     |
 
 ## Running Tests
 

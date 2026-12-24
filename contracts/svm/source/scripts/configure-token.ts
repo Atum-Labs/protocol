@@ -41,6 +41,7 @@ import {
 import BN from "bn.js";
 import {
   fetchProtocolConfig,
+  isPdaInitialized,
   loadVerifiedProgramInfo,
 } from "./solana-admin-utils.ts";
 import {
@@ -218,8 +219,13 @@ async function main(): Promise<void> {
   }
 
   // Step 1: Allowlist (skip if already exists)
-  const existing = await connection.getAccountInfo(mintFeeConfig);
-  if (existing === null) {
+  const allowed = await isPdaInitialized(
+    connection,
+    mintFeeConfig,
+    program.programId,
+    "MintFeeConfig"
+  );
+  if (!allowed) {
     console.log("[1/2] Allowlisting mint...");
     const allowMintArgs = pinsDelegate
       ? [permanentDelegate ?? PublicKey.default]
