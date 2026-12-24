@@ -40,10 +40,16 @@ import {
   fetchProtocolConfig,
   loadVerifiedProgramInfo,
 } from "./solana-admin-utils.ts";
+import {
+  assertEscrowIdlMatchesRepo,
+  escrowVersion,
+  readRepoEscrowIdl,
+} from "./escrow-idl-check.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
+const SVM_ROOT = path.resolve(REPO_ROOT, "..");
 
 interface Args {
   rpcUrl: string;
@@ -137,13 +143,21 @@ async function main(): Promise<void> {
     repoRoot: REPO_ROOT,
     programName: "escrow",
   });
-  // The deployed program's IDL, so the calls and the account layout match what is live.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const program = new Program(escrowInfo.onchainIdl as any, provider);
+  const version = await escrowVersion(
+    connection,
+    SVM_ROOT,
+    escrowInfo.programId
+  );
+  const repoIdl = readRepoEscrowIdl(SVM_ROOT, version);
+  assertEscrowIdlMatchesRepo(escrowInfo.onchainIdl, repoIdl, version);
+  // Built from the repo copy, so nothing signed here comes from the on-chain IDL account.
+  const program = new Program(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    { ...(repoIdl as any), address: escrowInfo.programId.toBase58() },
+    provider
+  );
   // Only a v5 escrow pins a permanent delegate.
-  const pinsDelegate = (
-    escrowInfo.onchainIdl as { instructions: { name: string }[] }
-  ).instructions.some((ix) => ix.name === "pin_mint_permanent_delegate");
+  const pinsDelegate = version === "v5";
   if (permanentDelegate && !pinsDelegate) {
     throw new Error(
       "--permanent-delegate given, but the deployed escrow has no permanent delegate pin"

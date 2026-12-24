@@ -31,6 +31,7 @@
   "include": [
     "scripts/solana-admin-utils.ts",
     "scripts/mint-config.ts",
+    "scripts/escrow-idl-check.ts",
     "scripts/read-state.ts",
     "scripts/transfer-sol.ts",
     "scripts/create-address-lookup-table.ts",

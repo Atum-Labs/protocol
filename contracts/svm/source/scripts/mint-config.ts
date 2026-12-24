@@ -1,6 +1,7 @@
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import BN from "bn.js";
+import { isPdaInitialized } from "./solana-admin-utils.ts";
 
 export interface MintConfigArgs {
   // An Anchor Program built from the escrow's IDL, whose wallet is the token config authority.
@@ -41,10 +42,13 @@ export async function configureMint(args: MintConfigArgs): Promise<string[]> {
     )
     .accountsPartial(accounts);
 
-  const existing = await program.provider.connection.getAccountInfo(
-    mintFeeConfig
+  const allowed = await isPdaInitialized(
+    program.provider.connection,
+    mintFeeConfig,
+    program.programId,
+    "MintFeeConfig"
   );
-  if (existing === null) {
+  if (!allowed) {
     // One transaction, so no deposit can land while the mint is allowed with a zero fee.
     console.log("[1/1] Allowlisting mint and setting fee config...");
     const allowMint = await program.methods

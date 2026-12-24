@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { gunzipSync, inflateSync } from "node:zlib";
 
 import * as anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 
 export type SolanaProgramName = "escrow" | "fulfillment_proxy";
 
@@ -144,6 +146,55 @@ function idlName(idl: unknown): string | undefined {
   return typeof metadata?.name === "string" ? metadata.name : undefined;
 }
 
+const PROGRAM_METADATA_ID = new PublicKey(
+  "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S"
+);
+const METADATA_HEADER_LENGTH = 96;
+
+/** Where Anchor 1.x stores a program's IDL. Only the program's upgrade authority can create it. */
+export function idlMetadataAddress(programId: PublicKey): PublicKey {
+  const seed = Buffer.alloc(16);
+  seed.write("idl");
+  return PublicKey.findProgramAddressSync(
+    [programId.toBuffer(), seed],
+    PROGRAM_METADATA_ID
+  )[0];
+}
+
+/** The IDL in a Program Metadata account, or null when the program has no such account. */
+export async function fetchMetadataIdl(
+  connection: Connection,
+  programId: PublicKey
+): Promise<unknown> {
+  const address = idlMetadataAddress(programId);
+  const account = await connection.getAccountInfo(address, "finalized");
+  if (!account) return null;
+  const { data } = account;
+  const fail = (reason: string) =>
+    new Error(`IDL metadata account ${address.toBase58()} ${reason}`);
+  if (!account.owner.equals(PROGRAM_METADATA_ID)) {
+    throw fail("is not owned by the Program Metadata program");
+  }
+  if (
+    data.length < METADATA_HEADER_LENGTH ||
+    data[0] !== 2 ||
+    !programId.toBuffer().equals(data.subarray(1, 33))
+  ) {
+    throw fail("does not hold metadata of this program");
+  }
+  // Header bytes 83 to 86: encoding, compression, format, data source. 87 to 90: data length.
+  // The format is not checked, since writers may leave it unset.
+  const [encoding, compression, , source] = data.subarray(83, 87);
+  if (encoding !== 1 || source !== 0 || compression! > 2) {
+    throw fail("does not store the IDL as text in the account");
+  }
+  const end = METADATA_HEADER_LENGTH + data.readUInt32LE(87);
+  if (end > data.length) throw fail("is truncated");
+  const packed = data.subarray(METADATA_HEADER_LENGTH, end);
+  const unpack = [(raw: Buffer) => raw, gunzipSync, inflateSync][compression!]!;
+  return JSON.parse(unpack(packed).toString("utf-8"));
+}
+
 async function fetchOnchainIdl(
   connection: Connection,
   programId: PublicKey,
@@ -154,7 +205,10 @@ async function fetchOnchainIdl(
     new anchor.Wallet(Keypair.generate()),
     { commitment: "finalized" }
   );
-  const idl = await anchor.Program.fetchIdl(programId, provider);
+  // The metadata account wins: the older `anchor:idl` account stays behind, frozen, after an upgrade.
+  const idl =
+    (await fetchMetadataIdl(connection, programId)) ??
+    (await anchor.Program.fetchIdl(programId, provider));
   if (!idl) {
     throw new Error(
       `${
@@ -255,6 +309,39 @@ export async function loadVerifiedProgramInfo(args: {
     idl,
     onchainIdl,
   };
+}
+
+/**
+ * Whether the program has created its `accountName` account at this PDA. Anyone can send lamports to
+ * a PDA first, which leaves it System owned and empty, and the program can still create it.
+ */
+export async function isPdaInitialized(
+  connection: Connection,
+  pda: PublicKey,
+  programId: PublicKey,
+  accountName: "ProtocolConfig" | "MintFeeConfig"
+): Promise<boolean> {
+  const account = await connection.getAccountInfo(pda);
+  if (
+    account === null ||
+    (account.owner.equals(SystemProgram.programId) && account.data.length === 0)
+  ) {
+    return false;
+  }
+  const discriminator = createHash("sha256")
+    .update(`account:${accountName}`)
+    .digest()
+    .subarray(0, 8);
+  if (
+    !account.owner.equals(programId) ||
+    !account.data.subarray(0, 8).equals(discriminator)
+  ) {
+    throw new Error(
+      `${pda.toBase58()} is not a ${accountName} of program ${programId.toBase58()}: ` +
+        `owner ${account.owner.toBase58()}, ${account.data.length} bytes`
+    );
+  }
+  return true;
 }
 
 export async function fetchProtocolConfig(

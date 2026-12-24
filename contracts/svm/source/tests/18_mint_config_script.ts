@@ -8,6 +8,7 @@ import {
   expect,
   Keypair,
   PublicKey,
+  SystemProgram,
   TOKEN_2022_PROGRAM_ID,
   createMint,
   ensureProtocolInitialized,
@@ -183,5 +184,29 @@ describe("18. Mint config script", () => {
     expect(sent[0]!.instructions.map((ix) => ix.data.length)).to.deep.equal([
       8, 32,
     ]);
+  });
+
+  it("18.7 allows a mint whose MintFeeConfig was pre-funded, in one transaction with its fees", async () => {
+    const mint = await newMint();
+    // Anyone can send SOL to the address before the program creates the account.
+    await provider.sendAndConfirm(
+      new anchor.web3.Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: admin.publicKey,
+          toPubkey: feeConfig(mint),
+          lamports: await provider.connection.getMinimumBalanceForRentExemption(
+            0
+          ),
+        })
+      )
+    );
+    const before = await provider.connection.getAccountInfo(feeConfig(mint));
+    expect(before!.owner.equals(SystemProgram.programId)).to.equal(true);
+    expect(before!.data.length).to.equal(0);
+
+    expect(await instructionsOf(await configure(mint, 20_000))).to.deep.equal([
+      ["AllowMint", "SetMintFeeConfig"],
+    ]);
+    await expectConfig(mint, 20_000);
   });
 });
