@@ -59,7 +59,8 @@ func TestCatalog_DirectDepositQuoteExpiredMatchesAwardQuoteExpired(t *testing.T)
 	}
 	const want = "The quote has expired. If you funded a deposit, do not fund again. Check the quote request's " +
 		"status: if no quote was awarded, award another open quote whose source_amount is what you " +
-		"funded, or take the deposit back with the escrow's refundUnreserved. A new quote request needs a new deposit_nonce."
+		"funded, if the request's fulfillment_deadline has not passed, or take the deposit back with the " +
+		"escrow's refundUnreserved. A new quote request needs a new deposit_nonce."
 	if direct.PublicMessage != want {
 		t.Errorf("public_message = %q, want %q", direct.PublicMessage, want)
 	}
@@ -70,12 +71,16 @@ func TestCatalog_DirectDepositQuoteExpiredMatchesAwardQuoteExpired(t *testing.T)
 		t.Errorf("got %+v, want every field but the message to be %+v", direct, award)
 	}
 
-	for _, code := range []Code{CodeAwardQuoteExpired, CodeQuoteSelectionFailed} {
-		msg := strings.ToLower(catalog.Entries[string(code)].PublicMessage)
-		for _, phrase := range []string{"fund again", "refund", "deposit"} {
-			if msg == "" || strings.Contains(msg, phrase) {
-				t.Errorf("%s: the message must exist and not say %q: %q", code, phrase, msg)
-			}
+	// The other two entries behind QUOTES_EXPIRED reach payers with no deposit to take back.
+	for code, want := range map[Code]string{
+		CodeAwardQuoteExpired: "The chosen quote's award_deadline has passed, or is too close to award the quote " +
+			"before it does. Award a quote that is still open, or open a new quote request.",
+		CodeQuoteSelectionFailed: "No settlement quote could be selected for this payment. Either the quotes " +
+			"received had expired by the award moment, or none was acceptable. This request_id is spent, so a " +
+			"new attempt needs a new one.",
+	} {
+		if got := catalog.Entries[string(code)].PublicMessage; got != want {
+			t.Errorf("%s: public_message = %q, want %q", code, got, want)
 		}
 	}
 }

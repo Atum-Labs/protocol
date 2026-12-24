@@ -157,10 +157,15 @@ depends on whether the payer funded under this quote request:
   same award again.
 - **Already funded a different amount, or took the deposit back:** do not fund
   again. The escrow takes one deposit per payer and `deposit_nonce`, so a second
-  one reverts with `NonceAlreadyUsed`. If another open quote of this quote request
-  has exactly the `source_amount` you funded, award that quote. Otherwise take the
-  deposit back with `refundUnreserved` (if you have not yet) and open a new quote
-  request with a new `deposit_nonce`.
+  one reverts with `NonceAlreadyUsed`. Check the quote request's status first: if a
+  quote was awarded, that award may hold the deposit. If none was and another open
+  quote of this quote request has exactly the `source_amount` you funded, award that
+  quote. Otherwise take the deposit back with `refundUnreserved` (if you have not
+  yet) and open a new quote request with a new `deposit_nonce`.
+- **Mined, but the answer stays the same:** the deposit does not match the award, for
+  example because it was made with another `deposit_nonce`. Do not fund again. Check
+  the quote request's status, and if no quote was awarded, take the deposit back with
+  `refundUnreserved` and open a new quote request with a new `deposit_nonce`.
 
 ### Limit refusals
 

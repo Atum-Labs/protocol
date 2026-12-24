@@ -69,7 +69,7 @@ const catalogJSON = `{
     },
     "DIRECT_DEPOSIT_NOT_FOUND": {
       "public_code": "DIRECT_DEPOSIT_NOT_FOUND",
-      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not funded it yet, fund the deposit of exactly the chosen quote's source_amount, and send the award once it is mined. If you already funded a deposit for this request, do not fund again: a quote request takes one deposit. If you funded another amount, award an open quote with that source_amount, or take the deposit back with the escrow's refundUnreserved. A new quote request needs a new deposit_nonce.",
+      "public_message": "The escrow holds no deposit for this award yet. Nothing was awarded or charged. If you have not funded it, fund the quote's exact source_amount. Do not fund twice: send the award again once your deposit is mined. If this persists, check the quote request's status: if no quote was awarded, take the deposit back with refundUnreserved, or, if you funded another amount, award an open quote with that source_amount. If you took it back, open a new quote request with a new deposit_nonce.",
       "http_status": 409,
       "docs_slug": "direct-deposit-not-found",
       "retry_classification": "RETRY_AFTER_DELAY",
@@ -603,7 +603,7 @@ const catalogJSON = `{
     },
     "AWARD_DIRECT_DEPOSIT_QUOTE_EXPIRED": {
       "public_code": "QUOTES_EXPIRED",
-      "public_message": "The quote has expired. If you funded a deposit, do not fund again. Check the quote request's status: if no quote was awarded, award another open quote whose source_amount is what you funded, or take the deposit back with the escrow's refundUnreserved. A new quote request needs a new deposit_nonce.",
+      "public_message": "The quote has expired. If you funded a deposit, do not fund again. Check the quote request's status: if no quote was awarded, award another open quote whose source_amount is what you funded, if the request's fulfillment_deadline has not passed, or take the deposit back with the escrow's refundUnreserved. A new quote request needs a new deposit_nonce.",
       "http_status": 422,
       "docs_slug": "quotes-expired",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",

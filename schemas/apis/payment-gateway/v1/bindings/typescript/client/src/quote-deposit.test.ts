@@ -643,8 +643,9 @@ describe('awardQuote for a direct deposit', () => {
           `payment-gateway-client: the quote's award_deadline ${deadline} has passed. ` +
             'If you funded the deposit, do not fund again: read getQuoteRequestStatus, and if a ' +
             'quote carries awarded_payment_id, retry the award with that quote and the same ' +
-            'requestId; if none does, take the deposit back with refundUnreserved. A new quote ' +
-            'request needs a new depositNonce',
+            'requestId; if none does, award another open quote with the source_amount you funded, ' +
+            "if the quote request's fulfillment_deadline has not passed, or take the deposit back " +
+            'with refundUnreserved. A new quote request needs a new depositNonce',
         ),
       );
       expect(sign).not.toHaveBeenCalled();
@@ -703,6 +704,10 @@ describe('awardQuote for a direct deposit', () => {
       const unawarded = { ...quote(quoteRequest), awarded_payment_id: null };
       const award = client.awardQuote(awardParams(quoteRequest, { quote: unawarded }));
       await expect(award).rejects.toThrow('do not fund again: read getQuoteRequestStatus');
+      // Another quote of the request would be refused the same way.
+      await expect(award).rejects.toThrow(
+        /if none does, take the deposit back with refundUnreserved$/,
+      );
       await expect(award).rejects.not.toThrow('prepareDirectDepositRequest');
       await expect(client.prepareQuoteDeposit(depositParams(quoteRequest))).rejects.not.toThrow(
         'do not fund again',
