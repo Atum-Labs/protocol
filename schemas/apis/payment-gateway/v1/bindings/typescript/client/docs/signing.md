@@ -175,8 +175,9 @@ if (signer.kind === 'recovered-secp256k1') {
 ## What the proof does and does not cover
 
 The proof is computed over the **URDNA2015-canonicalized** document, so it is stable across key
-reordering and whitespace, and it excludes signing artifacts and the deprecated credential
-carriers.
+reordering and whitespace. It excludes the `proof` itself and the credentials a request may carry:
+`presentation`, and the deprecated `verifiableCredential`, `originator_auth` and
+`sender_auth.verifiable_credential`. So you can attach the `presentation` before or after signing.
 
 One consequence worth knowing: **canonicalization drops terms the declaration `@context` does not
 define.** A field this client's types do not model travels inside the signed document without

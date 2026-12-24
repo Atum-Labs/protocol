@@ -15,6 +15,7 @@ import {
 } from "./canonicalize.js";
 import { hashPaymentRequest, type HashResult } from "./hash.js";
 import type { SignedPaymentRequest } from "./sign.js";
+import { stripCredentials } from "./strip-credentials.js";
 import { verificationMethodNamesSecp256k1Signer } from "./tron.js";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
@@ -117,7 +118,8 @@ export async function prepareProofHashes(
   void _staleProof;
   void _staleCtx;
 
-  const hashes = await hashPaymentRequest(bareRequest as Record<string, unknown>, {
+  // The proof doesn't cover the credentials the request may carry; the signed request keeps them.
+  const hashes = await hashPaymentRequest(stripCredentials(bareRequest as Record<string, unknown>), {
     cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
     proofOptions,
   });
