@@ -18,6 +18,7 @@ import {
   ensureFulfillmentProxyInitialized,
   emittedEvents,
   getParsedTransaction,
+  expectAnchorError,
 } from "./helpers";
 import { createTransferInstruction } from "@solana/spl-token";
 import { Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
@@ -85,6 +86,8 @@ describe("14. Strict-fulfill settler allowlist (CORE-2116)", () => {
       .rpc();
   };
 
+  const rosterSettler = Keypair.generate().publicKey;
+
   const setEnforced = (enforced: boolean) =>
     fulfillmentProgram.methods
       .setEnforceSettlerAllowlist(enforced)
@@ -110,6 +113,37 @@ describe("14. Strict-fulfill settler allowlist (CORE-2116)", () => {
   afterEach(async () => {
     // Leave the protocol dormant for any following suites / reruns.
     await setEnforced(false);
+  });
+
+  const addSettler = (key: PublicKey) =>
+    fulfillmentProgram.methods
+      .addAuthorizedSettler(key)
+      .accountsPartial({ defaultAdmin: admin(), protocolConfig })
+      .rpc();
+
+  const removeSettler = (key: PublicKey) =>
+    fulfillmentProgram.methods
+      .removeAuthorizedSettler(key)
+      .accountsPartial({ defaultAdmin: admin(), protocolConfig })
+      .rpc();
+
+  after(() => removeSettler(rosterSettler));
+
+  it("14.0. Enforcement needs a settler, and the last one can still be removed", async () => {
+    await expectAnchorError(setEnforced(true), "AuthorizedSettlerListEmpty");
+    await expectAnchorError(addSettler(PublicKey.default), "RoleAccountNotSet");
+
+    await addSettler(settler.publicKey);
+    await setEnforced(true);
+    await removeSettler(settler.publicKey);
+    const cfg = await fulfillmentProgram.account.protocolConfig.fetch(
+      protocolConfig
+    );
+    expect(cfg.enforceSettlerAllowlist).to.equal(true);
+    expect(cfg.authorizedSettlers).to.have.length(0);
+
+    // Keeps the roster non-empty, so the tests below can enforce it.
+    await addSettler(rosterSettler);
   });
 
   it("14.1. Ships dormant: an unauthorized settler can strictly fulfill", async () => {

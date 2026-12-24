@@ -13,6 +13,8 @@ import {
   getProgramDataAddress,
   pauserKeypair,
   treasurerKeypair,
+  PublicKey,
+  expectAnchorError,
 } from "./helpers";
 
 describe("1. Protocol Setup", () => {
@@ -37,12 +39,12 @@ describe("1. Protocol Setup", () => {
           .initializeProtocol(
             provider.wallet.publicKey,
             provider.wallet.publicKey,
-            treasurerKeypair.publicKey,
             pauserKeypair.publicKey,
             Array.from(ESCROW_TEST_CLUSTER_ID),
             0
           )
           .accountsPartial({
+            treasurer: treasurerKeypair.publicKey,
             authority: randomSigner.publicKey,
             protocolConfig,
             escrowProgram: program.programId,
@@ -61,18 +63,73 @@ describe("1. Protocol Setup", () => {
     });
   });
 
+  it("1.1b rejects unset roles, an unusable treasurer and an unknown cluster", async () => {
+    const wallet = provider.wallet.publicKey;
+    const unset = PublicKey.default;
+    const label = (text: string) => {
+      const bytes = Buffer.alloc(32);
+      bytes.write(text);
+      return bytes;
+    };
+    const initialize = (values: {
+      admin?: PublicKey;
+      tokenConfigAuthority?: PublicKey;
+      pauser?: PublicKey;
+      treasurer?: PublicKey;
+      clusterId?: Buffer;
+    }) =>
+      program.methods
+        .initializeProtocol(
+          values.admin ?? wallet,
+          values.tokenConfigAuthority ?? wallet,
+          values.pauser ?? pauserKeypair.publicKey,
+          Array.from(values.clusterId ?? ESCROW_TEST_CLUSTER_ID),
+          0
+        )
+        .accountsPartial({
+          treasurer: values.treasurer ?? treasurerKeypair.publicKey,
+          authority: wallet,
+          protocolConfig,
+          escrowProgram: program.programId,
+          programData,
+          systemProgram: SystemProgram.programId,
+        })
+        .rpc();
+
+    for (const values of [
+      { admin: unset },
+      { tokenConfigAuthority: unset },
+      { pauser: unset },
+      { treasurer: unset },
+    ]) {
+      await expectAnchorError(initialize(values), "RoleAccountNotSet");
+    }
+    // A mint preloaded by Anchor.toml.
+    const mint = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    await expectAnchorError(
+      initialize({ treasurer: mint }),
+      "InvalidPayoutWallet"
+    );
+    for (const clusterId of [Buffer.alloc(32), label("mainnet-beta")]) {
+      await expectAnchorError(initialize({ clusterId }), "InvalidClusterId");
+    }
+    expect(await provider.connection.getAccountInfo(protocolConfig)).to.equal(
+      null
+    );
+  });
+
   describe("1.2 Initialize ProtocolConfig by upgrade authority", () => {
     it("should initialize with correct field values", async () => {
       const txSig = await program.methods
         .initializeProtocol(
           provider.wallet.publicKey, // default_admin
           provider.wallet.publicKey, // token_config_authority
-          treasurerKeypair.publicKey, // treasurer
           pauserKeypair.publicKey, // pauser
           Array.from(ESCROW_TEST_CLUSTER_ID), // cluster_id
           0 // default_admin_delay_seconds
         )
         .accountsPartial({
+          treasurer: treasurerKeypair.publicKey,
           authority: provider.wallet.publicKey,
           protocolConfig,
           escrowProgram: program.programId,
@@ -125,12 +182,12 @@ describe("1. Protocol Setup", () => {
           .initializeProtocol(
             provider.wallet.publicKey,
             provider.wallet.publicKey,
-            treasurerKeypair.publicKey,
             pauserKeypair.publicKey,
             Array.from(ESCROW_TEST_CLUSTER_ID),
             0
           )
           .accountsPartial({
+            treasurer: treasurerKeypair.publicKey,
             authority: provider.wallet.publicKey,
             protocolConfig,
             escrowProgram: program.programId,

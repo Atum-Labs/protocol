@@ -39,6 +39,8 @@ import {
   MINT_DECIMALS,
   sendV0WithLookupTable,
   getParsedTransaction,
+  getProtocolConfigAddress,
+  TEST_PREDECESSOR_PROXY,
 } from "./helpers";
 import type { Idl } from "@coral-xyz/anchor";
 import {
@@ -282,6 +284,7 @@ describe("18. Events are inner instructions", () => {
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+        recipientWallet: recipient.publicKey,
       })
       .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
@@ -489,24 +492,21 @@ describe("18. Events are inner instructions", () => {
         authority.publicKey,
         authority.publicKey,
         authority.publicKey,
-        authority.publicKey,
         Array(32).fill(1),
         0
       )
       .accountsPartial({
+        treasurer: authority.publicKey,
         authority: authority.publicKey,
         escrowProgram: fulfillmentProgram.programId,
         programData: getProgramDataAddress(fulfillmentProgram.programId),
       })
       .instruction();
     const proxyInit = await fulfillmentProgram.methods
-      .initializeProtocol(
-        authority.publicKey,
-        authority.publicKey,
-        0,
-        PublicKey.unique()
-      )
+      .initializeProtocol(authority.publicKey, authority.publicKey, 0)
       .accountsPartial({
+        predecessorProxy: TEST_PREDECESSOR_PROXY,
+        predecessorConfig: getProtocolConfigAddress(TEST_PREDECESSOR_PROXY),
         authority: authority.publicKey,
         fulfillmentProxyProgram: escrowProgram.programId,
         programData: getProgramDataAddress(escrowProgram.programId),
@@ -664,8 +664,8 @@ describe("18. Events are inner instructions", () => {
           .accountsPartial({ defaultAdmin })
           .instruction(),
         await e
-          .setTreasurer(someone)
-          .accountsPartial({ defaultAdmin })
+          .setTreasurer()
+          .accountsPartial({ defaultAdmin, newTreasurer: someone })
           .instruction(),
         ...(await adminSteps(escrowProgram, escrowRoles)),
       ],
@@ -692,11 +692,11 @@ describe("18. Events are inner instructions", () => {
     const proxySteps = [
       [
         await p
-          .setEnforceSettlerAllowlist(true)
+          .addAuthorizedSettler(someone)
           .accountsPartial(proxyAdmin)
           .instruction(),
         await p
-          .addAuthorizedSettler(someone)
+          .setEnforceSettlerAllowlist(true)
           .accountsPartial(proxyAdmin)
           .instruction(),
         await p

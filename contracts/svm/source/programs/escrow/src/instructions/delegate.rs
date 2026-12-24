@@ -2,7 +2,7 @@
 use crate::errors::ErrorCode;
 use crate::events::{DelegateRenounced, DelegateRevoked};
 use crate::state::{EscrowDelegate, MintFeeConfig, ProtocolConfig};
-use crate::utils::mint::approval_is_revocable;
+use crate::utils::mint::{approval_is_revocable, check_escrowable_mint, check_pinned_delegate};
 use anchor_lang::{prelude::*, Ids};
 use anchor_spl::{
     associated_token::AssociatedToken,
@@ -21,7 +21,7 @@ pub struct CreateDelegate<'info> {
     pub authority: Signer<'info>,
     pub mint: InterfaceAccount<'info, Mint>,
     /// Mint fee configuration - must exist for allowlist
-    /// CHECK: Seeds, owner, and non-empty data ensure the allowlist entry exists
+    /// CHECK: Seeds, owner, and non-empty data ensure the allowlist entry exists. Read in the handler.
     #[account(
         seeds = [MintFeeConfig::SEED, mint.key().as_ref()],
         bump,
@@ -149,6 +149,13 @@ pub fn create_delegate(
     // Only check expiration after basic validation succeeds
     let now = Clock::get()?.unix_timestamp as u64;
     require!(expiration > now, ErrorCode::Expired);
+
+    // The mint rules `deposit` applies, so no one pays for a record that no deposit could use.
+    let live_delegate = check_escrowable_mint(&ctx.accounts.mint.to_account_info())?;
+    let mint_fee_config =
+        MintFeeConfig::try_deserialize(&mut &ctx.accounts.mint_fee_config.try_borrow_data()?[..])
+            .map_err(|_| ErrorCode::MintNotAllowed)?;
+    check_pinned_delegate(live_delegate, &mint_fee_config.permanent_delegate)?;
 
     let delegate = &mut ctx.accounts.escrow_delegate;
     delegate.authority = ctx.accounts.authority.key();

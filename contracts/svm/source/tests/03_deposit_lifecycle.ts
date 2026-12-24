@@ -424,6 +424,7 @@ describe("3. Deposit Lifecycle", () => {
     const reserveIx = await escrowProgram.methods
       .reserve(recipientKp.publicKey, Array.from(quoteHashFor(depositMessage)), DEPOSIT_AMOUNT)
       .accountsPartial({
+        recipientWallet: recipientKp.publicKey,
         deposit,
         protocolConfig,
         quoteLock,
@@ -523,8 +524,9 @@ describe("3. Deposit Lifecycle", () => {
     const versionedTx = new VersionedTransaction(messageV0);
     versionedTx.sign([payer]);
     const packetSize = versionedTx.serialize().length;
-    // The size docs/programs/escrow.md records for this shape.
-    expect(packetSize).to.equal(1192);
+    // The recipient is neither the payer nor in the table, the largest case docs/programs/escrow.md
+    // describes.
+    expect(packetSize).to.equal(1225);
     expect(packetSize).to.be.at.most(PACKET_DATA_SIZE);
 
     // Send and confirm the transaction

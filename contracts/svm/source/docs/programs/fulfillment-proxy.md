@@ -15,7 +15,6 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `default_admin`               | `Pubkey` | Admin role key       |
 | `pauser`                      | `Pubkey` | Pause authority      |
 | `default_admin_delay_seconds` | `u32`    | Admin transfer delay |
-| `predecessor_proxy` | `Pubkey` | Previous proxy on this cluster. Must be nonzero and different from the new proxy. Set once at initialization |
 
 | Account                     | Type    | Mut | Description                                         |
 | --------------------------- | ------- | --- | --------------------------------------------------- |
@@ -24,6 +23,12 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `fulfillment_proxy_program` | Program |     | Fulfillment proxy program (executable validation)   |
 | `program_data`              | Account |     | Program data account (upgrade authority validation) |
 | `system_program`            | Program |     | System program                                      |
+| `predecessor_proxy`         | Program |     | Previous proxy on this cluster, set once at initialization |
+| `predecessor_config`        | PDA     |     | The previous proxy's `protocol_config`              |
+
+An unset role fails with `RoleAccountNotSet`, here and in every role setter. The predecessor must be
+another executable program that owns an initialized proxy config, or the call fails with
+`InvalidPredecessorProxy`.
 
 ### pause
 
@@ -129,8 +134,11 @@ validation account, its extra accounts and the hook program go in `remaining_acc
 
 | Parameter    | Type       | Description                                 |
 | ------------ | ---------- | ------------------------------------------- |
-| `quote_hash` | `[u8; 32]` | Offchain quote hash identifying the payment |
+| `quote_hash` | `[u8; 32]` | Offchain quote hash (non-zero)              |
 | `amount`     | `u64`      | Token amount (must be > 0)                  |
+
+`to` must be a wallet. The default key, this program or the escrow, an account of either, a
+token account or a mint fails with `InvalidRecipient`. `strict_fulfill_v2` applies the same check.
 
 **Accounts:**
 
@@ -249,14 +257,15 @@ decoders that read the event need no second layout.
 | 1    | Settler on the allowlist, when enforcement is on    | `UnauthorizedSettler`              |
 | 2    | `amount > 0`                                        | `AmountCannotBeZero`               |
 | 3    | `quote_hash != 0`                                   | `QuoteHashCannotBeEmpty`           |
-| 4    | Neither predecessor marker is owned and initialized | `AlreadyFulfilled`                 |
-| 5    | This settler's marker is not set; set it            | `AlreadyFulfilled`                 |
-| 6    | `now <= deadline`                                   | `DeadlineExpired`                  |
-| 7    | `deadline >= issued_at`                             | `InconsistentTimestamps`           |
-| 8    | `now >= issued_at`                                  | `FutureTransaction`                |
-| 9    | `now <= issued_at + 128`                            | `ExpiredTransaction`               |
-| 10   | `deadline <= issued_at + 128`                       | `DeadlineTooFarInFuture`           |
-| 11   | Transfer tokens, check the exact credit             | `NonExactTransfer`; emits `StrictFulfilled` on success |
+| 4    | `to` is a wallet that can spend the payment         | `InvalidRecipient`                 |
+| 5    | Neither predecessor marker is owned and initialized | `AlreadyFulfilled`                 |
+| 6    | This settler's marker is not set; set it            | `AlreadyFulfilled`                 |
+| 7    | `now <= deadline`                                   | `DeadlineExpired`                  |
+| 8    | `deadline >= issued_at`                             | `InconsistentTimestamps`           |
+| 9    | `now >= issued_at`                                  | `FutureTransaction`                |
+| 10   | `now <= issued_at + 128`                            | `ExpiredTransaction`               |
+| 11   | `deadline <= issued_at + 128`                       | `DeadlineTooFarInFuture`           |
+| 12   | Transfer tokens, check the exact credit             | `NonExactTransfer`; emits `StrictFulfilled` on success |
 
 ## Error Codes
 
@@ -286,9 +295,12 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 | `6016` | `AuthorizedSettlerListFull` | The authorized settler list is full |
 | `6017` | `TimestampOverflow` | A timestamp calculation overflowed |
 | `6018` | `NonExactTransfer` | Recipient did not receive the exact fulfillment amount |
-| `6019` | `InvalidPredecessorProxy` | The predecessor proxy must be a different, nonzero program address |
+| `6019` | `InvalidPredecessorProxy` | The predecessor must be another program with an initialized proxy config |
 | `6020` | `AdminTransferExpired` | Admin transfer expired - nominate the admin again |
 | `6021` | `NoPendingAdminTransfer` | No admin transfer is pending |
+| `6022` | `RoleAccountNotSet` | A required role or settler key was left unset |
+| `6023` | `AuthorizedSettlerListEmpty` | Add a settler before enforcing the settler allowlist |
+| `6024` | `InvalidRecipient` | The recipient must be a wallet, not a program account, token account or mint |
 
 <!-- END GENERATED ERROR TABLE -->
 

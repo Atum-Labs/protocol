@@ -5,11 +5,11 @@
  *
  * WHY THIS EXISTS. A legacy Solana transaction caps at PACKET_DATA_SIZE = 1232 bytes. A v4 deposit
  * fits on its own, but deposit and reserve in one transaction, each with its signed-text ed25519
- * instruction, do not: `--measure` puts it at 1413 bytes with one signature. The overrun is not a
+ * instruction, do not: `--measure` puts it at 1414 bytes with one signature. The overrun is not a
  * clean error: it surfaces as `RangeError: encoding overruns Uint8Array` thrown inside
  * `simulateTransaction`, naming neither the limit nor the field that grew. An ALT replaces each
- * tabled 32-byte account key with a 1-byte index and buys that room back (1139 bytes with the table,
- * 1192 if the reserve is signed in the longest form).
+ * tabled 32-byte account key with a 1-byte index and buys that room back (1140 bytes with the table,
+ * 1193 if the reserve is signed in the longest form, plus 32 if the recipient is not the payer).
  *
  * ORDERING. Run this AFTER the program-id flip (deploy guide step 6a), never before. The table is
  * keyed on the escrow program id: run it against the old id and it holds the old `protocol_config`
@@ -565,6 +565,9 @@ function modelAccountKey(account: IdlAccount, ctx: ModelContext): PublicKey {
       return ctx.mintFeeConfig;
     case "token_program":
       return ctx.tokenProgram;
+    // A settler reserves to the wallet that pays for the transaction.
+    case "recipient_wallet":
+      return placeholderKey("payer");
     default:
       return placeholderKey(account.name);
   }
