@@ -871,7 +871,14 @@ jobs:
       # anchor test builds the SBF programs and boots a local validator to run the
       # ts-mocha suite (heavy).
       - name: Anchor build + test
-        run: anchor test --validator legacy
+        # The SBF linker only prints a stack frame overrun and the build still succeeds.
+        run: |
+          set -o pipefail
+          anchor test --validator legacy 2>&1 | tee "$RUNNER_TEMP/anchor-test.log"
+          if grep -nE 'Stack offset|overwrites values in the frame' "$RUNNER_TEMP/anchor-test.log"; then
+            echo 'A program function overruns the 4 KiB SBF stack frame' >&2
+            exit 1
+          fi
       # anchor test builds target/idl/escrow.json; fail if the committed IDL under
       # escrow-encoding drifted from it (program changed without running sync-idl).
       - name: Check the committed Solana IDL is in sync

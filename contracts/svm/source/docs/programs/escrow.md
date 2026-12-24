@@ -24,7 +24,7 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | `protocol_config` | PDA     | Yes | Created config account                    |
 | `authority`       | Signer  | Yes | Program upgrade authority (pays for rent) |
 | `program_data`    | Account |     | Program data account                      |
-| `program`         | Program |     | Escrow program (executable validation)    |
+| `escrow_program`  | Program |     | Escrow program (executable validation)    |
 | `system_program`  | Program |     | System program                            |
 | `treasurer`       | Account |     | Wallet that receives fees                 |
 
@@ -397,8 +397,9 @@ take it as an account. A deposit refunded before reserve never creates a marker.
 9-byte marker locks the rent-exempt minimum for each successful reserve.
 
 The one-signature atomic transaction with both witnesses in v0 text envelopes measures
-1,188 of 1,232 bytes when the existing cluster lookup table contains both role keys and the
-recipient pays for the transaction. A recipient that is not the payer adds 32 bytes.
+1,193 of 1,232 bytes when the existing cluster lookup table contains both role keys and the escrow's
+`event_authority`, and the recipient pays for the transaction. A recipient that is not the payer adds
+32 bytes.
 Clients must check the serialized size if they add transfer-hook accounts or other instructions.
 
 ### release
@@ -425,9 +426,13 @@ the transfer authority fails with `HookAccountSignerNotAllowed`. The transfer he
 hook account as a non signer.
 
 A hook list costs heap on every transfer, and one instruction has 32 KiB. `release` makes up to three
-transfers (net, fee and surplus) and is tested with 8 extra accounts. `refund` and the proxy's payments
-make one and are tested with 15. A longer list can make `release` run out of heap, and the deposit can
-then still be refunded.
+transfers (net, fee and surplus) and is tested with 8 extra accounts at fixed addresses, or 7 derived
+from seeds, which cost more heap. With 8 derived accounts a `release` with a fee and a surplus runs out
+of heap. `refund` and the proxy's payments make one transfer and are tested with 15. A deposit that
+cannot be released for this reason can still be refunded.
+
+Set the compute unit limit from a simulation. A release that creates several token accounts and also
+returns a surplus can need more than the default 200,000.
 
 | Account                    | Type             | Mut | Description                      |
 | -------------------------- | ---------------- | --- | -------------------------------- |
@@ -654,6 +659,13 @@ and `InvalidMessage` covers every signed message that is not the expected escrow
 codes after them do not move, and so a client decoding an older transaction still resolves the name.
 
 ## Events
+
+Every event is emitted with Anchor's `emit_cpi!`: the program calls itself and the event is that inner
+instruction's data, the tag `e445a52e51cb9a1d`, then the event discriminator and its Borsh body.
+Nothing is written to the program log, which the runtime cuts at 10,000 bytes. A reader must match the
+inner instruction's program id and skip failed transactions. Every instruction that emits an event
+takes two more accounts at the end of its declared list, before any transfer hook accounts:
+`event_authority` (PDA `[b"__event_authority"]`) and `program` (this program's id).
 
 ### Protocol Administration
 

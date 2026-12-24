@@ -121,6 +121,25 @@ describe('checkValues: Released', () => {
     );
   });
 
+  it('checks the values of an event carried by an inner instruction', () => {
+    const viaCpi = withPayload(tx, 0, (p) => swap(p, 8 + 80, 8 + 88, 8));
+    const lines: string[] = viaCpi.meta.logMessages;
+    const at = lines.findIndex((l) => l.startsWith('Program data: '));
+    const [line] = lines.splice(at, 1);
+    const payload = Buffer.from(line.slice('Program data: '.length), 'base64');
+    viaCpi.meta.innerInstructions[0].instructions.push({
+      programId: ESCROW,
+      accounts: [],
+      data: bs58.encode(Buffer.concat([Buffer.from('e445a52e51cb9a1d', 'hex'), payload])),
+      stackHeight: 2,
+    });
+    const [released] = checkValues(escrowIdl, ESCROW, viaCpi);
+    expect(released.mismatches.map((m: { field: string }) => m.field).sort()).toEqual([
+      'fee_amount',
+      'surplus_amount',
+    ]);
+  });
+
   // Offsets after the 8-byte discriminator: deposit_hash 0, recipient 32, gross 64, intended 72,
   // surplus 80, fee 88, net 96, quote_hash 104.
   it('catches fee_amount and surplus_amount swapped at equal length', () => {

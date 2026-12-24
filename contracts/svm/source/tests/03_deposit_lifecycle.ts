@@ -475,6 +475,10 @@ describe("3. Deposit Lifecycle", () => {
       mintFeeConfig,
       reserver.publicKey,
       releaser.publicKey,
+      PublicKey.findProgramAddressSync(
+        [Buffer.from("__event_authority")],
+        escrowProgram.programId
+      )[0],
     ];
 
     const extendLutIx = AddressLookupTableProgram.extendLookupTable({
@@ -520,7 +524,9 @@ describe("3. Deposit Lifecycle", () => {
     const versionedTx = new VersionedTransaction(messageV0);
     versionedTx.sign([payer]);
     const packetSize = versionedTx.serialize().length;
-    // The recipient is neither the payer nor in the table, the largest case.
+    // The recipient is neither the payer nor in the table, the largest case docs/programs/escrow.md
+    // describes.
+    expect(packetSize).to.equal(1225);
     expect(packetSize).to.be.at.most(PACKET_DATA_SIZE);
 
     // Send and confirm the transaction

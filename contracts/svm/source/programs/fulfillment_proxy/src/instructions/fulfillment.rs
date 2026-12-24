@@ -50,7 +50,7 @@ pub fn fulfill<'a>(ctx: Context<'a, Fulfill<'a>>, quote_hash: [u8; 32], amount: 
     )?;
     require_exact_credit(&mut ctx.accounts.to_ata, to_balance_before, amount)?;
 
-    emit!(Fulfilled {
+    emit_cpi!(Fulfilled {
         quote_hash,
         to: ctx.accounts.to.key(),
         token: ctx.accounts.mint.key(),
@@ -135,7 +135,7 @@ pub fn strict_fulfill_v2<'a>(
     )?;
     require_exact_credit(&mut ctx.accounts.to_ata, to_balance_before, amount)?;
 
-    emit!(StrictFulfilled {
+    emit_cpi!(StrictFulfilled {
         quote_hash,
         to: ctx.accounts.to.key(),
         token: ctx.accounts.mint.key(),
@@ -148,6 +148,7 @@ pub fn strict_fulfill_v2<'a>(
     Ok(())
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct Fulfill<'info> {
     #[account(
@@ -187,6 +188,7 @@ pub struct Fulfill<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 #[instruction(quote_hash: [u8; 32], issued_at: u64, amount: u64, deadline: u64)]
 pub struct StrictFulfillV2<'info> {

@@ -8,9 +8,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import bs58 from 'bs58';
 import {
   checkEvents,
   coverage,
+  emittedEvents,
   eventLayouts,
   programData,
 } from '../scripts/lib/deployed-events.mjs';
@@ -69,6 +71,48 @@ describe('programData', () => {
       { program: 'Escrow11', data: Buffer.from([3, 4]) },
       { program: 'Proxy111', data: Buffer.from([5, 6]) },
     ]);
+  });
+});
+
+describe('emittedEvents', () => {
+  const tag = [0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d];
+  const inner = (programId: string, data: number[]) => ({
+    programId,
+    accounts: [],
+    data: bs58.encode(Buffer.from(data)),
+    stackHeight: 2,
+  });
+  const logged = ['Program Escrow11 invoke [1]', 'Program data: AQI=', 'Program Escrow11 success'];
+
+  it('reads both the log form and the emit_cpi! form, each with its program', () => {
+    const tx = {
+      meta: {
+        logMessages: logged,
+        innerInstructions: [
+          {
+            index: 0,
+            instructions: [
+              { programId: 'Token111', parsed: { type: 'transfer' }, stackHeight: 2 },
+              inner('Proxy111', [...tag, 3, 4]),
+              inner('Proxy111', [9, 9, 9, 9, 9, 9, 9, 9, 5]),
+            ],
+          },
+          { index: 1, instructions: [inner('Escrow11', [...tag, 6])] },
+        ],
+      },
+    };
+    expect(emittedEvents(tx)).toEqual([
+      { program: 'Escrow11', data: Buffer.from([1, 2]) },
+      { program: 'Proxy111', data: Buffer.from([3, 4]) },
+      { program: 'Escrow11', data: Buffer.from([6]) },
+    ]);
+  });
+
+  it.each([
+    ['inner instructions', { logMessages: logged, innerInstructions: null }],
+    ['log', { logMessages: null, innerInstructions: [] }],
+  ])('refuses a transaction whose %s the RPC left out', (_part, meta) => {
+    expect(() => emittedEvents({ meta })).toThrow(/events could be missing/);
   });
 });
 

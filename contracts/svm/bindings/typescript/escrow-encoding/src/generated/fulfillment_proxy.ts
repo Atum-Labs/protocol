@@ -57,6 +57,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -105,6 +111,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -158,6 +170,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -211,6 +229,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -394,6 +418,12 @@ export type FulfillmentProxy = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -459,7 +489,7 @@ export type FulfillmentProxy = {
           }
         },
         {
-          "name": "program",
+          "name": "fulfillmentProxyProgram",
           "docs": [
             "The fulfillment proxy program executable account."
           ],
@@ -487,6 +517,12 @@ export type FulfillmentProxy = {
           "docs": [
             "The predecessor's `protocol_config`."
           ]
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -551,6 +587,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
@@ -599,6 +641,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -652,6 +700,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -705,6 +759,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -758,6 +818,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -1066,6 +1132,12 @@ export type FulfillmentProxy = {
               "account": "protocolConfig"
             }
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -1136,6 +1208,12 @@ export type FulfillmentProxy = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority"
+        },
+        {
+          "name": "program"
         }
       ],
       "args": []
