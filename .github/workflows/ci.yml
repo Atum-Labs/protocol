@@ -115,6 +115,8 @@ jobs:
               # catalog reaches Go through the generated catalog_data.go, which is.
               - 'schemas/apis/error/v1/README.md'
               - 'schemas/apis/error/v1/openapi.yaml'
+              # The schema validator embeds these files and its tests check them; none is a .go file.
+              - 'schemas/metaschema/**'
               # The contract registry's chain files, and the deployments files its tests check them
               # against, are JSON, so a registry-only or deployments-only PR would skip its tests.
               - 'contracts/registry/**'
@@ -154,6 +156,9 @@ jobs:
               - 'schemas/apis/x402/v1/bindings/x402-atum-escrow/**'
               - 'tooling/publish-guard/**'
               - 'tooling/verify-standalone-declarations.sh'
+              # A test in tooling/publish-guard pins the publish workflows' jobs and
+              # rights, so a PR that edits only a publish workflow runs it too.
+              - '.github/workflows/publish-*.yml'
               # The lint/format gate reads these. eslint.config.mjs and
               # prettier.config.mjs already match '**/*.mjs' above, but
               # .prettierignore matches nothing else here -- so without this line a
@@ -817,7 +822,7 @@ jobs:
           workspaces: contracts/svm/source
       - name: Install Solana CLI
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/v2.3.0/install)"
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.4.2/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       # anchor-cli pulls in hidapi, which needs the system libudev; the runner
       # ships pkg-config but not the -dev headers.
@@ -825,8 +830,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev
-      - name: Install Anchor CLI 0.32.1
-        run: cargo install --git https://github.com/coral-xyz/anchor --tag v0.32.1 anchor-cli --locked
+      - name: Install Anchor CLI 1.2.2
+        run: cargo install anchor-cli --version 1.2.2 --locked
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -841,6 +846,17 @@ jobs:
         run: pnpm run rust:clippy
       - name: Rust unit tests
         run: cargo test --workspace
+      # The transfer helper resolves hook accounts through this crate. Older versions exhaust the
+      # program heap on long hook lists and keep the signer flag.
+      - name: Check the hook account resolver version
+        run: |
+          versions=$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "spl-tlv-account-resolution") | .version')
+          echo "$versions"
+          [ -n "$versions" ]
+          for v in $versions; do
+            [ "$(printf '%s\n' 0.11.4 "$v" | sort -V | head -1)" = 0.11.4 ]
+          done
+          ! cargo metadata --locked --format-version 1 | jq -e '.packages[] | select(.name == "spl-token-2022" and (.version | startswith("7.")))'
       # anchor test uses the provider wallet to deploy to the local validator, but
       # the runner has no default keypair. Generate a throwaway one.
       - name: Generate a Solana keypair for anchor test
@@ -855,7 +871,7 @@ jobs:
       # anchor test builds the SBF programs and boots a local validator to run the
       # ts-mocha suite (heavy).
       - name: Anchor build + test
-        run: anchor test
+        run: anchor test --validator legacy
       # anchor test builds target/idl/escrow.json; fail if the committed IDL under
       # escrow-encoding drifted from it (program changed without running sync-idl).
       - name: Check the committed Solana IDL is in sync

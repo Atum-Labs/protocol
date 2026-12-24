@@ -165,13 +165,23 @@ describe('REQUEST_SHAPE', () => {
  */
 describe('daysFromCivil', () => {
   it('matches Date on every day of years 0 to 9999', () => {
+    // Date is read once a month and the days between are counted: reading it for each of the 3.65
+    // million days is slow enough to pass the test timeout on a busy runner.
     const day = new Date(0);
-    day.setUTCFullYear(0, 0, 1);
-    for (; day.getUTCFullYear() <= 9999; day.setUTCDate(day.getUTCDate() + 1)) {
-      const got = daysFromCivil(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate());
-      const want = Math.floor(day.getTime() / 86_400_000);
-      if (got !== want) expect.fail(`daysFromCivil(${day.toISOString()}) = ${got}, want ${want}`);
-    }
+    const firstOfMonth = (year: number, month: number) =>
+      day.setUTCFullYear(year, month - 1, 1) / 86_400_000;
+    let want = firstOfMonth(0, 1);
+    let checked = 0;
+    for (let year = 0; year <= 9999; year++)
+      for (let month = 1; month <= 12; month++) {
+        const nextMonth = firstOfMonth(year, month + 1);
+        for (let dayOfMonth = 1; want < nextMonth; dayOfMonth++, want++, checked++) {
+          const got = daysFromCivil(year, month, dayOfMonth);
+          if (got !== want)
+            expect.fail(`daysFromCivil(${year}, ${month}, ${dayOfMonth}) = ${got}, want ${want}`);
+        }
+      }
+    expect(checked).toBe(25 * 146_097); // 25 whole 400-year cycles
   });
 });
 

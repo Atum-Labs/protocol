@@ -30,11 +30,7 @@ fn require_exact_credit(
     Ok(())
 }
 
-pub fn fulfill<'a>(
-    ctx: Context<'_, '_, 'a, 'a, Fulfill<'a>>,
-    quote_hash: [u8; 32],
-    amount: u64,
-) -> Result<()> {
+pub fn fulfill<'a>(ctx: Context<'a, Fulfill<'a>>, quote_hash: [u8; 32], amount: u64) -> Result<()> {
     require!(amount > 0, ErrorCode::AmountCannotBeZero);
     // A zero hash matches no deposit, so the payment could never be claimed.
     require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
@@ -65,7 +61,7 @@ pub fn fulfill<'a>(
 }
 
 pub fn strict_fulfill_v2<'a>(
-    ctx: Context<'_, '_, 'a, 'a, StrictFulfillV2<'a>>,
+    ctx: Context<'a, StrictFulfillV2<'a>>,
     quote_hash: [u8; 32],
     issued_at: u64,
     amount: u64,

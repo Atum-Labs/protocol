@@ -2,11 +2,9 @@
 use crate::errors::ErrorCode;
 use crate::state::ProtocolConfig;
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::{
-    instruction::Instruction as SolanaInstruction,
-    sysvar::instructions::{load_current_index_checked, load_instruction_at_checked},
-};
+use anchor_lang::solana_program::instruction::Instruction as SolanaInstruction;
 use sha3::{Digest, Keccak256};
+use solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
 
 /// Ed25519 native program ID
 /// Base58: Ed25519SigVerify111111111111111111111111111

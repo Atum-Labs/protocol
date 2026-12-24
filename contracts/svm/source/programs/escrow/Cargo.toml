@@ -21,8 +21,13 @@ idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 workspace = true
 
 [dependencies]
-anchor-lang = { version = "0.32.1", features = ["init-if-needed"] }
-anchor-spl = { version = "0.32.1", features = ["token", "memo"] }
-spl-token-2022 = { version = "7", features = ["no-entrypoint"] }
+anchor-lang = { version = "=1.2.2", features = ["init-if-needed"] }
+anchor-spl = { version = "=1.2.2", features = ["token", "memo"] }
+spl-token-2022 = { version = "=11.1.0", features = ["no-entrypoint"] }
+spl-token-2022-interface = "=3.1.2"
+solana-instructions-sysvar = "3"
+solana-sdk-ids = "3"
+# spl-token-2022 resolves hook accounts through this crate. 0.11.4 is the first that is heap safe.
+spl-tlv-account-resolution = "0.11.4"
 sha3 = "0.10"
 replay = { path = "../../crates/replay" }
