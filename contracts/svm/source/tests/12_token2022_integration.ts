@@ -938,7 +938,56 @@ describe("12 Token-2022 Integration", () => {
       MINT_DECIMALS,
       [],
       undefined,
-      TOKEN_2022_PROGRAM_ID
+      d.tokenProgram
+    );
+  }
+
+  // Empties and closes the depositor's ATA, which a depositor can do at any time to keep the rent.
+  async function closeDepositorAta(d: OpenDeposit, sink: PublicKey) {
+    const left = await balance(d.depositorAta, d.tokenProgram);
+    await transferCheckedWithTransferHook(
+      provider.connection,
+      d.payer,
+      d.depositorAta,
+      d.mint,
+      sink,
+      d.depositor,
+      left,
+      MINT_DECIMALS,
+      [],
+      undefined,
+      d.tokenProgram
+    );
+    await closeAccount(
+      provider.connection,
+      d.payer,
+      d.depositorAta,
+      d.depositor.publicKey,
+      d.depositor,
+      [],
+      undefined,
+      d.tokenProgram
+    );
+    expect(await lamports(d.depositorAta)).to.equal(0);
+  }
+
+  const lamports = (account: PublicKey) =>
+    provider.connection.getBalance(account);
+
+  // Runs `settle` and checks the payer got the escrow and deposit rent back and paid only for `created`.
+  async function expectPayerRent(
+    d: OpenDeposit,
+    created: PublicKey[],
+    settle: () => Promise<void>
+  ) {
+    const sum = async (accounts: PublicKey[]) =>
+      (await Promise.all(accounts.map(lamports))).reduce((a, b) => a + b, 0);
+    const payerBefore = await lamports(d.payer.publicKey);
+    const recovered = await sum([d.escrowAta, d.deposit]);
+    const createdBefore = await sum(created);
+    await settle();
+    expect((await lamports(d.payer.publicKey)) - payerBefore).to.equal(
+      recovered - ((await sum(created)) - createdBefore)
     );
   }
 
@@ -1063,6 +1112,58 @@ describe("12 Token-2022 Integration", () => {
     expect(
       (await balance(refunded.depositorAta, TOKEN_PROGRAM_ID)) - before
     ).to.equal(BigInt(DEPOSIT_AMOUNT.toString()));
+  });
+
+  // 12.10b The payer funds a closed depositor ATA only when tokens go to it
+  it("12.10b closed depositor ATA is created only when tokens go to it", async () => {
+    const { mint, mintFeeConfig, authorityTokenAccount } =
+      await setupMintAndFund();
+    const open = async (surplus: bigint) => {
+      const d = await openDeposit(
+        mint,
+        mintFeeConfig!,
+        authorityTokenAccount,
+        undefined,
+        TOKEN_PROGRAM_ID
+      );
+      if (surplus > 0n) await donateToEscrow(d, authorityTokenAccount, surplus);
+      await closeDepositorAta(d, authorityTokenAccount);
+      return d;
+    };
+    const releaseAccounts = async (d: OpenDeposit) => [
+      await ata(mint, d.recipient.publicKey, TOKEN_PROGRAM_ID),
+      await ata(mint, treasurerKeypair.publicKey, TOKEN_PROGRAM_ID),
+    ];
+
+    const exact = await open(0n);
+    await reserveDeposit(exact);
+    // The address is still checked when nothing goes to the account.
+    await expectCode(
+      () => releaseDeposit({ ...exact, depositorAta: authorityTokenAccount }),
+      "InvalidDepositorAta"
+    );
+    await expectPayerRent(exact, await releaseAccounts(exact), () =>
+      releaseDeposit(exact)
+    );
+    expect(await provider.connection.getAccountInfo(exact.depositorAta)).to.be
+      .null;
+
+    const surplus = await open(3n);
+    await reserveDeposit(surplus);
+    await expectPayerRent(
+      surplus,
+      [...(await releaseAccounts(surplus)), surplus.depositorAta],
+      () => releaseDeposit(surplus)
+    );
+    expect(await balance(surplus.depositorAta, TOKEN_PROGRAM_ID)).to.equal(3n);
+
+    const refunded = await open(0n);
+    await expectPayerRent(refunded, [refunded.depositorAta], () =>
+      refundDeposit(refunded)
+    );
+    expect(await balance(refunded.depositorAta, TOKEN_PROGRAM_ID)).to.equal(
+      BigInt(DEPOSIT_AMOUNT.toString())
+    );
   });
 
   // 12.11 Release and refund forward a transfer hook's accounts, so a mint whose issuer enables a hook
@@ -1610,9 +1711,15 @@ describe("12 Token-2022 Integration", () => {
         await balance(await ata(mint, intact.recipient.publicKey))
       ).to.equal(amount - fee);
 
-      const emptiedBefore = await balance(emptied.depositorAta);
-      await refundDeposit(emptied);
-      expect(await balance(emptied.depositorAta)).to.equal(emptiedBefore);
+      // Nothing to return, so the closed depositor ATA is not created.
+      await closeDepositorAta(emptied, authorityAta);
+      await expectCode(
+        () => refundDeposit({ ...emptied, depositorAta: authorityAta }),
+        "InvalidDepositorAta"
+      );
+      await expectPayerRent(emptied, [], () => refundDeposit(emptied));
+      expect(await provider.connection.getAccountInfo(emptied.depositorAta)).to
+        .be.null;
       expect(await provider.connection.getAccountInfo(emptied.escrowAta)).to.be
         .null;
       expect(await balance(seized)).to.equal(part + amount);

@@ -23,7 +23,7 @@ describe('idl-history/v5', () => {
 
   it('escrow.json is the frozen v5 IDL', () => {
     expect(createHash('sha256').update(raw).digest('hex')).toBe(
-      '07ed72ebfc19e3cf159d2f55fdd97978a31d8a72c6aaae56115c3b989285b32b',
+      '71b76c6c78ce56a399dc1f2beaf34924531e44166189ba6e846d842cf8154dc6',
     );
   });
 

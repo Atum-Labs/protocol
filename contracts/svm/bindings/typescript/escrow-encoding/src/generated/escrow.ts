@@ -1553,8 +1553,8 @@ export type Escrow = {
         {
           "name": "depositorAta",
           "docs": [
-            "Depositor's ATA, created if missing to prevent stuck funds. Checked by address in the",
-            "handler, for the same reason as in `Release`."
+            "Depositor's ATA, created if missing only when the escrow holds a balance to return. Checked by",
+            "address in the handler, for the same reason as in `Release`."
           ],
           "writable": true
         },
@@ -1823,9 +1823,9 @@ export type Escrow = {
         {
           "name": "depositorAta",
           "docs": [
-            "Depositor ATA used to return surplus tokens. Checked by address in the handler and created if",
-            "missing. Not typed as a token account: a classic SPL owner change by the depositor would",
-            "otherwise fail account validation and block the release."
+            "Depositor ATA used to return surplus tokens. Checked by address in the handler, and created if",
+            "missing only when there is a surplus. Not typed as a token account: a classic SPL owner change",
+            "by the depositor would otherwise fail account validation and block the release."
           ],
           "writable": true
         },

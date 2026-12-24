@@ -389,8 +389,9 @@ Requires `protocol_config` (blocked when paused). Settlement is exact to `deposi
   it, so the payout never depends on the depositor's account
 
 `depositor_ata` is checked by address against the depositor's canonical ATA for the mint and token
-program, not by its token owner, and is created when missing. A classic SPL account's owner can be
-reassigned by the depositor, which would otherwise make the release fail validation.
+program, not by its token owner. A classic SPL account's owner can be reassigned by the depositor,
+which would otherwise make the release fail validation. A missing account is created at the payer's
+cost only when there is a surplus to return.
 
 For a mint with a transfer hook program, the hook's validation account, its extra accounts and the
 hook program go in `remaining_accounts`; every transfer forwards them. A signer among them other than
@@ -426,7 +427,8 @@ returns a surplus can need more than the default 200,000.
 Returns funds to the depositor and closes the deposit. Requires Ed25519 signature from releaser.
 Requires `protocol_config` (blocked when paused). Refunds the full live escrow balance (no fee
 deducted), so extra donated tokens are drained back to the depositor instead of getting stuck.
-A memo precedes the transfer, and `depositor_ata` is checked by address as in `release`. A depositor
+A memo precedes the transfer, and `depositor_ata` is checked by address as in `release`. A missing
+account is created at the payer's cost only when the escrow holds a balance to return. A depositor
 ATA that refuses plain credits makes the refund revert until the depositor re-enables them, since
 the funds are the depositor's.
 
