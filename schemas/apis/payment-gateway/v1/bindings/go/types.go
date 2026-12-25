@@ -301,6 +301,10 @@ type AwardedQuote struct {
 	// values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 	FulfillmentQuote json.RawMessage `json:"fulfillment_quote"`
 	QuoteId          string          `json:"quote_id"`
+
+	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when it
+	// presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 }
 
 // ChainDefaults The addresses for one chain. Optional fields appear only where they apply to that
@@ -1771,6 +1775,10 @@ type Quote struct {
 	// QuoteId The canonical content hash of the settler-signed quote, the same value the escrow
 	// commits on chain as the quote hash. Send it as `quote_id` to award this quote.
 	QuoteId string `json:"quote_id"`
+
+	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when it
+	// presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 }
 
 // QuoteRequestAccepted Asynchronous (202) response to POST /v1/payments/quote-requests. Returns the batch handle
@@ -2096,7 +2104,8 @@ type SenderAuth struct {
 // - `STELLAR`: Stellar transaction signatures
 type SenderAuthMessageScheme string
 
-// SettlerIdentity Who settled the payment, as the winning settler presented itself on its quote.
+// SettlerIdentity The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+// winning settler.
 //
 // `did` is the holder whose signature over `presentation` the gateway verified when the
 // quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -2111,7 +2120,7 @@ type SettlerIdentity struct {
 	Did string `json:"did"`
 
 	// Presentation A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
-	// it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+	// it. Its `proof.challenge` is the `quote_id` of its quote, and its `proof.domain` is the
 	// settler domain of the network: `did:web:settler.atum.network` on mainnet and
 	// `did:web:settler.testnet.atum.network` on testnet.
 	//

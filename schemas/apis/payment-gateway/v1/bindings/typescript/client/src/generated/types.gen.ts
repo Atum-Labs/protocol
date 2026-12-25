@@ -947,7 +947,8 @@ export type GetPaymentStatusResponse = {
 };
 
 /**
- * Who settled the payment, as the winning settler presented itself on its quote.
+ * The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+ * winning settler.
  *
  * `did` is the holder whose signature over `presentation` the gateway verified when the
  * quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -972,7 +973,7 @@ export type SettlerIdentity = {
     roles?: Array<(string)>;
     /**
      * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
-     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * it. Its `proof.challenge` is the `quote_id` of its quote, and its `proof.domain` is the
      * settler domain of the network: `did:web:settler.atum.network` on mainnet and
      * `did:web:settler.testnet.atum.network` on testnet.
      *
@@ -1842,6 +1843,12 @@ export type Quote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when it
+     * presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
 };
 
 /**
@@ -1865,6 +1872,12 @@ export type AwardedQuote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when it
+     * presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     /**
      * payment_id if this quote was awarded; null otherwise. Under MVP single-award, at most
      * one quote per batch carries a non-null value.

@@ -1238,7 +1238,8 @@ As on the quote-request endpoints, the free-form decline detail is never relayed
 
 export const $SettlerIdentity = {
     type: 'object',
-    description: `Who settled the payment, as the winning settler presented itself on its quote.
+    description: `The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+winning settler.
 
 \`did\` is the holder whose signature over \`presentation\` the gateway verified when the
 quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -1268,7 +1269,7 @@ vouches for none.
         presentation: {
             type: 'object',
             description: `A W3C Verifiable Presentation of type \`FulfillmentQuoteEnvelope\`, as the settler signed
-it. Its \`proof.challenge\` is this payment's \`quote_id\`, and its \`proof.domain\` is the
+it. Its \`proof.challenge\` is the \`quote_id\` of its quote, and its \`proof.domain\` is the
 settler domain of the network: \`did:web:settler.atum.network\` on mainnet and
 \`did:web:settler.testnet.atum.network\` on testnet.
 
@@ -2391,6 +2392,16 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when it
+presented credentials the gateway verified; absent otherwise. See \`SettlerIdentity\`.
+`
         }
     }
 } as const;
@@ -2418,6 +2429,16 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when it
+presented credentials the gateway verified; absent otherwise. See \`SettlerIdentity\`.
+`
         },
         awarded_payment_id: {
             type: 'string',
