@@ -19,7 +19,7 @@ new `contract_id` in every signing domain. Alternative: an admin-gated `upgrade(
 
 `release` and `refund` sign depositId, quoteHash, depositRequestHash, destinationHash, depositor,
 token, amount, feeAmount, reserver, releaser, settler, as on EVM and TVM, inside Solana-style framing
-(`witness-layouts.md`). Effect: the stored-hash check and the signature bind the same tuple, and a
+(`witness-layouts.md`). Effect: the stored-record check and the signature bind the same tuple, and a
 releaser who signs a settlement signs the payee, amount and fee. Cost: a log-only releaser needs the
 commitments, which `DepositCommitments` carries. Alternative: Solana's two-field witness (deposit hash and
 quote hash only), which is shorter but lets the signature cover less than what is paid out.
@@ -59,15 +59,19 @@ counter, no withdrawal function, one more transfer and one more required account
   verifies the signature itself with `ed25519_verify`; a contract account or a multisig cannot sign a
   digest, and `Address::to_payload` documents that the master key behind a `G...` address is not
   necessarily a signer of the account. Consequence: the reserver and releaser are single keys. Rotating
-  one affects new deposits only; a live deposit keeps the releaser stored in its hash.
+  one affects new deposits only; a live deposit keeps the releaser stored in its record.
 - **Failed signature verification traps.** `ed25519_verify` has no boolean form, so a bad signature is a
   host error, not a contract error code. Tests assert it is an error and that nothing moved.
 - **Domain separation** is `sha256(passphrase)` and the contract id from the ledger, with a version byte;
   no configurable cluster id. Addresses enter digests as 33 bytes (type byte + 32). Amounts are 16-byte
   little-endian. The layout is in `witness-layouts.md`.
-- **Stored deposit = hash of the ten-member `ActiveDeposit`**, under `DataKey::ActiveDeposit(id)`, as EVM
+- **Stored deposit = the ten-member `ActiveDeposit` itself**, under `DataKey::ActiveDeposit(id)`, where EVM
   stores `keccak(abi.encode(ActiveDeposit))`. Release and refund rebuild the tuple from their witness,
-  compare, delete the entry first, then verify the signature and transfer.
+  compare, delete the entry first, then verify the signature and transfer. The record, not its hash, is
+  stored so that a reader can rebuild a release or refund witness from ledger state alone with
+  `get_deposit`, after Soroban RPC has dropped the deposit's events (about seven days).
+  `get_deposit_hash` still returns the 291-byte active-deposit digest defined in `witness-layouts.md`,
+  computed from the stored record (integrators see the same hash value as before).
 - **Pause blocks deposit, release and refund**, as EVM. This means a paused escrow cannot refund; same
   trade-off as EVM, unpause is the escape.
 - **The escrow cannot be a deposit's settler.** `deposit` rejects `reserve_witness.settler` equal to the
@@ -105,7 +109,7 @@ counter, no withdrawal function, one more transfer and one more required account
 
 ### TTL policy
 
-- Every persistent entry the escrow relies on (deposit hash, token config, allowlist, roles, fee
+- Every persistent entry the escrow relies on (deposit record, token config, allowlist, roles, fee
   revenue) is extended to the network maximum TTL when written, and when read by a
   state-changing call, whenever less than `max - 7 days` remains. Instance storage (admin, delay, pause
   flag) is extended by every state-changing entrypoint.
@@ -393,7 +397,7 @@ meant to charge no fee. Test: `allow_token_opens_deposits_at_zero_fee_and_re_all
 **Clawback is a known risk, and an operating rule covers it.** A Stellar Asset Contract whose issuer has
 `AUTH_CLAWBACK_ENABLED` could be allowlisted. The issuer (the asset admin) can then claw back tokens from the
 escrow's balance, which the Stellar Asset Contract marks clawbackable when that balance is created under such an
-issuer. Each deposit's amount is fixed in its stored hash and `release` and `refund` pay it out of the pooled
+issuer. Each deposit's amount is fixed in its stored record and `release` and `refund` pay it out of the pooled
 balance, so once a clawback leaves the balance below a payout, that call reverts and the deposit stays
 unsettleable until the balance is topped up. The shortfall falls on whichever deposits settle last. Principal is
 lost to the issuer's clawback, not to the escrow.
