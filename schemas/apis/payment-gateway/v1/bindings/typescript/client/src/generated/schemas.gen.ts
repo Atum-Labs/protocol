@@ -99,7 +99,7 @@ export const $PaymentRequest = {
         },
         request_id: {
             type: 'string',
-            description: 'Unique identifier for this payment request (used for idempotency)',
+            description: 'Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.',
             example: 'req_123456789'
         },
         source: {
@@ -107,8 +107,7 @@ export const $PaymentRequest = {
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.`,
+            description: 'Exactly one destination asset, as a one-element array.',
             minItems: 1,
             maxItems: 16,
             items: {
@@ -117,14 +116,15 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).',
+            description: `The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit).',
+            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.',
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -308,7 +308,7 @@ export const $SubmitPaymentRequest = {
         },
         request_id: {
             type: 'string',
-            description: 'Unique identifier for this payment request (used for idempotency)',
+            description: 'Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.',
             example: 'req_123456789'
         },
         source: {
@@ -316,8 +316,7 @@ export const $SubmitPaymentRequest = {
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.`,
+            description: 'Exactly one destination asset, as a one-element array.',
             minItems: 1,
             maxItems: 16,
             items: {
@@ -326,14 +325,15 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).',
+            description: `The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit).',
+            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.',
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -1406,6 +1406,8 @@ Asset identifiers use a CAIP-19-like format with "/" separator and support frien
             type: 'string',
             description: `Unique identifier for tracking this payment request.
 Used for idempotency and matching responses to requests.
+1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`. Any other is refused with
+\`400\` \`INVALID_REQUEST_ID\`.
 `,
             example: 'req_123456789'
         },
@@ -2081,6 +2083,8 @@ the canonical value exported by the bindings' Version constant.
             type: 'string',
             description: `Client-supplied idempotency key for this quote-request. The same request_id from the
 same originator returns the same quote_request_id. Independent of the award-call request_id.
+1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`. Any other is refused with
+\`400\`.
 `,
             example: 'qr-2026-04-29-001'
         },
@@ -2089,8 +2093,8 @@ same originator returns the same quote_request_id. Independent of the award-call
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+            description: `Exactly one destination asset, as a one-element array. A request that names more than one
+is refused with \`400\` \`MALFORMED_REQUEST_BODY\`.
 `,
             minItems: 1,
             maxItems: 16,
@@ -2100,7 +2104,9 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (smallest unit, e.g. wei or cents).',
+            description: `The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '100000000'
@@ -2109,7 +2115,7 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
             type: 'string',
             description: `Optional cap on what the originator is willing to spend from source (smallest unit).
 Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-string is refused.
+string is refused. At most 2^256 - 1.
 `,
             minLength: 1,
             pattern: '^[0-9]+$',

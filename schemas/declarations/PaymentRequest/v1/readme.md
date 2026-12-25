@@ -28,10 +28,11 @@ settled. It encapsulates:
 
 - **`version`**: Declaration version (`MAJOR.MINOR`); producers emit the value
   exported by the bindings' version constant.
-- **`request_id`**: Unique identifier for this payment request (used for idempotency).
+- **`request_id`**: Unique identifier for this payment request (used for idempotency): 1 to 128
+  characters, each a letter, a digit, `.`, `_` or `-`.
 - **`source`**: The source asset and the account that owns it — a single
   `OwnedAsset` object.
-- **`destination`**: One or more destination assets — an array of `OwnedAsset` holding between 1 and 16 entries.
+- **`destination`**: Exactly one destination asset, as a one-element array of `OwnedAsset`.
 - **`fulfillment_amount`**: The exact amount to be fulfilled, in the smallest unit.
 - **`sender_auth`**: Authorization from the asset owner to execute the payment.
 - **`fulfillment_verifier`**: Service that verifies delivery before the escrow
@@ -121,15 +122,14 @@ signatures and `conformance/request-hash-golden.json` cover those exact bytes.
 ## Validation Rules
 
 ### Array Constraints
-- `source` is a single object; `destination` is an array with at least one item and at most 16.
+- `source` is a single object; `destination` is an array with exactly one item.
 - `sender_auth.signed_messages` contains at least one item.
 - `settler_requirements.whitelist` / `blacklist`, when present, contain unique DIDs.
 
 ### Format Requirements
 - `version` matches `^1\.[0-9]+$`.
 - `fulfillment_amount` is a non-empty, non-negative integer string (`^[0-9]+$`).
-  `max_source_amount`, when present, is an amount string (smallest unit; no
-  pattern enforced).
+  `max_source_amount`, when present, has the same format and is at most 2^256 - 1.
 - All timestamps use ISO 8601 (`date-time`) format.
 - `asset_identifier` follows the CAIP-19 pattern; `account` is a non-empty string.
 - Settler DIDs follow the W3C DID format.

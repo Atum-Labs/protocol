@@ -221,8 +221,7 @@ type SchemaJson struct {
 	// the payer funded. Each nonce funds one deposit per account, forever.
 	DepositNonce *string `json:"deposit_nonce,omitempty" yaml:"deposit_nonce,omitempty" mapstructure:"deposit_nonce,omitempty"`
 
-	// Array of destination assets (at least one required, at most 16). The ceiling
-	// bounds the fan-out one request can buy: every consumer iterates this list.
+	// Exactly one destination asset, as a one-element array.
 	Destination []OwnedAsset `json:"destination" yaml:"destination" mapstructure:"destination"`
 
 	// Escrow contract on the source chain that holds the source funds until proof of
@@ -256,6 +255,7 @@ type SchemaJson struct {
 	FulfillmentVerifier SchemaJsonFulfillmentVerifier `json:"fulfillment_verifier" yaml:"fulfillment_verifier" mapstructure:"fulfillment_verifier"`
 
 	// The maximum amount willing to be spent from the source (in the smallest unit).
+	// At most 2^256 - 1.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty" yaml:"max_source_amount,omitempty" mapstructure:"max_source_amount,omitempty"`
 
 	// DEPRECATED: legacy bare-signature carrier for a single issuer-signed VC about
@@ -319,7 +319,8 @@ type SchemaJson struct {
 	// signed authorization names.
 	QuoteSelector *string `json:"quote_selector,omitempty" yaml:"quote_selector,omitempty" mapstructure:"quote_selector,omitempty"`
 
-	// Unique identifier for this payment request (used for idempotency)
+	// Unique identifier for this payment request (used for idempotency): 1 to 128
+	// characters, each a letter, a digit, `.`, `_` or `-`.
 	RequestId string `json:"request_id" yaml:"request_id" mapstructure:"request_id"`
 
 	// SenderAuth corresponds to the JSON schema field "sender_auth".

@@ -75,21 +75,21 @@ export type PaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * Exactly one destination asset, as a one-element array.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit).
+     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
      */
     max_source_amount?: string;
     /**
@@ -213,21 +213,21 @@ export type SubmitPaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * Exactly one destination asset, as a one-element array.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit).
+     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
      */
     max_source_amount?: string;
     /**
@@ -1095,6 +1095,8 @@ export type PreparePaymentRequest = {
     /**
      * Unique identifier for tracking this payment request.
      * Used for idempotency and matching responses to requests.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -1619,24 +1621,28 @@ export type CreateQuoteRequest = {
     /**
      * Client-supplied idempotency key for this quote-request. The same request_id from the
      * same originator returns the same quote_request_id. Independent of the award-call request_id.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400`.
      *
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * Exactly one destination asset, as a one-element array. A request that names more than one
+     * is refused with `400` `MALFORMED_REQUEST_BODY`.
      *
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+     *
      */
     fulfillment_amount: string;
     /**
      * Optional cap on what the originator is willing to spend from source (smallest unit).
      * Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-     * string is refused.
+     * string is refused. At most 2^256 - 1.
      *
      */
     max_source_amount?: string;
@@ -2889,6 +2895,9 @@ export type $OpenApiTs = {
                  * `MISSING_QUOTE_SELECTOR`: the request names no `quote_selector`.
                  *
                  * `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector` names the gateway's own selector.
+                 *
+                 * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema, or
+                 * `destination` names more than one asset.
                  *
                  */
                 400: ErrorResponse;
