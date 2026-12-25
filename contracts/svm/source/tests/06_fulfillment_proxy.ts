@@ -34,6 +34,8 @@ import {
   MINT_DECIMALS,
   REPLAY_HORIZON_SECS,
   TEST_PREDECESSOR_PROXY,
+  PREDECESSOR_CONFIG,
+  setPredecessorAllowlist,
   topUp,
 } from "./helpers";
 import {
@@ -70,6 +72,8 @@ describe("6. Fulfillment Proxy", () => {
       fulfillmentProgram,
       provider
     );
+    // The supported cutover setup: the predecessor enforces its settler allowlist.
+    await setPredecessorAllowlist(true);
 
     // The validator fixture for the settler-scoped predecessor marker uses this signer.
     settler = Keypair.fromSeed(Buffer.alloc(32, 0x52));
@@ -137,6 +141,7 @@ describe("6. Fulfillment Proxy", () => {
     recipient = to,
     recipientAta = toAta,
     mintKey = mint,
+    predecessorConfigKey = PREDECESSOR_CONFIG,
   }: {
     paymentId?: Buffer;
     amount?: anchor.BN;
@@ -147,6 +152,7 @@ describe("6. Fulfillment Proxy", () => {
     recipient?: Keypair;
     recipientAta?: PublicKey;
     mintKey?: PublicKey;
+    predecessorConfigKey?: PublicKey;
   } = {}) => {
     const strictArgs = createStrictFulfillArgs(paymentId, amount, timingArgs);
     const signers = payerSigner.publicKey.equals(settlerSigner.publicKey)
@@ -166,6 +172,7 @@ describe("6. Fulfillment Proxy", () => {
         tokenProgram: TOKEN_PROGRAM_ID,
         associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
+        predecessorConfig: predecessorConfigKey,
       })
       .signers(signers)
       .rpc();
@@ -804,17 +811,37 @@ describe("6. Fulfillment Proxy", () => {
     });
 
     for (const fixture of [
-      { name: "quote-only", quote: Buffer.alloc(32, 0xab), settlerScoped: false },
-      { name: "settler-scoped", quote: Buffer.alloc(32, 0xac), settlerScoped: true },
+      {
+        name: "quote-only",
+        quote: Buffer.alloc(32, 0xab),
+        settlerScoped: false,
+      },
+      {
+        name: "settler-scoped",
+        quote: Buffer.alloc(32, 0xac),
+        settlerScoped: true,
+      },
     ]) {
-      it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker`, async () => {
+      it(`6.5.14. Refuses a prior fulfillment with a ${fixture.name} marker while the predecessor allowlist is on`, async () => {
         const seeds = [Buffer.from("strict_fulfilled"), fixture.quote];
-        if (fixture.settlerScoped) seeds.push(Buffer.from(settler.publicKey.toBytes()));
-        const [previousMarker] = PublicKey.findProgramAddressSync(seeds, TEST_PREDECESSOR_PROXY);
-        const previousAccount = await provider.connection.getAccountInfo(previousMarker);
-        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(true);
-        const currentMarker = deriveStrictFulfillment(fixture.quote, settler.publicKey);
-        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        if (fixture.settlerScoped)
+          seeds.push(Buffer.from(settler.publicKey.toBytes()));
+        const [previousMarker] = PublicKey.findProgramAddressSync(
+          seeds,
+          TEST_PREDECESSOR_PROXY
+        );
+        const previousAccount = await provider.connection.getAccountInfo(
+          previousMarker
+        );
+        expect(previousAccount?.owner.equals(TEST_PREDECESSOR_PROXY)).to.equal(
+          true
+        );
+        const currentMarker = deriveStrictFulfillment(
+          fixture.quote,
+          settler.publicKey
+        );
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be
+          .null;
         const fromBefore = await getAccount(provider.connection, settlerAta);
         const toBefore = await getAccount(provider.connection, toAta);
 
@@ -829,9 +856,65 @@ describe("6. Fulfillment Proxy", () => {
         const toAfter = await getAccount(provider.connection, toAta);
         expect(fromAfter.amount).to.equal(fromBefore.amount);
         expect(toAfter.amount).to.equal(toBefore.amount);
-        expect(await provider.connection.getAccountInfo(currentMarker)).to.be.null;
+        expect(await provider.connection.getAccountInfo(currentMarker)).to.be
+          .null;
       });
     }
+
+    for (const [id, name, paymentId] of [
+      ["6.5.14a", "no predecessor marker", createPaymentId()],
+      ["6.5.14b", "a quote-only predecessor marker", Buffer.alloc(32, 0xab)],
+      [
+        "6.5.14b",
+        "a settler-scoped predecessor marker",
+        Buffer.alloc(32, 0xac),
+      ],
+    ] as const) {
+      it(`${id}. Should refuse a quote with ${name} while the predecessor allowlist is off`, async () => {
+        await setPredecessorAllowlist(false);
+        try {
+          await runStrictFulfill({ paymentId });
+          expect.fail(
+            "Should have failed with PredecessorAllowlistNotEnforced"
+          );
+        } catch (err: any) {
+          expect(err.error?.errorCode?.code).to.equal(
+            "PredecessorAllowlistNotEnforced"
+          );
+        } finally {
+          await setPredecessorAllowlist(true);
+        }
+      });
+    }
+
+    it("6.5.14c. Should refuse a substituted predecessor config", async () => {
+      try {
+        await runStrictFulfill({ predecessorConfigKey: protocolConfig });
+        expect.fail("Should have failed with ConstraintSeeds");
+      } catch (err: any) {
+        expect(err.error?.errorCode?.code).to.equal("ConstraintSeeds");
+      }
+    });
+
+    it("6.5.14d. Should read the allowlist flag from a v4 config with a pending admin", async () => {
+      try {
+        await setPredecessorAllowlist(false, true);
+        let failure: any;
+        try {
+          await runStrictFulfill();
+        } catch (err: any) {
+          failure = err;
+        }
+        expect(failure?.error?.errorCode?.code).to.equal(
+          "PredecessorAllowlistNotEnforced"
+        );
+
+        await setPredecessorAllowlist(true, true);
+        await runStrictFulfill();
+      } finally {
+        await setPredecessorAllowlist(true);
+      }
+    });
 
     it("6.5.15. Should not let prefunding the legacy marker address block a quote", async () => {
       // Anyone can send lamports to any address. A prefunded legacy address is system owned with no

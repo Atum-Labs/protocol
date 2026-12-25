@@ -30,6 +30,39 @@ fn require_exact_credit(
     Ok(())
 }
 
+/// The leading fields of the predecessor's `ProtocolConfig`, up to the flag read here. The layout
+/// belongs to the deployed predecessor, so it is spelled out instead of reusing this program's
+/// `ProtocolConfig`. Both proxies give the account the same name, hence the same discriminator.
+#[derive(AnchorDeserialize)]
+struct PredecessorConfigHead {
+    _default_admin: Pubkey,
+    _pauser: Pubkey,
+    _paused: bool,
+    _default_admin_delay_seconds: u32,
+    _pending_default_admin: Option<Pubkey>,
+    _pending_default_admin_accept_after_ts: Option<i64>,
+    enforce_settler_allowlist: bool,
+}
+
+/// Predecessor `ProtocolConfig` size before the successor-only `predecessor_proxy` field (v4 layout).
+const PREDECESSOR_PROTOCOL_CONFIG_LEN: usize = ProtocolConfig::SIZE - 32;
+
+/// True only when the account is the predecessor's v4-sized config with the settler allowlist on.
+fn predecessor_settler_allowlist_enforced(
+    owner: &Pubkey,
+    data: &[u8],
+    predecessor: &Pubkey,
+) -> bool {
+    if owner != predecessor || data.len() < PREDECESSOR_PROTOCOL_CONFIG_LEN {
+        return false;
+    }
+    let Some(mut fields) = data.strip_prefix(ProtocolConfig::DISCRIMINATOR) else {
+        return false;
+    };
+    PredecessorConfigHead::deserialize(&mut fields)
+        .is_ok_and(|config| config.enforce_settler_allowlist)
+}
+
 pub fn fulfill<'a>(
     ctx: Context<'_, '_, 'a, 'a, Fulfill<'a>>,
     quote_hash: [u8; 32],
@@ -70,8 +103,8 @@ pub fn strict_fulfill_v2<'a>(
 ) -> Result<()> {
     // CORE-2116: settler-allowlist enforcement is toggled — dormant on a fresh redeploy
     // (permissionless, as before), enforced once the admin flips it on. When enforced, the signing
-    // settler must be on this proxy's allowlist. Its own markers are settler-scoped. The
-    // predecessor's quote-only marker still depends on the predecessor's restricted writer roster.
+    // settler must be on this proxy's allowlist. Its own markers are settler-scoped. This
+    // allowlist does not control the predecessor's quote-only marker, which is checked below.
     // Evaluated BEFORE the amount/quote_hash guards so an unauthorized caller uniformly reverts with
     // UnauthorizedSettler regardless of the other args — matching EVM/Tron, which run the SETTLER_ROLE
     // check first (the pause guard already runs ahead of this via the account constraint).
@@ -89,23 +122,30 @@ pub fn strict_fulfill_v2<'a>(
     // CORE-2116: reject an empty quote hash so the zero-slot strict marker can't be consumed.
     require!(quote_hash != [0u8; 32], ErrorCode::QuoteHashCannotBeEmpty);
 
-    // A prior deployment may have used either marker layout. Checking both read-only accounts
-    // before the transfer covers payments already made there. The predecessor does not read
-    // this program's marker, so retries and rollback must still preserve each payment's proxy.
+    // A prior deployment may have used either marker layout, so both are read before the transfer.
+    // The predecessor does not read this program's marker, so retries and rollback must still
+    // preserve each payment's proxy.
     let predecessor = ctx.accounts.protocol_config.predecessor_proxy;
+    let config = &ctx.accounts.predecessor_config;
+    require!(
+        predecessor_settler_allowlist_enforced(
+            config.owner,
+            &config.try_borrow_data()?,
+            &predecessor
+        ),
+        ErrorCode::PredecessorAllowlistNotEnforced
+    );
+
+    let is_marked = |marker: &AccountInfo| marker.owner == &predecessor && !marker.data_is_empty();
     for marker in [
         &ctx.accounts.legacy_strict_fulfillment,
         &ctx.accounts.predecessor_strict_fulfillment,
     ] {
-        require!(
-            marker.owner != &predecessor || marker.data_is_empty(),
-            ErrorCode::AlreadyFulfilled
-        );
+        require!(!is_marked(marker), ErrorCode::AlreadyFulfilled);
     }
 
     // Idempotency per settler: one strict fulfillment per (quote_hash, settler).
-    // A different signer on this proxy can only write its own slot. The predecessor's quote-only
-    // marker above has no signer in its seeds, so the cutover keeps the predecessor restricted.
+    // A different signer on this proxy can only write its own slot.
     require!(
         !ctx.accounts.strict_fulfillment.fulfilled,
         ErrorCode::AlreadyFulfilled
@@ -250,4 +290,81 @@ pub struct StrictFulfillV2<'info> {
         seeds::program = protocol_config.predecessor_proxy.key()
     )]
     pub predecessor_strict_fulfillment: UncheckedAccount<'info>,
+
+    /// CHECK: Read-only predecessor `ProtocolConfig`, pinned by seeds, read for the allowlist flag.
+    #[account(
+        seeds = [ProtocolConfig::SEED],
+        bump,
+        seeds::program = protocol_config.predecessor_proxy.key()
+    )]
+    pub predecessor_config: UncheckedAccount<'info>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PREDECESSOR: Pubkey = Pubkey::new_from_array([7; 32]);
+
+    /// A predecessor config account as its program serializes it, padded to the v4 size. The
+    /// fixed fields before the flag are nonzero, so reading them out of order fails to parse.
+    fn config_data(pending: Option<(Pubkey, i64)>, enforced: bool) -> Vec<u8> {
+        let mut data = ProtocolConfig::DISCRIMINATOR.to_vec();
+        (
+            Pubkey::new_from_array([1; 32]),
+            Pubkey::new_from_array([2; 32]),
+            true,
+            0x0506_0708u32,
+            pending.map(|p| p.0),
+            pending.map(|p| p.1),
+            enforced,
+            vec![Pubkey::new_from_array([3; 32])],
+        )
+            .serialize(&mut data)
+            .unwrap();
+        data.resize(636, 0);
+        data
+    }
+
+    #[test]
+    fn reads_the_flag_with_and_without_a_pending_admin() {
+        for pending in [None, Some((Pubkey::new_from_array([9; 32]), 5))] {
+            for enforced in [false, true] {
+                let data = config_data(pending, enforced);
+                assert_eq!(
+                    predecessor_settler_allowlist_enforced(&PREDECESSOR, &data, &PREDECESSOR),
+                    enforced
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn does_not_treat_undersized_or_unreadable_config_as_enforced() {
+        let off = config_data(None, false);
+        let on = config_data(None, true);
+        let other = Pubkey::new_from_array([8; 32]);
+        assert!(!predecessor_settler_allowlist_enforced(
+            &other,
+            &on,
+            &PREDECESSOR
+        ));
+
+        let mut wrong_discriminator = on.clone();
+        wrong_discriminator[0] ^= 1;
+        for data in [&wrong_discriminator[..], &on[..40], &[], &off[..119]] {
+            assert!(!predecessor_settler_allowlist_enforced(
+                &PREDECESSOR,
+                data,
+                &PREDECESSOR
+            ));
+        }
+        let mut short = on.clone();
+        short.truncate(119);
+        assert!(!predecessor_settler_allowlist_enforced(
+            &PREDECESSOR,
+            &short,
+            &PREDECESSOR
+        ));
+    }
 }

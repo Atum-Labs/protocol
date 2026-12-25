@@ -65,7 +65,8 @@ impl ProtocolConfig {
 /// hash alone could be set by any account to block the assigned settler; with the settler in the
 /// seeds, another account only marks its own slot. Never closed. Markers written before the
 /// settler joined the seeds sit at ["strict_fulfilled", quote_hash]. `strict_fulfill_v2` checks
-/// both layouts under the predecessor program ID.
+/// both layouts under the predecessor program ID, and refuses every call while the predecessor's
+/// settler allowlist is off.
 /// Seeds: ["strict_fulfilled", quote_hash, settler]
 #[account]
 pub struct StrictFulfillment {

@@ -177,8 +177,9 @@ export const signerFromEthersWallet: (wallet: unknown) => DeclarationSigner =
  * Signs a payment or quote request, returning a copy with `@context` and `proof` attached.
  *
  * The proof covers the URDNA2015-canonicalized document, so it is stable across key reordering
- * and whitespace. Signing artifacts and the deprecated credential carriers are excluded from
- * that hash by the signing library, and the verifier strips the identical set.
+ * and whitespace. It does not cover the credentials a request may carry: `presentation`,
+ * `verifiableCredential`, `originator_auth` and `sender_auth.verifiable_credential`. The signed
+ * copy keeps them, and `presentation` can be attached before or after signing.
  *
  * One consequence worth knowing: canonicalization drops terms the declaration `@context` does
  * not define, so a field this package's types do not model travels inside the signed document
@@ -276,7 +277,8 @@ export async function signDeclaration<R extends DeclarationRequest>(
  * exception, not on a return value.
  *
  * This checks the document proof only. It says nothing about whether sender_auth authorizes a
- * transfer, nor whether the originator's identity is established.
+ * transfer, nor whether the originator's identity is established: an attached `presentation` is
+ * not checked here, so pass it to `verifyEnvelope`.
  */
 export async function verifyDeclaration(
   signed: SignedDeclaration<DeclarationRequest>,
