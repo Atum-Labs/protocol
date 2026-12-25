@@ -47,6 +47,7 @@ import { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 import { MockTransferHook } from "../target/types/mock_transfer_hook";
 import { keccak } from "hash-wasm";
 import mockTransferHookIdl from "../target/idl/mock_transfer_hook.json";
+import predecessorProxyIdl from "../../bindings/typescript/escrow-encoding/idl-history/v4/fulfillment_proxy.json";
 
 // Re-export common utilities
 export {
@@ -246,7 +247,47 @@ export async function ensureProtocolInitialized(
  * Idempotent - safe to call multiple times.
  * Uses provider wallet as default_admin and `pauserKeypair` as pauser.
  */
-export const TEST_PREDECESSOR_PROXY = new PublicKey("DwiiKAQ7MXWDnCQiZcH81bF1pMyf6mYBLSKNKAxSEWzd");
+// The mock program stands in for the predecessor proxy, so a test can write its allowlist flag.
+export const TEST_PREDECESSOR_PROXY = new PublicKey(
+  "HekWAieNQ7T8xa1Wtq3tn3T8a7obiWusq6kXmWHLBmR1"
+);
+
+export const PREDECESSOR_CONFIG = PublicKey.findProgramAddressSync(
+  [Buffer.from("protocol_config")],
+  TEST_PREDECESSOR_PROXY
+)[0];
+
+// The frozen v4 IDL encodes the config, so these tests fail if the proxy reads another layout. The
+// fixed fields before the flag are nonzero, so reading them out of order fails to parse.
+export async function setPredecessorAllowlist(
+  enforced: boolean,
+  pendingAdmin = false
+): Promise<void> {
+  const data = await new anchor.BorshAccountsCoder(
+    predecessorProxyIdl as anchor.Idl
+  ).encode("ProtocolConfig", {
+    default_admin: new PublicKey(Buffer.alloc(32, 1)),
+    pauser: new PublicKey(Buffer.alloc(32, 2)),
+    paused: true,
+    default_admin_delay_seconds: 0x05060708,
+    pending_default_admin: pendingAdmin
+      ? new PublicKey(Buffer.alloc(32, 9))
+      : null,
+    pending_default_admin_accept_after_ts: pendingAdmin
+      ? new anchor.BN("0506070805060708", "hex")
+      : null,
+    enforce_settler_allowlist: enforced,
+    authorized_settlers: [new PublicKey(Buffer.alloc(32, 3))],
+  });
+  await new Program<MockTransferHook>(mockTransferHookIdl, provider).methods
+    .writePredecessorConfig(data)
+    .accountsPartial({
+      protocolConfig: PREDECESSOR_CONFIG,
+      payer: provider.wallet.publicKey,
+      systemProgram: SystemProgram.programId,
+    })
+    .rpc();
+}
 
 export async function ensureFulfillmentProxyInitialized(
   program: Program<FulfillmentProxy>,

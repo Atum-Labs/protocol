@@ -52,6 +52,40 @@ pub mod mock_transfer_hook {
         .map_err(|_| ProgramError::InvalidArgument)?;
         init_extra_account_meta_list(&ctx, &[meta])
     }
+
+    /// Stands in for the predecessor fulfillment proxy, which the local validator does not load:
+    /// stores `data` as its `ProtocolConfig`. The caller encodes `data` with the predecessor's own
+    /// IDL, so the layout is not repeated here.
+    pub fn write_predecessor_config(
+        ctx: Context<WritePredecessorConfig>,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let mut account = ctx.accounts.protocol_config.try_borrow_mut_data()?;
+        account.fill(0);
+        account[..data.len()].copy_from_slice(&data);
+        Ok(())
+    }
+}
+
+/// Size of the predecessor proxy's `ProtocolConfig` account.
+const PREDECESSOR_CONFIG_LEN: usize = 636;
+
+#[derive(Accounts)]
+pub struct WritePredecessorConfig<'info> {
+    /// CHECK: Raw bytes the caller encoded. Only this program can own the address.
+    #[account(
+        init_if_needed,
+        payer = payer,
+        space = PREDECESSOR_CONFIG_LEN,
+        seeds = [b"protocol_config"],
+        bump
+    )]
+    pub protocol_config: UncheckedAccount<'info>,
+
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
 }
 
 fn init_extra_account_meta_list(
