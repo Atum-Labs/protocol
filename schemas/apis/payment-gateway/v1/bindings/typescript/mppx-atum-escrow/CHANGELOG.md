@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment-gateway client's descriptions of `destination`, `request_id`, `fulfillment_amount` and `max_source_amount` state the values the gateway accepts. Only descriptions changed, so payments made through this package are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.
 - The bundled payment-gateway client's `PreparePaymentRequest` schema has a 30-second default for `quote_deadline_seconds`, and its description changed. The client's own default is still 3 seconds, so payments made through this package are unchanged.
 - The bundled payment gateway client signs a session presentation as EIP-712 typed data for a signer whose policy refuses a raw digest, and for a contract-wallet (EIP-1271) holder. This package requests no session tokens, so its payments are unchanged.

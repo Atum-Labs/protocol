@@ -428,6 +428,11 @@ deadline is ignored, which is what makes a retry recoverable.
 \`MISSING_QUOTE_SELECTOR\`: the request names no \`quote_selector\`.
 
 \`QUOTE_SELECTOR_NOT_ALLOWED\`: \`quote_selector\` names the gateway's own selector.
+
+\`MALFORMED_REQUEST_BODY\`: the body does not match this endpoint's schema,
+\`destination\` names more than one asset, or another field is outside the limits in
+its description. Some limits can answer with a more specific code instead, such as
+\`INVALID_FULFILLMENT_AMOUNT\`.
 `,
                 409: `The \`request_id\` has already been used for a quote-request with different
 economics (\`IDEMPOTENCY_TERMS_MISMATCH\`). Re-submitting one \`request_id\` is how a

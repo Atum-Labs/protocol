@@ -26,14 +26,14 @@
     },
     "request_id": {
       "type": "string",
-      "description": "Unique identifier for this payment request (used for idempotency)"
+      "description": "Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`."
     },
     "source": {
       "$ref": "#/$defs/OwnedAsset"
     },
     "destination": {
       "type": "array",
-      "description": "Array of destination assets (at least one required, at most 16). The ceiling bounds the fan-out one request can buy: every consumer iterates this list.",
+      "description": "Exactly one destination asset, as a one-element array.",
       "minItems": 1,
       "maxItems": 16,
       "items": {
@@ -42,13 +42,13 @@
     },
     "fulfillment_amount": {
       "type": "string",
-      "description": "The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD).",
+      "description": "The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD). Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.",
       "minLength": 1,
       "pattern": "^[0-9]+$"
     },
     "max_source_amount": {
       "type": "string",
-      "description": "The maximum amount willing to be spent from the source (in the smallest unit).",
+      "description": "The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.",
       "minLength": 1,
       "pattern": "^[0-9]+$"
     },

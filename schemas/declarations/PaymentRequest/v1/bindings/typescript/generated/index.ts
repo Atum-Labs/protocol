@@ -76,12 +76,12 @@ export interface PaymentRequest {
    */
   version: string;
   /**
-   * Unique identifier for this payment request (used for idempotency)
+   * Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
    */
   request_id: string;
   source: OwnedAsset;
   /**
-   * Array of destination assets (at least one required, at most 16). The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+   * Exactly one destination asset, as a one-element array.
    *
    * @minItems 1
    * @maxItems 16
@@ -202,11 +202,11 @@ export interface PaymentRequest {
         OwnedAsset
       ];
   /**
-   * The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD).
+   * The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD). Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
    */
   fulfillment_amount: string;
   /**
-   * The maximum amount willing to be spent from the source (in the smallest unit).
+   * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
    */
   max_source_amount?: string;
   /**

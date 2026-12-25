@@ -388,8 +388,8 @@ type CreateQuoteRequest struct {
 	// nonce funds one deposit per account, forever, so use a new one for each quote request.
 	DepositNonce *string `json:"deposit_nonce,omitempty"`
 
-	// Destination Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-	// The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+	// Destination Exactly one destination asset, as a one-element array. A request that names more than one
+	// is refused with `400` `MALFORMED_REQUEST_BODY`.
 	Destination []OwnedAsset `json:"destination"`
 
 	// EscrowContractAddress Escrow contract on the source chain that holds the source funds until proof of
@@ -409,6 +409,7 @@ type CreateQuoteRequest struct {
 	Executor *CreateQuoteRequest_Executor `json:"executor,omitempty"`
 
 	// FulfillmentAmount The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+	// Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
 	FulfillmentAmount string `json:"fulfillment_amount"`
 
 	// FulfillmentDeadline Required. The time by which the payout to the recipient must be mined on the
@@ -439,7 +440,7 @@ type CreateQuoteRequest struct {
 
 	// MaxSourceAmount Optional cap on what the originator is willing to spend from source (smallest unit).
 	// Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-	// string is refused.
+	// string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -508,6 +509,8 @@ type CreateQuoteRequest struct {
 
 	// RequestId Client-supplied idempotency key for this quote-request. The same request_id from the
 	// same originator returns the same quote_request_id. Independent of the award-call request_id.
+	// 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+	// `400`.
 	RequestId string `json:"request_id"`
 
 	// SettlerAuthRequired Policy requirements for settler authentication. Keys are policy names, values indicate if required.
@@ -925,8 +928,7 @@ type PaymentRequest struct {
 	// DepositNonce The nonce the payer passed to the escrow's directDeposit, as a decimal uint256. Only on an originator-executed deposit (executor.deposit is originator), where it is required: with the source account, chain and escrow it names the deposit the payer funded. Each nonce funds one deposit per account, forever.
 	DepositNonce *string `json:"deposit_nonce,omitempty"`
 
-	// Destination Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-	// The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+	// Destination Exactly one destination asset, as a one-element array.
 	Destination []OwnedAsset `json:"destination"`
 
 	// EscrowContractAddress Escrow contract on the source chain that holds the source funds until proof of fulfillment has been verified. Required on every chain. Take the value for the source chain from the payment gateway's GET /v1/defaults (`escrow_contract`).
@@ -936,6 +938,7 @@ type PaymentRequest struct {
 	Executor *PaymentRequest_Executor `json:"executor,omitempty"`
 
 	// FulfillmentAmount The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+	// Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
 	FulfillmentAmount string `json:"fulfillment_amount"`
 
 	// FulfillmentDeadline Required. The time by which the payout to the recipient must be mined on the destination
@@ -963,7 +966,7 @@ type PaymentRequest struct {
 		Endpoint string `json:"endpoint"`
 	} `json:"fulfillment_verifier"`
 
-	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit).
+	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -1022,7 +1025,7 @@ type PaymentRequest struct {
 	// QuoteSelector The account that picks the settler and signs the reserve that commits the deposit to the chosen quote. When set, it must be the reserver that the payer's signed authorization names.
 	QuoteSelector *string `json:"quote_selector,omitempty"`
 
-	// RequestId Unique identifier for this payment request (used for idempotency)
+	// RequestId Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
 	RequestId string `json:"request_id"`
 
 	// SenderAuth Authorization from the asset owner to execute the payment. The exact format depends on the source blockchain's authorization mechanism.
@@ -1552,6 +1555,8 @@ type PreparePaymentRequest struct {
 
 	// RequestId Unique identifier for tracking this payment request.
 	// Used for idempotency and matching responses to requests.
+	// 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+	// `400` `INVALID_REQUEST_ID`.
 	RequestId string `json:"request_id"`
 
 	// SourceAccount Wallet address that will send the payment
@@ -2146,8 +2151,7 @@ type SubmitPaymentRequest struct {
 	// DepositNonce The nonce the payer passed to the escrow's directDeposit, as a decimal uint256. Only on an originator-executed deposit (executor.deposit is originator), where it is required: with the source account, chain and escrow it names the deposit the payer funded. Each nonce funds one deposit per account, forever.
 	DepositNonce *string `json:"deposit_nonce,omitempty"`
 
-	// Destination Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-	// The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+	// Destination Exactly one destination asset, as a one-element array.
 	Destination []OwnedAsset `json:"destination"`
 
 	// EscrowContractAddress Escrow contract on the source chain that holds the source funds until proof of fulfillment has been verified. Required on every chain. Take the value for the source chain from the payment gateway's GET /v1/defaults (`escrow_contract`).
@@ -2157,6 +2161,7 @@ type SubmitPaymentRequest struct {
 	Executor *SubmitPaymentRequest_Executor `json:"executor,omitempty"`
 
 	// FulfillmentAmount The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+	// Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
 	FulfillmentAmount string `json:"fulfillment_amount"`
 
 	// FulfillmentDeadline Required. The time by which the payout to the recipient must be mined on the destination
@@ -2184,7 +2189,7 @@ type SubmitPaymentRequest struct {
 		Endpoint string `json:"endpoint"`
 	} `json:"fulfillment_verifier"`
 
-	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit).
+	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -2243,7 +2248,7 @@ type SubmitPaymentRequest struct {
 	// QuoteSelector The account that picks the settler and signs the reserve that commits the deposit to the chosen quote. When set, it must be the reserver that the payer's signed authorization names.
 	QuoteSelector *string `json:"quote_selector,omitempty"`
 
-	// RequestId Unique identifier for this payment request (used for idempotency)
+	// RequestId Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
 	RequestId string `json:"request_id"`
 
 	// SenderAuth Authorization from the asset owner to execute the payment. The exact format depends on the source blockchain's authorization mechanism.

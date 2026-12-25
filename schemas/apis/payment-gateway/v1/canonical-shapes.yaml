@@ -78,13 +78,13 @@ shapes:
         fulfillment_amount:
           description: |-
             The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+            Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
           example: "1000000"
         max_source_amount:
           example: "1000000"
         destination:
           description: |-
-            Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-            The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+            Exactly one destination asset, as a one-element array.
         quote_deadline:
           description: |-
             Required. The deadline for receiving price quotes from settlement providers. After this
