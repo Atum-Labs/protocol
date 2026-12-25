@@ -155,10 +155,19 @@ What the `delegate_signer` signs to give up its authority (`renounce_delegate`).
 | 4 | `nonce` | 8 | u64le, from the nonce bitmap of the depositor and token, so single-use |
 | 5 | `deadline` | 8 | u64le, seconds. `renounce_delegate` refuses the call with `DeadlineExpired` once the ledger time is past it, so a signature that leaks unused stops working. The signer picks it; it is not tied to an issue time or bounded above |
 
-## Active-deposit hash, 291 bytes (stored, not signed)
+## Stored active deposit (persistent, not signed)
 
-What `get_deposit_hash(deposit_id)` returns and what release and refund recompute from their witness.
-No prefix and no tag: it never leaves the contract's storage.
+While a deposit is live the escrow keeps the ten-member `ActiveDeposit` tuple under
+`DataKey::ActiveDeposit(deposit_id)` (the deposit id). EVM keeps `keccak(abi.encode(ActiveDeposit))` at
+that key instead. `get_deposit` reads the tuple; release and refund rebuild it from their witness and
+compare member by member before they delete the entry. After Soroban RPC drops the deposit's events (about
+seven days), `get_deposit` is the way to reconstruct a release or refund witness from ledger state alone.
+
+## Active-deposit hash, 291 bytes (a view, not signed or stored)
+
+What `get_deposit_hash(deposit_id)` returns, computed from the stored `ActiveDeposit` record. Release and
+refund compare the record itself, member by member, with the one rebuilt from their witness.
+No prefix and no tag: nothing signs it.
 
 ```
 keccak256( depositor addr33 || quote_hash b32 || deposit_request_hash b32 || destination_hash b32 ||
