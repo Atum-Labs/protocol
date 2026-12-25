@@ -50,11 +50,29 @@ func assertSharedFields(t *testing.T, got Fulfillment, want map[string][]byte) {
 	}
 }
 
+// Each served proxy layout with the fields it appends after the v4 ones.
+var proxyLayouts = []struct {
+	name     string
+	path     string
+	appended []string
+}{
+	{"v4", fulfillmentProxyV4IDLPath, nil},
+	{"v2 proxy", fulfillmentProxyIDLPath, []string{"settler"}},
+}
+
 func TestDecodeFulfillment_AgreesWithTheIDLLayout(t *testing.T) {
-	idl := loadIDL(t, fulfillmentProxyIDLPath)
-	body, want := idlBody(t, idl, "Fulfilled", []string{"quote_hash", "to", "token", "amount"})
-	if len(body) != FulfillmentLen {
-		t.Fatalf("IDL Fulfilled body is %d bytes, FulfillmentLen is %d", len(body), FulfillmentLen)
+	for _, layout := range proxyLayouts {
+		t.Run(layout.name, func(t *testing.T) {
+			testDecodeFulfillment(t, loadIDL(t, layout.path), layout.appended)
+		})
+	}
+}
+
+func testDecodeFulfillment(t *testing.T, idl anchorIDL, appended []string) {
+	t.Helper()
+	body, want := idlBody(t, idl, "Fulfilled", append([]string{"quote_hash", "to", "token", "amount"}, appended...))
+	if v4Len := len(body) - 32*len(appended); v4Len != FulfillmentLen {
+		t.Fatalf("IDL Fulfilled body is %d bytes up to the v4 fields, FulfillmentLen is %d", v4Len, FulfillmentLen)
 	}
 	got, err := DecodeFulfillment(tagged(FulfilledDiscriminator, body))
 	if err != nil {
@@ -97,11 +115,19 @@ func TestDecodeFulfillment_OurTagWithAShortBodyIsTruncated(t *testing.T) {
 }
 
 func TestDecodeStrictFulfilled_AgreesWithTheIDLLayout(t *testing.T) {
-	idl := loadIDL(t, fulfillmentProxyIDLPath)
+	for _, layout := range proxyLayouts {
+		t.Run(layout.name, func(t *testing.T) {
+			testDecodeStrictFulfilled(t, loadIDL(t, layout.path), layout.appended)
+		})
+	}
+}
+
+func testDecodeStrictFulfilled(t *testing.T, idl anchorIDL, appended []string) {
+	t.Helper()
 	body, want := idlBody(t, idl, "StrictFulfilled",
-		[]string{"quote_hash", "to", "token", "amount", "nonce", "issued_at", "deadline"})
-	if len(body) != StrictFulfilledLen {
-		t.Fatalf("IDL StrictFulfilled body is %d bytes, StrictFulfilledLen is %d", len(body), StrictFulfilledLen)
+		append([]string{"quote_hash", "to", "token", "amount", "nonce", "issued_at", "deadline"}, appended...))
+	if v4Len := len(body) - 32*len(appended); v4Len != StrictFulfilledLen {
+		t.Fatalf("IDL StrictFulfilled body is %d bytes up to the v4 fields, StrictFulfilledLen is %d", v4Len, StrictFulfilledLen)
 	}
 	got, err := DecodeStrictFulfilled(tagged(StrictFulfilledDiscriminator, body))
 	if err != nil {

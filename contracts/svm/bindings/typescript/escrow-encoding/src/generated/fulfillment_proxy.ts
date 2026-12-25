@@ -1649,6 +1649,9 @@ export type FulfillmentProxy = {
     },
     {
       "name": "fulfilled",
+      "docs": [
+        "APPEND-ONLY: readers decode by position and the tag comes from the name."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -1672,6 +1675,10 @@ export type FulfillmentProxy = {
           {
             "name": "amount",
             "type": "u64"
+          },
+          {
+            "name": "settler",
+            "type": "pubkey"
           }
         ]
       }
@@ -1813,6 +1820,10 @@ export type FulfillmentProxy = {
           {
             "name": "defaultAdminDelaySeconds",
             "type": "u32"
+          },
+          {
+            "name": "predecessorProxy",
+            "type": "pubkey"
           }
         ]
       }
@@ -1834,6 +1845,9 @@ export type FulfillmentProxy = {
     },
     {
       "name": "strictFulfilled",
+      "docs": [
+        "APPEND-ONLY: readers decode by position and the tag comes from the name."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -1869,6 +1883,10 @@ export type FulfillmentProxy = {
           {
             "name": "deadline",
             "type": "u64"
+          },
+          {
+            "name": "settler",
+            "type": "pubkey"
           }
         ]
       }

@@ -52,5 +52,8 @@ For the two escrow events a pre-v4 payload is a prefix of the v4 one, but `Stric
 was restructured: from `token` on its fields do not line up, so it needs this IDL, not the v4
 one truncated. `Deposited` is unchanged.
 
+The v2 proxy's `StrictFulfilled` is 160 bytes too, with `settler` last instead of `from` third. The
+length check cannot tell the two apart, so choose the IDL by program id.
+
 The pre-v4 escrow never emitted `Refunded` on mainnet, so its `Refunded` layout here (72 bytes)
 comes from the IDL alone and has not been checked against the chain.

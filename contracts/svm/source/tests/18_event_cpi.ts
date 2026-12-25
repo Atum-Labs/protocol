@@ -14,6 +14,7 @@ import {
   createStrictFulfillTimingArgs,
   depositSigIx,
   emittedEvents,
+  findProgramEvent,
   ensureFulfillmentProxyInitialized,
   releaseSigIx,
   reserveSigIx,
@@ -42,6 +43,7 @@ import {
   getProtocolConfigAddress,
   TEST_PREDECESSOR_PROXY,
 } from "./helpers";
+import { readFileSync } from "fs";
 import type { Idl } from "@coral-xyz/anchor";
 import {
   getAssociatedTokenAddress,
@@ -78,6 +80,18 @@ const eventAuthority = (programId: PublicKey) =>
     [Buffer.from("__event_authority")],
     programId
   )[0];
+
+const plain = (fields: Record<string, { toString(): string }>) =>
+  Object.fromEntries(
+    Object.entries(fields).map(([name, value]) => [name, value.toString()])
+  );
+
+const V4_ESCROW_IDL: Idl = JSON.parse(
+  readFileSync(
+    "../bindings/typescript/escrow-encoding/idl-history/v4/escrow.json",
+    "utf8"
+  )
+);
 
 const camel = (name: string) => name.charAt(0).toLowerCase() + name.slice(1);
 
@@ -171,12 +185,15 @@ describe("18. Events are inner instructions", () => {
       [ESCROW_DELEGATE_SEED, depositor.publicKey.toBuffer(), mint.toBuffer()],
       escrowProgram.programId
     );
-    await escrowProgram.methods
+    const expiration = new anchor.BN(
+      Math.floor(Date.now() / 1000) + 24 * 60 * 60
+    );
+    const delegateSignature = await escrowProgram.methods
       .createDelegate(
         delegateSigner.publicKey,
         DELEGATE_CAPACITY,
         MAX_TRANSFER_SIZE,
-        new anchor.BN(Math.floor(Date.now() / 1000) + 24 * 60 * 60)
+        expiration
       )
       .accountsPartial({
         protocolConfig,
@@ -191,6 +208,20 @@ describe("18. Events are inner instructions", () => {
       })
       .signers([depositor, payer])
       .rpc();
+    const created = await findProgramEvent(
+      escrowProgram,
+      delegateSignature,
+      "delegateCreated"
+    );
+    expect(plain(created)).to.deep.equal({
+      authority: depositor.publicKey.toBase58(),
+      delegate: delegate.toBase58(),
+      delegateSigner: delegateSigner.publicKey.toBase58(),
+      mint: mint.toBase58(),
+      remainingCapacity: DELEGATE_CAPACITY.toString(),
+      maxTransferSize: MAX_TRANSFER_SIZE.toString(),
+      expiration: expiration.toString(),
+    });
 
     const paymentId = createPaymentId();
     const nonce = createValidNonce();
@@ -260,13 +291,12 @@ describe("18. Events are inner instructions", () => {
       .signers([payer])
       .rpc();
 
-    const depositTx = await getParsedTransaction(depositSignature);
-    expect(
-      eventNames(
-        escrowProgram,
-        emittedEvents(escrowProgram.programId, depositTx)
-      )
-    ).to.deep.equal(["deposited"]);
+    const deposited = await findProgramEvent(
+      escrowProgram,
+      depositSignature,
+      "deposited"
+    );
+    expect(deposited.mint.toBase58()).to.equal(mint.toBase58());
 
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
@@ -274,7 +304,7 @@ describe("18. Events are inner instructions", () => {
       quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    await escrowProgram.methods
+    const reserveSignature = await escrowProgram.methods
       .reserve(
         recipient.publicKey,
         Array.from(quoteHashFor(depositHash)),
@@ -288,6 +318,12 @@ describe("18. Events are inner instructions", () => {
       })
       .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
+    const reserved = await findProgramEvent(
+      escrowProgram,
+      reserveSignature,
+      "reserved"
+    );
+    expect(reserved.mint.toBase58()).to.equal(mint.toBase58());
 
     const releaseMessage = await createMessage("release", [
       depositHash,
@@ -378,6 +414,18 @@ describe("18. Events are inner instructions", () => {
     expect(Buffer.from(released.depositHash).equals(padded.depositHash)).to.be
       .true;
     expect(released.netAmount.eq(DEPOSIT_AMOUNT)).to.be.true;
+    expect(released.mint.toBase58()).to.equal(mint.toBase58());
+    // Anchor's decoder on the v4 IDL ignores the appended fields.
+    const v4Released = new anchor.BorshCoder(V4_ESCROW_IDL).events.decode(
+      events[0]!.toString("base64")
+    )!.data as any;
+    expect(Buffer.from(v4Released.quote_hash)).to.deep.equal(
+      quoteHashFor(padded.depositHash)
+    );
+    // No surplus, so no account received one.
+    expect(released.surplusTokenAccount.toBase58()).to.equal(
+      PublicKey.default.toBase58()
+    );
     const received = await provider.connection.getTokenAccountBalance(
       padded.recipientAta
     );

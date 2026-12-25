@@ -353,7 +353,7 @@ Instruction data is built with the shared `escrow-encoding` TypeScript builder.
 
 | Test | Description                                                                          |
 | ---- | ------------------------------------------------------------------------------------ |
-| 18.1 | A release behind a truncated log still records `Released`                            |
+| 18.1 | A release behind a truncated log still records `Released`, and every event before it carries its fields |
 | 18.2 | A strict fulfillment behind a truncated log still records `StrictFulfilled`          |
 | 18.3 | Only the program itself can run its event instruction                                |
 | 18.4 | Missing or wrong event accounts never lose an event                                  |

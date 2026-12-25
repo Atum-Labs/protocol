@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::errors::ErrorCode;
-use crate::events::{DelegateRenounced, DelegateRevoked};
+use crate::events::{DelegateCreated, DelegateRenounced, DelegateRevoked};
 use crate::state::{EscrowDelegate, MintFeeConfig, ProtocolConfig};
 use crate::utils::mint::{approval_is_revocable, check_escrowable_mint, check_pinned_delegate};
 use anchor_lang::{prelude::*, Ids};
@@ -9,6 +9,7 @@ use anchor_spl::{
     token_interface::{self as token, ApproveChecked, Mint, TokenAccount, TokenInterface},
 };
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct CreateDelegate<'info> {
     /// Protocol configuration - required for pause check
@@ -180,6 +181,16 @@ pub fn create_delegate(
         remaining_capacity,
         decimals,
     )?;
+
+    emit_cpi!(DelegateCreated {
+        authority: ctx.accounts.authority.key(),
+        delegate: ctx.accounts.escrow_delegate.key(),
+        delegate_signer,
+        mint: ctx.accounts.mint.key(),
+        remaining_capacity,
+        max_transfer_size,
+        expiration,
+    });
 
     Ok(())
 }

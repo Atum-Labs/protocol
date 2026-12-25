@@ -96,7 +96,7 @@ describe("12 Token-2022 Integration", () => {
     mint: PublicKey,
     mintFeeConfig: PublicKey,
     authorityAta: PublicKey,
-    beforeDeposit?: (created: CreatedDelegate) => Promise<void>,
+    beforeDeposit?: (created: CreatedDelegate) => Promise<unknown>,
     tokenProgram = TOKEN_2022_PROGRAM_ID,
     remainingAccounts: anchor.web3.AccountMeta[] = []
   ): Promise<OpenDeposit> {
@@ -355,7 +355,7 @@ describe("12 Token-2022 Integration", () => {
   }
 
   // Release doesn't pre-create the recipient ATA, which checks that init_if_needed works.
-  async function releaseDeposit(d: OpenDeposit) {
+  async function releaseDeposit(d: OpenDeposit): Promise<string> {
     const releaseMessage = await createMessage("release", [
       d.depositHash,
       quoteHashFor(d.depositHash),
@@ -389,12 +389,13 @@ describe("12 Token-2022 Integration", () => {
         releaseSigIx(d.releaser, releaseMessage),
       ])
       .signers([d.payer]);
-    await send(d, builder);
+    const signature = await send(d, builder);
     expect(await provider.connection.getAccountInfo(d.deposit)).to.be.null;
+    return signature;
   }
 
   // Refunds a deposit that was never reserved, so the signed quote hash is zero.
-  async function refundDeposit(d: OpenDeposit) {
+  async function refundDeposit(d: OpenDeposit): Promise<string> {
     const refundMessage = await createMessage("refund", [
       d.depositHash,
       ZERO_QUOTE_HASH,
@@ -420,8 +421,9 @@ describe("12 Token-2022 Integration", () => {
         refundSigIx(d.releaser, refundMessage),
       ])
       .signers([d.payer]);
-    await send(d, builder);
+    const signature = await send(d, builder);
     expect(await provider.connection.getAccountInfo(d.deposit)).to.be.null;
+    return signature;
   }
 
   // Runs the full deposit -> reserve -> release flow and asserts the recipient got the exact amount
@@ -1035,7 +1037,7 @@ describe("12 Token-2022 Integration", () => {
   async function expectPayerRent(
     d: OpenDeposit,
     created: PublicKey[],
-    settle: () => Promise<void>
+    settle: () => Promise<unknown>
   ) {
     const sum = async (accounts: PublicKey[]) =>
       (await Promise.all(accounts.map(lamports))).reduce((a, b) => a + b, 0);
@@ -1087,19 +1089,34 @@ describe("12 Token-2022 Integration", () => {
     await requireIncomingMemos(released);
     await donateToEscrow(released, authorityAta, 1n);
     const releasedBefore = await balance(released.depositorAta);
-    await releaseDeposit(released);
+    const releaseSignature = await releaseDeposit(released);
     expect(
       (await balance(await ata(mint, released.recipient.publicKey))).toString()
     ).to.equal(DEPOSIT_AMOUNT.toString());
     expect((await balance(released.depositorAta)) - releasedBefore).to.equal(
       1n
     );
+    const releasedEvent = await findProgramEvent(
+      escrowProgram,
+      releaseSignature,
+      "released"
+    );
+    expect(releasedEvent.mint.toBase58()).to.equal(mint.toBase58());
+    expect(releasedEvent.surplusTokenAccount.toBase58()).to.equal(
+      released.depositorAta.toBase58()
+    );
 
     const refunded = await openDeposit(mint, mintFeeConfig, authorityAta);
     await requireIncomingMemos(refunded);
     await donateToEscrow(refunded, authorityAta, 1n);
     const refundedBefore = await balance(refunded.depositorAta);
-    await refundDeposit(refunded);
+    const refundSignature = await refundDeposit(refunded);
+    const refundedEvent = await findProgramEvent(
+      escrowProgram,
+      refundSignature,
+      "refunded"
+    );
+    expect(refundedEvent.mint.toBase58()).to.equal(mint.toBase58());
     expect((await balance(refunded.depositorAta)) - refundedBefore).to.equal(
       BigInt(DEPOSIT_AMOUNT.toString()) + 1n
     );
@@ -1135,13 +1152,18 @@ describe("12 Token-2022 Integration", () => {
       : 0n;
     const depositorBefore = await balance(d.depositorAta);
 
-    await releaseDeposit(d);
+    const signature = await releaseDeposit(d);
 
     expect(
       (await balance(await ata(mint, d.recipient.publicKey))).toString()
     ).to.equal(DEPOSIT_AMOUNT.toString());
     expect((await balance(treasuryAta)) - treasuryBefore).to.equal(7n);
     expect(await balance(d.depositorAta)).to.equal(depositorBefore);
+    const event = await findProgramEvent(escrowProgram, signature, "released");
+    expect(event.surplusAmount.toString()).to.equal("7");
+    expect(event.surplusTokenAccount.toBase58()).to.equal(
+      treasuryAta.toBase58()
+    );
   });
 
   // 12.10 A classic SPL account's owner can be reassigned, which used to fail release and refund on

@@ -349,6 +349,7 @@ describe("6. Fulfillment Proxy", () => {
       to: new PublicKey(payload.subarray(32, 64)),
       token: new PublicKey(payload.subarray(64, 96)),
       amount: readU64Le(payload, 96),
+      settler: new PublicKey(payload.subarray(104, 136)),
     };
   };
 
@@ -361,6 +362,7 @@ describe("6. Fulfillment Proxy", () => {
       nonce: readU64Le(payload, 104),
       issuedAt: readU64Le(payload, 112),
       deadline: readU64Le(payload, 120),
+      settler: new PublicKey(payload.subarray(128, 160)),
     };
   };
 
@@ -737,7 +739,12 @@ describe("6. Fulfillment Proxy", () => {
         deadline: new anchor.BN(now + 30),
       };
 
-      const { txSig } = await runStrictFulfill({ paymentId, timingArgs });
+      // A payer that is not the settler, so the event shows which of them it names.
+      const { txSig } = await runStrictFulfill({
+        paymentId,
+        timingArgs,
+        payerSigner: await generateFundedKeypair(),
+      });
       const payload = await findEventPayload(
         txSig,
         STRICT_FULFILLED_EVENT_DISCRIMINATOR
@@ -756,6 +763,7 @@ describe("6. Fulfillment Proxy", () => {
       expect(event.deadline.toString()).to.equal(
         timingArgs.deadline.toString()
       );
+      expect(event.settler.toBase58()).to.equal(settler.publicKey.toBase58());
     });
 
     it("6.5.13. Should emit Fulfilled event for non-strict fulfill", async () => {
@@ -778,12 +786,13 @@ describe("6. Fulfillment Proxy", () => {
         ]);
       }
 
+      const payer = await generateFundedKeypair();
       const txSig = await fulfillmentProgram.methods
         .fulfill(Array.from(paymentId), DEPOSIT_AMOUNT)
         .accountsPartial({
           protocolConfig,
           settler: settler.publicKey,
-          payer: settler.publicKey,
+          payer: payer.publicKey,
           fromAta: settlerAta,
           toAta,
           to: to.publicKey,
@@ -792,7 +801,7 @@ describe("6. Fulfillment Proxy", () => {
           associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
         })
-        .signers([settler])
+        .signers([settler, payer])
         .rpc();
 
       const payload = await findEventPayload(
@@ -805,6 +814,7 @@ describe("6. Fulfillment Proxy", () => {
       expect(event.to.toBase58()).to.equal(to.publicKey.toBase58());
       expect(event.token.toBase58()).to.equal(mint.toBase58());
       expect(event.amount.toString()).to.equal(DEPOSIT_AMOUNT.toString());
+      expect(event.settler.toBase58()).to.equal(settler.publicKey.toBase58());
     });
 
     for (const fixture of [

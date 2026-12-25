@@ -17,6 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const load = (path: string) => JSON.parse(readFileSync(resolve(here, path), 'utf8'));
 // The mainnet v4 fixtures come from the served v4 escrow, whose deposit takes the destination string.
 const escrowIdl = load('../idl-history/v4/escrow.json');
+const escrowIdlV5 = load('./generated/escrow.json');
 const proxyIdl = load('./generated/fulfillment_proxy.json');
 // The proxy as mainnet served it before strict_fulfill_v2: it still has strict_fulfill and its replay bucket.
 const proxyIdlV4 = load('../idl-history/v4/fulfillment_proxy.json');
@@ -459,6 +460,223 @@ describe('checkValues: Refunded', () => {
   });
 });
 
+describe('checkValues: the fields the v5 escrow appends', () => {
+  const hash = Buffer.alloc(32, 0x11);
+  const accountsOf = (instruction: string): Record<string, string> => ({
+    ...Object.fromEntries(
+      escrowIdlV5.instructions
+        .find((i: { name: string }) => i.name === instruction)
+        .accounts.map((a: { name: string }, i: number) => [a.name, key(i + 1)]),
+    ),
+    deposit: findProgramAddress([Buffer.from('deposit'), hash], ESCROW),
+  });
+  const pubkey = (account: string) => Buffer.from(bs58.decode(account));
+  const NONE = key(0);
+  const mismatched = (tx: any) => {
+    const checked = checkValues(escrowIdlV5, ESCROW, tx);
+    expect(checked).toHaveLength(1);
+    return checked[0].mismatches.map((m: { field: string }) => m.field);
+  };
+
+  describe('Released', () => {
+    const accounts = accountsOf('release');
+    // gross 1000 = net + fee + surplus, with the surplus going to `surplusTo`.
+    const release = (
+      fee: bigint,
+      surplus: bigint,
+      surplusTo: string,
+      emitted: { mint?: string; surplusAccount?: string } = {},
+    ) => {
+      const net = 1_000n - fee - surplus;
+      const sent = (destination: string, amount: bigint) =>
+        amount > 0n ? [{ source: accounts.escrow_ata, destination, amount }] : [];
+      return syntheticTx({
+        programId: ESCROW,
+        data: discriminatorOf(escrowIdlV5.instructions, 'release'),
+        accounts: Object.values(accounts),
+        balancesBefore: { [accounts.escrow_ata]: 1_000n },
+        transfers: [
+          ...sent(accounts.recipient_ata, net),
+          ...sent(accounts.treasury_ata, fee),
+          ...sent(surplusTo, surplus),
+        ],
+        event: Buffer.concat([
+          discriminatorOf(escrowIdlV5.events, 'Released'),
+          hash,
+          pubkey(accounts.recipient),
+          ...[1_000n, 1_000n - surplus, surplus, fee, net].map(u64),
+          Buffer.alloc(32, 0x22),
+          pubkey(emitted.mint ?? accounts.mint),
+          pubkey(emitted.surplusAccount ?? (surplus > 0n ? surplusTo : NONE)),
+        ]),
+      });
+    };
+
+    it.each([
+      ['no surplus', 10n, 0n, accounts.depositor_ata],
+      ['a surplus to the depositor', 10n, 5n, accounts.depositor_ata],
+      ['a surplus to the treasury', 10n, 5n, accounts.treasury_ata],
+      ['a surplus to the treasury and no fee', 0n, 5n, accounts.treasury_ata],
+    ])('agrees with %s', (_name, fee, surplus, to) => {
+      expect(mismatched(release(fee, surplus, to))).toEqual([]);
+    });
+
+    it.each([
+      ['the treasury named for a surplus the depositor got', 5n, accounts.treasury_ata],
+      ['an account named when there was no surplus', 0n, accounts.depositor_ata],
+      ['the treasury named when it only got the fee', 0n, accounts.treasury_ata],
+    ])('catches %s', (_name, surplus, surplusAccount) => {
+      const tx = release(10n, surplus, accounts.depositor_ata, { surplusAccount });
+      expect(mismatched(tx)).toEqual(['surplus_token_account']);
+    });
+
+    it('catches no account named for a surplus the treasury got', () => {
+      const tx = release(0n, 5n, accounts.treasury_ata, { surplusAccount: NONE });
+      expect(mismatched(tx)).toEqual(['surplus_token_account']);
+    });
+
+    // One wallet can be two of the parties, and then their token accounts are one account.
+    it.each([
+      ['the recipient is the treasurer', 'recipient_ata', 'treasury_ata'],
+      ['the depositor is the treasurer', 'depositor_ata', 'treasury_ata'],
+      ['the recipient is the depositor', 'recipient_ata', 'depositor_ata'],
+    ])('agrees when %s', (_name, role, same) => {
+      const own = accounts[role];
+      accounts[role] = accounts[same];
+      try {
+        for (const [fee, surplus] of [
+          [0n, 0n],
+          [10n, 0n],
+          [0n, 5n],
+          [10n, 5n],
+        ]) {
+          expect(mismatched(release(fee, surplus, accounts.depositor_ata))).toEqual([]);
+        }
+      } finally {
+        accounts[role] = own;
+      }
+    });
+
+    it('catches another mint', () => {
+      const tx = release(10n, 0n, accounts.depositor_ata, { mint: accounts.recipient });
+      expect(mismatched(tx)).toEqual(['mint']);
+    });
+  });
+
+  describe('the mint of a deposit, its reserve and its refund', () => {
+    const run = (instruction: string, event: string, args: Buffer[], fields: Buffer[], tx = {}) =>
+      checkValues(
+        escrowIdlV5,
+        ESCROW,
+        syntheticTx({
+          programId: ESCROW,
+          data: Buffer.concat([discriminatorOf(escrowIdlV5.instructions, instruction), ...args]),
+          accounts: Object.values(accountsOf(instruction)),
+          transfers: [],
+          event: Buffer.concat([discriminatorOf(escrowIdlV5.events, event), ...fields]),
+          ...tx,
+        }),
+      );
+    const quote = Buffer.alloc(32, 0x22);
+    const deposit = (mint?: string) => {
+      const accounts = accountsOf('deposit');
+      const [reserver, releaser] = [key(90), key(91)].map((k) => Buffer.from(bs58.decode(k)));
+      return run(
+        'deposit',
+        'Deposited',
+        // deposit_request_hash, destination_hash, then amount, nonce, issued_at and deadline
+        [Buffer.alloc(64, 0x55), ...[500n, 7n, 1_000n, 2_000n].map(u64)],
+        [
+          hash,
+          pubkey(accounts.authority),
+          reserver,
+          releaser,
+          ...[500n, 5n, 7n, 1_000n, 2_000n].map(u64),
+          pubkey(mint ?? accounts.mint),
+        ],
+        {
+          transfers: [
+            { source: accounts.authority_ata, destination: accounts.escrow_ata, amount: 500n },
+          ],
+        },
+      );
+    };
+    const reserve = (mint: string) => {
+      const recipient = Buffer.from(bs58.decode(key(92)));
+      return run(
+        'reserve',
+        'Reserved',
+        [recipient, quote, u64(500n)],
+        [hash, recipient, quote, u64(500n), u64(5n), pubkey(mint)],
+      );
+    };
+    const refund = (mint?: string) => {
+      const accounts = accountsOf('refund');
+      return run(
+        'refund',
+        'Refunded',
+        [],
+        [hash, pubkey(accounts.depositor), u64(500n), quote, pubkey(mint ?? accounts.mint)],
+        {
+          transfers: [
+            { source: accounts.escrow_ata, destination: accounts.depositor_ata, amount: 500n },
+          ],
+        },
+      );
+    };
+    const fieldsOf = (c: { mismatches: { field: string }[] }) => c.mismatches.map((m) => m.field);
+
+    it.each([
+      ['Deposited', deposit],
+      ['Refunded', refund],
+    ])('checks it on %s', (_name, emit) => {
+      expect(emit()[0].results).toMatchObject({ deposit_hash: 'ok', mint: 'ok' });
+      expect(fieldsOf(emit()[0])).toEqual([]);
+      expect(fieldsOf(emit(key(99))[0])).toEqual(['mint']);
+    });
+
+    // reserve takes no mint account, so its mint is only known from the same deposit's other events.
+    it('checks it on Reserved against the deposit', () => {
+      const { mint } = accountsOf('deposit');
+      const [, agreed] = crossCheck([...deposit(), ...reserve(mint)]);
+      expect(agreed.results.mint).toBe('ok');
+      const [, drifted] = crossCheck([...deposit(), ...reserve(key(99))]);
+      expect(fieldsOf(drifted)).toEqual(['mint']);
+    });
+  });
+
+  it('checks every DelegateCreated field', () => {
+    const accounts = accountsOf('create_delegate');
+    const signer = key(99);
+    const limits = [900n, 90n, 1_700_000_000n];
+    const create = (emittedLimits: bigint[], mint = accounts.mint) =>
+      syntheticTx({
+        programId: ESCROW,
+        data: Buffer.concat([
+          discriminatorOf(escrowIdlV5.instructions, 'create_delegate'),
+          pubkey(signer),
+          ...limits.map(u64),
+        ]),
+        accounts: Object.values(accounts),
+        transfers: [],
+        event: Buffer.concat([
+          discriminatorOf(escrowIdlV5.events, 'DelegateCreated'),
+          pubkey(accounts.authority),
+          pubkey(accounts.escrow_delegate),
+          pubkey(signer),
+          pubkey(mint),
+          ...emittedLimits.map(u64),
+        ]),
+      });
+    expect(mismatched(create(limits))).toEqual([]);
+    expect(mismatched(create([90n, 900n, limits[2]]))).toEqual([
+      'remaining_capacity',
+      'max_transfer_size',
+    ]);
+    expect(mismatched(create(limits, accounts.authority))).toEqual(['mint']);
+  });
+});
+
 describe('checkValues: Fulfilled', () => {
   // v4 mainnet has never emitted the non-strict Fulfilled, so this is built by hand too.
   const accounts = Object.fromEntries(
@@ -467,7 +685,7 @@ describe('checkValues: Fulfilled', () => {
       .accounts.map((a: { name: string }, i: number) => [a.name, key(i + 1)]),
   );
   const quote = Buffer.alloc(32, 0x33);
-  const fulfill = (emittedTo: string) =>
+  const fulfill = (emittedTo: string, settler = accounts.settler) =>
     syntheticTx({
       programId: PROXY,
       data: Buffer.concat([discriminatorOf(proxyIdl.instructions, 'fulfill'), quote, u64(700n)]),
@@ -479,13 +697,25 @@ describe('checkValues: Fulfilled', () => {
         Buffer.from(bs58.decode(emittedTo)),
         Buffer.from(bs58.decode(accounts.mint)),
         u64(700n),
+        Buffer.from(bs58.decode(settler)),
       ]),
     });
 
   it('agrees with the fulfill args, accounts and transfer', () => {
     const [fulfilled] = checkValues(proxyIdl, PROXY, fulfill(accounts.to));
     expect(fulfilled.mismatches).toEqual([]);
-    expect(Object.keys(fulfilled.results).sort()).toEqual(['amount', 'quote_hash', 'to', 'token']);
+    expect(Object.keys(fulfilled.results).sort()).toEqual([
+      'amount',
+      'quote_hash',
+      'settler',
+      'to',
+      'token',
+    ]);
+  });
+
+  it('catches a settler other than the settler account', () => {
+    const [fulfilled] = checkValues(proxyIdl, PROXY, fulfill(accounts.to, accounts.payer));
+    expect(fulfilled.mismatches.map((m: { field: string }) => m.field)).toEqual(['settler']);
   });
 
   // to and token are both pubkeys, so one can carry the other's value at the same length.
@@ -530,7 +760,7 @@ describe('checkValues: StrictFulfilled from strict_fulfill_v2', () => {
       .accounts.map((a: { name: string }, i: number) => [a.name, key(i + 1)]),
   );
   const quote = Buffer.alloc(32, 0x44);
-  const strictV2 = (emittedNonce: bigint) =>
+  const strictV2 = (emittedNonce: bigint, settler = accounts.settler) =>
     syntheticTx({
       programId: PROXY,
       data: Buffer.concat([
@@ -551,6 +781,7 @@ describe('checkValues: StrictFulfilled from strict_fulfill_v2', () => {
         u64(emittedNonce),
         u64(1_000n),
         u64(1_060n),
+        Buffer.from(bs58.decode(settler)),
       ]),
     });
 
@@ -575,6 +806,21 @@ describe('checkValues: StrictFulfilled from strict_fulfill_v2', () => {
     expect(fulfilled.results.nonce).toBe('ok');
     expect(fulfilled.results.issued_at).toBe('ok');
     expect(fulfilled.results.deadline).toBe('ok');
+    expect(fulfilled.results.settler).toBe('ok');
+  });
+
+  // Both payloads are 160 bytes under one tag, so only the values can show a wrong IDL.
+  it('fails when the pre-v4 IDL decodes it at the same length', () => {
+    const preV4 = load('../idl-history/pre-v4/fulfillment_proxy.json');
+    const withV2Call = { ...preV4, instructions: proxyIdl.instructions };
+    const [fulfilled] = checkValues(withV2Call, PROXY, strictV2(0n));
+    const fields = fulfilled.mismatches.map((m: { field: string }) => m.field);
+    expect(fields).toEqual(expect.arrayContaining(['from', 'token', 'amount']));
+  });
+
+  it('catches the payer named as the settler', () => {
+    const [fulfilled] = checkValues(proxyIdl, PROXY, strictV2(0n, accounts.payer));
+    expect(fulfilled.mismatches.map((m: { field: string }) => m.field)).toEqual(['settler']);
   });
 
   it('catches a nonce other than 0 in the event', () => {
