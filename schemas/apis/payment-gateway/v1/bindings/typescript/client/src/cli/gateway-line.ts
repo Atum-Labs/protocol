@@ -1,9 +1,35 @@
 import type { PaymentGatewayClient } from '../index';
 import { ApiError } from '../generated/core/ApiError';
+import { hosts } from '../hosts.generated';
+
+const ATUM_ORIGINS = [hosts.paymentGateway.mainnet, hosts.paymentGateway.testnet].map(
+  (url) => new URL(url).origin,
+);
 
 /** The gateway the client sends to, from `--gateway`, `GATEWAY_URL` or the default. */
 export function gatewayLine(client: PaymentGatewayClient): string {
   return `Gateway: ${client.request.config.BASE || '(same origin)'}`;
+}
+
+/**
+ * The gateway an award is about to go to, marked when it is not an Atum one. Shows the URL's
+ * origin, because `https://<Atum host>@other.example` sends to `other.example`.
+ */
+export function confirmGatewayLine(client: PaymentGatewayClient): string {
+  const origin = originOf(client.request.config.BASE);
+  if (origin !== undefined && ATUM_ORIGINS.includes(origin)) return `Gateway: ${origin}`;
+  const line = origin === undefined ? gatewayLine(client) : `Gateway: ${origin}`;
+  return `${line}   ⚠ not an Atum gateway`;
+}
+
+/** `undefined` for text that is no URL, and for a scheme without an origin, as in `host:8080`. */
+function originOf(url: string): string | undefined {
+  try {
+    const { origin } = new URL(url);
+    return origin === 'null' ? undefined : origin;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

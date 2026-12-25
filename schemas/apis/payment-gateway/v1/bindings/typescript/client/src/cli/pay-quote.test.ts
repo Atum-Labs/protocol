@@ -121,7 +121,9 @@ describe('paying a quote at a terminal', () => {
     gateway.received('POST', '/v1/payments/awards') as Array<{
       body: {
         quote_id: string;
-        sender_auth: { signed_messages: { message: string; signature: string }[] };
+        sender_auth: {
+          signed_messages: { message: string; message_prehash: string; signature: string }[];
+        };
       };
       violation?: string;
     }>;
@@ -204,7 +206,9 @@ describe('paying a quote at a terminal', () => {
         `2 quotes (qr_test) for 0.098 USDC (98000 units) on eip155:8453 to ${RECEIVER}`,
       );
       expect(screens[0][1]).toContain('0.099 USDC (99000 units)');
-      expect(asked(events)[0]).toMatch(/^Pay 0\.099 USDC \(99000 units\) on eip155:42161 → /);
+      expect(asked(events)[0]).toMatch(
+        /^Pay 0\.099 USDC \(99000 units\) on eip155:42161 into escrow 0x[0-9a-fA-F]{40} → /,
+      );
     });
 
     it('q signs nothing and says how to award later', async () => {
@@ -324,10 +328,37 @@ describe('paying a quote at a terminal', () => {
     expect(events.findIndex((e) => 'key' in e)).toBeGreaterThan(confirm);
     const line = asked(events)[1];
     const prefix =
-      `Pay 99000 units of 0xaf88…5831 on eip155:42161 → 98000 units of 0x8335…2913 on ` +
-      `eip155:8453 to ${RECEIVER}, refundable if not delivered by ${body.fulfillment_deadline} (in `;
+      `Pay 99000 units of 0xaf88…5831 on eip155:42161 into escrow ` +
+      `${body.escrow_contract_address} → 98000 units of 0x8335…2913 on eip155:8453 to ${RECEIVER}, refundable if not delivered by ${body.fulfillment_deadline} (in `;
     expect(line.slice(0, prefix.length)).toBe(prefix);
     expect(line.slice(prefix.length)).toMatch(/^\d+m \d+s\)\? \[y\/N\] $/);
+  });
+
+  it('warns of a gateway that is not an Atum one right before the question, and y still awards', async () => {
+    await start();
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, ['', 'y']);
+
+    await expect(run).resolves.toBe(EXIT_PENDING);
+    const confirm = events.findIndex((e) => 'ask' in e && e.ask.startsWith('Pay '));
+    expect(events[confirm - 1]).toEqual({
+      write: `Gateway: ${gateway.url}   ⚠ not an Atum gateway`,
+    });
+    expect(awards()).toHaveLength(1);
+  });
+
+  it('names the escrow the deposit lets take the money', async () => {
+    await start();
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, ['', 'y']);
+    await run;
+
+    const shown = / into escrow (\S+) → /.exec(asked(events)[1])?.[1];
+    const permit = JSON.parse(awards()[0].body.sender_auth.signed_messages[0].message_prehash);
+    expect(shown).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    expect(permit.message.spender.toLowerCase()).toBe(shown?.toLowerCase());
   });
 
   it('says there are no quotes, with the reasons settlers gave', async () => {
