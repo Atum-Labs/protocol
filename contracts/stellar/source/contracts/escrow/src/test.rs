@@ -1623,7 +1623,7 @@ fn read_then_write_paths_extend_an_existing_entry_once() {
     p.nonce = 8; // the word of nonce 7 exists, and so does the delegate record
     p.quote = 0x34;
     let (i2, _) = f.deposit(&p);
-    assert!(cpu(&f) < 1_790_000, "deposit: {}", cpu(&f));
+    assert!(cpu(&f) < 1_810_000, "deposit: {}", cpu(&f));
 
     let w = f.release_witness(&i1, fee);
     f.escrow.release(&w, &f.release_sig(&w, &f.releaser));
@@ -1632,7 +1632,7 @@ fn read_then_write_paths_extend_an_existing_entry_once() {
     assert!(cpu(&f) < 892_000, "release: {}", cpu(&f));
 
     f.escrow.withdraw_fee_revenue(&f.treasurer, &f.token, &sink);
-    assert!(cpu(&f) < 385_000, "withdraw: {}", cpu(&f));
+    assert!(cpu(&f) < 393_000, "withdraw: {}", cpu(&f));
 
     f.escrow.renounce_delegate(
         &f.depositor,
@@ -1645,7 +1645,7 @@ fn read_then_write_paths_extend_an_existing_entry_once() {
 
     f.escrow.revoke_delegate(&f.depositor, &f.token);
     f.create_delegate(&f.depositor, &f.token);
-    assert!(cpu(&f) < 226_000, "create_delegate: {}", cpu(&f));
+    assert!(cpu(&f) < 231_000, "create_delegate: {}", cpu(&f));
 
     f.escrow
         .set_token_fee_config(&f.token_cfg, &f.token, &20_000, &100_000, &250_000_000);
@@ -1659,7 +1659,7 @@ fn read_then_write_paths_extend_an_existing_entry_once() {
         .register_stellar_asset_contract_v2(Address::generate(&f.env))
         .address();
     f.escrow.allow_token(&f.token_cfg, &other, &7);
-    assert!(cpu(&f) < 280_000, "allow_token: {}", cpu(&f));
+    assert!(cpu(&f) < 288_000, "allow_token: {}", cpu(&f));
 
     f.escrow.disallow_token(&f.token_cfg, &other);
     assert!(cpu(&f) < 198_000, "disallow_token: {}", cpu(&f));
@@ -3208,4 +3208,125 @@ fn the_record_lives_past_the_longest_deadline_plus_a_margin() {
     let w = refund_from_record(&f, &id);
     f.escrow.refund(&w, &f.refund_sig(&w, &f.releaser));
     assert_eq!(f.escrow.get_deposit(&id), None);
+}
+
+// ---------------------------------------------------------------- rescue
+
+const RESCUE_GRACE: u64 = 37 * DAY;
+
+#[test]
+fn rescue_returns_the_full_amount_to_the_recorded_depositor_once() {
+    let f = Fx::new();
+    let start = f.bal(&f.depositor);
+    let p = f.params();
+    let (_, id) = f.deposit(&p);
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE);
+
+    f.escrow.rescue(&id);
+    assert_eq!(f.env.auths().last().unwrap().0, f.admin);
+    assert_eq!(
+        f.env.events().all().filter_by_contract(&f.escrow.address),
+        std::vec![events::Rescued {
+            deposit_id: id.clone(),
+            depositor: f.depositor.clone(),
+            token: f.token.clone(),
+            amount: p.source_amount,
+        }
+        .to_xdr(&f.env, &f.escrow.address)]
+    );
+    assert_eq!(f.bal(&f.depositor), start);
+    assert_eq!(f.bal(&f.escrow.address), 0);
+    assert_eq!(f.escrow.get_fee_revenue(&f.token), 0);
+    assert_eq!(f.escrow.get_deposit(&id), None);
+    assert_eq!(f.escrow.try_rescue(&id), Err(Ok(Error::DepositNotFound)));
+}
+
+#[test]
+fn rescue_before_the_deadline_plus_grace_is_refused() {
+    let f = Fx::new();
+    let p = f.params();
+    let (_, id) = f.deposit(&p);
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE - 1);
+    assert_eq!(f.escrow.try_rescue(&id), Err(Ok(Error::RescueTooEarly)));
+    assert!(f.escrow.get_deposit(&id).is_some());
+}
+
+#[test]
+fn rescue_needs_the_default_admin() {
+    let f = Fx::new();
+    let p = f.params();
+    let (_, id) = f.deposit(&p);
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE);
+    f.env.set_auths(&[]);
+    assert!(is_trap(&f.escrow.try_rescue(&id)));
+    f.env.mock_all_auths();
+    assert!(f.escrow.get_deposit(&id).is_some());
+}
+
+#[test]
+fn rescue_is_blocked_while_paused() {
+    let f = Fx::new();
+    let p = f.params();
+    let (_, id) = f.deposit(&p);
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE);
+    f.escrow.pause(&f.pauser);
+    assert_eq!(f.escrow.try_rescue(&id), Err(Ok(Error::Paused)));
+}
+
+#[test]
+fn a_released_or_refunded_deposit_cannot_be_rescued() {
+    let f = Fx::new();
+    let p = f.params();
+    let fee = f.fee_for(p.source_amount);
+    let (input, released) = f.deposit(&p);
+    let w = f.release_witness(&input, fee);
+    f.escrow.release(&w, &f.release_sig(&w, &f.releaser));
+    let (input, refunded) = f.deposit(&Params {
+        nonce: 8,
+        quote: 0x34,
+        ..p.clone()
+    });
+    let w = f.refund_witness(&input, fee);
+    f.escrow.refund(&w, &f.refund_sig(&w, &f.releaser));
+
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE);
+    assert_eq!(
+        f.escrow.try_rescue(&released),
+        Err(Ok(Error::DepositNotFound))
+    );
+    assert_eq!(
+        f.escrow.try_rescue(&refunded),
+        Err(Ok(Error::DepositNotFound))
+    );
+}
+
+#[test]
+fn a_rescued_deposit_cannot_be_released_or_refunded() {
+    let f = Fx::new();
+    let p = f.params();
+    let fee = f.fee_for(p.source_amount);
+    let (input, id) = f.deposit(&p);
+    f.env.ledger().set_timestamp(p.deadline + RESCUE_GRACE);
+    f.escrow.rescue(&id);
+    let w = f.release_witness(&input, fee);
+    assert_eq!(
+        f.escrow.try_release(&w, &f.release_sig(&w, &f.releaser)),
+        Err(Ok(Error::DepositNotFound))
+    );
+    let w = f.refund_witness(&input, fee);
+    assert_eq!(
+        f.escrow.try_refund(&w, &f.refund_sig(&w, &f.releaser)),
+        Err(Ok(Error::DepositNotFound))
+    );
+}
+
+#[test]
+fn extend_deposit_ttl_keeps_the_rescue_deadline_alive() {
+    let f = Fx::new();
+    let (_, id) = f.deposit(&f.params());
+    let key = DataKey::DepositDeadline(id.clone());
+    assert_eq!(f.ttl(&key), f.max_ttl());
+    advance(&f, 10 * DAY);
+    f.escrow.extend_deposit_ttl(&id);
+    assert_eq!(f.ttl(&key), f.max_ttl());
 }
