@@ -43,14 +43,19 @@ import { checkEvents, coverage, eventLayouts, programData } from './lib/deployed
 import { checkValues, crossCheck, summarize } from './lib/event-values.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const idlDir = join(here, '..', 'src', 'generated');
+const v4IdlDir = join(here, '..', 'idl-history', 'v4');
 const deployments = join(here, '..', '..', '..', '..', 'deployments-v4.json');
 
 const DEFAULT_RPC = {
   mainnet: 'https://api.mainnet-beta.solana.com',
   devnet: 'https://api.devnet.solana.com',
 };
-const IDL_BY_CONTRACT = { Escrow: 'escrow.json', FulfillmentProxy: 'fulfillment_proxy.json' };
+// The programs in deployments-v4.json still use the v4 deposit and strict_fulfill instructions.
+// To check a newer deployment, pass its program address and IDL with --program and --idl.
+const IDL_BY_CONTRACT = {
+  Escrow: join(v4IdlDir, 'escrow.json'),
+  FulfillmentProxy: join(v4IdlDir, 'fulfillment_proxy.json'),
+};
 // The accounting events v4 mainnet has actually emitted. Refunded and Fulfilled never have, so
 // requiring them would fail every mainnet run; they are reported, and --signature can cover them.
 const DEFAULT_REQUIRED = {
@@ -142,10 +147,10 @@ function targets() {
   const entry = Object.values(JSON.parse(readFileSync(deployments, 'utf8'))).find(
     (e) => e.mainnet === (args.cluster === 'mainnet'),
   );
-  return Object.entries(IDL_BY_CONTRACT).map(([contract, file]) => ({
+  return Object.entries(IDL_BY_CONTRACT).map(([contract, idlPath]) => ({
     label: `${entry.name} ${contract}`,
     program: entry.contracts[contract],
-    idlPath: join(idlDir, file),
+    idlPath,
     defaults: DEFAULT_REQUIRED[contract],
   }));
 }

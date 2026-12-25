@@ -32,6 +32,38 @@
       "wantAsset": "eip155:1/erc20:0xdAC17F958D2ee523a2206206994597C13D831ec7"
     },
     {
+      "name": "originator fulfill to USAT on Avalanche and Celo",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": [
+        "eip155:43114/erc20:0x9A5926fd88F747c357738b1e82aFB46AB80f0A6b",
+        "eip155:42220/erc20:0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771"
+      ],
+      "wantErr": false,
+      "wantAsset": ""
+    },
+    {
+      "name": "originator fulfill to USAT on Ethereum, which has no EIP-3009",
+      "executor": "originator",
+      "destinations": ["eip155:1/erc20:0x07041776f5007ACa2A54844F50503a18A72A8b68"],
+      "wantErr": true,
+      "wantAsset": "eip155:1/erc20:0x07041776f5007ACa2A54844F50503a18A72A8b68"
+    },
+    {
+      "name": "object executor with originator fulfill to USAT on Ethereum, which has no EIP-3009",
+      "executor": {
+        "deposit": "settler",
+        "reserve": "settler",
+        "fulfill": "originator"
+      },
+      "destinations": ["eip155:1/erc20:0x07041776f5007ACa2A54844F50503a18A72A8b68"],
+      "wantErr": true,
+      "wantAsset": "eip155:1/erc20:0x07041776f5007ACa2A54844F50503a18A72A8b68"
+    },
+    {
       "name": "originator fulfill to a chain with no listed tokens",
       "executor": "originator",
       "destinations": ["eip155:4217/erc20:0x20C000000000000000000000b9537d11c60E8b50"],

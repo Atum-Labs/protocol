@@ -280,3 +280,42 @@ func TestTypedProof_TronVerificationMethod(t *testing.T) {
 		t.Fatalf("RecoverSignerIdentity = %q, %v; want %q", identity, err, tron)
 	}
 }
+
+// A tron verificationMethod's namespace is read in any case, and its account only in its exact
+// base58check spelling: the same account in another letter case names no one. The TypeScript
+// twin is in tron.test.ts.
+func TestTypedProof_TronVerificationMethodSpelling(t *testing.T) {
+	priv, address := typedTestKey(t)
+	tron := evmHashToTronBase58(common.HexToAddress(address))
+	doc := typedTestDoc(address)
+	doc["source"] = map[string]any{"asset_identifier": "tron:mainnet/trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "account": tron}
+
+	upper := signTyped(t, priv, doc, "did:pkh:TRON:mainnet:"+tron+"#blockchainAccountId")
+	if identity, err := RecoverSignerIdentityWithOptions(upper, "tron:mainnet", acceptTyped); err != nil || identity != tron {
+		t.Fatalf("namespace TRON: RecoverSignerIdentity = %q, %v; want %q", identity, err, tron)
+	}
+
+	cased := signTyped(t, priv, doc, "did:pkh:tron:mainnet:"+tronAccountInOtherCase(t, tron)+"#blockchainAccountId")
+	if identity, _ := RecoverSignerIdentityWithOptions(cased, "tron:mainnet", acceptTyped); identity == tron {
+		t.Fatalf("a method naming %s in another letter case took the typed form as %s", tron, identity)
+	}
+}
+
+// tronAccountInOtherCase is account with one letter in the other case that is still base58: a
+// spelling of no one's account, since base58check is case-sensitive.
+func tronAccountInOtherCase(t *testing.T, account string) string {
+	t.Helper()
+	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+	for i := 1; i < len(account); i++ {
+		c := account[i : i+1]
+		swapped := strings.ToUpper(c)
+		if swapped == c {
+			swapped = strings.ToLower(c)
+		}
+		if swapped != c && strings.Contains(alphabet, swapped) {
+			return account[:i] + swapped + account[i+1:]
+		}
+	}
+	t.Fatalf("%s has no letter whose other case is base58", account)
+	return ""
+}

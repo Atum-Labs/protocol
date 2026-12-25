@@ -1,6 +1,7 @@
 import * as readline from 'readline';
 import { ApiError } from '../generated/core/ApiError';
 import { getErrorResponse } from '../errors';
+import { isNotFound } from './gateway-line';
 import type { ListedQuote } from './quote-table';
 import type { QuoteSelector, SelectorKey } from './quote-selector';
 
@@ -126,19 +127,20 @@ function chooseInTerminal<T extends ListedQuote>(selector: QuoteSelector<T>): Pr
 
 /**
  * Reports a failed command. A gateway error body goes to stdout as JSON for a script, and as one
- * line for a person.
+ * line for a person. Under a 404, `gateway` (see `gatewayLine`) follows on stderr.
  */
-export function printCliError(error: unknown, terminal: Terminal): void {
+export function printCliError(error: unknown, terminal: Terminal, gateway?: string): void {
   if (error instanceof ApiError && error.body) {
     if (!terminal.interactive) {
       console.log(JSON.stringify(error.body, null, 2));
-      return;
+    } else {
+      const body = getErrorResponse(error);
+      terminal.write(
+        `\n❌ Error: ${body ? `${body.code}: ${body.message}` : `${error.status} ${JSON.stringify(error.body)}`}`,
+      );
     }
-    const body = getErrorResponse(error);
-    terminal.write(
-      `\n❌ Error: ${body ? `${body.code}: ${body.message}` : `${error.status} ${JSON.stringify(error.body)}`}`,
-    );
-    return;
+  } else {
+    terminal.write(`\n❌ Error: ${error instanceof Error ? error.message : String(error)}`);
   }
-  terminal.write(`\n❌ Error: ${error instanceof Error ? error.message : String(error)}`);
+  if (gateway !== undefined && isNotFound(error)) terminal.write(gateway);
 }

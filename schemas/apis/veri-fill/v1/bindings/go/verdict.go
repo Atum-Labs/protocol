@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// verdictPreimageTag is the first line of every fulfillment verdict preimage, which the tron and
-// solana schemes sign. eip155 verdicts are signed as EIP-712 typed data instead. It is what
+// verdictPreimageTag is the first line of every fulfillment verdict preimage, which the solana
+// scheme signs. eip155 and tron verdicts are signed as typed data instead. It is what
 // separates this signature from any other payload the same key signs, and the kind is named
 // in it rather than left implicit: a key this service holds for a chain can sign every
 // attestation kind for it, so a second kind would otherwise share a signing domain with this
@@ -51,9 +51,9 @@ func verdictMemberIsRenderable(key, value string) error {
 	return nil
 }
 
-// VerdictSignedPayload derives the exact bytes a tip191-secp256k1 or ed25519-raw signature
-// covers, so a producer and a consumer share one implementation rather than two readings of the
-// spec. An eip712-secp256k1 signature covers VerdictTypedData instead.
+// VerdictSignedPayload derives the exact bytes an ed25519-raw signature covers, so a producer and
+// a consumer share one implementation rather than two readings of the spec. An eip712-secp256k1
+// or tip712-secp256k1 signature covers VerdictTypedData instead.
 //
 // The mapping is injective because the eight keys are fixed and in fixed order, and each
 // length prefix is digits-only and so self-delimited by the first colon after the key. A
@@ -145,7 +145,7 @@ func VerdictSchemeForChain(chainID string) (VerdictSignatureScheme, bool) {
 	case isEVMChain(chainID):
 		return VerdictSignatureSchemeEip712Secp256k1, true
 	case isTronChain(chainID):
-		return VerdictSignatureSchemeTip191Secp256k1, true
+		return VerdictSignatureSchemeTip712Secp256k1, true
 	case isSolanaChain(chainID):
 		return VerdictSignatureSchemeEd25519Raw, true
 	default:
@@ -157,7 +157,7 @@ func VerdictSchemeForChain(chainID string) (VerdictSignatureScheme, bool) {
 // have. The schema cannot tie the two together, since a pattern cannot see a sibling member.
 func VerdictSignatureHexLen(scheme VerdictSignatureScheme) (int, bool) {
 	switch scheme {
-	case VerdictSignatureSchemeEip712Secp256k1, VerdictSignatureSchemeTip191Secp256k1:
+	case VerdictSignatureSchemeEip712Secp256k1, VerdictSignatureSchemeTip712Secp256k1:
 		return 130, true
 	case VerdictSignatureSchemeEd25519Raw:
 		return 128, true
@@ -192,9 +192,9 @@ func depositVerdictSignedMembers(v *DepositVerdict) []preimageMember {
 	}
 }
 
-// DepositVerdictSignedPayload derives the exact bytes a tip191-secp256k1 or ed25519-raw deposit
-// verdict signature covers, so a producer and a consumer share one implementation rather than
-// two readings of the spec. On eip155 the signature covers EIP-712 typed data instead.
+// DepositVerdictSignedPayload derives the exact bytes an ed25519-raw deposit verdict signature
+// covers, so a producer and a consumer share one implementation rather than two readings of the
+// spec. On eip155 and tron the signature covers typed data instead.
 //
 // Injective on the same grounds as the fulfillment preimage: the keys are fixed and in fixed
 // order, and each length prefix is digits-only and so self-delimited by the first colon after
@@ -332,8 +332,12 @@ func verdictFamilyEncodings(chainID, blockHash, transactionHash string, account 
 	// The patterns admit any base58 of the right length, so the decoded bytes are checked too.
 	switch {
 	case isTronChain(chainID) && account.value != "":
-		if _, err := decodeServedTronAddress(account.value); err != nil {
+		raw, err := decodeServedTronAddress(account.value)
+		if err != nil {
 			return fmt.Errorf("verdict %s is not a Tron account: %w", account.key, err)
+		}
+		if isZeroBytes(raw) {
+			return fmt.Errorf("verdict %s is the Tron zero address", account.key)
 		}
 	case isSolanaChain(chainID):
 		for _, m := range []struct {

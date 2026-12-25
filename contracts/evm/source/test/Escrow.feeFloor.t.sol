@@ -135,7 +135,7 @@ contract EscrowFeeFloorTest is Test, TestHelpers {
         bytes32 depositId = expectedDepositId(permit, depositor, depositWitness, depositSignature);
 
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, sourceAmount);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         depositInput = IEscrow.DepositInput({

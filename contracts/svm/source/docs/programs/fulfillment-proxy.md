@@ -1,8 +1,8 @@
 # Fulfillment Proxy
 
-Token transfers with deadline enforcement and replay protection.
+Token transfers with deadline enforcement and a per-quote marker.
 
-**Program ID:** `679cgQsBfvGLbeJutpRmJvEZtx5pWsXxwN6cGJggMjSx`
+**Program ID:** Use the proxy address for the target deployment. During the v2 cutover, the predecessor and successor run at separate addresses.
 
 ## Protocol Configuration
 
@@ -10,11 +10,12 @@ Token transfers with deadline enforcement and replay protection.
 
 Creates the global `ProtocolConfig` PDA. Only callable by program upgrade authority.
 
-| Parameter                     | Type     | Description          |
-| ----------------------------- | -------- | -------------------- |
-| `default_admin`               | `Pubkey` | Admin role key       |
-| `pauser`                      | `Pubkey` | Pause authority      |
-| `default_admin_delay_seconds` | `u32`    | Admin transfer delay |
+| Parameter                     | Type     | Description                                                                                                  |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `default_admin`               | `Pubkey` | Admin role key                                                                                               |
+| `pauser`                      | `Pubkey` | Pause authority                                                                                              |
+| `default_admin_delay_seconds` | `u32`    | Admin transfer delay                                                                                         |
+| `predecessor_proxy`           | `Pubkey` | Previous proxy on this cluster. Must be nonzero and different from the new proxy. Set once at initialization |
 
 | Account           | Type    | Mut | Description                                         |
 | ----------------- | ------- | --- | --------------------------------------------------- |
@@ -125,52 +126,58 @@ validation account, its extra accounts and the hook program go in `remaining_acc
 | `associated_token_program` | `Program`                 | Associated Token program                        |
 | `system_program`           | `Program`                 | System program                                  |
 
-## strict_fulfill
+## strict_fulfill_v2
 
-Same transfer as `fulfill`, with replay protection and a per-(quote, settler) idempotency marker. The
-exact-credit check and the transfer hook `remaining_accounts` apply the same way, and a failed check
-also rolls back the marker.
+Same transfer as `fulfill`, with a per-(quote, settler) idempotency marker and the authorization time
+window. The exact-credit check and the transfer hook `remaining_accounts` apply the same way, and a
+failed check also rolls back the marker.
+
+It replaces `strict_fulfill`, which took a `nonce` and a `replay_bucket` account. `strict_fulfill`
+is gone from the program, so a call built for the old layout fails instead of being read as this
+one: the argument bytes and the account list both differ.
 
 **Parameters:**
 
 | Parameter    | Type       | Description                                             |
 | ------------ | ---------- | ------------------------------------------------------- |
 | `quote_hash` | `[u8; 32]` | Offchain quote hash identifying the payment             |
-| `nonce`      | `u64`      | Replay nonce (`slot = nonce & 0xFF`)                    |
-| `issued_at`  | `u64`      | Replay timestamp anchor                                 |
+| `issued_at`  | `u64`      | Start of the time window                                |
 | `amount`     | `u64`      | Token amount (must be > 0)                              |
 | `deadline`   | `u64`      | Must satisfy `issued_at <= deadline <= issued_at + 128` |
 
 **Accounts:**
 
-| Account                    | Type                      | Description                                     |
-| -------------------------- | ------------------------- | ----------------------------------------------- |
-| `protocol_config`          | `Account<ProtocolConfig>` | Pause gating (must be unpaused)                 |
-| `settler`                  | `Signer`                  | Transfer authority (can be PDA)                 |
-| `payer`                    | `Signer`, mut             | Pays for fees and account init                  |
-| `replay_bucket`            | `Account<ReplayBucket>`   | Replay protection PDA (init_if_needed)          |
-| `strict_fulfillment`       | `Account<StrictFulfillment>` | Per-(quote, settler) idempotency marker, seeds `["strict_fulfilled", quote_hash, settler]` (init_if_needed) |
-| `from_ata`                 | `InterfaceAccount<Token>` | Settler's token account, mut                    |
-| `to_ata`                   | `InterfaceAccount<Token>` | Recipient's token account, mut (init_if_needed) |
-| `to`                       | `UncheckedAccount`        | Recipient address                               |
-| `mint`                     | `InterfaceAccount<Mint>`  | Token mint                                      |
-| `token_program`            | `Interface<Token>`        | SPL Token or Token-2022                         |
-| `associated_token_program` | `Program`                 | Associated Token program                        |
-| `system_program`           | `Program`                 | System program                                  |
-| `legacy_strict_fulfillment` | `UncheckedAccount`       | Read-only. The marker address from before the settler joined the seeds, `["strict_fulfilled", quote_hash]`; must be empty |
+| Account                          | Type                         | Description                                                                                                             |
+| -------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `protocol_config`                | `Account<ProtocolConfig>`    | Pause gating (must be unpaused)                                                                                         |
+| `settler`                        | `Signer`                     | Transfer authority (can be PDA)                                                                                         |
+| `payer`                          | `Signer`, mut                | Pays for fees and account init                                                                                          |
+| `strict_fulfillment`             | `Account<StrictFulfillment>` | Per-(quote, settler) idempotency marker, seeds `["strict_fulfilled", quote_hash, settler]` (init_if_needed)             |
+| `from_ata`                       | `InterfaceAccount<Token>`    | Settler's token account, mut                                                                                            |
+| `to_ata`                         | `InterfaceAccount<Token>`    | Recipient's token account, mut (init_if_needed)                                                                         |
+| `to`                             | `UncheckedAccount`           | Recipient address                                                                                                       |
+| `mint`                           | `InterfaceAccount<Mint>`     | Token mint                                                                                                              |
+| `token_program`                  | `Interface<Token>`           | SPL Token or Token-2022                                                                                                 |
+| `associated_token_program`       | `Program`                    | Associated Token program                                                                                                |
+| `system_program`                 | `Program`                    | System program                                                                                                          |
+| `legacy_strict_fulfillment`      | `UncheckedAccount`           | Read-only quote-only marker derived under `protocol_config.predecessor_proxy`                                           |
+| `predecessor_strict_fulfillment` | `UncheckedAccount`           | Read-only quote-and-settler marker derived under `protocol_config.predecessor_proxy`                                    |
+| `predecessor_config`             | `UncheckedAccount`           | Read-only `ProtocolConfig` of the predecessor, seeds `["protocol_config"]`, read before either marker                   |
 
-## Idempotency & Replay Protection
+## Idempotency & Time Window
 
-`strict_fulfill` enforces **one fulfillment per quote and settler**: a `StrictFulfillment` marker
+`strict_fulfill_v2` enforces **one fulfillment per quote and settler**: a `StrictFulfillment` marker
 PDA seeded by `quote_hash` and the `settler` is set on that settler's first strict fulfillment of
-the quote, so a later strict fulfillment of the same quote by the same settler, with any nonce,
-reverts with `AlreadyFulfilled`.
+the quote, so a later strict fulfillment of the same quote by the same settler, at any `issued_at`,
+reverts with `AlreadyFulfilled`. The marker is never closed.
 
 The marker is per settler on purpose. The `quote_hash` is public before the destination fulfill,
 so a marker seeded by `quote_hash` alone could be set first by any account, which would permanently
-block the assigned settler. With the settler in the seeds, another account only marks its own slot.
-The consequence is that a strict fulfillment is **not unique per quote**: two settlers that both
-fulfill the same quote each pay from their own funds, and the escrow still releases a deposit once.
+block the assigned settler. On v2 itself, another signer can only write its own slot. A
+listed predecessor settler can still set the predecessor's quote-only marker, which blocks the quote
+on v2 (see
+[Quotes paid by the predecessor deployment](#quotes-paid-by-the-predecessor-deployment)).
+Strict fulfillment on v2 is **not unique per quote**: the escrow still releases a deposit once.
 Do not rely on the marker as global evidence that a quote was fulfilled; match the fulfillment
 event on the quote's terms. EVM and TVM still key their marker on `quote_hash` alone until their
 own change lands.
@@ -182,62 +189,66 @@ across a key rotation mid-settlement; that guard is gone on Solana. CORE-2515 re
 agreed with Gene, to move all three chains to per-settler markers, and its confirmation that
 Veri-Fill does not depend on global uniqueness is still open.
 
-### Quotes paid under the previous build
+### Quotes paid by the predecessor deployment
 
-Before this change the marker was seeded by `quote_hash` alone, and every quote paid since has a
-set marker at `["strict_fulfilled", quote_hash]`. The new build never reads or writes that address
-for its own marker, so without a check a settler that lost track of a payment made before the
-upgrade could re-plan it at a fresh nonce and pay it twice. `strict_fulfill` therefore takes that
-address as a read-only account and refuses the quote with `AlreadyFulfilled` unless the account is
-empty. Nothing creates an account there any more, so it is empty for every new quote, and
-prefunding it does not change that: only a program-owned account has data. The legacy check can
-be dropped in a later upgrade. The old markers' rent (about 0.46 SOL on mainnet) stays locked, as
-the program has no instruction to close them.
+Deploy v2 at a fresh program address and initialize its config with the preceding proxy for the
+cluster. The upgrade authority sets that address once. Builders derive three read-only accounts under
+that predecessor program ID using `["strict_fulfilled", quote_hash]`,
+`["strict_fulfilled", quote_hash, settler]` and `["protocol_config"]`. The program constrains all
+three addresses to those seeds.
 
-On top of that it keeps the shared `replay` crate (`crates/replay/`) for nonce-based timing
-protection, scoped by `settler` and replay bucket selector. The handler calls
-`replay::check_replay()` via a local wrapper in `utils/replay.rs` that maps `ReplayError` → `ErrorCode`.
+Before it reads either predecessor marker, v2 requires the predecessor's `ProtocolConfig` to be at
+least the v4 size (636 bytes) and to have `enforce_settler_allowlist` on. Otherwise the instruction
+returns `PredecessorAllowlistNotEnforced`. A config in any other layout, including the pre-v4 size on
+chain today, therefore fails closed instead of skipping the quote-only marker.
 
-| Coordinate / Constant | Value                       | Notes                      |
-| --------------------- | --------------------------- | -------------------------- |
-| `slot`                | `nonce & 0xFF`              | Must be `< 235`            |
-| `bucket_selector`     | `nonce.to_le_bytes()[4..8]` | PDA shard selector         |
-| `REPLAY_HORIZON_SECS` | `128`                       | Strict replay horizon      |
-| `REPLAY_SLICE_SECS`   | `256`                       | Length of one time slice   |
-| `replay_slice`        | `issued_at >> 8`            | Drives parity + epoch      |
-| parity                | `replay_slice & 1`          | Selects one of two bitmaps |
-| epoch                 | `replay_slice & 0xFFFFF`    | 20-bit wrapped epoch       |
+When the allowlist reads on, a marker counts whenever the predecessor owns it and it holds data, for
+both layouts. That includes markers any signer, listed or not, wrote while the allowlist was off.
+**Turning the allowlist on with the full signer roster is therefore enforced on chain,
+not only in the runbook, before v2 can strict-fulfill.** The reverse also holds: if the predecessor's
+admin turns that allowlist off, every v2 strict fulfillment is refused until it is on again.
 
-**PDA Seeds:** `["replay", settler, nonce[4..8]]`
+The predecessor still serves its assigned payments during the cutover. Its deployed instruction
+does not read the successor's marker, so assign each payment to exactly one proxy and preserve
+that assignment across retries and rollback (CORE-4289). Veri-Fill must recognize both deployments
+before v2 receives traffic (CORE-4290). Keep the predecessor allowlist enforced and assign only
+new quotes to v2 after verifying the old signer roster. See [Before assigning v2 traffic](../../../deploy/README.md#before-assigning-v2-traffic).
 
-## ReplayBucket
+### No replay bucket
 
-| Field     | Type            | Size | Description                        |
-| --------- | --------------- | ---- | ---------------------------------- |
-| `bitmaps` | `[[u64; 4]; 2]` | 64   | Two parity bitmaps (256 bits each) |
+`strict_fulfill` used to also keep a `ReplayBucket` per settler and nonce. `strict_fulfill_v2` does
+not. The bucket added nothing the marker does not already give: the marker is permanent and per
+`(quote_hash, settler)`, the settler signs the transaction, the bucket was keyed per settler as
+well, and the runtime refuses a resent transaction. The one thing the bucket added was refusing a
+reused nonce across two different quotes from one settler, which is a constraint on the settler's
+own numbering, not a protection. Each new bucket cost about 0.0014 SOL of rent that was never reclaimed.
 
-**Total:** 72 bytes (includes 8-byte discriminator)
+What stays is the time window, from the shared `replay` crate's `check_time_window`
+(`crates/replay/`), called through the wrapper in `utils/replay.rs` that maps `ReplayError` to
+`ErrorCode`. It is the same set of checks, in the same order and with the same errors, that
+`check_replay` runs before it reads a bitmap. The escrow's `deposit` still uses the bitmap: a
+deposit's account is closed on release or refund, so it cannot remember that an authorization was
+used. Buckets the previous build created stay on chain, unused.
 
-Control metadata is packed in `bitmaps[parity][3]`:
+`StrictFulfilled` keeps its layout. `nonce` is 0 in it, because the instruction takes none, so
+decoders that read the event need no second layout.
 
-| Location   | Purpose                 |
-| ---------- | ----------------------- |
-| bit 63     | Initialization sentinel |
-| bits 43-62 | 20-bit epoch            |
+## strict_fulfill_v2 Guard Order
 
-## strict_fulfill Guard Order
-
-| Step | Check                                               | Error on failure                   |
-| ---- | --------------------------------------------------- | ---------------------------------- |
-| 1    | `amount > 0`                                        | `AmountCannotBeZero`               |
-| 2    | `now <= deadline`                                   | `DeadlineExpired`                  |
-| 3    | `deadline >= issued_at`                             | `InconsistentTimestamps`           |
-| 4    | `now >= issued_at`                                  | `FutureTransaction`                |
-| 5    | `now <= issued_at + 128`                            | `ExpiredTransaction`               |
-| 6    | `deadline <= issued_at + 128`                       | `DeadlineTooFarInFuture`           |
-| 7    | `(nonce & 0xFF) < 235`                              | `InvalidSlot`                      |
-| 8    | Slot bit not already marked in the slice's own or the adjacent slice's bitmap | `AlreadyFulfilled` |
-| 9    | Mark replay bit, then transfer tokens               | Emits `StrictFulfilled` on success |
+| Step | Check                                                | Error on failure                                       |
+| ---- | ---------------------------------------------------- | ------------------------------------------------------ |
+| 1    | Settler on the allowlist, when enforcement is on     | `UnauthorizedSettler`                                  |
+| 2    | `amount > 0`                                         | `AmountCannotBeZero`                                   |
+| 3    | `quote_hash != 0`                                    | `QuoteHashCannotBeEmpty`                               |
+| 4    | Predecessor config is v4-sized with its allowlist on | `PredecessorAllowlistNotEnforced`                      |
+| 5    | Neither predecessor marker is set                    | `AlreadyFulfilled`                                     |
+| 6    | This settler's marker is not set; set it             | `AlreadyFulfilled`                                     |
+| 7    | `now <= deadline`                                    | `DeadlineExpired`                                      |
+| 8    | `deadline >= issued_at`                              | `InconsistentTimestamps`                               |
+| 9    | `now >= issued_at`                                   | `FutureTransaction`                                    |
+| 10   | `now <= issued_at + 128`                             | `ExpiredTransaction`                                   |
+| 11   | `deadline <= issued_at + 128`                        | `DeadlineTooFarInFuture`                               |
+| 12   | Transfer tokens, check the exact credit              | `NonExactTransfer`; emits `StrictFulfilled` on success |
 
 ## Error Codes
 
@@ -267,25 +278,21 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 | `6016` | `AuthorizedSettlerListFull` | The authorized settler list is full |
 | `6017` | `TimestampOverflow` | A timestamp calculation overflowed |
 | `6018` | `NonExactTransfer` | Recipient did not receive the exact fulfillment amount |
+| `6019` | `InvalidPredecessorProxy` | The predecessor proxy must be a different, nonzero program address |
+| `6020` | `PredecessorAllowlistNotEnforced` | The predecessor settler allowlist must be enforced before v2 strict fulfill |
 
 <!-- END GENERATED ERROR TABLE -->
 
 ### One code, several conditions
 
-`AlreadyFulfilled` is raised three ways and they are **not** interchangeable: this settler's
-strict-fulfillment marker is set, the legacy marker for the quote is set (it was paid under the
-previous build), or a nonce is already inside the replay window. The marker is keyed on
-`quote_hash` and `settler`, the replay bucket on `settler` and the nonce bucket, so they share only
-the settler. A nonce already burned by a different quote from the same settler raises this for a
-quote that was never fulfilled.
+`AlreadyFulfilled` is raised two ways, and both mean the quote is paid by this settler or under the
+predecessor: check the current settler-scoped marker and the two read-only markers under
+`predecessor_proxy`. While the predecessor's allowlist is off, `strict_fulfill_v2` returns
+`PredecessorAllowlistNotEnforced` before it reads either one.
 
-Read this settler's marker account for the quote and the legacy marker account to tell them apart.
-Either set means the quote is paid. Both absent means a replay-slot collision, and the quote
-should be re-planned at a fresh nonce.
-
-This program maps `replay::ReplayError::DuplicateTransaction` onto `AlreadyFulfilled` rather than
-onto a `DuplicateTransaction` of its own, which is where it deliberately differs from escrow: escrow
-has no fulfilment marker to disambiguate against.
+`strict_fulfill_v2` has no replay bucket, so no nonce can raise it. `InvalidSlot` is declared and
+raised by nothing. Both stay declared, and `DuplicateTransaction` still maps onto `AlreadyFulfilled`
+in `utils/replay.rs`, so the codes after them do not move.
 
 `InvalidData` and `CapacityExceeded` are reserved and raised by nothing. Their conditions moved to
 `AmountCannotBeZero`, `InconsistentTimestamps`, `AuthorizedSettlerListFull` and `TimestampOverflow`.
@@ -302,7 +309,7 @@ They stay declared so the codes after them do not move.
 | `token`      | `Pubkey`   |
 | `amount`     | `u64`      |
 
-### StrictFulfilled (`strict_fulfill` only)
+### StrictFulfilled (`strict_fulfill_v2` only; `strict_fulfill` emitted it too)
 
 | Field        | Type       |
 | ------------ | ---------- |
@@ -314,19 +321,6 @@ They stay declared so the codes after them do not move.
 | `issued_at`  | `u64`      |
 | `deadline`   | `u64`      |
 
-## TypeScript: Derive Replay Bucket
+`nonce` is always 0 from `strict_fulfill_v2`. It carried the caller's nonce from `strict_fulfill`.
 
-```typescript
-function deriveReplayBucket(
-  nonce: anchor.BN,
-  settler: PublicKey
-): [PublicKey, number] {
-  const bucketSelector = nonce.toBuffer("le", 8).slice(4, 8);
-  return PublicKey.findProgramAddressSync(
-    [Buffer.from("replay"), settler.toBuffer(), bucketSelector],
-    PROGRAM_ID
-  );
-}
-```
-
-For replay algorithm details, see [Replay Protection](../architecture/replay-protection.md).
+For the escrow's replay algorithm, see [Replay Protection](../architecture/replay-protection.md).

@@ -4,6 +4,7 @@ import type { SigningPolicy } from '@atum-labs/km-core';
 
 import {
   applyPolicies,
+  dedupePolicies,
   derivePoliciesFromAllowlist,
   type PolicyDefinition,
   planPolicyChanges,
@@ -16,6 +17,25 @@ const SELF = '0xE85c89453dd46c95909a0a15e265f9b84A6378D6';
 function selfSend(policies: PolicyDefinition[]) {
   return policies.find((p) => p.policyName.startsWith('allowSelfSendNonceBurn'));
 }
+
+describe('derivePoliciesFromAllowlist — denyNoOpHash', () => {
+  it('emits one org-wide name on every EVM and Tron chain, so a multi-chain set keeps one copy', () => {
+    const evm = derivePoliciesFromAllowlist(BASE, 'evm', { chainId: 'eip155:1' });
+    const otherEvm = derivePoliciesFromAllowlist(BASE, 'evm', { chainId: 'eip155:8453' });
+    const tron = derivePoliciesFromAllowlist(BASE, 'tron', { chainId: 'tron:mainnet' });
+    const denies = [...evm, ...otherEvm, ...tron].filter((p) => p.policyName.startsWith('denyNoOpHash'));
+    expect(denies).toHaveLength(3);
+    const { supersedes: _s, ...first } = denies[0]!;
+    for (const { supersedes, ...p } of denies) {
+      expect(p).toEqual(first);
+      // Each copy names the per-chain policy it replaces, so an apply can take that over in place.
+      expect(supersedes).toHaveLength(1);
+      expect(supersedes![0]).toMatch(/^denyNoOpHash \((eip155:1|eip155:8453|tron:mainnet)\)$/);
+    }
+    expect(denies[0]!.effect).toBe('EFFECT_DENY');
+    expect(denies[0]!.condition).toContain("activity.params.hash_function == 'HASH_FUNCTION_NO_OP'");
+  });
+});
 
 describe('derivePoliciesFromAllowlist — self-send nonce-burn ALLOW', () => {
   it('emits the ALLOW for EVM when selfAddress is set', () => {
@@ -167,8 +187,11 @@ describe('applyPolicies refuses before it writes', () => {
         query: async () => ({ policies: existing }),
         executeActivity: async (activityType: string, _endpoint: string, params: never) => {
           calls.push(activityType);
-          const p = params as { policyName?: string };
-          return { createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` } };
+          const p = params as { policyName?: string; policyId?: string };
+          return {
+            createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` },
+            updatePolicyResultV2: { policyId: p.policyId },
+          };
         },
       } as never,
     };
@@ -215,15 +238,16 @@ describe('applyPolicies refuses before it writes', () => {
 });
 
 describe('applyPolicies replaces a drifted policy without a window', () => {
-  // Turnkey has no in-place update, so a drifted policy is a delete plus a create. Deleting a DENY
-  // first leaves a window in which nothing forbids what it fenced. Deleting an ALLOW first refuses
-  // live signatures, and the settler treats a refused signature as terminal. So every effect keeps a
-  // copy live at every step.
-  const summary = (policyName: string, effect: string, condition: string) => ({
+  // Deleting a DENY first leaves a window in which nothing forbids what it fenced. Deleting an ALLOW
+  // first refuses live signatures, and the settler treats a refused signature as terminal. So a
+  // drifted policy is updated in place in one activity, and a consensus that must go, which an
+  // update cannot clear, is replaced through a temporary copy that keeps one live at every step.
+  const summary = (policyName: string, effect: string, condition: string, consensus?: string) => ({
     policyId: `id-${policyName}`,
     policyName,
     effect,
     condition,
+    ...(consensus ? { consensus } : {}),
     notes: '',
   });
 
@@ -235,55 +259,99 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
         query: async () => ({ policies: existing }),
         executeActivity: async (activityType: string, _endpoint: string, params: never) => {
           calls.push({ activityType, params: params as Record<string, unknown> });
-          const p = params as { policyName?: string };
-          return { createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` } };
+          const p = params as { policyName?: string; policyId?: string };
+          return {
+            createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` },
+            updatePolicyResultV2: { policyId: p.policyId },
+          };
         },
       } as never,
     };
   };
+  const step = (c: { activityType: string; params: Record<string, unknown> }) => [
+    c.activityType,
+    c.params.policyId ?? c.params.policyName,
+  ];
 
-  // Turnkey requires unique policy names, so the new copy cannot go live under the old one's name
-  // while the old one exists: it goes live under a temporary name first.
-  it('keeps a copy of a drifted DENY live at every step, through a temporary name', async () => {
-    const { calls, client } = fakeClient([summary('denyX', 'EFFECT_DENY', 'a == 1')]);
+  it.each(['EFFECT_DENY', 'EFFECT_ALLOW'])('updates a drifted %s in place, in one activity', async (effect) => {
+    const { calls, client } = fakeClient([summary('x', effect, 'a == 1')]);
     const res = await applyPolicies(
       client,
-      [{ policyName: 'denyX', effect: 'EFFECT_DENY', condition: 'a == 2' } as never],
+      [{ policyName: 'x', effect, condition: 'a == 2', notes: 'n' } as never],
       { organizationId: 'org', update: true },
     );
-    expect(calls.map((c) => c.activityType)).toEqual([
-      'ACTIVITY_TYPE_CREATE_POLICY_V3',
-      'ACTIVITY_TYPE_DELETE_POLICY',
-      'ACTIVITY_TYPE_CREATE_POLICY_V3',
-      'ACTIVITY_TYPE_DELETE_POLICY',
+    expect(calls).toEqual([
+      {
+        activityType: 'ACTIVITY_TYPE_UPDATE_POLICY_V2',
+        params: { policyId: 'id-x', policyName: 'x', policyEffect: effect, policyCondition: 'a == 2', policyNotes: 'n' },
+      },
     ]);
-    expect(calls[0]!.params).toMatchObject({
-      policyName: 'denyX [replacing]',
-      effect: 'EFFECT_DENY',
-      condition: 'a == 2',
-    });
-    expect(calls[1]!.params).toEqual({ policyId: 'id-denyX' });
-    expect(calls[2]!.params).toMatchObject({ policyName: 'denyX', effect: 'EFFECT_DENY', condition: 'a == 2' });
-    expect(calls[3]!.params).toEqual({ policyId: 'new-denyX [replacing]' });
+    expect(res.replaced).toEqual([{ name: 'x', oldPolicyId: 'id-x', newPolicyId: 'id-x' }]);
+    expect(res.created).toEqual([]);
+  });
+
+  it('refuses to report success when Turnkey does not confirm the updated policy', async () => {
+    const client = {
+      query: async () => ({ policies: [summary('x', 'EFFECT_DENY', 'a == 1')] }),
+      executeActivity: async () => ({ updatePolicyResultV2: { policyId: 'other' } }),
+    } as never;
+    await expect(
+      applyPolicies(client, [{ policyName: 'x', effect: 'EFFECT_DENY', condition: 'a == 2' } as never], {
+        organizationId: 'org',
+        update: true,
+      }),
+    ).rejects.toThrow(/did not confirm policy id-x/);
+  });
+
+  it('replaces through a temporary copy when the consensus must go, keeping a copy live', async () => {
+    const { calls, client } = fakeClient([summary('denyX', 'EFFECT_DENY', 'a == 1', 'approvers.any(u, u.id == "1")')]);
+    const res = await applyPolicies(
+      client,
+      [{ policyName: 'denyX', effect: 'EFFECT_DENY', condition: 'a == 1' } as never],
+      { organizationId: 'org', update: true },
+    );
+    expect(calls.map(step)).toEqual([
+      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'denyX [replacing]'],
+      ['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX'],
+      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'denyX'],
+      ['ACTIVITY_TYPE_DELETE_POLICY', 'new-denyX [replacing]'],
+    ]);
+    expect(calls[0]!.params).not.toHaveProperty('consensus');
     expect(res.replaced).toEqual([{ name: 'denyX', oldPolicyId: 'id-denyX', newPolicyId: 'new-denyX' }]);
   });
 
-  // An interrupted replacement stops in one of three states. Each must recover through apply alone,
-  // with some copy of the DENY live at every step.
+  it.each([
+    ['changes', 'approvers.any(u, u.id == "1")'],
+    ['adds', undefined],
+  ])('%s a consensus in place by sending the new one', async (_label, liveConsensus) => {
+    const { calls, client } = fakeClient([summary('x', 'EFFECT_DENY', 'a == 1', liveConsensus)]);
+    const next = 'approvers.any(u, u.id == "2")';
+    await applyPolicies(
+      client,
+      [{ policyName: 'x', effect: 'EFFECT_DENY', condition: 'a == 1', consensus: next } as never],
+      { organizationId: 'org', update: true },
+    );
+    expect(calls).toEqual([
+      {
+        activityType: 'ACTIVITY_TYPE_UPDATE_POLICY_V2',
+        params: { policyId: 'id-x', policyName: 'x', policyEffect: 'EFFECT_DENY', policyCondition: 'a == 1', policyConsensus: next },
+      },
+    ]);
+  });
+
+  // An interrupted temporary-copy replacement stops in one of three states. Each must recover
+  // through apply alone, with some copy of the DENY live at every step.
   const emittedDenyX = [{ policyName: 'denyX', effect: 'EFFECT_DENY', condition: 'a == 2' } as never];
 
-  it('stopped after the temporary create: deletes that copy while the old one is live, then replaces', async () => {
+  it('stopped after the temporary create: updates the old copy in place, then deletes the temporary one', async () => {
     const { calls, client } = fakeClient([
       summary('denyX', 'EFFECT_DENY', 'a == 1'),
       summary('denyX [replacing]', 'EFFECT_DENY', 'a == 2'),
     ]);
     const res = await applyPolicies(client, emittedDenyX, { organizationId: 'org', update: true });
-    expect(calls.map((c) => [c.activityType, c.params.policyId ?? c.params.policyName])).toEqual([
+    expect(calls.map(step)).toEqual([
+      ['ACTIVITY_TYPE_UPDATE_POLICY_V2', 'id-denyX'],
       ['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX [replacing]'],
-      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'denyX [replacing]'],
-      ['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX'],
-      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'denyX'],
-      ['ACTIVITY_TYPE_DELETE_POLICY', 'new-denyX [replacing]'],
     ]);
     expect(res.clearedLeftovers).toEqual([{ name: 'denyX [replacing]', policyId: 'id-denyX [replacing]' }]);
   });
@@ -292,7 +360,7 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
     const { calls, client } = fakeClient([summary('denyX [replacing]', 'EFFECT_DENY', 'a == 2')]);
     // No --prune and no --update: the temporary copy is not stale, and nothing drifted.
     const res = await applyPolicies(client, emittedDenyX, { organizationId: 'org' });
-    expect(calls.map((c) => [c.activityType, c.params.policyId ?? c.params.policyName])).toEqual([
+    expect(calls.map(step)).toEqual([
       ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'denyX'],
       ['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX [replacing]'],
     ]);
@@ -306,9 +374,7 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
       summary('denyX [replacing]', 'EFFECT_DENY', 'a == 2'),
     ]);
     const res = await applyPolicies(client, emittedDenyX, { organizationId: 'org' });
-    expect(calls.map((c) => [c.activityType, c.params.policyId ?? c.params.policyName])).toEqual([
-      ['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX [replacing]'],
-    ]);
+    expect(calls.map(step)).toEqual([['ACTIVITY_TYPE_DELETE_POLICY', 'id-denyX [replacing]']]);
     expect(res.skippedUnchanged).toEqual(['denyX']);
   });
 
@@ -320,23 +386,6 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
     expect(calls).toEqual([]);
   });
 
-  it('keeps a copy of a drifted ALLOW live at every step, through a temporary name', async () => {
-    const { calls, client } = fakeClient([summary('allowX', 'EFFECT_ALLOW', 'a == 1')]);
-    const res = await applyPolicies(
-      client,
-      [{ policyName: 'allowX', effect: 'EFFECT_ALLOW', condition: 'a == 2' } as never],
-      { organizationId: 'org', update: true },
-    );
-    expect(calls.map((c) => [c.activityType, c.params.policyId ?? c.params.policyName])).toEqual([
-      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'allowX [replacing]'],
-      ['ACTIVITY_TYPE_DELETE_POLICY', 'id-allowX'],
-      ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'allowX'],
-      ['ACTIVITY_TYPE_DELETE_POLICY', 'new-allowX [replacing]'],
-    ]);
-    expect(calls[0]!.params).toMatchObject({ effect: 'EFFECT_ALLOW', condition: 'a == 2' });
-    expect(res.replaced).toEqual([{ name: 'allowX', oldPolicyId: 'id-allowX', newPolicyId: 'new-allowX' }]);
-  });
-
   it('recovers an interrupted ALLOW replacement without a flag, keeping an ALLOW live', async () => {
     const { calls, client } = fakeClient([summary('allowX [replacing]', 'EFFECT_ALLOW', 'a == 2')]);
     const res = await applyPolicies(
@@ -344,11 +393,129 @@ describe('applyPolicies replaces a drifted policy without a window', () => {
       [{ policyName: 'allowX', effect: 'EFFECT_ALLOW', condition: 'a == 2' } as never],
       { organizationId: 'org' },
     );
-    expect(calls.map((c) => [c.activityType, c.params.policyId ?? c.params.policyName])).toEqual([
+    expect(calls.map(step)).toEqual([
       ['ACTIVITY_TYPE_CREATE_POLICY_V3', 'allowX'],
       ['ACTIVITY_TYPE_DELETE_POLICY', 'id-allowX [replacing]'],
     ]);
     expect(res.clearedLeftovers).toEqual([{ name: 'allowX [replacing]', policyId: 'id-allowX [replacing]' }]);
+  });
+});
+
+describe('applyPolicies turns a superseded policy into the merged one in place', () => {
+  const summary = (policyName: string, effect = 'EFFECT_DENY', condition = 'a == 1') => ({
+    policyId: `id-${policyName}`,
+    policyName,
+    effect,
+    condition,
+    notes: '',
+  });
+  const fakeClient = (existing: ReturnType<typeof summary>[]) => {
+    const calls: Array<{ activityType: string; params: Record<string, unknown> }> = [];
+    return {
+      calls,
+      client: {
+        query: async () => ({ policies: existing }),
+        executeActivity: async (activityType: string, _endpoint: string, params: never) => {
+          calls.push({ activityType, params: params as Record<string, unknown> });
+          const p = params as { policyName?: string; policyId?: string };
+          return {
+            createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` },
+            updatePolicyResultV2: { policyId: p.policyId },
+          };
+        },
+      } as never,
+    };
+  };
+  const merged = {
+    policyName: 'm (evm)',
+    effect: 'EFFECT_DENY',
+    condition: 'a == 1 && (c == 1 || c == 2)',
+    supersedes: ['m (eip155:1)', 'm (eip155:2)'],
+  } as never;
+
+  it('updates the first live superseded policy, prunes the rest last, and needs no free slot', async () => {
+    const live = [summary('m (eip155:1)'), summary('m (eip155:2)')];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted.map((c) => [c.from.policyName, c.to])).toEqual([['m (eip155:1)', 'm (evm)']]);
+    expect(plan.stale.map((p) => p.policyName)).toEqual(['m (eip155:2)']);
+    expect(plan.peakCount).toBe(2);
+
+    const { calls, client } = fakeClient(live);
+    const res = await applyPolicies(client, [merged], { organizationId: 'org', update: true, prune: true });
+    expect(calls).toEqual([
+      {
+        activityType: 'ACTIVITY_TYPE_UPDATE_POLICY_V2',
+        params: {
+          policyId: 'id-m (eip155:1)',
+          policyName: 'm (evm)',
+          policyEffect: 'EFFECT_DENY',
+          policyCondition: 'a == 1 && (c == 1 || c == 2)',
+        },
+      },
+      { activityType: 'ACTIVITY_TYPE_DELETE_POLICY', params: { policyId: 'id-m (eip155:2)' } },
+    ]);
+    expect(res.converted).toEqual([{ from: 'm (eip155:1)', to: 'm (evm)', policyId: 'id-m (eip155:1)' }]);
+    expect(res.pruned).toEqual([{ name: 'm (eip155:2)', policyId: 'id-m (eip155:2)' }]);
+  });
+
+  it('prunes every other live copy of a superseded name, not only the other names', () => {
+    const live = [
+      { ...summary('m (eip155:1)'), policyId: 'id-copy-a' },
+      { ...summary('m (eip155:1)'), policyId: 'id-copy-b' },
+    ];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted.map((c) => c.from.policyId)).toHaveLength(1);
+    const convertedId = plan.converted[0]!.from.policyId;
+    expect(plan.stale.map((p) => p.policyId)).toEqual(live.map((p) => p.policyId).filter((id) => id !== convertedId));
+  });
+
+  it('lets only one emitted policy take over a live policy both supersede', () => {
+    const other = { ...(merged as object), policyName: 'n (evm)' } as never;
+    const plan = planPolicyChanges([summary('m (eip155:1)')] as never, [merged, other]);
+    expect(plan.converted.map((c) => [c.from.policyName, c.to])).toEqual([['m (eip155:1)', 'm (evm)']]);
+    expect(plan.peakCount).toBe(2);
+  });
+
+  it('does not take over a live policy whose consensus the merged policy would drop', () => {
+    const live = [{ ...summary('m (eip155:1)'), consensus: 'approvers.any(u, u.id == "1")' }];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted).toEqual([]);
+    expect(plan.stale.map((p) => p.policyName)).toEqual(['m (eip155:1)']);
+    expect(plan.peakCount).toBe(2);
+  });
+
+  it('refuses an emitted set that names a policy twice', () => {
+    expect(() => planPolicyChanges([], [merged, merged])).toThrow(/names m \(evm\) twice/);
+  });
+
+  it('refuses without --update, since it rewrites a live policy', async () => {
+    const { calls, client } = fakeClient([summary('m (eip155:1)')]);
+    await expect(applyPolicies(client, [merged], { organizationId: 'org' })).rejects.toThrow(
+      /--update[\s\S]*m \(eip155:1\) → m \(evm\)/,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('creates the merged policy when no superseded policy has the same effect', async () => {
+    const live = [summary('m (eip155:1)', 'EFFECT_ALLOW')];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted).toEqual([]);
+    expect(plan.stale.map((p) => p.policyName)).toEqual(['m (eip155:1)']);
+    expect(plan.peakCount).toBe(2);
+  });
+
+  it('does not take over a superseded name the set still emits', () => {
+    const live = [summary('m (eip155:1)')];
+    const plan = planPolicyChanges(live as never, [merged, { policyName: 'm (eip155:1)', effect: 'EFFECT_DENY', condition: 'a == 1' } as never]);
+    expect(plan.converted).toEqual([]);
+  });
+
+  it('leaves a merged name that is already live to the drift path', () => {
+    const live = [summary('m (evm)', 'EFFECT_DENY', 'old'), summary('m (eip155:1)')];
+    const plan = planPolicyChanges(live as never, [merged]);
+    expect(plan.converted).toEqual([]);
+    expect(plan.drifted.map((d) => d.name)).toEqual(['m (evm)']);
+    expect(plan.stale.map((p) => p.policyName)).toEqual(['m (eip155:1)']);
   });
 });
 
@@ -373,8 +540,11 @@ describe('applyPolicies refuses a live set holding duplicate names', () => {
         query: async () => ({ policies: existing }),
         executeActivity: async (activityType: string, _endpoint: string, params: never) => {
           calls.push({ activityType, params: params as Record<string, unknown> });
-          const p = params as { policyName?: string };
-          return { createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` } };
+          const p = params as { policyName?: string; policyId?: string };
+          return {
+            createPolicyResult: { policyId: `new-${p.policyName ?? 'x'}` },
+            updatePolicyResultV2: { policyId: p.policyId },
+          };
         },
       } as never,
     };
@@ -483,11 +653,19 @@ describe('policy count ceiling', () => {
     const state = { max: size, writes: 0 };
     const client = {
       query: async () => ({ policies: existing }),
-      executeActivity: async (activityType: string, _e: string, params: { policyName?: string }) => {
+      executeActivity: async (
+        activityType: string,
+        _e: string,
+        params: { policyName?: string; policyId?: string },
+      ) => {
         state.writes++;
-        size += activityType === 'ACTIVITY_TYPE_DELETE_POLICY' ? -1 : 1;
+        if (activityType === 'ACTIVITY_TYPE_DELETE_POLICY') size--;
+        else if (activityType === 'ACTIVITY_TYPE_CREATE_POLICY_V3') size++;
         state.max = Math.max(state.max, size);
-        return { createPolicyResult: { policyId: `new-${params.policyName ?? 'x'}` } };
+        return {
+          createPolicyResult: { policyId: `new-${params.policyName ?? 'x'}` },
+          updatePolicyResultV2: { policyId: params.policyId },
+        };
       },
     } as never;
     return { client, state };
@@ -496,12 +674,11 @@ describe('policy count ceiling', () => {
   it.each([
     ['nothing to write', [live('a'), live('b')], [emit('a'), emit('b')], 2],
     ['two creates', [live('a')], [emit('a'), emit('n1'), emit('n2')], 3],
-    ['one replacement holds its temporary copy', [live('a')], [emit('a', 'a == 2')], 2],
-    ['a replacement clears its own leftover first', [live('a'), live('a [replacing]')], [emit('a', 'a == 2')], 2],
+    ['an in-place update adds nothing', [live('a')], [emit('a', 'a == 2')], 1],
+    ['a leftover stays until the end', [live('a'), live('a [replacing]')], [emit('a', 'a == 2')], 2],
     ['an unrelated leftover stays until the end', [live('a'), live('b [replacing]')], [emit('a', 'a == 2'), emit('b')], 3],
-    ['stale policies are deleted last, so they count', [live('old'), live('a')], [emit('n'), emit('a', 'a == 2')], 4],
+    ['stale policies are deleted last, so they count', [live('old'), live('a')], [emit('n'), emit('a', 'a == 2')], 3],
     ['an orphan leftover of a new name stays until the end', [live('x [replacing]')], [emit('x')], 2],
-    ['creates before a replacement raise its peak', [live('z')], [emit('n'), emit('z', 'a == 2')], 3],
   ])('%s', async (_name, existing, emitted, peak) => {
     expect(planPolicyChanges(existing, emitted).peakCount).toBe(peak);
     // The computed peak is the real one: replay the apply against a counting client.
@@ -512,13 +689,52 @@ describe('policy count ceiling', () => {
 
   it('refuses before writing anything when the run would pass the limit', async () => {
     const existing = many(TURNKEY_MAX_POLICIES - 1, 'p').map((n) => live(n));
-    // The create lands first, so the first replacement's temporary copy is the 101st policy.
-    const emitted = [emit('new'), ...many(TURNKEY_MAX_POLICIES - 1, 'p').map((n) => emit(n, 'a == 2'))];
+    const emitted = [...many(TURNKEY_MAX_POLICIES - 1, 'p').map((n) => emit(n, 'a == 2')), emit('n1'), emit('n2')];
     const { client, state } = countingClient(existing);
     await expect(applyPolicies(client, emitted, { organizationId: 'org', update: true })).rejects.toThrow(
       /up to 101 policies at once \(99 live now\).*Free 1 slot/s,
     );
     expect(state.writes).toBe(0);
+  });
+
+  it('updates every policy in place at the limit, with no free slot', async () => {
+    const existing = many(TURNKEY_MAX_POLICIES, 'p').map((n) => live(n));
+    const emitted = many(TURNKEY_MAX_POLICIES, 'p').map((n) => emit(n, 'a == 2'));
+    const { client, state } = countingClient(existing);
+    await applyPolicies(client, emitted, { organizationId: 'org', update: true });
+    expect(state.max).toBe(TURNKEY_MAX_POLICIES);
+    expect(state.writes).toBe(TURNKEY_MAX_POLICIES);
+  });
+
+  it('frees the slots of superseded copies before it creates, so a full org adds a policy', async () => {
+    const copy = (chain: number) => ({ ...(live(`m (eip155:${chain})`) as object), effect: 'EFFECT_DENY' }) as never;
+    const merged = {
+      policyName: 'm (evm)',
+      effect: 'EFFECT_DENY',
+      condition: 'a == 1',
+      supersedes: ['m (eip155:1)', 'm (eip155:2)'],
+    } as never;
+    const others = many(TURNKEY_MAX_POLICIES - 2, 'p');
+    const existing = [copy(1), copy(2), ...others.map((n) => live(n))];
+    const emitted = [emit('new'), ...others.map((n) => emit(n)), merged];
+    const plan = planPolicyChanges(existing, emitted);
+    expect(plan.superseded.map((p) => p.policyName)).toEqual(['m (eip155:2)']);
+    expect(plan.peakCount).toBe(TURNKEY_MAX_POLICIES);
+    const { client, state } = countingClient(existing);
+    const res = await applyPolicies(client, emitted, { organizationId: 'org', update: true, prune: true });
+    expect(state.max).toBe(TURNKEY_MAX_POLICIES);
+    expect(res.pruned).toEqual([{ name: 'm (eip155:2)', policyId: 'id-m (eip155:2)' }]);
+  });
+
+  it.each([
+    ['a live unchanged superseder', 'a == 1', ['m (eip155:2)'], 2],
+    ['a drifted superseder', 'a == 0', [], 3],
+  ])('frees early the copies of %s only', (_name, liveCondition, early, peak) => {
+    const merged = { policyName: 'm (evm)', effect: 'EFFECT_ALLOW', condition: 'a == 1', supersedes: ['m (eip155:2)'] } as never;
+    const existing = [live('m (evm)', liveCondition), live('m (eip155:2)')];
+    const plan = planPolicyChanges(existing, [merged, emit('new')]);
+    expect(plan.superseded.map((p) => p.policyName)).toEqual(early);
+    expect(plan.peakCount).toBe(peak);
   });
 
   it('allows a run that peaks exactly at the limit', async () => {
@@ -527,5 +743,23 @@ describe('policy count ceiling', () => {
     const { client, state } = countingClient(existing);
     await applyPolicies(client, emitted, { organizationId: 'org' });
     expect(state.max).toBe(TURNKEY_MAX_POLICIES);
+  });
+});
+
+describe('dedupePolicies', () => {
+  const deny = (supersedes?: string[]) =>
+    ({ policyName: 'denyNoOpHash', effect: 'EFFECT_DENY', condition: 'a == 1', ...(supersedes ? { supersedes } : {}) }) as PolicyDefinition;
+
+  it('keeps one copy of an exact duplicate and every name either copy supersedes', () => {
+    expect(dedupePolicies([deny(['x (eip155:1)']), deny(['x (eip155:2)']), deny(['x (eip155:1)'])])).toEqual([
+      deny(['x (eip155:1)', 'x (eip155:2)']),
+    ]);
+  });
+
+  it('refuses a same-name policy with another condition or consensus', () => {
+    expect(() => dedupePolicies([deny(), { ...deny(), condition: 'a == 2' }])).toThrow(/two different policies/);
+    expect(() => dedupePolicies([deny(), { ...deny(), consensus: 'approvers.any(u, u.id == "1")' }])).toThrow(
+      /two different policies/,
+    );
   });
 });

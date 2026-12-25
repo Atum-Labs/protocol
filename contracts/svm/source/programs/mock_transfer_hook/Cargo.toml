@@ -3,6 +3,7 @@ name = "mock_transfer_hook"
 version = "0.1.0"
 description = "Mock TransferHook program for testing Token-2022 TransferHook extension"
 edition = "2021"
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "lib"]

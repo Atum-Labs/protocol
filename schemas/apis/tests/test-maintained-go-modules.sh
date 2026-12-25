@@ -190,6 +190,9 @@ if [ "$mode" = go ]; then
   test "$(cd "$fixture/schemas/apis/$x402" && go list -m -f '{{.GoVersion}}')" = 1.24
   binding=$x402
   assert_version github.com/go-viper/mapstructure/v2 v2.5.0
+  assert_version github.com/xeipuuv/gojsonschema v1.2.0
+  assert_version github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go v0.2.0
+  test "$(cd "$fixture/schemas/apis/$binding" && go list -m -f '{{.Replace.Path}}' github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go)" = ../../../../../declarations/PaymentRequest/v1/bindings/go
   echo "PASS: Go-only generation bootstraps x402 with its seed versions"
 
   # auth pins gin and the oapi-codegen runtime for its consumers. A bump made

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Wallet } from 'ethers';
+import { recoverAddress, Wallet } from 'ethers';
 import { evmAdapter } from './evm.js';
 import type { ChainDefaults, SourceRef } from '../types.js';
 
@@ -227,5 +227,22 @@ describe('evmAdapter chain id strictness', () => {
 
     // The encoder writes the domain chain id as hex, and 421614 is 0x66eee.
     expect(JSON.parse(built.messagePrehash!).domain.chainId).toBe('0x66eee');
+  });
+});
+
+// A permit a payment gateway built (POST /v1/payments/prepare, Go): go-ethereum writes an
+// EIP712Domain entry in types and the unset domain members version and salt as empty strings.
+const GATEWAY_PERMIT = {
+  message: '0x05d7aea3175a5651a08ee69578e4149adf2142019e15ef5f94301c56358c900d',
+  message_prehash:
+    '{"types":{"DepositWitness":[{"name":"depositRequestHash","type":"bytes32"},{"name":"destination","type":"string"},{"name":"reserver","type":"address"},{"name":"releaser","type":"address"}],"EIP712Domain":[{"name":"name","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],"PermitWitnessTransferFrom":[{"name":"permitted","type":"TokenPermissions"},{"name":"spender","type":"address"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"witness","type":"DepositWitness"}],"TokenPermissions":[{"name":"token","type":"address"},{"name":"amount","type":"uint256"}]},"primaryType":"PermitWitnessTransferFrom","domain":{"name":"Permit2","version":"","chainId":"0x2105","verifyingContract":"0x000000000022D473030F116dDEE9F6B43aC78BA3","salt":""},"message":{"deadline":"1796828344","nonce":"19188393991493337708759707137047081174072667985493481987970832809664537205534","permitted":{"amount":"1020000","token":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"},"spender":"0x1111111111111111111111111111111111111111","witness":{"depositRequestHash":"0x23075900c766b313a887178597c852626bb6f1ac3454340ddae3b300a7a63bd5","destination":"eip155:42161/erc20:0xaf88d065e77c8cc2239327c5edb3a432268e5831@0x70997970c51812dc3a010c7d01b50e0d17dc79c8","releaser":"0x4444444444444444444444444444444444444444","reserver":"0x3333333333333333333333333333333333333333"}}}',
+  signature: '',
+};
+
+describe('evmAdapter.sign on a permit a gateway built', () => {
+  it('signs the digest in message', async () => {
+    const wallet = Wallet.createRandom();
+    const signature = await evmAdapter.sign(GATEWAY_PERMIT, wallet.privateKey);
+    expect(recoverAddress(GATEWAY_PERMIT.message, signature)).toBe(wallet.address);
   });
 });

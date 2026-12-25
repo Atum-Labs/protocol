@@ -39,6 +39,8 @@ import {
 
 import { firstAmbiguousMember } from "@atum-labs/payment-request-sender-auth";
 
+import { credentialContextsProblem } from "./credential-contexts.js";
+import { credentialDecodeProblem } from "./envelope-decode.js";
 import { hashQuote } from "./hash.js";
 import { parseDetachedJws } from "./jws.js";
 
@@ -77,9 +79,13 @@ export type VerificationMethodSet = VerificationMethod[];
 // that aren't already on the VerificationMethod itself. The shape
 // exists so future per-call options can be added without an API break.
 export interface VerifyVCProofOptions {
-  // Optional resolver context. The Go side requires a context.Context;
-  // the TS side defers to the runtime's fetch + AbortSignal for
-  // cancellation. Reserved for future per-call options.
+  // extraCredentialContexts supplies the JSON-LD contexts of a credential
+  // that is not Atum's: context URL → parsed context document. The loader
+  // never fetches a context, so a credential naming a URL that is neither
+  // bundled nor supplied here fails. Each URL must be https, outside
+  // schemas.atum.xyz and schemas.atum.network, and not a bundled context.
+  // Mirror of Go VerifyVCProofOptions.ExtraCredentialContexts.
+  extraCredentialContexts?: Record<string, unknown>;
 }
 
 // VPVCProofErrorReason mirrors the Go sentinel set in verify_vc.go.
@@ -94,7 +100,8 @@ export type VPVCProofErrorReason =
   | "malformedQuote" // ErrMalformedQuote — input shape errors
   | "missingSignatureMaterial" // ErrMissingSignatureMaterial
   | "malformedSignatureMaterial" // ErrMalformedSignatureMaterial
-  | "ambiguousMember"; // ErrAmbiguousMember — a member named twice
+  | "ambiguousMember" // ErrAmbiguousMember — a member named twice
+  | "issuerNotHolder"; // ErrVPVCIssuerNotHolder — a did:pkh issuer
 
 export class VPVCProofError extends Error {
   reason: VPVCProofErrorReason;
@@ -184,7 +191,7 @@ const ProofTypeEd25519Signature2020 = "Ed25519Signature2020";
 export async function verifyVCProof(
   vc: Record<string, unknown>,
   resolver: IssuerKeyResolver,
-  _opts: VerifyVCProofOptions = {}
+  opts: VerifyVCProofOptions = {}
 ): Promise<void> {
   // Refused before any read, as Go's VerifyVCProof refuses it.
   const ambiguous = firstAmbiguousMember(JSON.stringify(vc));
@@ -194,11 +201,24 @@ export async function verifyVCProof(
       `verifyVCProof: the credential names a member twice, differing only in letter case, at ${ambiguous}`
     );
   }
+  // Refused as the Go client refuses it, which decodes the credential into the schema's binding.
+  const decodeProblem = credentialDecodeProblem(vc);
+  if (decodeProblem !== undefined) {
+    throw new VPVCProofError("malformedQuote", `verifyVCProof: malformed credential: ${decodeProblem}`);
+  }
+  // Go decodes null to an empty credential, which its later checks refuse.
+  if (vc === null) {
+    throw new VPVCProofError("malformedQuote", "verifyVCProof: the credential is null");
+  }
   if (!resolver) {
     throw new VPVCProofError(
       "malformedQuote",
       "verifyVCProof: resolver is required"
     );
+  }
+  const contextProblem = credentialContextsProblem(opts.extraCredentialContexts);
+  if (contextProblem !== undefined) {
+    throw new VPVCProofError("malformedQuote", `verifyVCProof: ${contextProblem}`);
   }
 
   const proof = vc.proof;
@@ -211,6 +231,14 @@ export async function verifyVCProof(
   const proofObj = proof as Record<string, unknown>;
 
   const issuerDID = vcIssuerDID(vc);
+  // A did:pkh issuer is a wallet and publishes no keys. Go verifies one only against the
+  // presentation's holder, which this check does not take, and refuses it otherwise.
+  if (issuerDID.toLowerCase().startsWith("did:pkh:")) {
+    throw new VPVCProofError(
+      "issuerNotHolder",
+      `verifyVCProof: issuer ${JSON.stringify(issuerDID)} is a did:pkh account, which publishes no keys`
+    );
+  }
   let vmSet: VerificationMethodSet;
   try {
     vmSet = await resolver.resolve(issuerDID);
@@ -250,11 +278,13 @@ export async function verifyVCProof(
   // coherence makes the contract explicit and grep-able.
   requireProofContextMatchesSuite(proofType, proofObj);
 
+  // The loader deep-freezes what it overlays; the caller's documents stay theirs.
+  const contexts = opts.extraCredentialContexts && structuredClone(opts.extraCredentialContexts);
   if (proofType === ProofTypeSecp256k1Recovery2020) {
-    return await verifyVCProofSecp256k1(vc, proofObj, vm);
+    return await verifyVCProofSecp256k1(vc, proofObj, vm, contexts);
   }
   if (proofType === ProofTypeEd25519Signature2020) {
-    return await verifyVCProofEd25519(vc, proofObj, vm);
+    return await verifyVCProofEd25519(vc, proofObj, vm, contexts);
   }
   throw new VPVCProofError(
     "unsupportedProofType",
@@ -265,7 +295,8 @@ export async function verifyVCProof(
 async function verifyVCProofSecp256k1(
   vc: Record<string, unknown>,
   proof: Record<string, unknown>,
-  vm: VerificationMethod
+  vm: VerificationMethod,
+  contexts: Record<string, unknown> | undefined
 ): Promise<void> {
   if (vm.type !== "JsonWebKey2020") {
     throw new VPVCProofError(
@@ -294,6 +325,7 @@ async function verifyVCProofSecp256k1(
     keepVerifiableCredential: false,
     proofContext:
       proof["@context"] ?? SECP256K1_RECOVERY_2020_V2_CONTEXT_URL,
+    extraEnvelopeContexts: contexts,
   });
 
   const expected = jwkSecp256k1ToAddress(vm.publicKeyJwk);
@@ -322,7 +354,8 @@ async function verifyVCProofSecp256k1(
 async function verifyVCProofEd25519(
   vc: Record<string, unknown>,
   proof: Record<string, unknown>,
-  vm: VerificationMethod
+  vm: VerificationMethod,
+  contexts: Record<string, unknown> | undefined
 ): Promise<void> {
   if (vm.type !== "JsonWebKey2020") {
     throw new VPVCProofError(
@@ -364,6 +397,7 @@ async function verifyVCProofEd25519(
     },
     keepVerifiableCredential: false,
     proofContext: proof["@context"] ?? ED25519_2020_V1_CONTEXT_URL,
+    extraEnvelopeContexts: contexts,
   });
 
   try {

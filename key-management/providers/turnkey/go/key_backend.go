@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -151,7 +152,57 @@ func (b *KeyBackend) key(keyID, chainID string) (backendKey, error) {
 	return k, nil
 }
 
-// Sign signs message as a raw ed25519 payload. It refuses every secp256k1 key with
+// verdictPreimageTag is the first line of the veri-fill fulfillment verdict preimage, as rendered
+// by schemas/apis/veri-fill/v1/bindings/go/verdict.go. The spec also defines a Solana deposit
+// verdict preimage (`atum-verdict/deposit/1`), which this signer refuses: it needs its own
+// allowance here before anyone produces one.
+const verdictPreimageTag = "atum-verdict/fulfillment/1"
+
+// verdictPreimageKeys is the fixed member order after the tag line, as in the spec.
+var verdictPreimageKeys = [...]string{
+	"domain", "payment_id", "chain_id", "outcome", "block_number",
+	"block_hash", "finality_policy", "transaction_hash", "fulfiller",
+}
+
+// isVerdictPreimage reports whether message is exactly a fulfillment verdict preimage: the tag
+// line, then one `key=<n>:value` line per member in order, each value printable ASCII without
+// `=` and exactly n bytes long, n in base 10 without leading zeros, every line ending in LF and
+// no other line.
+func isVerdictPreimage(message []byte) bool {
+	rest, ok := strings.CutPrefix(string(message), verdictPreimageTag+"\n")
+	if !ok {
+		return false
+	}
+	for _, key := range verdictPreimageKeys {
+		line, tail, ok := strings.Cut(rest, "\n")
+		if !ok {
+			return false
+		}
+		rest = tail
+		framed, ok := strings.CutPrefix(line, key+"=")
+		if !ok {
+			return false
+		}
+		// Itoa's output is the only spelling of n the spec allows, so comparing to it also
+		// refuses a sign, a leading zero and a missing prefix.
+		n, value, ok := strings.Cut(framed, ":")
+		if !ok || n != strconv.Itoa(len(value)) {
+			return false
+		}
+		for i := 0; i < len(value); i++ {
+			if c := value[i]; c < 0x20 || c > 0x7e || c == '=' {
+				return false
+			}
+		}
+	}
+	return rest == ""
+}
+
+// escrowTextPattern matches a Solana escrow text: label then the base64url (no padding) hash.
+var escrowTextPattern = regexp.MustCompile(`^atum (deposit|reserve|release|refund) v1 [A-Za-z0-9_-]{43}$`)
+
+// Sign signs a 32-byte Solana escrow hash, a Solana escrow text or a Solana fulfillment verdict
+// preimage as a raw ed25519 payload, sent as HEXADECIMAL either way (ed25519 signs the same bytes). It refuses every secp256k1 key with
 // ErrDigestSigningRefused: the verifier sub-org denies raw digest signing on secp256k1, and
 // refusing here keeps a wiring bug from reaching Turnkey as a policy denial.
 func (b *KeyBackend) Sign(ctx context.Context, message []byte, keyID string, chainID string) ([]byte, error) {
@@ -162,10 +213,13 @@ func (b *KeyBackend) Sign(ctx context.Context, message []byte, keyID string, cha
 	if k.ed25519 == nil {
 		return nil, ErrDigestSigningRefused
 	}
-	// The Solana release and refund hashes are 32 bytes. Anything else is a wiring bug, and
+	// Anything but an escrow hash, an escrow text or a fulfillment verdict preimage is a wiring bug, and
 	// refusing it keeps this path from signing arbitrary bytes.
-	if len(message) != 32 {
-		return nil, fmt.Errorf("turnkey: ed25519 message is %d bytes, expected a 32-byte digest", len(message))
+	if len(message) != 32 && !escrowTextPattern.Match(message) && !isVerdictPreimage(message) {
+		if strings.HasPrefix(string(message), verdictPreimageTag+"\n") {
+			return nil, fmt.Errorf("turnkey: ed25519 message carries the %s tag but is not a well-formed fulfillment verdict preimage", verdictPreimageTag)
+		}
+		return nil, fmt.Errorf("turnkey: ed25519 message is %d bytes, expected a 32-byte digest, a Solana escrow text or a fulfillment verdict preimage", len(message))
 	}
 	res, err := b.signRawPayload(ctx, signRawPayloadParameters{
 		SignWith:     k.signWith,

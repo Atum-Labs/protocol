@@ -8,7 +8,10 @@ import {
   PublicKey,
   SystemProgram,
   createDelegate,
-  createEd25519Instruction,
+  depositSigIx,
+  refundSigIx,
+  releaseSigIx,
+  reserveSigIx,
   createPaymentId,
   DEPOSIT_AMOUNT,
   TOKEN_PROGRAM_ID,
@@ -24,11 +27,10 @@ import {
   createValidNonce,
   treasurerKeypair,
   ensureProtocolInitialized,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   findProgramEvent,
   destinationHash,
-  TEST_DESTINATION,
   depositComputeBudgetIx,
 } from "./helpers";
 import {
@@ -130,7 +132,7 @@ describe("4. Post-Deposit Flows", () => {
     // Persist the deposit hash for post-deposit messages
     depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -154,16 +156,15 @@ describe("4. Post-Deposit Flows", () => {
     await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -209,13 +210,13 @@ describe("4. Post-Deposit Flows", () => {
     const message = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const ed25519Instruction = createEd25519Instruction(reserver, message);
+    const ed25519Instruction = reserveSigIx(reserver, message);
 
     const txSig = await escrowProgram.methods
-      .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -229,7 +230,7 @@ describe("4. Post-Deposit Flows", () => {
     );
     expect(depositAccount.recipient!.toBase58()).to.equal(recipient.toBase58());
     expect(
-      Buffer.from(depositAccount.quoteHash).equals(DEFAULT_QUOTE_HASH)
+      Buffer.from(depositAccount.quoteHash).equals(quoteHashFor(depositHash))
     ).to.be.true;
 
     // Reserved event carries the attested quote hash (veri-fill reads this).
@@ -238,7 +239,7 @@ describe("4. Post-Deposit Flows", () => {
       txSig,
       "Reserved"
     );
-    expect(Buffer.from(reservedEvent.quoteHash).equals(DEFAULT_QUOTE_HASH)).to.be
+    expect(Buffer.from(reservedEvent.quoteHash).equals(quoteHashFor(depositHash))).to.be
       .true;
   });
 
@@ -247,13 +248,13 @@ describe("4. Post-Deposit Flows", () => {
     let message = await createMessage("reserve", [
       recipient1.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    let ed25519Instruction = createEd25519Instruction(reserver, message);
+    let ed25519Instruction = reserveSigIx(reserver, message);
 
     await escrowProgram.methods
-      .reserve(recipient1, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient1, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -267,13 +268,13 @@ describe("4. Post-Deposit Flows", () => {
       message = await createMessage("reserve", [
         recipient2.toBuffer(),
         depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-      ed25519Instruction = createEd25519Instruction(reserver, message);
+      ed25519Instruction = reserveSigIx(reserver, message);
 
       await escrowProgram.methods
-        .reserve(recipient2, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient2, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -293,17 +294,17 @@ describe("4. Post-Deposit Flows", () => {
     const message = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = reserveSigIx(
       invalidReserver,
       message
     );
 
     try {
       await escrowProgram.methods
-        .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
           deposit,
           protocolConfig,
@@ -317,21 +318,29 @@ describe("4. Post-Deposit Flows", () => {
     }
   });
 
+  // A closed deposit cannot supply the reserver seed to Anchor's account resolver.
+  function closedDepositQuoteLock(): PublicKey {
+    return PublicKey.findProgramAddressSync(
+      [Buffer.from("quote_lock"), reserver.publicKey.toBuffer(), quoteHashFor(depositHash)],
+      escrowProgram.programId
+    )[0];
+  }
+
   it("4.4. Should fail to reserve a released deposit", async () => {
     const recipient = await generateFundedKeypair();
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const reserveEd25519Instruction = createEd25519Instruction(
+    const reserveEd25519Instruction = reserveSigIx(
       reserver,
       reserveMessage
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -343,9 +352,9 @@ describe("4. Post-Deposit Flows", () => {
     // Now release the deposit
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
-    const releaseEd25519Instruction = createEd25519Instruction(
+    const releaseEd25519Instruction = releaseSigIx(
       releaser,
       releaseMessage
     );
@@ -383,21 +392,24 @@ describe("4. Post-Deposit Flows", () => {
       const newReserveMessage = await createMessage("reserve", [
         newRecipient.toBuffer(),
         depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-      const newReserveEd25519Instruction = createEd25519Instruction(
+      const newReserveEd25519Instruction = reserveSigIx(
         reserver,
         newReserveMessage
       );
       await escrowProgram.methods
-        .reserve(newRecipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(newRecipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          payer: payer.publicKey,
+          quoteLock: closedDepositQuoteLock(),
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
         })
         .preInstructions([newReserveEd25519Instruction])
+        .signers([payer])
         .rpc();
       expect.fail("Should have failed because deposit account is closed");
     } catch (err: any) {
@@ -411,16 +423,16 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const reserveEd25519Instruction = createEd25519Instruction(
+    const reserveEd25519Instruction = reserveSigIx(
       reserver,
       reserveMessage
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -441,9 +453,9 @@ describe("4. Post-Deposit Flows", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
-    const releaseEd25519Instruction = createEd25519Instruction(
+    const releaseEd25519Instruction = releaseSigIx(
       releaser,
       releaseMessage
     );
@@ -497,7 +509,7 @@ describe("4. Post-Deposit Flows", () => {
       releaseTxSig,
       "Released"
     );
-    expect(Buffer.from(releasedEvent.quoteHash).equals(DEFAULT_QUOTE_HASH)).to.be
+    expect(Buffer.from(releasedEvent.quoteHash).equals(quoteHashFor(depositHash))).to.be
       .true;
 
     // Verify escrow ATA is closed
@@ -514,7 +526,7 @@ describe("4. Post-Deposit Flows", () => {
       emptyQuoteHash,
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const ed25519Instruction = createEd25519Instruction(reserver, message);
+    const ed25519Instruction = reserveSigIx(reserver, message);
 
     try {
       await escrowProgram.methods
@@ -537,17 +549,17 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -561,7 +573,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       wrongQuoteHash,
     ]);
-    const releaseEd25519Instruction = createEd25519Instruction(
+    const releaseEd25519Instruction = releaseSigIx(
       releaser,
       releaseMessage
     );
@@ -598,9 +610,9 @@ describe("4. Post-Deposit Flows", () => {
   it("4.6. Should fail to release a deposit that is not reserved", async () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
-    const releaseEd25519Instruction = createEd25519Instruction(
+    const releaseEd25519Instruction = releaseSigIx(
       releaser,
       releaseMessage
     );
@@ -640,7 +652,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       ZERO_QUOTE_HASH,
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       releaser,
       refundMessage
     );
@@ -698,25 +710,25 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     // Refund must bind the reserved quote hash (deposit.quote_hash), not zero.
     const refundMessage = await createMessage("refund", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       releaser,
       refundMessage
     );
@@ -765,27 +777,27 @@ describe("4. Post-Deposit Flows", () => {
       txSig,
       "Refunded"
     );
-    expect(Buffer.from(refundedEvent.quoteHash).equals(DEFAULT_QUOTE_HASH)).to.be
+    expect(Buffer.from(refundedEvent.quoteHash).equals(quoteHashFor(depositHash))).to.be
       .true;
   });
 
   it("4.7b. Should fail to refund when the quote hash does not match the reserved one", async () => {
-    // Reserve so the deposit binds DEFAULT_QUOTE_HASH.
+    // Reserve so the deposit binds quoteHashFor(depositHash).
     const recipient = Keypair.generate().publicKey;
     const reserveMessage = await createMessage("reserve", [
       recipient.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     // Refund signed over a different quote hash than the reserved one. The refund
@@ -795,7 +807,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       wrongQuoteHash,
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       releaser,
       refundMessage
     );
@@ -831,7 +843,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       ZERO_QUOTE_HASH,
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       invalidReleaser,
       refundMessage
     );
@@ -869,16 +881,16 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-    const reserveEd25519Instruction = createEd25519Instruction(
+    const reserveEd25519Instruction = reserveSigIx(
       reserver,
       reserveMessage
     );
 
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
@@ -890,9 +902,9 @@ describe("4. Post-Deposit Flows", () => {
     // Now, try to release with an invalid releaser
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
-    const releaseEd25519Instruction = createEd25519Instruction(
+    const releaseEd25519Instruction = releaseSigIx(
       invalidReleaser,
       releaseMessage
     );
@@ -938,7 +950,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       ZERO_QUOTE_HASH,
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       releaser,
       refundMessage
     );
@@ -967,22 +979,25 @@ describe("4. Post-Deposit Flows", () => {
       const reserveMessage = await createMessage("reserve", [
         recipient.toBuffer(),
         depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-      const reserveEd25519Instruction = createEd25519Instruction(
+      const reserveEd25519Instruction = reserveSigIx(
         reserver,
         reserveMessage
       );
 
       await escrowProgram.methods
-        .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          payer: payer.publicKey,
+          quoteLock: closedDepositQuoteLock(),
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
         })
         .preInstructions([reserveEd25519Instruction])
+        .signers([payer])
         .rpc();
       expect.fail("Should have failed because the deposit account is closed");
     } catch (err: any) {
@@ -996,7 +1011,7 @@ describe("4. Post-Deposit Flows", () => {
       depositHash,
       ZERO_QUOTE_HASH,
     ]);
-    const refundEd25519Instruction = createEd25519Instruction(
+    const refundEd25519Instruction = refundSigIx(
       releaser,
       refundMessage
     );
@@ -1025,21 +1040,24 @@ describe("4. Post-Deposit Flows", () => {
       const reserveMessage = await createMessage("reserve", [
         recipient.toBuffer(),
         depositHash,
-        DEFAULT_QUOTE_HASH,
+        quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
-      const reserveEd25519Instruction = createEd25519Instruction(
+      const reserveEd25519Instruction = reserveSigIx(
         reserver,
         reserveMessage
       );
       await escrowProgram.methods
-        .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+        .reserve(recipient, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
         .accountsPartial({
+          payer: payer.publicKey,
+          quoteLock: closedDepositQuoteLock(),
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
         })
         .preInstructions([reserveEd25519Instruction])
+        .signers([payer])
         .rpc();
       expect.fail("Should have failed because deposit account is closed");
     } catch (err: any) {
@@ -1067,17 +1085,17 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -1086,7 +1104,7 @@ describe("4. Post-Deposit Flows", () => {
     );
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1107,7 +1125,7 @@ describe("4. Post-Deposit Flows", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
   });
@@ -1143,7 +1161,7 @@ describe("4. Post-Deposit Flows", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, refundMessage)])
+      .preInstructions([refundSigIx(releaser, refundMessage)])
       .signers([payer])
       .rpc();
   });
@@ -1164,17 +1182,17 @@ describe("4. Post-Deposit Flows", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -1183,7 +1201,7 @@ describe("4. Post-Deposit Flows", () => {
     );
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1204,7 +1222,7 @@ describe("4. Post-Deposit Flows", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
   });
@@ -1243,7 +1261,7 @@ describe("4. Post-Deposit Flows", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, refundMessage)])
+      .preInstructions([refundSigIx(releaser, refundMessage)])
       .signers([payer])
       .rpc();
   });

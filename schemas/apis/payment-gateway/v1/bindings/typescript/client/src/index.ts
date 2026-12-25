@@ -15,6 +15,25 @@ import { $PreparePaymentRequest } from './generated/schemas.gen';
 import { type RequestTimeouts } from './request-timeout';
 import { timeoutHttpRequest, withRequestTimeout } from './timeout-http-request';
 import { ShadowingPaymentsService } from './payment-shadow';
+import { PaymentsService, QuoteRequestsService } from './generated/services.gen';
+import {
+  PreparedPaymentMismatchError,
+  verifyPreparedPayment,
+  type VerifiedPreparedPayment,
+} from './prepared-payment';
+import { verifyPreparedQuoteRequest } from './prepared-quote-request';
+import {
+  assertServerPreparable,
+  listedDecimals,
+  newGatewayRequestId,
+  pinnedSourceDefaults,
+  responseHeader,
+  unitsToDecimal,
+  withHeader,
+  withResponseObserver,
+  type ServerPreparePaymentParams,
+  type ServerPrepareQuoteRequestParams,
+} from './server-prepare';
 // Aliased because the public `ChainDefaults` (from ./chain-adapters) shadows it: the generated
 // type is the snake_case wire shape, the public one the flat camelCase shape callers pass in.
 import type {
@@ -28,7 +47,22 @@ import type {
   Quote,
   SenderAuthMessageScheme,
 } from './generated/types.gen';
-import { readAwardInputs, sameAccount, signAward } from './award-quote';
+import {
+  assertFundable,
+  assertFundedDeposit,
+  assertNotGatewaySelector,
+  checkDirectDeposit,
+  noDirectDeposit,
+  readAwardInputs,
+  readDirectDeposit,
+  readQuoteInputs,
+  signAward,
+  signDirectDepositAward,
+} from './award-quote';
+// Type only: the originator's signing code lives in the /signing entry with the JSON-LD stack.
+import type { AwardOriginator } from './award-envelope';
+import { SIGN_AWARD_PRESENTATION } from './award-originator-key';
+import { computeAwardHash } from '@atum-labs/award-hash';
 import { isApiError, isGatewayTimeoutError } from './errors';
 import type { ChainDefaults } from './chain-adapters';
 import { getChainAdapter } from './chain-adapters';
@@ -46,7 +80,11 @@ import {
   assertStellarDelegateUsable,
   resolveStellarDelegate,
 } from './chain-adapters/stellar-delegate';
-import { resolveMaxSourceAmount } from './max-source-amount';
+import {
+  describeValue,
+  isCanonicalPositiveInteger,
+  resolveMaxSourceAmount,
+} from './max-source-amount';
 import {
   assertDirectDepositFulfillmentAmount,
   assertDirectDepositHashVersion,
@@ -54,6 +92,7 @@ import {
   assertOrderedDeadlines,
   assertDirectDepositWindows,
   assertEvmAccount,
+  assertQuoteDepositHashVersion,
   assertSettlerRequirements,
   assertVerifierEndpoint,
   buildDirectDepositRequest,
@@ -90,9 +129,13 @@ import { VERSION as PAYMENT_REQUEST_VERSION } from '@atum-labs/schema-declaratio
 export { PAYMENT_REQUEST_VERSION };
 
 // The shared PaymentRequest rules, the same ones the gateway and the settlers apply. A direct
-// deposit is checked against them before it is returned, because the gateway would otherwise
-// refuse it only after the payer funded.
-import { validatePaymentRequestJSON } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+// deposit and a named executor are checked against them before the request is returned, because
+// the gateway would otherwise refuse it only after the payer funded or signed.
+import {
+  validatePaymentRequestJSON,
+  validateQuoteRequestJSON,
+} from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
+import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
 export {
   PaymentRequestError,
   UnsupportedDestinationAssetError,
@@ -101,15 +144,17 @@ export {
 } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/validate';
 // deriveDirectDeposit re-derives a prepared deposit from the request as stored, for a payer that
 // kept the request JSON rather than the returned deposit (which holds bigints), at the
-// depositRequestHashVersion prepareDirectDepositRequest returned with it.
+// depositRequestHashVersion prepareDirectDepositRequest returned with it. deriveQuoteDirectDeposit
+// does the same for a quote, from the stored quote request and the quote's source_amount.
 export {
   deriveDirectDeposit,
+  deriveQuoteDirectDeposit,
   type DirectDeposit,
   type DerivedDirectDepositInput,
   type DirectDepositReason,
 } from '@atum-labs/payment-request-sender-auth';
-// The error both deriveDirectDeposit and prepareDirectDepositRequest throw, typed with the reasons
-// only the latter reports alongside the derivation's.
+// The error both derivations and the client's direct-deposit methods throw, typed with the reasons
+// only those methods report alongside the derivation's.
 export { DirectDepositError, type DirectDepositClientReason } from './direct-deposit-request';
 // The calldata of escrow.directDeposit for a prepared deposit's `input`, for a wallet that
 // assembles its own funding transactions (approve the escrow for `input.amount` first).
@@ -123,11 +168,18 @@ export type {
 
 // Re-export all auto-generated code except the client we're extending
 export * from './generated/types.gen';
+// The generator numbers inline enums and merges identical ones, so these two names left its
+// output when the create-response statuses widened. Kept so imports resolve.
+/** @deprecated Use `QuoteRequestAccepted['status']`: all four statuses, not only `'collecting'`. */
+export type status4 = import('./generated/types.gen').QuoteRequestAccepted['status'];
+/** @deprecated Use `QuoteRequestStatusResponse['status']`. */
+export type status5 = import('./generated/types.gen').QuoteRequestStatusResponse['status'];
 export { parseAssetIdentifier, assetChainId } from './asset-identifier';
 export type { ParsedAssetIdentifier } from './asset-identifier';
 export { capFromQuote } from './cap-from-quote';
 export {
   sdkPaymentShadow,
+  serverPreparedPaymentShadow,
   submitPaymentShadow,
   type DepositRequestHashShadow,
 } from './payment-shadow';
@@ -137,6 +189,16 @@ export { InvalidAccountError, type Reason as InvalidAccountReason } from '@atum-
 export * from './generated/services.gen';
 export * from './generated/schemas.gen';
 export { ApiError } from './generated/core/ApiError';
+export {
+  PreparedPaymentMismatchError,
+  type PreparedPaymentTerms,
+  type VerifiedPreparedPayment,
+} from './prepared-payment';
+export type { ServerPreparePaymentParams, ServerPrepareQuoteRequestParams } from './server-prepare';
+export {
+  verifyPreparedQuoteRequest,
+  type PreparedQuoteRequestExpectations,
+} from './prepared-quote-request';
 // Typed accessors for the public gateway error. `ErrorResponse` itself is
 // re-exported above via ./generated/types.gen.
 export { getErrorResponse, isApiError, GatewayTimeoutError, isGatewayTimeoutError } from './errors';
@@ -144,7 +206,7 @@ export { getErrorResponse, isApiError, GatewayTimeoutError, isGatewayTimeoutErro
 // The signing functions live at the `/signing` subpath so the JSON-LD dependencies they pull in
 // (jsonld, rdf-canonize, canonicalize) are opt-in:
 //
-//   import { signDeclaration } from '@atum-labs/payment-gateway-client/signing';
+//   import { signDeclaration } from '@atumlabs/payment-gateway-client/signing';
 //
 // See docs/signing.md.
 export type {
@@ -192,7 +254,11 @@ export {
 // releases. Build a signable request with {@link PaymentGatewayClient.preparePaymentRequest}
 // and sign it with {@link signPaymentRequest}. `ChainDefaults` is the data shape that entry
 // point accepts.
-export type { ChainDefaults } from './chain-adapters';
+export type { ChainDefaults, ChainEscrow } from './chain-adapters';
+// How a signer signs for one escrow of a chain's /v1/defaults: its Solana domain version and
+// message scheme.
+export { escrowSigningOf } from './escrow-signing';
+export type { EscrowSigning } from './escrow-signing';
 // The generated wire shape returned by `client.chainDefaults.getDefaults()`, aliased because
 // the public `ChainDefaults` above shadows it in the generated-types star export.
 export type { ChainDefaults as ChainDefaultsWire } from './generated/types.gen';
@@ -278,7 +344,13 @@ export {
 
 // Sign the sender_auth message with a local private key (default) or a Turnkey wallet.
 export { createSenderSigner, resolveTurnkeyAddresses, TurnkeySenderSigner } from './signers';
-export type { SenderSigner, SenderSignature, SenderSignerOptions, TurnkeyConfig } from './signers';
+export type {
+  SenderSignInput,
+  SenderSigner,
+  SenderSignature,
+  SenderSignerOptions,
+  TurnkeyConfig,
+} from './signers';
 
 /**
  * Refuses a request whose Stellar messages are not deposits, before any key signs them. A Stellar
@@ -323,11 +395,16 @@ export function assertRequestSignable(request: PaymentRequest, signer: SenderSig
  * first checked by {@link assertRequestSignable}: every message must be the deposit digest of its
  * own `message_prehash`, and nothing is signed otherwise.
  *
+ * On Solana, `options.svmMessageScheme` is the message scheme of the escrow the request names,
+ * `escrowSigningOf(defaults, request.escrow_contract_address).svmMessageScheme`. Absent, the signer
+ * signs the 32-byte hash itself, which every escrow verified before `escrow-text-v1`.
+ *
  * @throws If the request has no signed_messages, or {@link assertRequestSignable} refuses it.
  */
 export async function signPaymentRequest(
   request: PaymentRequest,
   signer: SenderSigner,
+  options?: { svmMessageScheme?: string },
 ): Promise<PaymentRequest> {
   if (!request.sender_auth?.signed_messages?.length) {
     throw new Error(
@@ -336,7 +413,12 @@ export async function signPaymentRequest(
   }
   assertRequestSignable(request, signer);
   for (const signedMessage of request.sender_auth.signed_messages) {
-    const { signature, delegateSigner } = await signer.sign(signedMessage);
+    // The scheme rides on a copy, so it never reaches the request that is sent. It comes only from
+    // the caller: one carried in the request data is overridden, never signed with.
+    const { signature, delegateSigner } = await signer.sign({
+      ...signedMessage,
+      svmMessageScheme: options?.svmMessageScheme ?? '',
+    });
     signedMessage.signature = signature;
     if (delegateSigner) {
       signedMessage.payload = { ...(signedMessage.payload ?? {}), delegate_signer: delegateSigner };
@@ -353,6 +435,17 @@ export async function signPaymentRequest(
  */
 function assertPayableAccount(assetIdentifier: string, account: string): void {
   validateChainAccount(assetChainId(assetIdentifier), account);
+}
+
+// Settlers decline a request whose reserve leg is not theirs, so the payer would wait out the
+// quote window for no quote.
+function assertSettlerReserve(executor: PaymentRequest['executor'], method: string): void {
+  if (typeof executor === 'object' && executor !== null && executor.reserve !== 'settler') {
+    throw new Error(
+      `payment-gateway-client: ${method} with executor needs reserve 'settler'; pass ` +
+        "{ deposit: 'settler', reserve: 'settler', fulfill: 'settler' | 'originator' }",
+    );
+  }
 }
 
 type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
@@ -445,10 +538,11 @@ export const DEFAULT_FULFILLMENT_DEADLINE_SECONDS =
  * {@link DEFAULT_FULFILLMENT_DEADLINE_SECONDS | fulfillment window}, which settlers need after the
  * quote deadline to take the deposit and pay out.
  *
- * The same value is the API description's default for `quote_deadline_seconds`.
+ * {@link PaymentGatewayClient.preparePaymentOnServer} sends this value too. It is shorter than the
+ * default `POST /v1/payments/prepare` applies to a request without `quote_deadline_seconds`, which
+ * leaves time for a person to approve the signature.
  */
-export const DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS =
-  $PreparePaymentRequest.properties.quote_deadline_seconds.default;
+export const DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS = 3;
 
 /**
  * The depositRequestHash version a deposit from a chain with these defaults signs: v2 when the
@@ -462,7 +556,7 @@ function depositRequestHashVersionToSign(defaults: ChainDefaults): 1 | 2 {
   if (versions.includes(1)) return 1;
   throw new Error(
     `payment-gateway-client: the gateway accepts depositRequestHash versions ${JSON.stringify(defaults.depositRequestHashVersions)} ` +
-      'for this chain, none of which this build signs; upgrade @atum-labs/payment-gateway-client',
+      'for this chain, none of which this build signs; upgrade @atumlabs/payment-gateway-client',
   );
 }
 
@@ -507,6 +601,98 @@ function resolveDeadlineWindows(
     );
   }
   return { quoteDeadlineSeconds, fulfillmentDeadlineSeconds };
+}
+
+/**
+ * The corridor members of a quote request, resolved from the two chains' `GET /v1/defaults` as the
+ * payment path resolves them, so both carry identical fulfillment_verifier values and the selector
+ * is written in the same form. The quote selector is the caller's, or the depositor; the gateway's
+ * own selector signs no award and is refused.
+ */
+function quoteRequestCorridor(
+  params: { sourceAsset: string; depositor: string; quoteSelector?: string },
+  sourceDefaults: ChainDefaults,
+  fulfillmentProxy: string,
+): {
+  quoteSelector: string;
+  escrowContract: string;
+  fulfillmentVerifier: { account: string; endpoint: string };
+  fulfillmentProxy: string;
+} {
+  const source = parseAssetIdentifier(params.sourceAsset);
+  const adapter = getChainAdapter(source.chainId);
+  const contractOverrides = adapter.resolveContractOverrides?.(sourceDefaults);
+  const gatewaySelector = contractOverrides?.quote_selector ?? sourceDefaults.quoteSelector;
+  const selector = params.quoteSelector ?? params.depositor;
+  const quoteSelector =
+    adapter.resolveContractOverrides?.({ ...sourceDefaults, quoteSelector: selector })
+      ?.quote_selector ?? selector;
+  assertNotGatewaySelector(source.namespace, quoteSelector, gatewaySelector, selector);
+  return {
+    quoteSelector,
+    escrowContract: sourceDefaults.escrowContract,
+    fulfillmentVerifier: contractOverrides?.fulfillment_verifier ?? {
+      account: sourceDefaults.fulfillmentVerifierAccount,
+      endpoint: sourceDefaults.fulfillmentVerifierEndpoint,
+    },
+    fulfillmentProxy,
+  };
+}
+
+/**
+ * The members a direct deposit adds to a quote request, after the checks
+ * `prepareDirectDepositRequest` makes before any network call.
+ */
+function quoteRequestDirectDeposit(
+  params: {
+    sourceAsset: string;
+    destinationAsset: string;
+    depositor: string;
+    fulfillmentAmount: string;
+    maxSourceAmount?: string;
+    quoteSelector?: string;
+    settlerRequirements?: SettlerRequirements;
+  },
+  directDeposit: QuoteRequestDirectDeposit,
+): Pick<CreateQuoteRequest, 'executor' | 'deposit_nonce'> {
+  directDepositSourceChainId(params.sourceAsset);
+  assertEvmAccount('depositor', assetChainId(params.sourceAsset), params.depositor);
+  const depositNonce = directDepositNonce(directDeposit.depositNonce);
+  assertDirectDepositFulfillmentAmount(params.fulfillmentAmount);
+  if (params.maxSourceAmount !== undefined) directDepositAmount(params.maxSourceAmount, params);
+  // No default: a payer that funds the escrow itself often cannot sign the award.
+  if (!params.quoteSelector) {
+    throw new Error(
+      'payment-gateway-client: quoteSelector is required with directDeposit: name the account ' +
+        'that will sign the award, and the depositor only if it can sign',
+    );
+  }
+  assertSettlerRequirements(params.settlerRequirements);
+  return {
+    executor: { deposit: 'originator', reserve: 'settler', fulfill: directDeposit.fulfill },
+    deposit_nonce: depositNonce,
+  };
+}
+
+/**
+ * Refuses a direct-deposit quote request the gateway would refuse, or that names no deposit,
+ * as `prepareDirectDepositRequest` does for the corridor it resolved.
+ */
+function assertDirectDepositQuoteRequest(
+  quoteRequest: CreateQuoteRequest,
+  sourceDefaults: ChainDefaults,
+): void {
+  const chainId = assetChainId(quoteRequest.source.asset_identifier);
+  const escrow = quoteRequest.escrow_contract_address;
+  assertEvmAccount('the escrow', chainId, escrow, { allowZero: true });
+  assertEvmAccount('the verifier account', chainId, quoteRequest.fulfillment_verifier.account, {
+    allowZero: true,
+  });
+  assertVerifierEndpoint(quoteRequest.fulfillment_verifier.endpoint);
+  assertOrderedDeadlines(quoteRequest);
+  // No quote exists yet, so the smallest amount stands in for its price: only the refusals matter.
+  readDirectDeposit(quoteRequest, '1');
+  assertQuoteDepositHashVersion(sourceDefaults.directDepositRequestHashVersion, chainId);
 }
 
 /**
@@ -914,7 +1100,7 @@ export interface PreparedDirectDeposit {
 export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   /**
    * The payments calls. `submitPayment` also sends this SDK's `X-Atum-Producer` and
-   * `X-Atum-Deposit-Request-Hash-V2` unless the call names an `xAtumProducer`; they are used for
+   * `X-Atum-Deposit-Request-Hash-V2` unless the call sets the `xAtumProducer` key; they are used for
    * compatibility diagnostics only and never change how the payment is processed.
    */
   declare readonly payments: ShadowingPaymentsService;
@@ -1026,7 +1212,116 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       // gateway that predates it. Carried as published, a version this build does not know
       // included, so that prepareDirectDepositRequest refuses it rather than build at another.
       directDepositRequestHashVersion: data.direct_deposit_request_hash_version ?? undefined,
+      // Every escrow the gateway accepts into, with how each signs; absent from an older gateway.
+      ...(data.escrows
+        ? {
+            escrows: data.escrows.map((e) => ({
+              escrowContract: e.escrow_contract,
+              svmSignatureDomainVersion: e.svm_signature_domain_version ?? undefined,
+              svmMessage: e.svm_message ?? undefined,
+            })),
+          }
+        : {}),
     };
+  }
+
+  /**
+   * Asks the gateway to prepare an EVM Permit2 payment (`POST /v1/payments/prepare`) and checks
+   * the prepared request before anything signs it. See {@link verifyPreparedPayment}.
+   */
+  async preparePaymentOnServer(
+    params: ServerPreparePaymentParams,
+  ): Promise<VerifiedPreparedPayment> {
+    // Every input is checked before the first request.
+    const windows = resolveDeadlineWindows(params, DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS);
+    assertServerPreparable(params.sourceAsset, windows);
+    assertRequestId(
+      params.requestId,
+      ' -- it is the idempotency key, and the permit nonce is derived from it',
+    );
+    assertPayableAccount(params.destinationAsset, params.destinationAccount);
+    const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'required', {
+      sourceAsset: params.sourceAsset,
+      destinationAsset: params.destinationAsset,
+    });
+    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
+      throw new Error(
+        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
+          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
+      );
+    }
+    const sourceChainId = assetChainId(params.sourceAsset);
+    const destinationChainId = assetChainId(params.destinationAsset);
+
+    const [sourceDecimals, destinationDecimals] = await Promise.all([
+      this.readTokenDecimals(params.sourceAsset),
+      this.readTokenDecimals(params.destinationAsset),
+    ]);
+    // Read last before prepare, so a rotation has the least time to land between the two.
+    const [sourceDefaults, destinationDefaults] = await Promise.all([
+      params.resolvedDefaults?.source
+        ? pinnedSourceDefaults(params.resolvedDefaults.source, () =>
+            this.fetchChainDefaults(sourceChainId),
+          )
+        : this.fetchChainDefaults(sourceChainId),
+      params.resolvedDefaults?.destination ?? this.fetchChainDefaults(destinationChainId),
+    ]);
+
+    // Sent as X-Request-ID, which the gateway logs the call under and echoes back, so a refusal
+    // below can name the line to look for.
+    const gatewayRequestId = newGatewayRequestId();
+    // The response header the submit's shadow echoes; the generated service returns the body only.
+    // Undefined until the response is seen, then the header or null.
+    let depositRequestHashV2: string | null | undefined;
+    const observed = withResponseObserver(this.request, (r) => {
+      depositRequestHashV2 = responseHeader(r, 'X-Atum-Deposit-Request-Hash-V2') ?? null;
+    });
+    const prepare = new PaymentsService(withHeader(observed, 'X-Request-ID', gatewayRequestId));
+    const now = params.now ?? Date.now;
+    const sentAt = new Date(now());
+    const response = await prepare.preparePayment({
+      requestBody: {
+        request_id: params.requestId,
+        source_asset: params.sourceAsset,
+        source_account: params.depositor,
+        destination_asset: params.destinationAsset,
+        destination_account: params.destinationAccount,
+        max_source_amount: unitsToDecimal(maxSourceAmount, sourceDecimals),
+        fulfillment_amount: unitsToDecimal(params.fulfillmentAmount, destinationDecimals),
+        // Always both, so the gateway never applies a default of its own the check cannot see.
+        quote_deadline_seconds: windows.quoteDeadlineSeconds,
+        fulfillment_deadline_seconds: windows.fulfillmentDeadlineSeconds,
+      },
+    });
+    const receivedAt = new Date(now());
+
+    try {
+      const verified = verifyPreparedPayment(response, {
+        ...params,
+        maxSourceAmount,
+        ...windows,
+        sourceDefaults,
+        destinationDefaults,
+        sentAt,
+        receivedAt,
+      });
+      return depositRequestHashV2 === undefined ? verified : { ...verified, depositRequestHashV2 };
+    } catch (error) {
+      if (error instanceof PreparedPaymentMismatchError) {
+        error.identify(params.requestId, gatewayRequestId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The decimals `GET /v1/defaults` lists for the asset's token. A gateway or network error
+   * propagates as it is; a token the gateway does not list is refused.
+   */
+  async readTokenDecimals(assetIdentifier: string): Promise<number> {
+    const chainId = assetChainId(assetIdentifier);
+    const response = await this.chainDefaults.getDefaults({ chainId });
+    return listedDecimals(singleChainOf(response, chainId), assetIdentifier);
   }
 
   /**
@@ -1147,7 +1442,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     stellarSigningKey?: string;
     /**
      * Who performs deposit, reserve, and fulfill. Omitted leaves the key off. Omitted on the
-     * wire means settler. Send-payment does not set this.
+     * wire means settler. Send-payment does not set this. The reserve leg must be the settler's,
+     * or the build throws. An originator fulfill needs every destination token to implement
+     * EIP-3009 `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`.
+     * The check uses the EIP-3009 token list bundled with this release, so a newly listed token
+     * needs a release that includes it.
      */
     executor?: PaymentRequest['executor'];
 
@@ -1164,16 +1463,13 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   }): Promise<PaymentRequest> {
     // An originator-executed deposit is funded by the payer and carries no sender_auth; this
     // builder would sign a Permit2 deposit for it that the gateway then refuses.
-    const executor = params.executor;
-    if (
-      executor === 'originator' ||
-      (typeof executor === 'object' && executor.deposit === 'originator')
-    ) {
+    if (depositsAsOriginator(params.executor)) {
       throw new Error(
         'payment-gateway-client: preparePaymentRequest builds a Permit2-funded request; for an ' +
           'originator-executed deposit use prepareDirectDepositRequest',
       );
     }
+    assertSettlerReserve(params.executor, 'preparePaymentRequest');
     assertPayableAccount(params.destinationAsset, params.destinationAccount);
     // Validated before any network call; stamped only after the network reads below.
     const windows = resolveDeadlineWindows(params, DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS);
@@ -1281,7 +1577,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       }
     }
 
-    return assemblePaymentRequest({
+    const request = await assemblePaymentRequest({
       depositor: params.depositor,
       fulfillmentAmount: params.fulfillmentAmount,
       sourceAsset: params.sourceAsset,
@@ -1301,6 +1597,10 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       settlerRequirements: params.settlerRequirements,
       executor: params.executor,
     });
+    // Refused before the payer signs: the gateway refuses it anyway, for example an originator
+    // fulfill to a destination token without EIP-3009.
+    if (params.executor !== undefined) validatePaymentRequestJSON(JSON.stringify(request));
+    return request;
   }
 
   /**
@@ -1438,6 +1738,11 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * gateway's future, so a caller whose clock lags the gateway should pass a larger
    * `quoteDeadlineSeconds`.
    *
+   * With `directDeposit`, the payer funds the escrow itself instead of signing at award time: see
+   * {@link QuoteRequestDirectDeposit}, and {@link prepareQuoteDeposit} for the deposit to fund.
+   * With `executor`, the payer still signs at award time, and the request names who performs each
+   * leg, as on `preparePaymentRequest`.
+   *
    * @param params Quote-request parameters
    * @returns A complete `CreateQuoteRequest` body (no signature step needed)
    */
@@ -1469,11 +1774,43 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     fulfillmentDeadlineSeconds?: number;
     /**
      * The account that picks the quote at award and signs its `reserve_auth`. Defaults to
-     * `depositor`. A payment service provider paying for a customer names its own address here,
-     * so the customer signs only the deposit. It cannot be the gateway's own selector from
-     * `/v1/defaults`.
+     * `depositor`, except with `directDeposit`, where it is required: name an account that can
+     * sign, which a contract account without ERC-1271 cannot. A payment service provider paying for
+     * a customer names its own address here, so the customer signs only the deposit. It cannot be
+     * the gateway's own selector from `/v1/defaults`.
      */
     quoteSelector?: string;
+    /**
+     * Declares that the payer funds the escrow itself, with `approve` and `directDeposit`. The
+     * source must be an ERC-20 on an EVM chain, and `quoteSelector` is required. The amount to
+     * deposit is the chosen quote's `source_amount`, which {@link prepareQuoteDeposit} returns.
+     * `fulfillmentDeadlineSeconds` has to cover funding, the settler's wait for the source chain,
+     * and the payout.
+     */
+    directDeposit?: QuoteRequestDirectDeposit;
+    /**
+     * Who performs deposit, reserve and fulfill, as on `preparePaymentRequest`. Omitted leaves the
+     * key off, which means settler for every leg. For an originator fulfill pass
+     * `{ deposit: 'settler', reserve: 'settler', fulfill: 'originator' }` and a fulfillment proxy
+     * that supports it in `resolvedDefaults.destination`: the settler then signs an EIP-3009
+     * transfer, returned as `fulfillment_authorization` on the payment status, and the originator
+     * submits it before `fulfillment_deadline`. Every destination token must implement EIP-3009
+     * `transferWithAuthorization`, or the build throws `UnsupportedDestinationAssetError`; the
+     * check uses the EIP-3009 token list bundled with this release, so a newly listed token needs a
+     * release that includes it. The reserve leg must be the settler's, or the build throws. An
+     * originator deposit is declared with `directDeposit` instead, and the two cannot be combined.
+     */
+    executor?: PaymentRequest['executor'];
+    /**
+     * Pre-resolved corridor addresses, for example to name an escrow other than the one
+     * `/v1/defaults` lists first, or a fulfillment proxy for an originator fulfill. A side you
+     * omit is fetched. For a direct deposit the source side must carry
+     * `directDepositRequestHashVersion` as the gateway publishes it.
+     */
+    resolvedDefaults?: {
+      source?: ChainDefaults;
+      destination?: Pick<ChainDefaults, 'fulfillmentProxy'>;
+    };
   }): Promise<CreateQuoteRequest> {
     assertPayableAccount(params.destinationAsset, params.destinationAccount);
     // Required at runtime as well as in the type: it is the idempotency key, and a generated one
@@ -1486,6 +1823,22 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     // A quote authorizes nothing, and the gateway reads an absent cap as "no cap", so an omitted
     // cap is left off rather than derived.
     const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
+    const executor = params.executor;
+    if (executor !== undefined && params.directDeposit) {
+      throw new Error(
+        'payment-gateway-client: pass executor or directDeposit, not both: directDeposit sets ' +
+          'executor, and names the payout leg with directDeposit.fulfill',
+      );
+    }
+    // The award signs a Permit2 deposit for this request, which an originator deposit never has.
+    if (depositsAsOriginator(executor)) {
+      throw new Error(
+        'payment-gateway-client: prepareQuoteRequest with executor opens a quote request awarded ' +
+          'with a Permit2 deposit; for an originator-executed deposit use directDeposit',
+      );
+    }
+    assertSettlerReserve(executor, 'prepareQuoteRequest');
+    const direct = params.directDeposit && quoteRequestDirectDeposit(params, params.directDeposit);
 
     const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);
 
@@ -1496,30 +1849,16 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
     if (params.quoteSelector !== undefined) {
       validateChainAccount(sourceChainId, params.quoteSelector);
     }
-    const [sourceDefaults, destDefaults] = await Promise.all([
-      this.fetchChainDefaults(sourceChainId),
-      this.fetchChainDefaults(destChainId),
+    const [sourceDefaults, fulfillmentProxy] = await Promise.all([
+      params.resolvedDefaults?.source ?? this.fetchChainDefaults(sourceChainId),
+      params.resolvedDefaults?.destination?.fulfillmentProxy ??
+        this.fetchChainDefaults(destChainId).then((d) => d.fulfillmentProxy),
     ]);
     // Stamped after the fetch, so its latency does not come out of the quote window.
     const { quote_deadline, fulfillment_deadline } = stampDeadlines(windows, Date.now());
+    const corridor = quoteRequestCorridor(params, sourceDefaults, fulfillmentProxy);
 
-    // The same override resolution as the payment path, so both carry identical
-    // fulfillment_verifier values, and the selector is written in the same form.
-    const adapter = getChainAdapter(sourceChainId);
-    const contractOverrides = adapter.resolveContractOverrides?.(sourceDefaults);
-    const gatewaySelector = contractOverrides?.quote_selector ?? sourceDefaults.quoteSelector;
-    const selector = params.quoteSelector ?? params.depositor;
-    const quoteSelector =
-      adapter.resolveContractOverrides?.({ ...sourceDefaults, quoteSelector: selector })
-        ?.quote_selector ?? selector;
-    if (sameAccount(source.namespace, quoteSelector, gatewaySelector)) {
-      throw new Error(
-        `payment-gateway-client: quote_selector ${selector} is the gateway's own selector, which ` +
-          'signs no award; name the depositor or your own account',
-      );
-    }
-
-    return {
+    const quoteRequest: CreateQuoteRequest = {
       version: PAYMENT_REQUEST_VERSION,
       request_id: params.requestId,
       source: {
@@ -1536,15 +1875,152 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       ...(maxSourceAmount !== undefined ? { max_source_amount: maxSourceAmount } : {}),
       quote_deadline,
       fulfillment_deadline,
-      escrow_contract_address: sourceDefaults.escrowContract,
-      quote_selector: quoteSelector,
-      fulfillment_verifier: contractOverrides?.fulfillment_verifier ?? {
-        account: sourceDefaults.fulfillmentVerifierAccount,
-        endpoint: sourceDefaults.fulfillmentVerifierEndpoint,
-      },
-      fulfillment_proxy: destDefaults.fulfillmentProxy,
+      escrow_contract_address: corridor.escrowContract,
+      quote_selector: corridor.quoteSelector,
+      fulfillment_verifier: corridor.fulfillmentVerifier,
+      fulfillment_proxy: corridor.fulfillmentProxy,
+      ...direct,
+      ...(executor !== undefined ? { executor } : {}),
       ...(params.settlerRequirements ? { settler_requirements: params.settlerRequirements } : {}),
     };
+    if (direct) assertDirectDepositQuoteRequest(quoteRequest, sourceDefaults);
+    // As with a direct deposit: refused here rather than by the gateway.
+    if (executor !== undefined) validateQuoteRequestJSON(JSON.stringify(quoteRequest));
+    return quoteRequest;
+  }
+
+  /**
+   * The deposit to fund for a chosen quote, when the quote request declares a direct deposit:
+   * exactly the quote's `source_amount`. Call it after you choose a quote and before any money
+   * moves: it runs every check {@link awardQuote} makes on the quote and the deposit, except the
+   * `depositId` comparison, and returns nothing to fund when one fails. It also refuses a quote already awarded and a quote request
+   * whose `fulfillment_deadline` has passed. It signs nothing and sends nothing.
+   *
+   * It does not check who signed the quote: check it first with `verifyFulfillmentQuote` from the
+   * `/signing` entry. Open the quote request with `maxSourceAmount` to bound the deposit.
+   *
+   * From the quote request's `source.account`, approve `escrow_contract_address` for
+   * `deposit.input.amount` and call `directDeposit` with `deposit.input`
+   * (`encodeDirectDepositCalldata`). Once the deposit is mined, award the quote with
+   * {@link awardQuote}, before its `award_deadline`. Do not wait for finality: the settler decides
+   * how long it waits before it pays out.
+   *
+   * Award only a quote with the `source_amount` you deposited: another amount names another
+   * deposit, which you did not fund. If the chosen quote expires before you award it and no open
+   * quote has that `source_amount`, take the deposit back with the escrow's `refundUnreserved`.
+   *
+   * @throws `DirectDepositError` when the gateway does not derive direct deposits at
+   *   depositRequestHash version 2, the only version a quote's deposit commits.
+   */
+  async prepareQuoteDeposit(params: PrepareQuoteDepositParams): Promise<PreparedQuoteDeposit> {
+    const now = params.now ?? Date.now;
+    const inputs = readQuoteInputs({ ...params, now: now() });
+    if (inputs.directDeposit === undefined) throw noDirectDeposit();
+    assertFundable({ ...params, now: now() });
+    const chainDefaults =
+      params.resolvedDefaults ?? (await this.fetchChainDefaults(inputs.chainId));
+    const deposit = checkDirectDeposit({ ...params, inputs, chainDefaults, mayBeFunded: false });
+    // Again after the fetch, which can outlast the quote.
+    assertFundable({ ...params, now: now() });
+    return { deposit, depositRequestHashVersion: 2 };
+  }
+
+  /**
+   * Asks the gateway to build a quote request (`POST /v1/payments/quote-requests/prepare`) and
+   * checks it before it is posted: the id, accounts, assets and amounts are the ones asked for,
+   * `quote_selector` and `settler_requirements` are as asked, the escrow, fulfillment verifier and
+   * fulfillment proxy are the ones `GET /v1/defaults` publishes, and the deadlines are the windows
+   * asked for. See {@link verifyPreparedQuoteRequest}. Takes the same terms as
+   * `prepareQuoteRequest`, which builds the request client-side, and returns the same body, ready
+   * to post with `createQuoteRequest`.
+   */
+  async prepareQuoteRequestOnServer(
+    params: ServerPrepareQuoteRequestParams,
+  ): Promise<CreateQuoteRequest> {
+    // Every input is checked before the first request.
+    assertPayableAccount(params.destinationAsset, params.destinationAccount);
+    assertRequestId(
+      params.requestId,
+      ' -- it is the idempotency key the gateway dedups on; supply a stable id per logical ' +
+        'quote-request and reuse it on retry',
+    );
+    const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
+    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
+      throw new Error(
+        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
+          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
+      );
+    }
+    const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);
+    for (const [name, value] of Object.entries(windows)) {
+      if (!Number.isInteger(value)) {
+        throw new Error(`payment-gateway-client: ${name} must be whole seconds, got ${value}`);
+      }
+    }
+    const sourceChainId = assetChainId(params.sourceAsset);
+    const destinationChainId = assetChainId(params.destinationAsset);
+    if (params.quoteSelector !== undefined) {
+      validateChainAccount(sourceChainId, params.quoteSelector);
+    }
+
+    const [sourceDecimals, destinationDecimals] = await Promise.all([
+      this.readTokenDecimals(params.sourceAsset),
+      this.readTokenDecimals(params.destinationAsset),
+    ]);
+    // Read last before prepare, so a rotation has the least time to land between the two.
+    const [sourceDefaults, destinationDefaults] = await Promise.all([
+      this.fetchChainDefaults(sourceChainId),
+      this.fetchChainDefaults(destinationChainId),
+    ]);
+    const corridor = quoteRequestCorridor(
+      params,
+      sourceDefaults,
+      destinationDefaults.fulfillmentProxy,
+    );
+
+    // Sent as X-Request-ID, which the gateway logs the call under, so a refusal below can name the
+    // line to look for.
+    const gatewayRequestId = newGatewayRequestId();
+    const prepare = new QuoteRequestsService(
+      withHeader(this.request, 'X-Request-ID', gatewayRequestId),
+    );
+    const now = params.now ?? Date.now;
+    const sentAt = new Date(now());
+    const response = await prepare.prepareUnsignedQuoteRequest({
+      requestBody: {
+        request_id: params.requestId,
+        source_asset: params.sourceAsset,
+        source_account: params.depositor,
+        destination_asset: params.destinationAsset,
+        destination_account: params.destinationAccount,
+        fulfillment_amount: unitsToDecimal(params.fulfillmentAmount, destinationDecimals),
+        ...(maxSourceAmount !== undefined
+          ? { max_source_amount: unitsToDecimal(maxSourceAmount, sourceDecimals) }
+          : {}),
+        // Always both, so the gateway never applies a default of its own the check cannot see.
+        quote_deadline_seconds: windows.quoteDeadlineSeconds,
+        fulfillment_deadline_seconds: windows.fulfillmentDeadlineSeconds,
+        ...(params.quoteSelector !== undefined ? { quote_selector: params.quoteSelector } : {}),
+        ...(params.settlerRequirements ? { settler_requirements: params.settlerRequirements } : {}),
+      },
+    });
+    const receivedAt = new Date(now());
+
+    try {
+      return verifyPreparedQuoteRequest(response, {
+        ...params,
+        maxSourceAmount,
+        ...windows,
+        ...corridor,
+        sentAt,
+        receivedAt,
+      });
+    } catch (error) {
+      if (error instanceof PreparedPaymentMismatchError) {
+        error.identify(params.requestId, gatewayRequestId);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1559,9 +2035,18 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * settlers you accept. When the quote request sets `maxSourceAmount`, no quote above it is
    * signed; open quote requests with one to bound what an award can charge.
    *
+   * When the quote request declares a direct deposit, call this once that deposit is mined
+   * (see {@link prepareQuoteDeposit}). The payer has funded the escrow, so only the reserve is
+   * signed and the award carries no `sender_auth`. `paymentId` is the id of that deposit. Pass its
+   * `depositId` to refuse, before anything is signed, a quote that names another deposit.
+   *
+   * With `originator`, the award also carries the originator's identity: a presentation of its
+   * credentials, signed once the deposit and the reserve are signed and bound to this award.
+   *
    * Reuse the same `requestId` to retry an award: the gateway answers with the original payment.
    * After the `award_deadline`, retry with the quote as `getQuoteRequestStatus` lists it: a quote
-   * that carries `awarded_payment_id` skips the deadline check.
+   * that carries `awarded_payment_id` skips the deadline check, and for a direct deposit the checks
+   * against the chain's defaults.
    *
    * @example
    * ```ts
@@ -1594,7 +2079,30 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       ': it is the award idempotency key and ' +
         'seeds the deposit nonce; reuse it to retry the award',
     );
-    const inputs = readAwardInputs({ ...params, now: (params.now ?? Date.now)() });
+    const { originator } = params;
+    if (
+      originator !== undefined &&
+      (typeof originator?.[SIGN_AWARD_PRESENTATION] !== 'function' ||
+        typeof originator?.check !== 'function')
+    ) {
+      throw new Error(
+        'payment-gateway-client: originator must be made with createAwardOriginator from the ' +
+          '/signing entry',
+      );
+    }
+    const inputs = readAwardInputs({
+      ...params,
+      now: (params.now ?? Date.now)(),
+      mayBeFunded: true,
+    });
+    if (params.depositId !== undefined) assertFundedDeposit(inputs, params.depositId);
+    const { depositorSigner } = params;
+    if (inputs.directDeposit === undefined && !depositorSigner) {
+      throw new Error(
+        'payment-gateway-client: depositorSigner is required: it signs the deposit, unless the ' +
+          'quote request declares a direct deposit',
+      );
+    }
 
     const [chainDefaults, solanaIssuedAt, stellarIssuedAt, stellarDelegate] = await Promise.all([
       params.resolvedDefaults ?? this.fetchChainDefaults(inputs.chainId),
@@ -1626,6 +2134,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
             recordReader: params.stellarDelegateRecordReader,
           })
         : undefined,
+      originator?.check(),
     ]);
     // As in preparePaymentRequest: a record the escrow would reject at `deposit` is refused before
     // the payer signs. A supplied epoch, or an epoch-only reader, reads no record to check.
@@ -1645,16 +2154,32 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
         );
       }
     }
-    const { request, paymentId } = await signAward({
-      ...params,
-      inputs,
-      chainDefaults,
-      depositRequestHashVersion: depositRequestHashVersionToSign(chainDefaults),
-      solanaIssuedAt,
-      stellarIssuedAt,
-      resolvedDelegateEpoch: stellarDelegate?.epoch,
-      stellarDelegateSigner: stellarDelegate?.record?.delegateSigner,
-    });
+    const { request, paymentId } =
+      inputs.directDeposit !== undefined
+        ? await signDirectDepositAward({ ...params, inputs, chainDefaults })
+        : await signAward({
+            ...params,
+            depositorSigner: depositorSigner!,
+            inputs,
+            chainDefaults,
+            depositRequestHashVersion: depositRequestHashVersionToSign(chainDefaults),
+            solanaIssuedAt,
+            stellarIssuedAt,
+            resolvedDelegateEpoch: stellarDelegate?.epoch,
+            stellarDelegateSigner: stellarDelegate?.record?.delegateSigner,
+          });
+    if (originator !== undefined) {
+      // Over the exact strings: normalizing one changes the hash.
+      const challenge = computeAwardHash(paymentId, params.quote.quote_id, inputs.settler);
+      const presentation = await originator[SIGN_AWARD_PRESENTATION](challenge);
+      if (presentation?.proof?.challenge !== challenge) {
+        throw new Error(
+          "payment-gateway-client: the originator's presentation is not bound to this award: " +
+            'its proof.challenge is not the award hash',
+        );
+      }
+      request.presentation = { ...presentation };
+    }
     const response = await this.quoteRequests.awardQuote({
       requestBody: request,
       wait: params.wait,
@@ -1663,12 +2188,62 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
   }
 }
 
+/**
+ * A quote request whose payer funds the escrow itself, with `approve` and `directDeposit`, because
+ * it cannot sign a Permit2 authorization: a contract account without ERC-1271, for example.
+ */
+export interface QuoteRequestDirectDeposit {
+  /**
+   * The nonce the payer passes to `directDeposit`, a decimal uint256. Each nonce funds one deposit
+   * per account, forever, so use a new one for each quote request.
+   */
+  depositNonce: bigint | string;
+  /** Who performs the payout leg. `'originator'` needs a destination token with EIP-3009. */
+  fulfill: DirectDepositFulfill;
+}
+
+/** The inputs of {@link PaymentGatewayClient.prepareQuoteDeposit}. */
+export interface PrepareQuoteDepositParams {
+  /** The `quote_request_id` the quote request was opened with. */
+  quoteRequestId: string;
+  /**
+   * The quote request body exactly as it was sent. One built again has new deadlines, so it names
+   * another deposit.
+   */
+  quoteRequest: CreateQuoteRequest;
+  /** The chosen quote, as the quote-request endpoints list it. */
+  quote: Quote | AwardedQuote;
+  /**
+   * The source chain's defaults, with the `directDepositRequestHashVersion` the gateway publishes.
+   * Omit to fetch them from `/v1/defaults`. The escrow is always the quote request's. Pass them as
+   * the gateway publishes them, also when you named another escrow in `prepareQuoteRequest`.
+   */
+  resolvedDefaults?: ChainDefaults;
+  /**
+   * Clock for the `award_deadline` and `fulfillment_deadline` checks. Defaults to `Date.now`. Give
+   * a later time to require that much time for funding and the award, for example
+   * `() => Date.now() + 30_000`.
+   */
+  now?: () => number;
+}
+
+/** What {@link PaymentGatewayClient.prepareQuoteDeposit} returns. */
+export interface PreparedQuoteDeposit {
+  /**
+   * The deposit to fund: call the escrow's `directDeposit` with `deposit.input`, from the quote
+   * request's `source.account`. `deposit.depositId` is the payment id of the award.
+   */
+  deposit: DirectDeposit;
+  /** The depositRequestHash version the deposit commits. */
+  depositRequestHashVersion: 2;
+}
+
 /** The inputs of {@link PaymentGatewayClient.awardQuote}. */
 export interface AwardQuoteParams {
   /**
    * The award's idempotency key. It shares one namespace with the `request_id` of
-   * `POST /v1/payments`, so use a value not used there. It seeds the deposit nonce, so a retry
-   * with the same key signs the same EVM or Tron deposit.
+   * `POST /v1/payments`, so use a value not used there. It seeds the nonce of the deposit
+   * `depositorSigner` signs, so a retry with the same key signs the same EVM or Tron deposit.
    */
   requestId: string;
   /** The `quote_request_id` the quote request was opened with. */
@@ -1677,13 +2252,29 @@ export interface AwardQuoteParams {
   quoteRequest: CreateQuoteRequest;
   /** The chosen quote, as the quote-request endpoints list it. */
   quote: Quote | AwardedQuote;
-  /** Signs `sender_auth`: the owner of the quote request's `source.account`. */
-  depositorSigner: SenderSigner;
+  /**
+   * Signs `sender_auth`: the owner of the quote request's `source.account`. Required, except for a
+   * direct deposit, which carries no `sender_auth`.
+   */
+  depositorSigner?: SenderSigner;
+  /**
+   * Direct deposit only: the `depositId` of the deposit you funded, as `prepareQuoteDeposit`
+   * returned it. The award is refused before anything is signed when the quote names another
+   * deposit, such as a quote with another `source_amount`. Omitted, nothing is compared.
+   */
+  depositId?: string;
   /**
    * Signs `reserve_auth`: the quote request's `quote_selector`. Required when it names an account
-   * other than `source.account`; otherwise `depositorSigner` signs the reserve.
+   * other than `source.account`, or when you pass no `depositorSigner`; otherwise `depositorSigner`
+   * signs the reserve.
    */
   selectorSigner?: SenderSigner;
+  /**
+   * The originator's identity for this award, made with `createAwardOriginator` from the
+   * `/signing` entry. Once the deposit and the reserve are signed, it signs a presentation bound to
+   * this award, which the body carries as `presentation`. Omitted, the award carries none.
+   */
+  originator?: AwardOriginator;
   /** Hold the connection until the payment reaches a result, as `POST /v1/payments?wait=true`. */
   wait?: boolean;
   /** The source chain's defaults. Omit to fetch them from `/v1/defaults`. */
@@ -1724,12 +2315,21 @@ export interface AwardQuoteParams {
 /** What {@link PaymentGatewayClient.awardQuote} sent and got back. */
 export interface AwardQuoteResult {
   /**
-   * The id of the deposit this call signed, which the escrow knows it by. It equals
+   * The id of the deposit this call signed, or of the direct deposit the payer funded, which the
+   * escrow knows it by. It equals
    * `response.payment_id`, except on an idempotent replay of an award first signed with a
    * different signature: then track `response.payment_id`, the original award's payment.
+   *
+   * For a direct deposit the two are always equal, because signing again does not change the
+   * deposit. If they differ, the payment does not hold the deposit the payer funded: take it back
+   * with `refundUnreserved`. If that reverts because a settler reserved the deposit, do not fund
+   * again: contact support with the award's `request_id` and the deposit id.
    */
   paymentId: string;
   response: PaymentResponse;
-  /** The award body sent. Re-send it unchanged to retry. */
+  /**
+   * The award body sent. Re-send it unchanged to retry. Its `presentation`, if any, ages like any
+   * proof, so a later retry calls `awardQuote` again, which signs a fresh one.
+   */
   request: AwardRequest;
 }

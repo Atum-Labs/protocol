@@ -8,7 +8,10 @@ import {
   PublicKey,
   SystemProgram,
   createDelegate,
-  createEd25519Instruction,
+  depositSigIx,
+  refundSigIx,
+  releaseSigIx,
+  reserveSigIx,
   createPaymentId,
   createValidNonce,
   TOKEN_PROGRAM_ID,
@@ -27,10 +30,9 @@ import {
   assertBalanceDelta,
   computeExpectedFeeAtoms,
   findProgramEvent,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
   destinationHash,
-  TEST_DESTINATION,
   depositComputeBudgetIx,
 } from "./helpers";
 import {
@@ -80,7 +82,7 @@ describe("10. Protocol Fees", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -102,16 +104,15 @@ describe("10. Protocol Fees", () => {
     await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         amount,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -230,17 +231,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     // Get balances before release
@@ -264,7 +265,7 @@ describe("10. Protocol Fees", () => {
     // Release
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -285,7 +286,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -404,17 +405,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -436,7 +437,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -457,7 +458,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -576,17 +577,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -608,7 +609,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -629,7 +630,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -748,17 +749,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -780,7 +781,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -801,7 +802,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -923,17 +924,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -955,7 +956,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -976,7 +977,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -1103,17 +1104,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -1136,7 +1137,7 @@ describe("10. Protocol Fees", () => {
     // Release - fee should match original config (1%), not new config (10%)
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1157,7 +1158,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -1275,17 +1276,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -1312,7 +1313,7 @@ describe("10. Protocol Fees", () => {
     // Release
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     const txSig = await escrowProgram.methods
       .release()
@@ -1333,7 +1334,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -1485,7 +1486,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, refundMessage)])
+      .preInstructions([refundSigIx(releaser, refundMessage)])
       .signers([payer])
       .rpc();
 
@@ -1592,7 +1593,7 @@ describe("10. Protocol Fees", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -1615,16 +1616,15 @@ describe("10. Protocol Fees", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           amount,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -1754,17 +1754,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), amount)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), amount)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const recipientAta = await getOrCreateAssociatedTokenAccount(
@@ -1786,7 +1786,7 @@ describe("10. Protocol Fees", () => {
 
     const releaseMessage = await createMessage("release", [
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
     ]);
     await escrowProgram.methods
       .release()
@@ -1807,7 +1807,7 @@ describe("10. Protocol Fees", () => {
         systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(releaser, releaseMessage)])
+      .preInstructions([releaseSigIx(releaser, releaseMessage)])
       .signers([payer])
       .rpc();
 
@@ -2080,17 +2080,17 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       charge.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
-      .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), charge)
+      .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), charge)
       .accountsPartial({
         deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
-      .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+      .preInstructions([reserveSigIx(reserver, reserveMessage)])
       .rpc();
 
     const afterReserve = await escrowProgram.account.depositInfo.fetch(deposit);
@@ -2187,19 +2187,19 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       tooMuch.toBuffer("le", 8),
     ]);
 
     try {
       await escrowProgram.methods
-        .reserve(recipient.publicKey, Array.from(DEFAULT_QUOTE_HASH), tooMuch)
+        .reserve(recipient.publicKey, Array.from(quoteHashFor(depositHash)), tooMuch)
         .accountsPartial({
           deposit,
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
         })
-        .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+        .preInstructions([reserveSigIx(reserver, reserveMessage)])
         .rpc();
       expect.fail("Should have thrown SourceAmountExceedsDeposit");
     } catch (err: any) {
@@ -2280,7 +2280,7 @@ describe("10. Protocol Fees", () => {
     const reserveMessage = await createMessage("reserve", [
       recipient.publicKey.toBuffer(),
       depositHash,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositHash),
       signedFor.toBuffer("le", 8),
     ]);
 
@@ -2289,7 +2289,7 @@ describe("10. Protocol Fees", () => {
       await escrowProgram.methods
         .reserve(
           recipient.publicKey,
-          Array.from(DEFAULT_QUOTE_HASH),
+          Array.from(quoteHashFor(depositHash)),
           new BN(80_000_000)
         )
         .accountsPartial({
@@ -2297,7 +2297,7 @@ describe("10. Protocol Fees", () => {
           protocolConfig,
           instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
         })
-        .preInstructions([createEd25519Instruction(reserver, reserveMessage)])
+        .preInstructions([reserveSigIx(reserver, reserveMessage)])
         .rpc();
       expect.fail("Should have rejected the mismatched reserve signature");
     } catch (err: any) {

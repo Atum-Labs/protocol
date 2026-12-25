@@ -113,16 +113,6 @@ type ClientInterface interface {
 	GenerateRefundSignatureWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	GenerateRefundSignature(ctx context.Context, body GenerateRefundSignatureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CheckReserveSignatureValidityWithBody request with any body
-	CheckReserveSignatureValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	CheckReserveSignatureValidity(ctx context.Context, body CheckReserveSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CheckSignatureValidityWithBody request with any body
-	CheckSignatureValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	CheckSignatureValidity(ctx context.Context, body CheckSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -223,54 +213,6 @@ func (c *Client) GenerateRefundSignatureWithBody(ctx context.Context, contentTyp
 
 func (c *Client) GenerateRefundSignature(ctx context.Context, body GenerateRefundSignatureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGenerateRefundSignatureRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CheckReserveSignatureValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckReserveSignatureValidityRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CheckReserveSignatureValidity(ctx context.Context, body CheckReserveSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckReserveSignatureValidityRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CheckSignatureValidityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckSignatureValidityRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) CheckSignatureValidity(ctx context.Context, body CheckSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCheckSignatureValidityRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -503,86 +445,6 @@ func NewGenerateRefundSignatureRequestWithBody(server string, contentType string
 	return req, nil
 }
 
-// NewCheckReserveSignatureValidityRequest calls the generic CheckReserveSignatureValidity builder with application/json body
-func NewCheckReserveSignatureValidityRequest(server string, body CheckReserveSignatureValidityJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCheckReserveSignatureValidityRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewCheckReserveSignatureValidityRequestWithBody generates requests for CheckReserveSignatureValidity with any type of body
-func NewCheckReserveSignatureValidityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/reserve-signature-validity")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewCheckSignatureValidityRequest calls the generic CheckSignatureValidity builder with application/json body
-func NewCheckSignatureValidityRequest(server string, body CheckSignatureValidityJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCheckSignatureValidityRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewCheckSignatureValidityRequestWithBody generates requests for CheckSignatureValidity with any type of body
-func NewCheckSignatureValidityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/signature-validity")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -650,16 +512,6 @@ type ClientWithResponsesInterface interface {
 	GenerateRefundSignatureWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateRefundSignatureHTTPResponse, error)
 
 	GenerateRefundSignatureWithResponse(ctx context.Context, body GenerateRefundSignatureJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateRefundSignatureHTTPResponse, error)
-
-	// CheckReserveSignatureValidityWithBodyWithResponse request with any body
-	CheckReserveSignatureValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckReserveSignatureValidityHTTPResponse, error)
-
-	CheckReserveSignatureValidityWithResponse(ctx context.Context, body CheckReserveSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckReserveSignatureValidityHTTPResponse, error)
-
-	// CheckSignatureValidityWithBodyWithResponse request with any body
-	CheckSignatureValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSignatureValidityHTTPResponse, error)
-
-	CheckSignatureValidityWithResponse(ctx context.Context, body CheckSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSignatureValidityHTTPResponse, error)
 }
 
 type GetHealthHTTPResponse struct {
@@ -689,6 +541,7 @@ type GetEscrowsHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *EscrowsResponse
+	JSON429      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -711,6 +564,7 @@ type GetFinalityConfigHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *FinalityConfigResponse
+	JSON429      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -735,6 +589,7 @@ type VerifyFulfillmentHTTPResponse struct {
 	JSON200      *VerifyFulfillmentResponse
 	JSON400      *ErrorResponse
 	JSON409      *ErrorResponse
+	JSON429      *ErrorResponse
 	JSON500      *ErrorResponse
 	JSON503      *ErrorResponse
 }
@@ -759,6 +614,7 @@ type GetPublicKeysHTTPResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *PublicKeysResponse
+	JSON429      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -782,6 +638,7 @@ type GetPublicKeyHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *PublicKeyResponse
 	JSON404      *ErrorResponse
+	JSON429      *ErrorResponse
 	JSON500      *ErrorResponse
 }
 
@@ -806,6 +663,7 @@ type GenerateRefundSignatureHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *RefundSignatureResponse
 	JSON400      *ErrorResponse
+	JSON429      *ErrorResponse
 	JSON500      *ErrorResponse
 	JSON503      *ErrorResponse
 }
@@ -820,58 +678,6 @@ func (r GenerateRefundSignatureHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GenerateRefundSignatureHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type CheckReserveSignatureValidityHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *SignatureValidityResponse
-	JSON400      *ErrorResponse
-	JSON401      *ErrorResponse
-	JSON403      *ErrorResponse
-	JSON500      *ErrorResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r CheckReserveSignatureValidityHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CheckReserveSignatureValidityHTTPResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type CheckSignatureValidityHTTPResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *SignatureValidityResponse
-	JSON400      *ErrorResponse
-	JSON401      *ErrorResponse
-	JSON403      *ErrorResponse
-	JSON500      *ErrorResponse
-}
-
-// Status returns HTTPResponse.Status
-func (r CheckSignatureValidityHTTPResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CheckSignatureValidityHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -957,40 +763,6 @@ func (c *ClientWithResponses) GenerateRefundSignatureWithResponse(ctx context.Co
 	return ParseGenerateRefundSignatureHTTPResponse(rsp)
 }
 
-// CheckReserveSignatureValidityWithBodyWithResponse request with arbitrary body returning *CheckReserveSignatureValidityHTTPResponse
-func (c *ClientWithResponses) CheckReserveSignatureValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckReserveSignatureValidityHTTPResponse, error) {
-	rsp, err := c.CheckReserveSignatureValidityWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckReserveSignatureValidityHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) CheckReserveSignatureValidityWithResponse(ctx context.Context, body CheckReserveSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckReserveSignatureValidityHTTPResponse, error) {
-	rsp, err := c.CheckReserveSignatureValidity(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckReserveSignatureValidityHTTPResponse(rsp)
-}
-
-// CheckSignatureValidityWithBodyWithResponse request with arbitrary body returning *CheckSignatureValidityHTTPResponse
-func (c *ClientWithResponses) CheckSignatureValidityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSignatureValidityHTTPResponse, error) {
-	rsp, err := c.CheckSignatureValidityWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckSignatureValidityHTTPResponse(rsp)
-}
-
-func (c *ClientWithResponses) CheckSignatureValidityWithResponse(ctx context.Context, body CheckSignatureValidityJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSignatureValidityHTTPResponse, error) {
-	rsp, err := c.CheckSignatureValidity(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckSignatureValidityHTTPResponse(rsp)
-}
-
 // ParseGetHealthHTTPResponse parses an HTTP response from a GetHealthWithResponse call
 func ParseGetHealthHTTPResponse(rsp *http.Response) (*GetHealthHTTPResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -1045,6 +817,13 @@ func ParseGetEscrowsHTTPResponse(rsp *http.Response) (*GetEscrowsHTTPResponse, e
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	return response, nil
@@ -1070,6 +849,13 @@ func ParseGetFinalityConfigHTTPResponse(rsp *http.Response) (*GetFinalityConfigH
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	}
 
@@ -1111,6 +897,13 @@ func ParseVerifyFulfillmentHTTPResponse(rsp *http.Response) (*VerifyFulfillmentH
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -1151,6 +944,13 @@ func ParseGetPublicKeysHTTPResponse(rsp *http.Response) (*GetPublicKeysHTTPRespo
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	return response, nil
@@ -1183,6 +983,13 @@ func ParseGetPublicKeyHTTPResponse(rsp *http.Response) (*GetPublicKeyHTTPRespons
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest ErrorResponse
@@ -1224,6 +1031,13 @@ func ParseGenerateRefundSignatureHTTPResponse(rsp *http.Response) (*GenerateRefu
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -1237,114 +1051,6 @@ func ParseGenerateRefundSignatureHTTPResponse(rsp *http.Response) (*GenerateRefu
 			return nil, err
 		}
 		response.JSON503 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCheckReserveSignatureValidityHTTPResponse parses an HTTP response from a CheckReserveSignatureValidityWithResponse call
-func ParseCheckReserveSignatureValidityHTTPResponse(rsp *http.Response) (*CheckReserveSignatureValidityHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckReserveSignatureValidityHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SignatureValidityResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCheckSignatureValidityHTTPResponse parses an HTTP response from a CheckSignatureValidityWithResponse call
-func ParseCheckSignatureValidityHTTPResponse(rsp *http.Response) (*CheckSignatureValidityHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckSignatureValidityHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SignatureValidityResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
 
 	}
 

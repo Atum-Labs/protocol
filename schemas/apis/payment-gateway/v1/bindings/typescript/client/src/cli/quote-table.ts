@@ -31,6 +31,11 @@ function amountOf(quote: ListedQuote): bigint | undefined {
   return POSITIVE_DECIMAL_UINT.test(amount) ? BigInt(amount) : undefined;
 }
 
+/** The quote was awarded: retrying its award reaches the gateway's replay, even past its deadline. */
+export function isAwarded(quote: ListedQuote): boolean {
+  return 'awarded_payment_id' in quote && Boolean(quote.awarded_payment_id);
+}
+
 /** When the quote's award_deadline passes, in ms; NaN when it carries none. */
 export function awardDeadlineOf(quote: ListedQuote): number {
   const deadline = quoted(quote).award_deadline;
@@ -52,7 +57,7 @@ export function sortQuotes<T extends ListedQuote>(quotes: readonly T[]): T[] {
 }
 
 export function timeLeft(quote: ListedQuote, now: number): string {
-  if ('awarded_payment_id' in quote && quote.awarded_payment_id) return 'awarded';
+  if (isAwarded(quote)) return 'awarded';
   const deadline = awardDeadlineOf(quote);
   if (Number.isNaN(deadline)) return '?';
   const seconds = Math.floor((deadline - now) / 1000);

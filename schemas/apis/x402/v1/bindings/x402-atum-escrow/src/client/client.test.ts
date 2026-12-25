@@ -2,8 +2,8 @@
  * Unit tests for the atum-escrow client scheme. The load-bearing assertion is that
  * the escrow-deposit signature recovers to the payer — proof the shared-encoder
  * typed data and the ethers signing round-trip agree. The emitted payload is also
- * validated against the published AtumEscrowPayload JSON Schema, and the
- * Milestone-A profile (no `presentation`) is checked.
+ * validated against the published AtumEscrowPayload JSON Schema, and the client is
+ * checked to attach no `presentation`.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -60,7 +60,7 @@ const requirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
       releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
     },
@@ -172,7 +172,7 @@ const solanaRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq',
       releaser: 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY',
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
       svmSignatureClusterId: 'localnet',
@@ -190,22 +190,8 @@ const solScheme = new AtumEscrowClientScheme({
 });
 
 describe('AtumEscrowClientScheme', () => {
-  // The property that makes the committed destination safe, pinned.
-  //
-  // The escrow stores only keccak256(bytes(destination)) and has no rescue function, so if the
-  // depositor signed one destination string and the release signer composed a different one, the
-  // deposit would be neither releasable nor refundable. Nothing validates WHICH asset namespace
-  // is used -- buildEscrowDestination only rejects a non-lowercase one -- so `spl:` and `token:`
-  // both compose into valid but DIFFERENT commitments, and this repo emits `spl:` while every
-  // normative artifact spells it `token:`.
-  //
-  // What makes that survivable is not the spellings agreeing. It is that the destination is
-  // derived exactly ONCE per payment and transported verbatim: the client writes the same value
-  // into the signed witness and into paymentRequest.destination[0], and the release signer reads
-  // that field back rather than re-deriving it (atum-core solver-gw calls
-  // SelectCommittedDestination then BuildDestination on the STORED request). Before this test
-  // that invariant lived only in a source comment, so a future edit that re-derived the
-  // identifier in either place would have composed a divergent commitment silently.
+  // The deposit commits to the destination string, so the client must derive it once and use the same
+  // value in the signed witness and in paymentRequest.destination[0].
   it('signs the SAME destination string the request advertises (single derivation, verbatim)', async () => {
     const result = await scheme.createPaymentPayload(2, requirement, named);
     const pr = (result.payload as { paymentRequest: any }).paymentRequest;
@@ -263,7 +249,7 @@ describe('AtumEscrowClientScheme', () => {
     expect(validatePayload(payload), JSON.stringify(ajv.errors)).toBe(true);
   });
 
-  it('omits presentation in the Milestone-A profile', async () => {
+  it('attaches no presentation', async () => {
     const result = await scheme.createPaymentPayload(2, requirement, named);
     const pr = (result.payload as { paymentRequest: Record<string, unknown> }).paymentRequest;
     expect(pr.presentation).toBeUndefined();
@@ -411,7 +397,7 @@ const tronRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: TRON_RESERVER,
       releaser: TRON_RELEASER,
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
     },

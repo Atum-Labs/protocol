@@ -16,6 +16,7 @@ import {
 // Imported through the barrel, not the workspace sibling, so this exercises the surface a
 // published consumer actually has.
 import { InvalidAccountError } from './index';
+import type { QuoteRequestAccepted, QuoteRequestStatusResponse, status4, status5 } from './index';
 
 jest.mock('./chain-adapters', () => ({
   getChainAdapter: jest.fn(),
@@ -552,7 +553,7 @@ describe('published OpenAPI request-layer defaults', () => {
 
 describe('default deadlines', () => {
   // Pinned as literals so that changing a default is a deliberate edit here, not a side effect.
-  // The payment defaults are read from the API description, so this also catches an edit there.
+  // The fulfillment default is read from the API description, so this also catches an edit there.
   it('defaults both builders to a 3s quote deadline', () => {
     expect(DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS).toBe(3);
     expect(DEFAULT_QUOTE_DEADLINE_SECONDS).toBe(3);
@@ -596,5 +597,23 @@ describe('PaymentGatewayClient receiver pre-flight', () => {
     const error = await quote('0x0000000000000000000000000000000000000007').catch((e) => e);
 
     expect(error).not.toBeInstanceOf(InvalidAccountError);
+  });
+});
+
+// The generator's numbered names are exported too, so a consumer may have imported them.
+describe('generated status aliases', () => {
+  it('still name the quote-request statuses', () => {
+    const accepted: status4 = 'awarded' satisfies QuoteRequestAccepted['status'];
+    const lifecycle: status5 = 'expired' satisfies QuoteRequestStatusResponse['status'];
+    // @ts-expect-error a value outside the quote-request statuses
+    const notAccepted: status4 = 'bogus';
+    // @ts-expect-error a value outside the quote-request statuses
+    const notLifecycle: status5 = 'bogus';
+    expect([accepted, lifecycle, notAccepted, notLifecycle]).toEqual([
+      'awarded',
+      'expired',
+      'bogus',
+      'bogus',
+    ]);
   });
 });

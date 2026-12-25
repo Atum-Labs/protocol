@@ -3,7 +3,7 @@
 
 Written so pre-finalize.sh needs only python3 + curl, matching the rest of the SVM kit.
 The escrow's config is 216 bytes (escrow/src/state.rs::ProtocolConfig) and the fulfillment
-proxy's is 636 (fulfillment_proxy/src/state.rs::ProtocolConfig). The two layouts differ, so the
+proxy's is 636 for v4 or 668 for v2 (fulfillment_proxy/src/state.rs::ProtocolConfig). The layouts differ, so the
 script picks one by the account's length and refuses any other length rather than guess.
 
 Escrow field offsets, Anchor/Borsh-packed after the 8-byte account discriminator:
@@ -31,7 +31,9 @@ that --final makes permanent.
 import argparse, base64, hashlib, json, sys, urllib.request
 
 ESCROW_CONFIG_LEN = 216
-PROXY_CONFIG_LEN = 636
+PROXY_V4_CONFIG_LEN = 636
+PROXY_V2_CONFIG_LEN = 668
+CONFIG_DISCRIMINATOR = hashlib.sha256(b"account:ProtocolConfig").digest()[:8]
 B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 
 
@@ -84,23 +86,48 @@ def find_pda(seeds, program: bytes) -> str:
 
 def rpc(url: str, addr: str):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo",
-                       "params": [addr, {"encoding": "base64"}]}).encode()
+                       "params": [addr, {"encoding": "base64", "commitment": "finalized"}]}).encode()
     req = urllib.request.Request(url, data=body, method='POST',
                                  headers={'content-type': 'application/json',
                                           'user-agent': 'atum-pre-finalize'})
     return json.load(urllib.request.urlopen(req, timeout=30))['result']['value']
 
 
+def proxy_settlers(data: bytes):
+    off = 77  # after default_admin_delay_seconds
+    for size in (32, 8):
+        if data[off] not in (0, 1):
+            raise ValueError('invalid proxy config option tag')
+        off += 1 + size * data[off]
+    if data[off] not in (0, 1):
+        raise ValueError('invalid enforce_settler_allowlist value')
+    count = int.from_bytes(data[off + 1:off + 5], 'little')
+    start = off + 5
+    end = start + 32 * count
+    if count > 16 or end > len(data):
+        raise ValueError('authorized_settlers length is out of range')
+    return bool(data[off]), [b58encode(data[i:i + 32]) for i in range(start, end, 32)], end
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--program', required=True)
     ap.add_argument('--url', required=True)
-    ap.add_argument('--field', required=True,
+    ap.add_argument('--field',
                     choices=['size', 'signature_domain_version', 'cluster_id',
                              'default_admin', 'treasurer', 'pauser',
                              'token_config_authority', 'paused',
-                             'enforce_settler_allowlist', 'authorized_settlers'])
+                             'enforce_settler_allowlist', 'authorized_settlers', 'predecessor_proxy'])
+    ap.add_argument('--check-cutover', action='store_true',
+                    help='require an unpaused v4 predecessor with an enforced exact settler roster')
+    ap.add_argument('--settler', action='append', default=[],
+                    help='expected predecessor settler (repeat once per signer)')
     a = ap.parse_args()
+    if a.check_cutover != bool(a.settler):
+        ap.error('--check-cutover requires at least one --settler, and --settler requires --check-cutover')
+
+    if bool(a.field) == a.check_cutover:
+        ap.error('choose exactly one of --field or --check-cutover')
 
     pda = find_pda([b'protocol_config'], b58decode(a.program))
     acct = rpc(a.url, pda)
@@ -109,17 +136,37 @@ def main() -> int:
         return 1
     d = base64.b64decode(acct['data'][0])
 
+    if acct.get('owner') != a.program or d[:8] != CONFIG_DISCRIMINATOR:
+        print('refusing: config owner or discriminator does not match', file=sys.stderr)
+        return 1
+
+    if len(d) == ESCROW_CONFIG_LEN:
+        layout = 'escrow'
+    elif len(d) in (PROXY_V4_CONFIG_LEN, PROXY_V2_CONFIG_LEN):
+        layout = 'proxy'
+    else:
+        print(f'refusing: unrecognized protocol_config size ({len(d)} bytes)', file=sys.stderr)
+        return 1
+
+    if a.check_cutover:
+        if len(d) != PROXY_V4_CONFIG_LEN or d[72] != 0:
+            print('refusing: cutover requires an unpaused v4 predecessor', file=sys.stderr)
+            return 1
+        try:
+            enforce, settlers, _ = proxy_settlers(d)
+        except ValueError as exc:
+            print(f'refusing: {exc}', file=sys.stderr)
+            return 1
+        if not enforce or len(settlers) != len(a.settler) or set(settlers) != set(a.settler):
+            print('refusing: predecessor must enforce the exact expected settler roster', file=sys.stderr)
+            return 1
+        print('predecessor allowlist matches the expected roster and is enforced')
+        return 0
+
     if a.field == 'size':
         print(len(d))
         return 0
-    if len(d) == ESCROW_CONFIG_LEN:
-        layout = 'escrow'
-    elif len(d) == PROXY_CONFIG_LEN:
-        layout = 'proxy'
-    else:
-        print(f'refusing: config is {len(d)} bytes, expected {ESCROW_CONFIG_LEN} (escrow) '
-              f'or {PROXY_CONFIG_LEN} (fulfillment proxy)', file=sys.stderr)
-        print('none')
+    if a.field == 'predecessor_proxy' and len(d) != PROXY_V2_CONFIG_LEN:
         return 1
 
     if layout == 'escrow':
@@ -149,18 +196,21 @@ def main() -> int:
     elif a.field == 'paused':
         print('true' if d[72] == 1 else 'false')
     else:
-        off = 77                                   # after default_admin_delay_seconds
-        off += 33 if d[off] == 1 else 1            # pending_default_admin
-        off += 9 if d[off] == 1 else 1             # pending_default_admin_accept_after_ts
+        try:
+            enforce, settlers, end = proxy_settlers(d)
+        except ValueError as exc:
+            print(f'refusing: {exc}', file=sys.stderr)
+            return 1
         if a.field == 'enforce_settler_allowlist':
-            print('true' if d[off] == 1 else 'false')
-        else:
-            n = int.from_bytes(d[off + 1:off + 5], 'little')
-            if n > 16 or off + 5 + 32 * n > len(d):
-                print('refusing: authorized_settlers length is out of range', file=sys.stderr)
-                print('none')
+            print('true' if enforce else 'false')
+        elif a.field == 'predecessor_proxy':
+            key = d[end:end + 32]
+            if len(key) != 32 or not any(key):
+                print('refusing: predecessor_proxy is missing', file=sys.stderr)
                 return 1
-            print(','.join(b58encode(d[off + 5 + 32 * i:off + 37 + 32 * i]) for i in range(n)) or 'empty')
+            print(b58encode(key))
+        else:
+            print(','.join(settlers) or 'empty')
     return 0
 
 

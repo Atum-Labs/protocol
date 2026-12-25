@@ -18,6 +18,7 @@ export const DEFAULT_PEG_GROUPS: ReadonlyArray<ReadonlyArray<string>> = Object.f
     'USDT',
     'USDT0',
     'PYUSD',
+    'USAT',
     'pathUSD',
     'rUSD',
     'SBC',

@@ -56,16 +56,19 @@ export type { CreateWalletInput, CreateWalletResult } from './wallets';
 export {
   ALLOWANCE_GRANT_SELECTORS,
   applyPolicies,
+  buildAllowSessionPresentationTypedDataPolicy,
   buildAllowSettlerIdentityTypedDataPolicy,
   buildAllowSignRawPayloadPolicy,
   buildAllowStellarRawPayloadPolicy,
   buildDenyApproveToNonAllowedSpenderEvm,
   buildDenyApproveToNonAllowedSpenderTron,
+  dedupePolicies,
   deletePolicy,
   derivePoliciesFromAllowlist,
   listPolicies,
   planPolicyChanges,
   selectorAllowedFor,
+  SESSION_PRESENTATION_VERIFYING_CONTRACT,
   SETTLER_IDENTITY_VERIFYING_CONTRACT,
   TURNKEY_MAX_POLICIES,
 } from './policies';
@@ -78,6 +81,13 @@ export type {
   TurnkeyAllowlistPolicy,
   TurnkeyPolicySummary,
 } from './policies';
+
+export {
+  MERGED_EVM_FAMILIES,
+  mergeEvmChainPolicies,
+  mergedEvmPolicyName,
+  splitTopLevelAnd,
+} from './merge-evm-chains';
 
 export { isStellarAccountId } from './stellar-address';
 

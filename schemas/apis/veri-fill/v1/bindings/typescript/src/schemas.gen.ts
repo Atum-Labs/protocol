@@ -323,7 +323,7 @@ secp256k1 message conventions exist in practice and all of them produce a
 130-character signature.
 
 The mapping is a closed bijection on the \`chain_id\` namespace - \`eip155\` to
-\`eip712-secp256k1\`, \`tron\` to \`tip191-secp256k1\`, \`solana\` to \`ed25519-raw\` - and
+\`eip712-secp256k1\`, \`tron\` to \`tip712-secp256k1\`, \`solana\` to \`ed25519-raw\` - and
 a consumer MUST reject a verdict whose scheme does not match its namespace.
 
 \`eip712-secp256k1\`: 65 bytes, \`r || s || v\`. Recover the signer over the EIP-712
@@ -345,10 +345,22 @@ the wire. Typed data or a digest can be derived from any verdict, so a producer 
 validate the verdict against every member's pattern and the outcome rule before
 signing.
 
-\`tip191-secp256k1\`: 65 bytes, \`r || s || v\`. Recover the signer over
-\`keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
-preimage)\`. Note the length is in BYTES; the preimage is all-ASCII so a
-code-unit length coincides, but only because every member's pattern is ASCII.
+\`tip712-secp256k1\`: 65 bytes, \`r || s || v\`. TIP-712, which is byte-identical to
+\`eip712-secp256k1\` - same domain type, name, version, primary types and digest - with
+two differences. The domain chainId is the Tron cluster's TVM \`block.chainid\` from this
+table, and a cluster not in it MUST be rejected:
+
+  * \`tron:mainnet\`: 728126428
+  * \`tron:shasta\`: 2494104990
+
+An \`address\` member (\`fulfiller\`, \`escrowAddress\`) is spelled on the wire as a
+base58check \`T\` address and encoded as the 20 account bytes that follow its 0x41
+version byte, decoded as described below for the served address. In the typed data
+handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+A consumer MUST reject the Tron zero address \`T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb\` in
+either member, which an empty member already encodes. The \`chainId\` string member
+carries the whole CAIP-2 \`chain_id\`, so a \`tron:*\` verdict and an \`eip155:*\` verdict
+under the same numeric chainId never share a digest.
 
 \`ed25519-raw\`: 64 bytes, verified over the preimage BYTES with no hashing step.
 
@@ -379,15 +391,15 @@ verify in one and fail in the other, and any valid signature can be malleated
 into a second distinct signature over the same verdict.
 
 Domain separation for \`ed25519-raw\` rests entirely on the preimage's first line,
-because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+because unlike the two secp256k1 schemes it adds no typed-data domain of
 its own. That is sufficient against any payload that cannot begin with those bytes,
 and a key this service holds for a chain also signs escrow witnesses for that chain
 when it is the source. A signer MUST therefore never raw-sign a
 payload whose leading bytes are any \`atum-verdict/<kind>/<version>\` line followed by
 LF for any purpose other than an attestation of that kind.
 `,
-    enum: ['eip712-secp256k1', 'tip191-secp256k1', 'ed25519-raw'],
-    'x-enum-varnames': ['VerdictSignatureSchemeEip712Secp256k1', 'VerdictSignatureSchemeTip191Secp256k1', 'VerdictSignatureSchemeEd25519Raw'],
+    enum: ['eip712-secp256k1', 'tip712-secp256k1', 'ed25519-raw'],
+    'x-enum-varnames': ['VerdictSignatureSchemeEip712Secp256k1', 'VerdictSignatureSchemeTip712Secp256k1', 'VerdictSignatureSchemeEd25519Raw'],
     example: 'eip712-secp256k1'
 } as const;
 
@@ -433,11 +445,14 @@ Each field carries the member of the same meaning verbatim: \`chainId\` is the w
 CAIP-2 \`chain_id\` string and \`blockNumber\` the decimal \`block_number\`. An empty
 \`transaction_hash\` is encoded as the zero bytes32. That is unambiguous because the
 member is populated exactly when \`outcome\` is \`held\`, and a producer never spells
-the zero value explicitly. A consumer MUST reject an eip155 verdict whose
+the zero value explicitly. A consumer MUST reject an eip155 or tron verdict whose
 \`transaction_hash\` spells the zero hash, since it signs the same digest as an empty
 one.
 
-On \`tron:*\` and \`solana:*\` it is a preimage on the same framing as
+On \`tron:*\` (\`tip712-secp256k1\`) it is the same typed data under the TIP-712 rule given
+on \`VerdictSignatureScheme\`.
+
+On \`solana:*\` it is a preimage on the same framing as
 \`FulfillmentVerdict\`: UTF-8, one LF (0x0A) terminating every line including the last,
 no 0x0D, \`<n>\` the length in bytes of the value that follows in base-10 with no
 leading zeros, and \`<n>:\` present even when the value is empty. See that object for
@@ -813,12 +828,15 @@ CAIP-2 \`chain_id\` string and \`blockNumber\` the decimal \`block_number\`. An 
 \`transaction_hash\` is encoded as the zero bytes32 and an empty \`fulfiller\` as the
 zero address. That is unambiguous because both members are populated exactly when
 \`outcome\` is \`delivered\`, and a producer never spells a zero value explicitly. A
-consumer MUST reject an eip155 verdict whose \`transaction_hash\` or \`fulfiller\`
+consumer MUST reject an eip155 or tron verdict whose \`transaction_hash\` or \`fulfiller\`
 spells the zero value, since it signs the same digest as an empty one. The primary
 type names the attestation kind, so typed data for one kind never hashes to the
 digest of another.
 
-On \`tron:*\` and \`solana:*\` it is a preimage. The preimage is UTF-8 and consists of
+On \`tron:*\` (\`tip712-secp256k1\`) it is the same typed data under the TIP-712 rule given
+on \`VerdictSignatureScheme\`.
+
+On \`solana:*\` it is a preimage. The preimage is UTF-8 and consists of
 exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
 contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
 The order is fixed and no other line may appear:
@@ -897,7 +915,7 @@ first step that does not hold:
      read. Without this step a verdict issued by one deployment verifies as a verdict
      from another whenever they derive from a shared signing backend.
   6. Derive what was signed from the members of THIS object: the typed data for
-     \`eip712-secp256k1\`, the preimage for the other schemes.
+     \`eip712-secp256k1\` and \`tip712-secp256k1\`, the preimage for \`ed25519-raw\`.
   7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
      fulfillment verifier endpoint the payment names.
   8. Verify per \`signature_scheme\`, and treat an unrecognised scheme as a rejection
@@ -1932,179 +1950,4 @@ can it then be estimated as \`min_confirmations\` times \`block_time_ms\`; under
             description: 'Blocks at the tip with elevated reorg risk (Tron); a buffer above min_confirmations.'
         }
     }
-} as const;
-
-export const $SignatureValidityRequest = {
-    type: 'object',
-    description: `One depositor signature to check: the payment's source chain and account, and
-\`signed_messages[0]\` of its \`sender_auth\`, the message Permit2 checks. The Permit2 the
-contract path calls from is not a member: it comes from this service's configuration,
-never from the caller.
-`,
-    required: ['chain_id', 'account', 'digest', 'signature'],
-    properties: {
-        chain_id: {
-            type: 'string',
-            description: `The source chain, using CAIP-2 format: \`eip155:<decimal chain id>\` or
-\`tron:<cluster>\`. Any other namespace, or a chain this instance does not serve, is
-answered with \`unsupported_chain\`.
-`,
-            example: 'eip155:42161'
-        },
-        account: {
-            type: 'string',
-            description: `The depositor, the permit owner Permit2 checks the signature for: the payment's
-\`source.account\`. EVM hex on \`eip155:*\`, and on \`tron:*\` base58check or hex, with or
-without the 0x41 prefix byte.
-`,
-            example: '0x5afe00000000000000000000000000000000c0de'
-        },
-        digest: {
-            type: 'string',
-            description: 'The 32-byte digest the depositor signed, `signed_messages[0].message`.',
-            pattern: '^0x[0-9a-fA-F]{64}$',
-            example: '0x143abd003825e8e8af0671290b4aba3461a06de60edf06c4a9e8371fcaa84e3a'
-        },
-        signature: {
-            type: 'string',
-            description: `\`signed_messages[0].signature\`, passed to \`isValidSignature\` exactly as sent. A
-contract account's signature is opaque: a multi-owner Safe's is 65 bytes per owner,
-and one approved on chain is empty (\`0x\`). At most 65536 characters, the \`0x\`
-included, which is 32767 bytes; a longer one is answered \`malformed\`.
-`,
-            pattern: '^0x([0-9a-fA-F]{2})*$',
-            maxLength: 65536,
-            example: '0x857b68c462be067564fb05ab0720207ac96b82f1549d67d67859a728fcdf2c6a37369da59932990b69632103e3b9c7d292e3f74c9ff7cb73e044435b93657a491b7632b07c3b76b33cba09acc0825e6f7ad29538aedd6923372c04531a33e9f71273497b96f51c9104c0c2cc1d452c192df0bde05888253031d88767f0d98e239d1c'
-        }
-    }
-} as const;
-
-export const $ReserveSignatureValidityRequest = {
-    type: 'object',
-    description: `One reserve signature to check: the reserver, the reserve digest it signed, the
-signature, and the escrow that will verify it at deposit.
-`,
-    required: ['chain_id', 'account', 'digest', 'signature', 'escrow'],
-    properties: {
-        chain_id: {
-            type: 'string',
-            description: `The source chain, using CAIP-2 format: \`eip155:<decimal chain id>\` or
-\`tron:<cluster>\`. Any other namespace, or a chain this instance does not serve, is
-answered with \`unsupported_chain\`.
-`,
-            example: 'eip155:42161'
-        },
-        account: {
-            type: 'string',
-            description: `The reserver the deposit authorization names, whose signature the escrow checks. EVM
-hex on \`eip155:*\`, and on \`tron:*\` base58check or hex, with or without the 0x41
-prefix byte.
-`,
-            example: '0x5afe00000000000000000000000000000000c0de'
-        },
-        digest: {
-            type: 'string',
-            description: 'The 32-byte reserve digest the reserver signed, `reserve_auth.message`.',
-            pattern: '^0x[0-9a-fA-F]{64}$',
-            example: '0x9f2c5a4d0e8b7a61c3f4e2d1b0a9988776655443322110ffeeddccbbaa998877'
-        },
-        signature: {
-            type: 'string',
-            description: `\`reserve_auth.signature\`, passed to \`isValidSignature\` exactly as sent. At most
-65536 characters, the \`0x\` included; a longer one is answered \`malformed\`.
-`,
-            pattern: '^0x([0-9a-fA-F]{2})*$',
-            maxLength: 65536,
-            example: '0x857b68c462be067564fb05ab0720207ac96b82f1549d67d67859a728fcdf2c6a37369da59932990b69632103e3b9c7d292e3f74c9ff7cb73e044435b93657a491b'
-        },
-        escrow: {
-            type: 'string',
-            description: `The escrow the reserve digest is bound to (its EIP-712 or TIP-712
-\`verifyingContract\`), in any address spelling the chain accepts. It selects one of the
-escrows this service is configured with for \`chain_id\`: any other address is answered
-with \`unsupported_chain\`, and a value that is not an address with \`malformed\`.
-`,
-            example: '0x8f3e6b2a1c0d9e7f5a4b3c2d1e0f9a8b7c6d5e4f'
-        }
-    }
-} as const;
-
-export const $SignatureValidityResponse = {
-    type: 'object',
-    description: `The verdict on one signature: a depositor signature (\`POST /v1/signature-validity\`) or a
-reserve signature (\`POST /v1/reserve-signature-validity\`).
-`,
-    required: ['valid', 'path', 'reason'],
-    properties: {
-        valid: {
-            type: 'boolean',
-            description: 'True exactly when `reason` is `verified`.',
-            example: true
-        },
-        path: {
-            '$ref': '#/components/schemas/SignatureValidityPath'
-        },
-        reason: {
-            '$ref': '#/components/schemas/SignatureValidityReason'
-        },
-        block_number: {
-            type: 'string',
-            description: `Height of the block of the last chain read the verdict used, as a base-10 string:
-the \`isValidSignature\` call when one was made, otherwise the code read. The two
-reads are separate and each is at the latest block, so the code read can be earlier.
-Absent when the chain was not read (the signature recovers to the account,
-\`unsupported_chain\`, \`malformed\`) and when the reader could not report the block. It
-records what the answer is about, and is not a promise that the answer still holds.
-
-A STRING, not a JSON number, for the same reason as \`FulfillmentVerdict.block_number\`.
-`,
-            pattern: '^(0|[1-9][0-9]{0,18})$',
-            example: '412345678'
-        }
-    }
-} as const;
-
-export const $SignatureValidityPath = {
-    type: 'string',
-    description: `The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
-depositor signature, the escrow for a reserve signature. \`eoa\`: the signer is recovered
-from the signature. \`contract\`: the account has code, and the verifying contract asks
-its \`isValidSignature\`. \`none\`: no branch was reached, because the request could not be
-evaluated or the account's code could not be read.
-`,
-    enum: ['eoa', 'contract', 'none'],
-    'x-enum-varnames': ['SignatureValidityPathEoa', 'SignatureValidityPathContract', 'SignatureValidityPathNone'],
-    example: 'contract'
-} as const;
-
-export const $SignatureValidityReason = {
-    type: 'string',
-    description: `Why the signature is, or is not, valid. Only \`verified\` is valid. The verifying contract
-is Permit2 for a depositor signature and the escrow for a reserve signature.
-
-\`verified\`: the signature recovers to the account, or the account's \`isValidSignature\`
-returned the magic value when called from the verifying contract.
-\`signer_mismatch\`: the account has no code, and the signature does not recover to it with
-the verifying contract's spelling. The verifying contract would refuse it.
-\`contract_signature_rejected\`: the account has code, and \`isValidSignature\` reverted or
-returned anything but the magic value. The verifying contract would refuse it.
-\`signature_unverifiable\`: a chain read the rule needs failed. Nothing is known about the
-signature.
-\`unsupported_chain\`: \`chain_id\` is not an \`eip155\` or \`tron\` chain this instance serves,
-no Permit2 is configured for it, or a reserve check names an escrow it is not configured
-with.
-\`malformed\`: a member cannot be read as its type, or \`signature\` is longer than its
-\`maxLength\`.
-
-A consumer MUST refuse on \`signer_mismatch\`, \`contract_signature_rejected\` and
-\`malformed\`. The verifying contract refuses the first two. A \`malformed\` value breaks the
-spelling the signed message requires or the route's length bound, and is chosen by the
-submitter alone, so admitting it would let a submitter skip this check by respelling or
-padding a signature. \`signature_unverifiable\`, \`unsupported_chain\`, and any value this
-enum does not list are not refusals, so a consumer built against this set degrades safely
-if it grows.
-`,
-    enum: ['verified', 'signer_mismatch', 'contract_signature_rejected', 'signature_unverifiable', 'unsupported_chain', 'malformed'],
-    'x-enum-varnames': ['SignatureValidityReasonVerified', 'SignatureValidityReasonSignerMismatch', 'SignatureValidityReasonContractSignatureRejected', 'SignatureValidityReasonSignatureUnverifiable', 'SignatureValidityReasonUnsupportedChain', 'SignatureValidityReasonMalformed'],
-    example: 'verified'
 } as const;

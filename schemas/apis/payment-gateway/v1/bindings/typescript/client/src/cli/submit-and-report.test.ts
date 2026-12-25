@@ -74,6 +74,26 @@ describe('submitAndReport', () => {
     expect(s.err.join('\n')).toContain('completed');
   });
 
+  it('submits with no producer of its own unless given a shadow', async () => {
+    const { client, submitCalls } = fakeClient({ submit: response() });
+    await submitAndReport({ client, paymentRequest: REQUEST, ...sinks() });
+    expect(submitCalls[0]).not.toHaveProperty('xAtumProducer');
+  });
+
+  it('submits with the shadow it is given', async () => {
+    const { client, submitCalls } = fakeClient({ submit: response() });
+    const shadow = { producer: 'prepare', depositRequestHashV2: '0x' + 'ab'.repeat(32) };
+
+    await submitAndReport({ client, paymentRequest: REQUEST, shadow, ...sinks() });
+
+    expect(submitCalls[0]).toEqual(
+      expect.objectContaining({
+        xAtumProducer: 'prepare',
+        xAtumDepositRequestHashV2: shadow.depositRequestHashV2,
+      }),
+    );
+  });
+
   it('does not poll when --wait was not asked for', async () => {
     const { client, statusCalls } = fakeClient({ submit: response() });
     const s = sinks();

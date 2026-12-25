@@ -8,7 +8,7 @@ This directory defines two kinds of interface schema, one per subdirectory.
 
 ## `declarations/`
 
-The identity-signing schemas. Each declaration pairs a JSON Schema file with a JSON-LD context file, which together form the input to W3C VC signing, alongside the hand-written signing and verification libraries (Go and TypeScript) that canonicalize and sign them. Declarations: `BidAward`, `BidAwardEnvelope`, `BidDecline`, `BidDeclineEnvelope`, `FulfillmentQuote`, `FulfillmentQuoteEnvelope`, `PaymentRequest`, `PaymentRequestEnvelope`, `SettlementResult`, `SettlementResultEnvelope`, plus the shared `common/ld-data-integrity` primitives.
+The identity-signing schemas. Each declaration pairs a JSON Schema file with a JSON-LD context file, which together form the input to W3C VC signing, alongside the hand-written signing and verification libraries (Go and TypeScript) that canonicalize and sign them. Declarations: `AwardRequestEnvelope`, `BidAward`, `BidAwardEnvelope`, `BidDecline`, `BidDeclineEnvelope`, `FulfillmentQuote`, `FulfillmentQuoteEnvelope`, `PaymentRequest`, `PaymentRequestEnvelope`, `SettlementResult`, `SettlementResultEnvelope`, plus the shared `common/ld-data-integrity` primitives.
 
 ## `apis/`
 

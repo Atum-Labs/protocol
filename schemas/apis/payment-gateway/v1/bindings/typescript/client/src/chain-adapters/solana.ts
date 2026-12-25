@@ -27,7 +27,7 @@ function deriveSolanaAddress(privateKey: string): string {
  *   - base58 32 bytes: a seed
  *   - base58 64 bytes: a full secret key
  */
-function secretKeyFromPrivate(privateKey: string): Uint8Array {
+export function secretKeyFromPrivate(privateKey: string): Uint8Array {
   if (/^[0-9a-fA-F]{64}$/.test(privateKey)) {
     // Hex-encoded 32-byte seed
     const seed = new Uint8Array(32);

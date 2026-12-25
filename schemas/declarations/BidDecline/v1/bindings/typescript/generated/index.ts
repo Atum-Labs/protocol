@@ -6,7 +6,7 @@
  */
 
 /**
- * A settler's declared decision not to bid on a request, sent as BidDeclined.bid_decline_json on the settler session stream. The settler attests it with a holder-signed BidDeclineEnvelope whose proof.challenge is this object's content hash. Every field is a required string and an absent value is the empty string, so the declared JSON and the protobuf scalars it accompanies compare as plain strings. Consumers read every field they act on from this object.
+ * A settler's declared decision not to bid on a request, sent as BidDeclined.bid_decline_json on the settler session stream. The settler attests it with a holder-signed BidDeclineEnvelope whose proof.challenge is this object's content hash. Every field except min_source_amount is a required string and an absent value is the empty string, so the declared JSON and the protobuf scalars it accompanies compare as plain strings. min_source_amount is optional and omitted when the settler has no minimum to report. Consumers read every field they act on from this object.
  */
 export interface BidDecline {
   /**
@@ -33,4 +33,8 @@ export interface BidDecline {
    * When the settler declared this decline, RFC 3339 in UTC with a Z suffix. Hashed as the literal string, so a producer must not reformat it after signing.
    */
   issued_at: string;
+  /**
+   * The lowest source amount, in the source asset's smallest unit as a decimal string, that the settler's escrow fee terms would accept. Optional and only meaningful with reason_code SOURCE_AMOUNT_BELOW_FEE_MINIMUM. Part of the content hash when present and adds nothing to it when absent.
+   */
+  min_source_amount?: string;
 }

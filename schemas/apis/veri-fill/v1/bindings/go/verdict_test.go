@@ -407,7 +407,7 @@ func TestVerdictSchemeForChain(t *testing.T) {
 		ok      bool
 	}{
 		{"eip155:42161", VerdictSignatureSchemeEip712Secp256k1, true},
-		{"tron:mainnet", VerdictSignatureSchemeTip191Secp256k1, true},
+		{"tron:mainnet", VerdictSignatureSchemeTip712Secp256k1, true},
 		{"solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", VerdictSignatureSchemeEd25519Raw, true},
 		{"sui:mainnet", "", false},
 		{"", "", false},
@@ -429,7 +429,7 @@ func TestVerdictSignatureHexLen(t *testing.T) {
 		ok     bool
 	}{
 		{VerdictSignatureSchemeEip712Secp256k1, 130, true},
-		{VerdictSignatureSchemeTip191Secp256k1, 130, true},
+		{VerdictSignatureSchemeTip712Secp256k1, 130, true},
 		{VerdictSignatureSchemeEd25519Raw, 128, true},
 		{VerdictSignatureScheme("bls12-381"), 0, false},
 	}

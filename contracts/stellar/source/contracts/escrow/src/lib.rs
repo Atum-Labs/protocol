@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 #![no_std]
 //! Atum Protocol escrow for Soroban.
 //!
@@ -63,7 +64,7 @@ impl Escrow {
     // ---------------------------------------------------------------- escrow
 
     /// Pulls `reserve_witness.source_amount` of `token` from the depositor and stores the active
-    /// deposit hash under the deposit id, which is the deposit digest (see witness-layouts.md).
+    /// deposit under the deposit id, which is the deposit digest (see witness-layouts.md).
     pub fn deposit(env: Env, input: DepositInput) -> Result<BytesN<32>, Error> {
         bump_instance(&env);
         access::require_not_paused(&env)?;
@@ -203,11 +204,7 @@ impl Escrow {
             return Err(Error::QuoteAlreadyUsed);
         }
         set_persistent(&env, &quote_key, &true);
-        set_persistent(
-            &env,
-            &key,
-            &signatures::compute_active_deposit_hash(&env, &active),
-        );
+        set_persistent(&env, &key, &active);
 
         // Reserve signature before the token call, so the external call happens last
         let reserve_digest = signatures::compute_reserve_hash(
@@ -482,6 +479,12 @@ impl Escrow {
     }
 
     pub fn get_deposit_hash(env: Env, deposit_id: BytesN<32>) -> Option<BytesN<32>> {
+        let d = Self::get_deposit(env.clone(), deposit_id)?;
+        Some(signatures::compute_active_deposit_hash(&env, &d))
+    }
+
+    /// The stored record of a live deposit. `None` is not proof that no deposit was made.
+    pub fn get_deposit(env: Env, deposit_id: BytesN<32>) -> Option<ActiveDeposit> {
         env.storage()
             .persistent()
             .get(&DataKey::ActiveDeposit(deposit_id))
@@ -751,20 +754,20 @@ fn allowed_tokens(env: &Env) -> Vec<Address> {
         .unwrap_or(vec![env])
 }
 
-/// The stored hash must exist and equal the hash of the tuple the caller rebuilt from its
-/// witness; the entry is removed before any outbound transfer.
+/// The stored record must exist and equal the tuple the caller rebuilt from its witness; the
+/// entry is removed before any outbound transfer.
 fn consume_active_deposit(
     env: &Env,
     deposit_id: &BytesN<32>,
     passed: &ActiveDeposit,
 ) -> Result<(), Error> {
     let key = DataKey::ActiveDeposit(deposit_id.clone());
-    let stored: BytesN<32> = env
+    let stored: ActiveDeposit = env
         .storage()
         .persistent()
         .get(&key)
         .ok_or(Error::DepositNotFound)?;
-    if stored != signatures::compute_active_deposit_hash(env, passed) {
+    if stored != *passed {
         return Err(Error::InvalidWitnessValues);
     }
     env.storage().persistent().remove(&key);

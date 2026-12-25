@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Byte layouts of every signed or stored digest. The normative description is
 //! `docs/witness-layouts.md`; the golden digests are pinned in `test_anchors.rs`.
 //!
@@ -242,9 +243,8 @@ pub fn compute_refund_hash(
     settlement_hash(env, domain, TAG_REFUND, d, deposit_id)
 }
 
-/// The value stored under a deposit id while it is live: keccak256 of the ten `ActiveDeposit`
-/// members in EVM's struct order, fixed-width, with no domain prefix (it never leaves this
-/// contract's storage and `get_deposit_hash`).
+/// What `get_deposit_hash` returns for a live deposit: keccak256 of the ten stored `ActiveDeposit`
+/// members in EVM's struct order, fixed-width, with no domain prefix (nothing signs it).
 pub fn compute_active_deposit_hash(env: &Env, d: &ActiveDeposit) -> BytesN<32> {
     let mut buf = Bytes::new(env);
     let mut push = |v: &[u8]| buf.extend_from_slice(v);

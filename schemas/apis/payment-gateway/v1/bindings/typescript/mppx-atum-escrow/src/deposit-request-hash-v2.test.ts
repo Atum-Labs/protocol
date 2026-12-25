@@ -52,6 +52,15 @@ describe('ChargeRequestSchema depositRequestHashVersions', () => {
     const bad = { ...request, extra: { ...request.extra, depositRequestHashVersions: versions } };
     expect(ChargeRequestSchema.safeParse(bad).success).toBe(false);
   });
+
+  it("refuses a repeated version on the wire with the rule's message", () => {
+    const request = buildChargeRequest(corridor, EVM_SOURCE, '10000000');
+    const bad = { ...request, extra: { ...request.extra, depositRequestHashVersions: [1, 1] } };
+    const result = ChargeRequestSchema.safeParse(bad);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'depositRequestHashVersions must not repeat a version',
+    ]);
+  });
 });
 
 describe('buildChargeRequest depositRequestHashVersions', () => {

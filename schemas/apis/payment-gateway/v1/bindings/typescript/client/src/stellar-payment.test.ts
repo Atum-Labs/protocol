@@ -856,6 +856,6 @@ describe('awardQuote on Stellar', () => {
     // It reads the quote like any other chain, so an empty one fails on its own contents.
     expect(() =>
       readAwardInputs({ quoteRequestId: 'qr', quoteRequest: qr, quote: {} as never, now: 0 }),
-    ).toThrow(/quote_id is not a 0x-prefixed 32-byte hex value/);
+    ).toThrow(/quote_id is not a 0x-prefixed 32-byte lower-case hex value/);
   });
 });

@@ -4,18 +4,16 @@
 export default {
   displayName: '@atumlabs/x402-atum-escrow',
   requiredFiles: ['LICENSE', 'NOTICE', 'README.md', 'THIRD-PARTY-NOTICES.txt', 'package.json'],
-  // Reproduced verbatim in the notices header. This package externalizes its whole
-  // third-party stack (nothing is a peer dependency), so the wording names the
-  // dependencies npm installs alongside the tarball.
-  externalDepsNote: `as dependencies of this package (for example @x402/core, @x402/fetch, ethers,
+  // Reproduced verbatim in the notices header. This package keeps @x402/core and
+  // @x402/fetch as peer dependencies and externalizes the rest of its third-party stack.
+  externalDepsNote: `as (peer)dependencies of this package (for example @x402/core, @x402/fetch, ethers,
 ajv, bs58, tweetnacl, and zod)`,
   consumer: {
     moduleFormat: 'esm',
     typeCheckLabel: 'nodenext, exports map',
-    // Every third-party library this package uses is a real `dependency`, so npm
-    // installs them transitively from the tarball; nothing extra is needed for the
-    // shipped .d.ts to resolve.
-    extraInstalls: [],
+    // npm resolves the @x402/core peer from the tarball alone. @x402/fetch is an optional
+    // peer, which npm leaves out, and only ./fetch needs it.
+    extraInstalls: ['@x402/fetch@>=2.17.0 <2.35.0'],
     // nodenext so the ESM `exports` map (the four role subpaths) is exercised for
     // real rather than resolved the CJS way.
     tsconfig: {
@@ -52,7 +50,7 @@ ajv, bs58, tweetnacl, and zod)`,
         'DEFAULT_MAX_MARKUP_BPS',
         'DEFAULT_PEG_GROUPS',
       ],
-      // Every route must be priced with atumEscrowPrice and every boot failure is an
+      // Merchants price routes with atumEscrowPrice and every config failure is an
       // AtumEscrowConfigError, so a release that dropped either would break every merchant.
       './server': [
         'AtumEscrowServerScheme',

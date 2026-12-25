@@ -96,10 +96,6 @@ type (
 	ReserveLocation = gen.ReserveLocation
 	// FulfillmentAuthorization re-exports [gen.FulfillmentAuthorization].
 	FulfillmentAuthorization = gen.FulfillmentAuthorization
-	// SignatureValidityRequest re-exports [gen.SignatureValidityRequest].
-	SignatureValidityRequest = gen.SignatureValidityRequest
-	// ReserveSignatureValidityRequest re-exports [gen.ReserveSignatureValidityRequest].
-	ReserveSignatureValidityRequest = gen.ReserveSignatureValidityRequest
 
 	// Response types
 
@@ -125,8 +121,6 @@ type (
 	PublicKeyResponse = gen.PublicKeyResponse
 	// PublicKeysResponse re-exports [gen.PublicKeysResponse].
 	PublicKeysResponse = gen.PublicKeysResponse
-	// SignatureValidityResponse re-exports [gen.SignatureValidityResponse].
-	SignatureValidityResponse = gen.SignatureValidityResponse
 
 	// Generated client (re-exported so consumers can build their own client without importing the gen subpackage)
 
@@ -142,13 +136,6 @@ type (
 	// VerdictSignatureScheme re-exports [gen.VerdictSignatureScheme].
 	VerdictSignatureScheme = gen.VerdictSignatureScheme
 
-	// Signature-validity enums
-
-	// SignatureValidityPath re-exports [gen.SignatureValidityPath].
-	SignatureValidityPath = gen.SignatureValidityPath
-	// SignatureValidityReason re-exports [gen.SignatureValidityReason].
-	SignatureValidityReason = gen.SignatureValidityReason
-
 	// Error enums
 
 	// VerifyFulfillmentResponseError re-exports [gen.VerifyFulfillmentResponseError].
@@ -162,10 +149,6 @@ type (
 	VerifyFulfillmentHTTPResponse = gen.VerifyFulfillmentHTTPResponse
 	// GenerateRefundSignatureHTTPResponse re-exports [gen.GenerateRefundSignatureHTTPResponse].
 	GenerateRefundSignatureHTTPResponse = gen.GenerateRefundSignatureHTTPResponse
-	// CheckSignatureValidityHTTPResponse re-exports [gen.CheckSignatureValidityHTTPResponse].
-	CheckSignatureValidityHTTPResponse = gen.CheckSignatureValidityHTTPResponse
-	// CheckReserveSignatureValidityHTTPResponse re-exports [gen.CheckReserveSignatureValidityHTTPResponse].
-	CheckReserveSignatureValidityHTTPResponse = gen.CheckReserveSignatureValidityHTTPResponse
 	// GetHealthHTTPResponse re-exports [gen.GetHealthHTTPResponse].
 	GetHealthHTTPResponse = gen.GetHealthHTTPResponse
 
@@ -220,23 +203,8 @@ const (
 	// Verdict signature schemes, one per chain family. Shared by every attestation kind
 	// this service signs, because the scheme follows from the chain and not from the kind.
 	VerdictSignatureSchemeEip712Secp256k1 = gen.VerdictSignatureSchemeEip712Secp256k1
-	VerdictSignatureSchemeTip191Secp256k1 = gen.VerdictSignatureSchemeTip191Secp256k1
+	VerdictSignatureSchemeTip712Secp256k1 = gen.VerdictSignatureSchemeTip712Secp256k1
 	VerdictSignatureSchemeEd25519Raw      = gen.VerdictSignatureSchemeEd25519Raw
-
-	// SignatureValidityPath values: the branch of the verifying contract's rule (Permit2 or the
-	// escrow) a verdict was reached on.
-	SignatureValidityPathEoa      = gen.SignatureValidityPathEoa
-	SignatureValidityPathContract = gen.SignatureValidityPathContract
-	SignatureValidityPathNone     = gen.SignatureValidityPathNone
-
-	// SignatureValidityReason values. The two rejections and Malformed are refusals: Unverifiable
-	// and UnsupportedChain say veri-fill could not answer, and an unlisted value is no refusal either.
-	SignatureValidityReasonVerified                  = gen.SignatureValidityReasonVerified
-	SignatureValidityReasonSignerMismatch            = gen.SignatureValidityReasonSignerMismatch
-	SignatureValidityReasonContractSignatureRejected = gen.SignatureValidityReasonContractSignatureRejected
-	SignatureValidityReasonSignatureUnverifiable     = gen.SignatureValidityReasonSignatureUnverifiable
-	SignatureValidityReasonUnsupportedChain          = gen.SignatureValidityReasonUnsupportedChain
-	SignatureValidityReasonMalformed                 = gen.SignatureValidityReasonMalformed
 
 	// HealthResponseStatus values
 	HealthResponseStatusHealthy   = gen.HealthResponseStatusHealthy

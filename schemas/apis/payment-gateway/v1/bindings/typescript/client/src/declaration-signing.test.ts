@@ -1,15 +1,26 @@
 import bs58 from 'bs58';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
+import { Address } from '@atum-labs/stellar-escrow-encoding';
 import {
+  buildEnvelope,
   signDeclaration,
   verifyDeclaration,
   computeRequestHash,
+  didForAccount,
+  ed25519SignerFromSecretKey,
   signerFromEthersWallet,
+  verificationMethodForAccount,
 } from './signing';
+import {
+  atumIdCredentialFor,
+  ENVELOPE_DOMAIN,
+  verifyRequestPresentation,
+} from './test-support/credentials';
 import { signPaymentRequest } from './index';
 import type { DeclarationSigner } from './signing';
 import type { PaymentRequest, SignedMessage } from './generated/types.gen';
+import { tronBase58 } from './test-support/quotes';
 
 const PRIVATE_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 // ethers owns the key; the SDK only borrows a digest-signing capability from it.
@@ -237,5 +248,283 @@ describe('verifyDeclaration on an Ed25519 proof', () => {
       publicKey: key.publicKey,
       did,
     });
+  });
+});
+
+// The gateway binds the presentation's holder to the signer of the request it carries, so an
+// ed25519 holder must sign both with the same key.
+describe('signDeclaration with an ed25519 signer', () => {
+  const key = nacl.sign.keyPair.fromSeed(
+    Buffer.from(ethers.id('declaration test ed25519 holder').slice(2), 'hex'),
+  );
+  const ed25519Signer = ed25519SignerFromSecretKey(key.secretKey);
+  const SOLANA = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+  const solanaAccount = bs58.encode(key.publicKey);
+  const solanaMethod = verificationMethodForAccount(SOLANA, solanaAccount);
+
+  /** The request with its source on `chainId`, paid from `account`. */
+  function requestOn(chainId: string, account: string): PaymentRequest {
+    const base = request();
+    return {
+      ...base,
+      source: {
+        account,
+        asset_identifier: `${chainId}/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`,
+      },
+    } as PaymentRequest;
+  }
+  const solanaRequest = () => requestOn(SOLANA, solanaAccount);
+  const stellarAccount = Address.account(key.publicKey).toString();
+
+  it.each([
+    ['Solana', SOLANA, solanaAccount],
+    ['Stellar', 'stellar:pubnet', stellarAccount],
+  ])(
+    'a %s holder signs the request and its envelope as one identity',
+    async (_l, chainId, account) => {
+      const holder = didForAccount(chainId, account);
+      const verificationMethod = verificationMethodForAccount(chainId, account);
+
+      const signed = await signDeclaration(requestOn(chainId, account), ed25519Signer, {
+        verificationMethod,
+      });
+      const { signer: inner } = await verifyDeclaration(signed);
+      const challenge = await computeRequestHash(signed);
+      const envelope = await buildEnvelope({
+        holderVCs: [atumIdCredentialFor(holder)],
+        signer: ed25519Signer,
+        holder,
+        verificationMethod,
+        challenge,
+        domain: ENVELOPE_DOMAIN,
+      });
+
+      expect(inner).toEqual({
+        kind: 'self-asserted-ed25519',
+        publicKey: key.publicKey,
+        did: holder,
+      });
+      await expect(
+        verifyRequestPresentation(envelope, { holder: inner.did, challenge }),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it('signs through a signer as the secret key does', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded as declaration-signing.ts loads it
+    const ldSigning = require('@atum-labs/payment-request-ld-signing');
+    const opts = { verificationMethod: solanaMethod, created: CREATED };
+    expect(await signDeclaration(solanaRequest(), ed25519Signer, opts)).toEqual(
+      await ldSigning.signPaymentRequestEd25519(solanaRequest(), key.secretKey, opts),
+    );
+  });
+
+  it.each([
+    ['no fragment', `did:pkh:${SOLANA}:${solanaAccount}`],
+    ['another well-formed fragment', `did:pkh:${SOLANA}:${solanaAccount}#key-1`],
+    ['an upper-case namespace', `did:pkh:SOLANA:${SOLANA.split(':')[1]}:${solanaAccount}`],
+    ['an empty fragment', `did:pkh:${SOLANA}:${solanaAccount}#`],
+  ])(
+    'accepts a verificationMethod with %s, as the verifier does',
+    async (_label, verificationMethod) => {
+      const signed = await signDeclaration(solanaRequest(), ed25519Signer, { verificationMethod });
+      await expect(verifyDeclaration(signed)).resolves.toBeDefined();
+    },
+  );
+
+  it.each([
+    [
+      'the verificationMethod',
+      () => solanaRequest(),
+      `did:pkh:${SOLANA.toLowerCase()}:${solanaAccount}`,
+    ],
+    ['the source', () => requestOn(SOLANA.toUpperCase(), solanaAccount), solanaMethod],
+  ])(
+    'accepts a source chain spelled in another case in %s, as the verifier does',
+    async (_label, req, verificationMethod) => {
+      const signed = await signDeclaration(req(), ed25519Signer, { verificationMethod });
+      await expect(verifyDeclaration(signed)).resolves.toBeDefined();
+    },
+  );
+
+  it('accepts an upper-case DID:PKH and STELLAR, as the verifier does', async () => {
+    const signed = await signDeclaration(
+      requestOn('stellar:pubnet', stellarAccount),
+      ed25519Signer,
+      {
+        verificationMethod: `DID:PKH:STELLAR:pubnet:${stellarAccount}`,
+      },
+    );
+    await expect(verifyDeclaration(signed)).resolves.toBeDefined();
+  });
+
+  const shape = /^signDeclaration: an ed25519 verificationMethod is a Solana or Stellar did:pkh/;
+  it.each<[string, () => Promise<unknown>, RegExp]>([
+    [
+      'an ed25519 signer without verificationMethod',
+      () => signDeclaration(solanaRequest(), ed25519Signer),
+      /^signDeclaration: an ed25519 signer needs verificationMethod/,
+    ],
+    [
+      'an ed25519 signer for an EVM verificationMethod',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: verificationMethodForAccount('eip155:1', wallet.address),
+        }),
+      /^signDeclaration: .*secp256k1 key, but the signer is ed25519/,
+    ],
+    [
+      'an ed25519 signer for a Tron verificationMethod',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: verificationMethodForAccount(
+            'tron:shasta',
+            'TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
+          ),
+        }),
+      /^signDeclaration: .*secp256k1 key, but the signer is ed25519/,
+    ],
+    [
+      'an ed25519 signer for an upper-case EIP155 verificationMethod',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: `did:pkh:EIP155:1:${wallet.address}#blockchainAccountId`,
+        }),
+      /^signDeclaration: .*secp256k1 key, but the signer is ed25519/,
+    ],
+    [
+      'a malformed verificationMethod',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: `${solanaMethod.split('#')[0]}#a b`,
+        }),
+      shape,
+    ],
+    [
+      'a verificationMethod on another network than the source',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          verificationMethod: verificationMethodForAccount('solana:devnet', solanaAccount),
+        }),
+      /^signDeclaration: verificationMethod names solana:devnet, but the request's source chain is solana:EtWT/,
+    ],
+    [
+      'a Stellar verificationMethod on another network than the source',
+      () =>
+        signDeclaration(requestOn('stellar:pubnet', stellarAccount), ed25519Signer, {
+          verificationMethod: verificationMethodForAccount('stellar:testnet', stellarAccount),
+        }),
+      /^signDeclaration: verificationMethod names stellar:testnet, but the request's source chain is stellar:pubnet/,
+    ],
+    [
+      'chainId with an ed25519 signer',
+      () =>
+        signDeclaration(solanaRequest(), ed25519Signer, {
+          chainId: 1,
+          verificationMethod: solanaMethod,
+        }),
+      /^signDeclaration: chainId is for a secp256k1 signer/,
+    ],
+    [
+      'an EVM verificationMethod with a secp256k1 signer',
+      () =>
+        signDeclaration(request(), signer, {
+          verificationMethod: verificationMethodForAccount('eip155:1', wallet.address),
+        }),
+      /^signDeclaration: a secp256k1 signer's verificationMethod names a Tron account/,
+    ],
+  ])('refuses %s', async (_label, sign, message) => {
+    await expect(sign()).rejects.toThrow(message);
+  });
+});
+
+describe('signDeclaration for a Tron account', () => {
+  const TRON = 'tron:shasta';
+  const tronAccount = tronBase58(wallet.address);
+  const tronMethod = verificationMethodForAccount(TRON, tronAccount);
+  const tronRequest = (chainId = TRON, account = tronAccount): PaymentRequest =>
+    ({
+      ...request(),
+      source: { account, asset_identifier: `${chainId}/trc20:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` },
+    }) as PaymentRequest;
+
+  it('names the Tron account, and verifies as the key it recovers', async () => {
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: tronMethod,
+      created: CREATED,
+    });
+    expect(signed.proof.type).toBe('EcdsaSecp256k1RecoverySignature2020');
+    expect(signed.proof.verificationMethod).toBe(tronMethod);
+    await expect(verifyDeclaration(signed)).resolves.toEqual({
+      cryptosuite: 'EcdsaSecp256k1RecoverySignature2020',
+      signer: {
+        kind: 'recovered-secp256k1',
+        address: wallet.address.toLowerCase(),
+        did: `did:pkh:${TRON}:${tronAccount}`,
+      },
+    });
+  });
+
+  // The verifiers read a did:pkh prefix in any case, so a method written did:pkh:TRON signs and
+  // verifies as the same account.
+  it('takes a Tron verificationMethod whose prefix is written in another case', async () => {
+    const method = tronMethod.replace('did:pkh:tron:', 'did:pkh:TRON:');
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: method,
+      created: CREATED,
+    });
+    expect(signed.proof.verificationMethod).toBe(method);
+    await expect(verifyDeclaration(signed)).resolves.toMatchObject({
+      signer: { address: wallet.address.toLowerCase() },
+    });
+  });
+
+  it('refuses a document whose Tron account was changed after signing', async () => {
+    const signed = await signDeclaration(tronRequest(), signer, {
+      verificationMethod: tronMethod,
+      created: CREATED,
+    });
+    const other = tronBase58(new ethers.Wallet(ethers.id('another tron key')).address);
+    await expect(
+      verifyDeclaration({
+        ...signed,
+        proof: { ...signed.proof, verificationMethod: verificationMethodForAccount(TRON, other) },
+      }),
+    ).rejects.toThrow(/has been altered since it was signed/);
+  });
+
+  it.each<[string, () => Promise<unknown>, RegExp]>([
+    [
+      'a Tron account that is not the signer',
+      () =>
+        signDeclaration(tronRequest(), signer, {
+          verificationMethod: verificationMethodForAccount(
+            TRON,
+            tronBase58(new ethers.Wallet(ethers.id('another tron key')).address),
+          ),
+        }),
+      /does not name the signer's account/,
+    ],
+    [
+      'the Tron account written as a hex address',
+      () =>
+        signDeclaration(tronRequest(), signer, {
+          verificationMethod: verificationMethodForAccount(TRON, wallet.address),
+        }),
+      /does not name the signer's account/,
+    ],
+    [
+      'chainId beside a Tron verificationMethod',
+      () => signDeclaration(tronRequest(), signer, { chainId: 1, verificationMethod: tronMethod }),
+      /^signDeclaration: chainId names an EVM account/,
+    ],
+    [
+      'a Tron verificationMethod on another network than the source',
+      () =>
+        signDeclaration(tronRequest('tron:mainnet'), signer, { verificationMethod: tronMethod }),
+      /^signDeclaration: verificationMethod names tron:shasta, but the request's source chain is tron:mainnet/,
+    ],
+  ])('refuses %s', async (_label, sign, message) => {
+    await expect(sign()).rejects.toThrow(message);
   });
 });

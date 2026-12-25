@@ -8,7 +8,8 @@ import {
   PublicKey,
   SystemProgram,
   createDelegate,
-  createEd25519Instruction,
+  depositSigIx,
+  releaseSigIx,
   createPaymentId,
   createValidNonce,
   DEPOSIT_AMOUNT,
@@ -25,10 +26,12 @@ import {
   ESCROW_DELEGATE_SEED,
   ensureProtocolInitialized,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   destinationHash,
-  TEST_DESTINATION,
   depositComputeBudgetIx,
+  formSigIx,
+  DEPOSIT_LABEL,
+  RESERVE_LABEL,
 } from "./helpers";
 import {
   createTransferInstruction,
@@ -40,6 +43,8 @@ import {
   VersionedTransaction,
   TransactionMessage,
   AddressLookupTableProgram,
+  ComputeBudgetProgram,
+  PACKET_DATA_SIZE,
 } from "@solana/web3.js";
 
 describe("3. Deposit Lifecycle", () => {
@@ -119,7 +124,7 @@ describe("3. Deposit Lifecycle", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -149,16 +154,15 @@ describe("3. Deposit Lifecycle", () => {
     await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -242,7 +246,7 @@ describe("3. Deposit Lifecycle", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -269,16 +273,15 @@ describe("3. Deposit Lifecycle", () => {
     await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(depositHash)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -310,7 +313,7 @@ describe("3. Deposit Lifecycle", () => {
     );
   });
 
-  it("3.3. Should execute atomic Deposit + Reserve + Release (Multi-Instruction TX with ALT)", async () => {
+  it("3.3. Should fit and execute an all-v0 atomic deposit and reserve", async () => {
     // This test demonstrates using Address Lookup Tables (ALTs) to compress
     // a large multi-instruction transaction that would otherwise exceed the
     // 1232 byte transaction size limit
@@ -338,17 +341,17 @@ describe("3. Deposit Lifecycle", () => {
     const reserveMessage = await createMessage("reserve", [
       recipientKp.publicKey.toBuffer(),
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
       DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
     const releaseMessage = await createMessage("release", [
       depositMessage,
-      DEFAULT_QUOTE_HASH,
+      quoteHashFor(depositMessage),
     ]);
 
-    const depositSig = createEd25519Instruction(delegateSigner, depositMessage);
-    const reserveSig = createEd25519Instruction(reserver, reserveMessage);
-    const releaseSig = createEd25519Instruction(releaser, releaseMessage);
+    const depositSig = formSigIx(delegateSigner, DEPOSIT_LABEL, depositMessage, "v0");
+    const reserveSig = formSigIx(reserver, RESERVE_LABEL, reserveMessage, "v0");
+    const releaseSig = releaseSigIx(releaser, releaseMessage);
 
     // Get PDAs
     const [deposit] = PublicKey.findProgramAddressSync(
@@ -364,6 +367,15 @@ describe("3. Deposit Lifecycle", () => {
       escrowProgram.programId
     );
     const escrowAta = await getAssociatedTokenAddress(mint, deposit, true);
+    // The deposit does not exist yet, so the client cannot derive the lock from it.
+    const [quoteLock] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quote_lock"),
+        reserver.publicKey.toBuffer(),
+        quoteHashFor(depositMessage),
+      ],
+      escrowProgram.programId
+    );
 
     // Get pre-balances and create recipient ATA
     const depositorAtaBefore = await getAccount(
@@ -383,16 +395,15 @@ describe("3. Deposit Lifecycle", () => {
     const depositIx = await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         depositNonce,
         depositIssuedAt,
-        depositDeadline,
-        Array.from(depositMessage)
+        depositDeadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket: depositReplay,
@@ -411,10 +422,13 @@ describe("3. Deposit Lifecycle", () => {
       .instruction();
 
     const reserveIx = await escrowProgram.methods
-      .reserve(recipientKp.publicKey, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipientKp.publicKey, Array.from(quoteHashFor(depositMessage)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit,
         protocolConfig,
+        quoteLock,
+        payer: payer.publicKey,
+        systemProgram: SystemProgram.programId,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .instruction();
@@ -449,28 +463,17 @@ describe("3. Deposit Lifecycle", () => {
         recentSlot: slot,
       });
 
-    // Collect all addresses that appear in multiple instructions
+    // Same stable addresses used by provisioning, including both role keys.
     const addressesToCompress = [
       mint,
       TOKEN_PROGRAM_ID,
       ASSOCIATED_TOKEN_PROGRAM_ID,
       SystemProgram.programId,
       anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
-      delegate,
-      depositor.publicKey,
-      reserver.publicKey,
-      releaser.publicKey,
-      payer.publicKey,
-      deposit,
-      depositReplay,
-      authorityAta,
-      escrowAta,
-      recipientAta,
-      recipientKp.publicKey,
       protocolConfig,
       mintFeeConfig,
-      treasurerKeypair.publicKey,
-      treasuryAta,
+      reserver.publicKey,
+      releaser.publicKey,
     ];
 
     const extendLutIx = AddressLookupTableProgram.extendLookupTable({
@@ -504,28 +507,39 @@ describe("3. Deposit Lifecycle", () => {
       payerKey: payer.publicKey,
       recentBlockhash: blockhash.blockhash,
       instructions: [
+        depositComputeBudgetIx(),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000 }),
         depositSig,
         depositIx,
         reserveSig,
         reserveIx,
-        releaseSig,
-        releaseIx,
       ],
     }).compileToV0Message([lutAccount.value]); // Use the lookup table here
 
     const versionedTx = new VersionedTransaction(messageV0);
     versionedTx.sign([payer]);
+    const packetSize = versionedTx.serialize().length;
+    expect(PACKET_DATA_SIZE - packetSize).to.be.at.least(32);
 
     // Send and confirm the transaction
     const signature = await provider.connection.sendTransaction(versionedTx);
-    await provider.connection.confirmTransaction({
+    const result = await provider.connection.confirmTransaction({
       signature,
       blockhash: blockhash.blockhash,
       lastValidBlockHeight: blockhash.lastValidBlockHeight,
     });
 
-    // Verify deposit was created, reserved, and released atomically
-    // The deposit account should be closed after release
+    expect(result.value.err).to.be.null;
+    const reserved = await escrowProgram.account.depositInfo.fetch(deposit);
+    expect(reserved.recipient?.equals(recipientKp.publicKey)).to.equal(true);
+    expect(await provider.connection.getAccountInfo(quoteLock)).not.to.be.null;
+
+    await sendAndConfirmTransaction(
+      provider.connection,
+      new Transaction().add(releaseSig, releaseIx),
+      [payer]
+    );
+    // The deposit account should be closed after release.
     try {
       await escrowProgram.account.depositInfo.fetch(deposit);
       expect.fail("Deposit account should have been closed");
@@ -619,7 +633,7 @@ describe("3. Deposit Lifecycle", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -642,16 +656,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: expiredDelegate,
           authority: expiredDelegateAuthority.publicKey,
           replayBucket,
@@ -707,7 +720,7 @@ describe("3. Deposit Lifecycle", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -730,16 +743,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: lowCapacityDelegate,
           authority: lowCapacityDelegateAuthority.publicKey,
           replayBucket,
@@ -787,7 +799,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -810,16 +822,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           largeAmount,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -864,7 +875,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(invalidSigner, message);
+    const ed25519Instruction = depositSigIx(invalidSigner, message);
 
     const [deposit] = PublicKey.findProgramAddressSync(
       [DEPOSIT_SEED, message],
@@ -884,16 +895,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -938,7 +948,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -960,16 +970,15 @@ describe("3. Deposit Lifecycle", () => {
     await escrowProgram.methods
       .deposit(
         Array.from(paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        reserver.publicKey,
-        releaser.publicKey,
         nonce,
         issuedAt,
-        deadline,
-        Array.from(message)
+        deadline
       )
       .accountsPartial({
+        reserver: reserver.publicKey,
+        releaser: releaser.publicKey,
         escrowDelegate: delegate,
         authority: depositor.publicKey,
         replayBucket,
@@ -994,16 +1003,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -1051,7 +1059,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -1078,16 +1086,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -1134,7 +1141,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -1157,16 +1164,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -1210,7 +1216,7 @@ describe("3. Deposit Lifecycle", () => {
       deadline.toBuffer("le", 8),
     ]);
 
-    const ed25519Instruction = createEd25519Instruction(
+    const ed25519Instruction = depositSigIx(
       delegateSigner,
       message
     );
@@ -1233,16 +1239,15 @@ describe("3. Deposit Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           DEPOSIT_AMOUNT,
-          reserver.publicKey,
-          releaser.publicKey,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(message)
+          deadline
         )
         .accountsPartial({
+          reserver: reserver.publicKey,
+          releaser: releaser.publicKey,
           escrowDelegate: delegate,
           authority: depositor.publicKey,
           replayBucket,
@@ -1264,6 +1269,166 @@ describe("3. Deposit Lifecycle", () => {
       expect.fail("Should have failed with DeadlineTooFarInFuture error");
     } catch (err: any) {
       expect(err.error.errorCode.code).to.equal("DeadlineTooFarInFuture");
+    }
+  });
+
+  for (const [label, emptyDestinationHash] of [
+    ["a zero destination hash", async () => Buffer.alloc(32)],
+    ["keccak256 of an empty destination", () => destinationHash("")],
+  ] as const) {
+    it(`3.12. Should fail a deposit with ${label}`, async () => {
+      const paymentId = createPaymentId();
+      const nonce = createValidNonce();
+      const issuedAt = new anchor.BN(Math.floor(Date.now() / 1000) - 5);
+      const deadline = new anchor.BN(issuedAt.toNumber() + 60);
+      const emptyHash = await emptyDestinationHash();
+
+      const message = await createMessage("deposit", [
+        paymentId,
+        emptyHash,
+        depositor.publicKey.toBuffer(),
+        mint.toBuffer(),
+        DEPOSIT_AMOUNT.toBuffer("le", 8),
+        reserver.publicKey.toBuffer(),
+        releaser.publicKey.toBuffer(),
+        nonce.toBuffer("le", 8),
+        issuedAt.toBuffer("le", 8),
+        deadline.toBuffer("le", 8),
+      ]);
+
+      const ed25519Instruction = depositSigIx(delegateSigner, message);
+
+      const [deposit] = PublicKey.findProgramAddressSync(
+        [DEPOSIT_SEED, message],
+        escrowProgram.programId
+      );
+      const [replayBucket] = PublicKey.findProgramAddressSync(
+        [
+          REPLAY_SEED,
+          depositor.publicKey.toBuffer(),
+          nonce.toBuffer("le", 8).slice(4),
+        ],
+        escrowProgram.programId
+      );
+      const escrowAta = await getAssociatedTokenAddress(mint, deposit, true);
+
+      try {
+        await escrowProgram.methods
+          .deposit(
+            Array.from(paymentId),
+            Array.from(emptyHash),
+            DEPOSIT_AMOUNT,
+            nonce,
+            issuedAt,
+            deadline
+          )
+          .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
+            escrowDelegate: delegate,
+            authority: depositor.publicKey,
+            replayBucket,
+            authorityAta,
+            deposit,
+            escrowAta,
+            mint,
+            protocolConfig,
+            mintFeeConfig,
+            payer: payer.publicKey,
+            tokenProgram: TOKEN_PROGRAM_ID,
+            associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+            systemProgram: SystemProgram.programId,
+            instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          })
+          .preInstructions([depositComputeBudgetIx(), ed25519Instruction])
+          .signers([payer])
+          .rpc();
+        expect.fail("Should have failed with DestinationEmpty error");
+      } catch (err: any) {
+        expect(err.error.errorCode.code).to.equal("DestinationEmpty");
+      }
+    });
+  }
+
+  it("3.13. Should refuse a deposit whose destination hash differs from the signed one", async () => {
+    const paymentId = createPaymentId();
+    const nonce = createValidNonce();
+    const issuedAt = new anchor.BN(Math.floor(Date.now() / 1000) - 5);
+    const deadline = new anchor.BN(issuedAt.toNumber() + 60);
+    const signedDestinationHash = await destinationHash();
+    const otherDestinationHash = await destinationHash(
+      "eip155:1/erc20:0x01@0x02"
+    );
+    const messageFor = (destHash: Buffer) =>
+      createMessage("deposit", [
+        paymentId,
+        destHash,
+        depositor.publicKey.toBuffer(),
+        mint.toBuffer(),
+        DEPOSIT_AMOUNT.toBuffer("le", 8),
+        reserver.publicKey.toBuffer(),
+        releaser.publicKey.toBuffer(),
+        nonce.toBuffer("le", 8),
+        issuedAt.toBuffer("le", 8),
+        deadline.toBuffer("le", 8),
+      ]);
+    const signedMessage = await messageFor(signedDestinationHash);
+    const otherMessage = await messageFor(otherDestinationHash);
+    const ed25519Instruction = depositSigIx(delegateSigner, signedMessage);
+    const [replayBucket] = PublicKey.findProgramAddressSync(
+      [
+        REPLAY_SEED,
+        depositor.publicKey.toBuffer(),
+        nonce.toBuffer("le", 8).slice(4),
+      ],
+      escrowProgram.programId
+    );
+
+    // A changed destination must fail for both the original and the recomputed PDA.
+    for (const [depositHash, expected] of [
+      [signedMessage, "ConstraintSeeds"],
+      [otherMessage, "InvalidMessage"],
+    ] as const) {
+      const [deposit] = PublicKey.findProgramAddressSync(
+        [DEPOSIT_SEED, depositHash],
+        escrowProgram.programId
+      );
+      const escrowAta = await getAssociatedTokenAddress(mint, deposit, true);
+      try {
+        await escrowProgram.methods
+          .deposit(
+            Array.from(paymentId),
+            Array.from(otherDestinationHash),
+            DEPOSIT_AMOUNT,
+            nonce,
+            issuedAt,
+            deadline
+          )
+          .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
+            escrowDelegate: delegate,
+            authority: depositor.publicKey,
+            replayBucket,
+            authorityAta,
+            deposit,
+            escrowAta,
+            mint,
+            protocolConfig,
+            mintFeeConfig,
+            payer: payer.publicKey,
+            tokenProgram: TOKEN_PROGRAM_ID,
+            associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+            systemProgram: SystemProgram.programId,
+            instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
+          })
+          .preInstructions([depositComputeBudgetIx(), ed25519Instruction])
+          .signers([payer])
+          .rpc();
+        expect.fail(`Should have failed with ${expected} error`);
+      } catch (err: any) {
+        expect(err.error?.errorCode?.code, String(err)).to.equal(expected);
+      }
     }
   });
 });

@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/xeipuuv/gojsonschema"
+
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/schemaguard"
 )
 
 // schemaJSON is embedded so the validator works when this module is resolved on its own, with no surrounding repository on disk.
@@ -35,16 +37,26 @@ func getValidator() (*gojsonschema.Schema, error) {
 // Validate validates raw JSON data against the AuthorizationResponse JSON Schema.
 // Returns nil if valid, or a formatted error describing validation failures.
 //
+// A document holding a number outside the form schemaguard.RefuseUnreadableNumbers accepts is
+// refused before the schema runs, and a failure inside the schema library is returned as
+// schemaguard.ErrValidationAborted rather than escaping as a panic.
+//
 // This function is thread-safe and uses lazy loading - the schema is loaded once
 // on first call and cached for the lifetime of the process.
 func Validate(jsonData []byte) error {
+	if err := schemaguard.RefuseUnreadableNumbers(jsonData); err != nil {
+		return fmt.Errorf("validation error: %w", err)
+	}
 	validator, err := getValidator()
 	if err != nil {
 		return err
 	}
 
-	documentLoader := gojsonschema.NewBytesLoader(jsonData)
-	result, err := validator.Validate(documentLoader)
+	var result *gojsonschema.Result
+	err = schemaguard.Contain(func() (err error) {
+		result, err = validator.Validate(gojsonschema.NewBytesLoader(jsonData))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("schema validation failed: %w", err)
 	}

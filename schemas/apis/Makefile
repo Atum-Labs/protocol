@@ -1,4 +1,4 @@
-.PHONY: all generate build lint clean install-tools check-tools generate-veri-fill build-veri-fill-ts build-error-ts lint-veri-fill generate-payment-gateway init-payment-gateway-go-module deps generate-go-bindings generate-error mirror-error-catalog check-error-catalog generate-decline mirror-decline-catalog check-decline-catalog test-error-go test-error-ts test-veri-fill-go test-veri-fill-ts generate-wallet-orch generate-wallet-orch-ts-client generate-x402 generate-x402-go
+.PHONY: all generate build lint clean install-tools check-tools generate-veri-fill build-veri-fill-ts build-error-ts lint-veri-fill generate-payment-gateway init-payment-gateway-go-module deps generate-go-bindings generate-error mirror-error-catalog check-error-catalog generate-decline mirror-decline-catalog check-decline-catalog test-error-go test-error-ts test-veri-fill-go test-veri-fill-ts generate-wallet-orch generate-wallet-orch-ts-client generate-x402 generate-x402-go generate-x402-facilitator-ts
 
 .PHONY: init-veri-fill-go-module init-counterparty-gateway-registration-go-module init-counterparty-gateway-webhook-go-module init-x402-go-module init-auth-go-module pin-auth-go-module init-fulfillment-confirmation-go-module
 
@@ -530,7 +530,13 @@ init-x402-go-module:
 			'' \
 			'toolchain go1.24.11' \
 			'' \
-			'require github.com/go-viper/mapstructure/v2 v2.5.0' \
+			'require (' \
+			'	github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go v0.2.0' \
+			'	github.com/go-viper/mapstructure/v2 v2.5.0' \
+			'	github.com/xeipuuv/gojsonschema v1.2.0' \
+			')' \
+			'' \
+			'replace github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go => ../../../../../declarations/PaymentRequest/v1/bindings/go' \
 			> x402/v1/bindings/go/go.mod; \
 	fi
 
@@ -541,6 +547,16 @@ generate-x402-go: init-x402-go-module
 	@cd x402/v1 && go-jsonschema -p extra -o bindings/go/extra/types.go extra/schema.json
 	@cd x402/v1 && go-jsonschema -p payload -o bindings/go/payload/types.go payload/schema.json
 	@cd x402/v1 && go-jsonschema -p request --schema-root-type=file://apis/x402/v1/request/schema.json=AtumEscrowRequest -o bindings/go/request/types.go request/schema.json
+	@# Each validator embeds its schema, and go:embed cannot reach outside the package directory.
+	@cp x402/v1/extra/schema.json x402/v1/bindings/go/extra/schema.json
+	@cp x402/v1/payload/schema.json x402/v1/bindings/go/payload/schema.json
+	@cp x402/v1/request/schema.json x402/v1/bindings/go/request/schema.json
+	@# request references the extra schema; the request validator registers this copy instead of reading a file.
+	@cp x402/v1/extra/schema.json x402/v1/bindings/go/request/extra.schema.json
+	@# The validators' tests start from each example; copied so the module tests on its own.
+	@cp x402/v1/extra/example.json x402/v1/bindings/go/extra/testdata/base.json
+	@cp x402/v1/payload/example.json x402/v1/bindings/go/payload/testdata/base.json
+	@cp x402/v1/request/example.json x402/v1/bindings/go/request/testdata/base.json
 	@cd x402/v1/bindings/go && go mod tidy
 
 # Generate x402 atum-escrow scheme bindings. The scheme's Go + TypeScript types (extra +
@@ -558,9 +574,15 @@ generate-x402:
 	@# request $ref's ../extra/schema.json; json2ts resolves $ref relative to CWD, so run from request/
 	@cd x402/v1/request && pnpm exec json2ts schema.json > ../bindings/typescript/src/request.ts
 	@# Facilitator OpenAPI types (separate generator; not part of the scheme package)
+	@$(MAKE) generate-x402-facilitator-ts
+	@echo "✅ x402 bindings generated"
+
+# Facilitator OpenAPI types alone. Its own target so the top-level generate-ts-bindings,
+# whose drift guard CI runs, regenerates exactly what generate-x402 does without needing
+# the Go toolchain the scheme bindings use.
+generate-x402-facilitator-ts:
 	@mkdir -p x402/v1/facilitator/bindings/typescript/src
 	@cd x402/v1/facilitator && pnpm exec openapi-typescript openapi.yaml -o bindings/typescript/src/types.ts
-	@echo "✅ x402 bindings generated"
 
 # Build TypeScript packages
 build: build-veri-fill-ts build-fulfillment-confirmation-ts build-error-ts

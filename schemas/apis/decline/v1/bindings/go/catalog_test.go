@@ -274,12 +274,17 @@ func TestAwardWindowTooShortNamesTheHoldAndAsksForALaterFulfillmentDeadline(t *t
 	}
 }
 
-// Each token transfer restriction gets its own public code with the retry advice its fix needs: a
-// paused asset clears when the issuer resumes, a restricted destination needs a changed request.
-func TestTokenRestrictionReasonsProjectToTheirOwnCodes(t *testing.T) {
-	for _, tc := range []struct{ code, retry, slug, advice string }{
-		{"ASSET_PAUSED", "RETRY_AFTER_DELAY", "#asset-paused", "once the issuer resumes"},
-		{"DESTINATION_ACCOUNT_RESTRICTED", "NOT_RETRYABLE_FIX_REQUEST", "#destination-account-restricted", "destination account that can receive"},
+// Each newer reason gets its own public code with the retry advice its fix needs: a paused asset
+// clears when the issuer resumes, a restricted destination and a source amount below the escrow
+// fee minimum need a changed request.
+func TestNewerReasonsProjectToTheirOwnCodes(t *testing.T) {
+	for _, tc := range []struct {
+		code, retry, slug string
+		advice            []string
+	}{
+		{"ASSET_PAUSED", "RETRY_AFTER_DELAY", "#asset-paused", []string{"once the issuer resumes"}},
+		{"DESTINATION_ACCOUNT_RESTRICTED", "NOT_RETRYABLE_FIX_REQUEST", "#destination-account-restricted", []string{"destination account that can receive"}},
+		{"SOURCE_AMOUNT_BELOW_FEE_MINIMUM", "NOT_RETRYABLE_FIX_REQUEST", "#source-amount-below-fee-minimum", []string{"escrow fee", "max_source_amount", "min_source_amount"}},
 	} {
 		got := ReasonFor(tc.code)
 		if got.Code != tc.code {
@@ -292,8 +297,33 @@ func TestTokenRestrictionReasonsProjectToTheirOwnCodes(t *testing.T) {
 			t.Errorf("%s: DocsUrl = %q, want a link ending in %s", tc.code, got.DocsUrl, tc.slug)
 		}
 		// The payer only sees this message, so it says what to do next.
-		if !strings.Contains(got.Message, tc.advice) {
-			t.Errorf("%s: Message = %q, want it to advise %q", tc.code, got.Message, tc.advice)
+		for _, want := range tc.advice {
+			if !strings.Contains(got.Message, want) {
+				t.Errorf("%s: Message = %q, want it to advise %q", tc.code, got.Message, want)
+			}
 		}
+	}
+}
+
+// A settler that serves a fixed set of payers declines every other payer by design. That decline
+// gets its own public code: under HOOK_DECLINED the payer was told to contact support for a choice
+// that is nobody's fault, and the message names no one, neither the settler nor its payers.
+func TestPayerNotServedProjectsToItsOwnCodeNotToSupport(t *testing.T) {
+	got := ReasonFor("PAYER_NOT_SERVED")
+	if got.Code != "PAYER_NOT_SERVED" {
+		t.Errorf("Code = %q, want its own public code", got.Code)
+	}
+	if got.RetryClassification != "NOT_RETRYABLE_FIX_REQUEST" {
+		t.Errorf("RetryClassification = %q, want NOT_RETRYABLE_FIX_REQUEST", got.RetryClassification)
+	}
+	if !strings.HasSuffix(got.DocsUrl, "#payer-not-served") {
+		t.Errorf("DocsUrl = %q, want a link ending in #payer-not-served", got.DocsUrl)
+	}
+	if !strings.Contains(got.Message, "fixed set of payers") {
+		t.Errorf("Message = %q, want it to say the settler quotes for a fixed set of payers", got.Message)
+	}
+	hook := ReasonFor("HOOK_DECLINED")
+	if got.Code == hook.Code || got.RetryClassification == hook.RetryClassification {
+		t.Errorf("projects like HOOK_DECLINED (%s, %s), which tells the payer to contact support", hook.Code, hook.RetryClassification)
 	}
 }

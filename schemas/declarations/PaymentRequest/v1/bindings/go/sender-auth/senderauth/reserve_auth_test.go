@@ -7,6 +7,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -107,6 +108,83 @@ func TestReserveAuthVectorsCoverEveryFieldPerChain(t *testing.T) {
 	}
 	assert.Equal(t, ReserveReasonMessageMismatch, names["solana-message-for-another-settler"])
 	assert.Equal(t, ReserveReasonSignerMismatch, names["solana-signed-by-another-key"])
+	for field, reason := range map[string]ReserveAuthReason{
+		"depositId": ReserveReasonDepositIDMismatch, "quoteHash": ReserveReasonQuoteHashMismatch,
+		"settler": ReserveReasonSettlerMismatch, "sourceAmount": ReserveReasonSourceAmountMismatch,
+	} {
+		assert.Equal(t, reason, names["stellar-record-"+field+"-tampered"], "stellar %s record", field)
+		assert.Equal(t, reason, names["stellar-expected-"+field+"-differs"], "stellar %s expected", field)
+	}
+	assert.Equal(t, ReserveReasonMessageMismatch, names["stellar-message-for-another-settler"])
+	assert.Equal(t, ReserveReasonSignerMismatch, names["stellar-signed-by-another-key"])
+	// The rows that hold the off-chain check to the escrow's strict ed25519 rule, its key and amount bounds,
+	// and a C... reserver to a refusal of the signature that the verifier's own values come before.
+	for name, reason := range map[string]ReserveAuthReason{
+		"stellar-non-canonical-s":                        ReserveReasonSignerMismatch,
+		"stellar-small-order-reserver":                   ReserveReasonSignerMismatch,
+		"stellar-small-order-r":                          ReserveReasonSignerMismatch,
+		"stellar-reserver-contract-rejected":             ReserveReasonContractSignatureRejected,
+		"stellar-reserver-contract-message-mismatch":     ReserveReasonMessageMismatch,
+		"stellar-reserver-contract-prehash-mismatch":     ReserveReasonSourceAmountMismatch,
+		"stellar-reserver-contract-short-signature":      ReserveReasonContractSignatureRejected,
+		"stellar-reserver-contract-amount-misconfigured": ReserveReasonVerifierMisconfigured,
+		"stellar-reserver-zero-contract-misconfigured":   ReserveReasonVerifierMisconfigured,
+		"stellar-source-amount-i128-max-verified":        ReserveReasonVerified,
+		"stellar-source-amount-over-i128-misconfigured":  ReserveReasonVerifierMisconfigured,
+		"stellar-pubnet-verified":                        ReserveReasonVerified,
+		"stellar-reserver-lowercase-misconfigured":       ReserveReasonVerifierMisconfigured,
+		"stellar-settler-bad-checksum-misconfigured":     ReserveReasonVerifierMisconfigured,
+		"stellar-record-amount-leading-zero":             ReserveReasonSourceAmountMismatch,
+	} {
+		assert.Equal(t, reason, names[name], name)
+	}
+}
+
+// Each verified Stellar row signs one of the contract's reserve cases, which the Rust, Go and TS
+// encoders pin. Mirrors the TS "anchors the verified Stellar vectors to the contract's reserve cases".
+func TestReserveAuthStellarAnchorsAreTheContractVectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "..", "..", "contracts", "stellar", "conformance", "vectors.json"))
+	require.NoError(t, err)
+	type contractCase struct {
+		Name       string            `json:"name"`
+		Network    string            `json:"network"`
+		ContractID string            `json:"contractId"`
+		Input      map[string]string `json:"input"`
+		Digest     string            `json:"digest"`
+	}
+	var fixture struct {
+		Cases []contractCase `json:"cases"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+	networks := map[string]string{"testnet": "stellar:testnet", "public": "stellar:pubnet"}
+	vectors := readReserveAuthVectors(t).Vectors
+	rows := map[string]int{}
+	for i, c := range vectors {
+		rows[c.Name] = i
+	}
+	for row, name := range map[string]string{
+		"stellar-verified":                        "reserve/base",
+		"stellar-contract-settler-verified":       "reserve/settler-is-contract",
+		"stellar-source-amount-i128-max-verified": "reserve/max-source-amount-i128",
+		"stellar-pubnet-verified":                 "reserve/change-network",
+	} {
+		t.Run(row, func(t *testing.T) {
+			i := slices.IndexFunc(fixture.Cases, func(c contractCase) bool { return c.Name == name })
+			require.GreaterOrEqual(t, i, 0, "%s is not in the contract fixture", name)
+			anchor := fixture.Cases[i]
+			j, ok := rows[row]
+			require.True(t, ok, "%s is not in the fixture", row)
+			require.Contains(t, networks, anchor.Network)
+			e := vectors[j].Input.Expected
+			assert.Equal(t, "0x"+anchor.Digest, vectors[j].Input.Auth.Message)
+			assert.Equal(t, networks[anchor.Network], e.Network)
+			assert.Equal(t, anchor.ContractID, e.EscrowContract)
+			assert.Equal(t, "0x"+anchor.Input["depositId"], e.DepositID)
+			assert.Equal(t, "0x"+anchor.Input["quoteHash"], e.QuoteHash)
+			assert.Equal(t, anchor.Input["settler"], e.Settler)
+			assert.Equal(t, anchor.Input["sourceAmount"], e.SourceAmount)
+		})
+	}
 }
 
 // The Solana vectors sign the frozen V5 reserve anchor that the encoders and the program pin

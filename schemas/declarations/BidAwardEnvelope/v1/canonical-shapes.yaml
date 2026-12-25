@@ -26,6 +26,6 @@ shapes:
     overlay:
       properties:
         challenge:
-          description: "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id) \u2014 the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards."
+          description: "Replay-binding challenge. MUST equal award_hash(payment_id, quote_hash, settler_id), where quote_hash is the awarded quote's quote_id and settler_id its settler_address, each exactly as the quote spells it \u2014 the content-addressed award-decision identifier, recomputed by the settler from the award it received. The same authority key signing a different payment, quote, or settler yields a different award_hash, so a captured envelope cannot be replayed across awards."
         domain:
           description: "Replay-binding domain. MUST equal the verifier's configured NETWORK-WIDE service identifier `did:web:<env>.atum.network` (e.g., did:web:devnet.atum.network). Distinct from FQE's settler-specific domain so a captured envelope can't be misrouted to FQE-shaped verifiers; without it, a staging envelope could be replayed against production."

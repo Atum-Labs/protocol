@@ -56,6 +56,7 @@ uses. Regenerate the ABIs with `make generate-abi` before trusting them after a 
 | `0x8346757c` | `ReleaserCannotBeZeroAddress()` |  | Escrow,IEscrow |
 | `0x858c0a0c` | `MinFeeNotRepresentable(uint80,uint8)` |  | Escrow,ITokenConfig |
 | `0x8ae7025d` | `SettlerCannotBeZeroAddress()` |  | Escrow,IEscrow |
+| `0x8b382b5d` | `QuoteHashAlreadyActive(address,bytes32,bytes32)` | The quote key has already been consumed. The third argument is the deposit that consumed it | Escrow,IEscrow |
 | `0x8baa579f` | `InvalidSignature()` | A TIP-712 reserver or releaser signature did not validate, or a Permit2 signature did not recover. Shared selector, see below | Escrow,IEscrow,SignatureVerification |
 | `0x8dfc202b` | `ExpectedPause()` |  | Escrow,FulfillmentProxy |
 | `0x94403b70` | `TokenNotAllowed(address)` |  | Escrow,ITokenConfig |
@@ -76,6 +77,14 @@ uses. Regenerate the ABIs with `make generate-abi` before trusting them after a 
 | `0xe2918e9f` | `RecipientCannotBeSelf()` |  | Escrow,ITokenConfig |
 | `0xed9a940e` | `MinFeeCannotBeGreaterThanMaxFee()` |  | Escrow,ITokenConfig |
 | `0xfeba82c1` | `CouldNotDisallowToken(address)` |  | Escrow,ITokenConfig |
+
+## One use per reserver and quote hash
+
+`deposit()` and `depositMany()` revert `QuoteHashAlreadyActive(reserver, quoteHash, activeDepositId)`
+if a deposit already consumed the `(reserver, quoteHash)` key. The key is
+`keccak256(abi.encode(reserver, quoteHash))`. Release and refund clear the active deposit without
+clearing the quote key. The error still identifies the deposit that consumed it.
+
 
 ## One error, several conditions
 

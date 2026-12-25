@@ -8,9 +8,10 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
 import bs58 from 'bs58';
+import { x402Facilitator } from '@x402/core/facilitator';
 import type { PaymentPayload, PaymentRequirements } from '@x402/core/types';
 import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from '../server';
-import { buildRequirement } from '../server/test-support';
+import { buildRequirement, pricedBase } from '../server/test-support';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import type { SolanaSigner } from '../chain-adapters';
 import {
@@ -27,6 +28,7 @@ import {
   SETTLEMENT_FAILED,
   SETTLEMENT_NOT_ACCEPTED,
   SETTLEMENT_PENDING,
+  registerAtumEscrowScheme,
   type AtumEscrowFacilitatorConfig,
   type PaymentSubmitter,
   type SettleAt,
@@ -49,7 +51,7 @@ const serverConfig: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -192,7 +194,7 @@ const rejectingSubmitter: PaymentSubmitter = {
 // A gateway that is simply broken. Must NOT be dressed up as a payment outcome.
 const brokenSubmitter: PaymentSubmitter = {
   submit: async () => {
-    throw new Error('payment-gw POST /v1/payments failed: 503 Service Unavailable');
+    throw new Error('payment gateway POST /v1/payments failed: 503 Service Unavailable');
   },
 };
 // A gateway spy that records whether it was asked to submit — used to prove that
@@ -259,16 +261,10 @@ beforeAll(async () => {
     now: () => Date.parse('2026-07-08T12:00:00Z'),
     trust,
   });
-  const priced = await server.parsePrice(atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-  ({ requirement } = await buildRequirement(server, {
-    scheme: 'atum-escrow',
-    network: SOURCE_NETWORK,
-    asset: priced.asset,
-    amount: priced.amount,
-    payTo: '',
-    maxTimeoutSeconds: 60,
-    extra: {},
-  }));
+  ({ requirement } = await buildRequirement(
+    server,
+    await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK),
+  ));
   const result = await client.createPaymentPayload(2, requirement, naming(PURCHASE_ID));
   payload = {
     x402Version: result.x402Version,
@@ -335,6 +331,22 @@ function tamperedPayload(mutate: (pr: Record<string, unknown>) => void): Payment
   mutate(clone.payload.paymentRequest);
   return clone as PaymentPayload;
 }
+
+describe('registerAtumEscrowScheme (facilitator)', () => {
+  it.each([
+    ['every network listed', ['eip155:8453', 'tron:mainnet'], ['eip155:8453', 'tron:mainnet']],
+    ['the eip155 wildcard when none is listed', undefined, ['eip155:*']],
+  ] as const)('advertises %s', (_label, networks, advertised) => {
+    const facilitator = new x402Facilitator();
+    const returned = registerAtumEscrowScheme(
+      facilitator,
+      { submitter: okSubmitter },
+      networks === undefined ? undefined : [...networks],
+    );
+    expect(returned).toBe(facilitator);
+    expect(facilitator.getSupported().kinds.map((kind) => kind.network)).toEqual(advertised);
+  });
+});
 
 describe('AtumEscrowFacilitatorScheme', () => {
   it('advertises no signers (keyless gateway) and the all-families wildcard', () => {
@@ -1019,7 +1031,7 @@ const solanaRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq',
       releaser: 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY',
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
       svmSignatureClusterId: 'localnet',
@@ -1260,7 +1272,7 @@ const tronRequirement: PaymentRequirements = {
       fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
       reserver: TRON_RESERVER,
       releaser: TRON_RELEASER,
-      fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+      fulfillmentVerifierEndpoint: 'https://verifier.example',
       quoteDeadlineSeconds: 20,
       fulfillmentDeadlineSeconds: 300,
     },
@@ -1364,16 +1376,10 @@ describe('AtumEscrowFacilitatorScheme depositRequestHash v2', () => {
       now: () => Date.parse('2026-07-08T12:00:00Z'),
       trust,
     });
-    const priced = await server.parsePrice(atumEscrowPrice(serverConfig), SOURCE_NETWORK);
-    ({ requirement: v2Requirement } = await buildRequirement(server, {
-      scheme: 'atum-escrow',
-      network: SOURCE_NETWORK,
-      asset: priced.asset,
-      amount: priced.amount,
-      payTo: '',
-      maxTimeoutSeconds: 60,
-      extra: {},
-    }));
+    ({ requirement: v2Requirement } = await buildRequirement(
+      server,
+      await pricedBase(server, atumEscrowPrice(serverConfig), SOURCE_NETWORK),
+    ));
     const result = await client.createPaymentPayload(2, v2Requirement, naming(PURCHASE_ID));
     v2Payload = {
       x402Version: result.x402Version,

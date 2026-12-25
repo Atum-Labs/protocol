@@ -12,7 +12,7 @@ import {
   generateFundedKeypair,
   getOrCreateAssociatedTokenAccount,
   getAccount,
-  createEd25519Instruction,
+  depositSigIx,
   createMessage,
   DEPOSIT_SEED,
   TOKEN_PROGRAM_ID,
@@ -23,7 +23,6 @@ import {
   createValidNonce,
   ensureProtocolInitialized,
   destinationHash,
-  TEST_DESTINATION,
   depositComputeBudgetIx,
 } from "./helpers";
 import { Transaction } from "@solana/web3.js";
@@ -518,10 +517,7 @@ describe("2. Delegate Lifecycle", () => {
       ]);
       const depositHash = message;
 
-      const ed25519Instruction = createEd25519Instruction(
-        delegateSigner,
-        message
-      );
+      const ed25519Instruction = depositSigIx(delegateSigner, message);
 
       const [depositPda] = PublicKey.findProgramAddressSync(
         [DEPOSIT_SEED, depositHash],
@@ -548,16 +544,15 @@ describe("2. Delegate Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           amount,
-          reserver,
-          releaser,
           nonce,
           issuedAt,
-          deadline,
-          Array.from(depositHash)
+          deadline
         )
         .accountsPartial({
+          reserver,
+          releaser,
           escrowDelegate: delegate,
           authority: delegateAuthority.publicKey,
           replayBucket,
@@ -635,10 +630,7 @@ describe("2. Delegate Lifecycle", () => {
     ]);
     const depositHash = message;
 
-    const ed25519Instruction = createEd25519Instruction(
-      delegateSigner,
-      message
-    );
+    const ed25519Instruction = depositSigIx(delegateSigner, message);
 
     const [depositPda] = PublicKey.findProgramAddressSync(
       [DEPOSIT_SEED, depositHash],
@@ -662,16 +654,15 @@ describe("2. Delegate Lifecycle", () => {
       await escrowProgram.methods
         .deposit(
           Array.from(paymentId),
-          TEST_DESTINATION,
+          Array.from(await destinationHash()),
           amount,
-          reserver,
-          releaser,
           nonce,
           issuedAt,
-          issuedAt.addn(60),
-          Array.from(depositHash)
+          issuedAt.addn(60)
         )
         .accountsPartial({
+          reserver,
+          releaser,
           escrowDelegate: delegate,
           authority: delegateAuthority.publicKey,
           replayBucket,

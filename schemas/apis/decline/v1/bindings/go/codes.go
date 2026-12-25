@@ -14,11 +14,13 @@ const (
 	ReasonInternal                     ReasonCode = "INTERNAL"
 	ReasonMaxSourceAmountTooLow        ReasonCode = "MAX_SOURCE_AMOUNT_TOO_LOW"
 	ReasonNoSettlementHorizon          ReasonCode = "NO_SETTLEMENT_HORIZON"
+	ReasonPayerNotServed               ReasonCode = "PAYER_NOT_SERVED"
 	ReasonQuoteGenerationFailed        ReasonCode = "QUOTE_GENERATION_FAILED"
 	ReasonQuoteInvalid                 ReasonCode = "QUOTE_INVALID"
 	ReasonQuoteWindowTooLong           ReasonCode = "QUOTE_WINDOW_TOO_LONG"
 	ReasonQuoteWindowTooShort          ReasonCode = "QUOTE_WINDOW_TOO_SHORT"
 	ReasonSettlerUnsupportedEscrow     ReasonCode = "SETTLER_UNSUPPORTED_ESCROW"
+	ReasonSourceAmountBelowFeeMinimum  ReasonCode = "SOURCE_AMOUNT_BELOW_FEE_MINIMUM"
 	ReasonUnspecified                  ReasonCode = "UNSPECIFIED"
 	ReasonUnsupportedDestinationAsset  ReasonCode = "UNSUPPORTED_DESTINATION_ASSET"
 	ReasonUntrustedVerifier            ReasonCode = "UNTRUSTED_VERIFIER"
@@ -39,11 +41,13 @@ var AllReasonCodes = []ReasonCode{
 	ReasonInternal,
 	ReasonMaxSourceAmountTooLow,
 	ReasonNoSettlementHorizon,
+	ReasonPayerNotServed,
 	ReasonQuoteGenerationFailed,
 	ReasonQuoteInvalid,
 	ReasonQuoteWindowTooLong,
 	ReasonQuoteWindowTooShort,
 	ReasonSettlerUnsupportedEscrow,
+	ReasonSourceAmountBelowFeeMinimum,
 	ReasonUnspecified,
 	ReasonUnsupportedDestinationAsset,
 	ReasonUntrustedVerifier,

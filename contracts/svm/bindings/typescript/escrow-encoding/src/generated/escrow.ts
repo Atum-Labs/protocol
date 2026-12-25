@@ -152,7 +152,12 @@ export type Escrow = {
           "address": "11111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "expectedPermanentDelegate",
+          "type": "pubkey"
+        }
+      ]
     },
     {
       "name": "beginDefaultAdminTransfer",
@@ -615,28 +620,44 @@ export type Escrow = {
           }
         },
         {
-          "name": "deposit",
-          "writable": true,
+          "name": "protocolConfig",
+          "docs": [
+            "Protocol configuration - required for pause check"
+          ],
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  100,
-                  101,
                   112,
+                  114,
                   111,
-                  115,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
                   105,
-                  116
+                  103
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "depositHash"
               }
             ]
           }
+        },
+        {
+          "name": "reserver"
+        },
+        {
+          "name": "releaser"
+        },
+        {
+          "name": "deposit",
+          "writable": true
         },
         {
           "name": "escrowAta",
@@ -697,36 +718,6 @@ export type Escrow = {
         },
         {
           "name": "mint"
-        },
-        {
-          "name": "protocolConfig",
-          "docs": [
-            "Protocol configuration - required for pause check"
-          ],
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  112,
-                  114,
-                  111,
-                  116,
-                  111,
-                  99,
-                  111,
-                  108,
-                  95,
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
         },
         {
           "name": "mintFeeConfig",
@@ -794,20 +785,17 @@ export type Escrow = {
           }
         },
         {
-          "name": "destination",
-          "type": "string"
+          "name": "destinationHash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
         },
         {
           "name": "amount",
           "type": "u64"
-        },
-        {
-          "name": "reserver",
-          "type": "pubkey"
-        },
-        {
-          "name": "releaser",
-          "type": "pubkey"
         },
         {
           "name": "nonce",
@@ -820,15 +808,6 @@ export type Escrow = {
         {
           "name": "deadline",
           "type": "u64"
-        },
-        {
-          "name": "depositHash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         }
       ]
     },
@@ -1057,6 +1036,100 @@ export type Escrow = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "pinMintPermanentDelegate",
+      "discriminator": [
+        176,
+        167,
+        38,
+        30,
+        184,
+        17,
+        189,
+        54
+      ],
+      "accounts": [
+        {
+          "name": "tokenConfigAuthority",
+          "signer": true
+        },
+        {
+          "name": "protocolConfig",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mintAccount",
+          "docs": [
+            "The mint (for Token-2022 validation)"
+          ]
+        },
+        {
+          "name": "mintFeeConfig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  102,
+                  101,
+                  101,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint_fee_config.mint",
+                "account": "mintFeeConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram"
+        }
+      ],
+      "args": [
+        {
+          "name": "expectedPermanentDelegate",
+          "type": "pubkey"
+        }
+      ]
     },
     {
       "name": "refund",
@@ -1691,6 +1764,56 @@ export type Escrow = {
         {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "quoteLock",
+          "docs": [
+            "One permanent marker per (reserver, quote_hash). `init_if_needed` rather than `init` so a",
+            "taken key reports `QuoteHashAlreadyActive` instead of the system program's \"already in use\", and",
+            "so lamports sent to the address in advance cannot block the reserve. The handler refuses a lock",
+            "that is already consumed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  113,
+                  117,
+                  111,
+                  116,
+                  101,
+                  95,
+                  108,
+                  111,
+                  99,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deposit.reserver",
+                "account": "depositInfo"
+              },
+              {
+                "kind": "arg",
+                "path": "quoteHash"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the permanent marker's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -2287,6 +2410,19 @@ export type Escrow = {
       ]
     },
     {
+      "name": "quoteLock",
+      "discriminator": [
+        195,
+        231,
+        162,
+        136,
+        177,
+        160,
+        235,
+        106
+      ]
+    },
+    {
       "name": "replayBucket",
       "discriminator": [
         131,
@@ -2429,6 +2565,19 @@ export type Escrow = {
         60,
         136,
         174
+      ]
+    },
+    {
+      "name": "mintPermanentDelegatePinned",
+      "discriminator": [
+        171,
+        170,
+        3,
+        191,
+        158,
+        252,
+        5,
+        232
       ]
     },
     {
@@ -2728,12 +2877,12 @@ export type Escrow = {
     {
       "code": 6035,
       "name": "destinationEmpty",
-      "msg": "The committed destination cannot be empty"
+      "msg": "The committed destination hash cannot be zero"
     },
     {
       "code": 6036,
       "name": "destinationTooLong",
-      "msg": "The committed destination exceeds 256 bytes"
+      "msg": "Not raised by this program: the 256-byte destination limit is enforced off chain"
     },
     {
       "code": 6037,
@@ -2804,6 +2953,26 @@ export type Escrow = {
       "code": 6050,
       "name": "permanentDelegateMintNotAllowed",
       "msg": "Mints with a permanent delegate are not allowed"
+    },
+    {
+      "code": 6051,
+      "name": "mintExtensionNotAllowed",
+      "msg": "The mint carries a Token-2022 extension the escrow does not accept"
+    },
+    {
+      "code": 6052,
+      "name": "hookAccountSignerNotAllowed",
+      "msg": "A transfer hook account other than the transfer authority is a signer"
+    },
+    {
+      "code": 6053,
+      "name": "permanentDelegateChanged",
+      "msg": "The mint's permanent delegate is not the pinned key"
+    },
+    {
+      "code": 6054,
+      "name": "quoteHashAlreadyActive",
+      "msg": "A deposit already consumed this reserver and quote hash"
     }
   ],
   "types": [
@@ -3072,6 +3241,13 @@ export type Escrow = {
           {
             "name": "mint",
             "type": "pubkey"
+          },
+          {
+            "name": "permanentDelegate",
+            "docs": [
+              "The pinned permanent delegate, `Pubkey::default()` when the mint has none."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -3125,6 +3301,15 @@ export type Escrow = {
               "Maximum fee in 6-decimal normalized units (0 = disabled)"
             ],
             "type": "u64"
+          },
+          {
+            "name": "permanentDelegate",
+            "docs": [
+              "The mint's permanent delegate reviewed at `allow_mint` or `pin_mint_permanent_delegate`, or",
+              "`Pubkey::default()` when it had none. A deposit is refused while the live delegate is another",
+              "key. A live delegate is never the default key, so default means none or cleared."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -3161,6 +3346,29 @@ export type Escrow = {
           {
             "name": "maxFee6",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mintPermanentDelegatePinned",
+      "docs": [
+        "`pin_mint_permanent_delegate` replaced the stored permanent delegate."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "previous",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate",
+            "type": "pubkey"
           }
         ]
       }
@@ -3321,6 +3529,22 @@ export type Escrow = {
           {
             "name": "defaultAdminDelaySeconds",
             "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quoteLock",
+      "docs": [
+        "Persistent record that a reserver consumed a quote hash.",
+        "Seeds: [\"quote_lock\", reserver, quote_hash]"
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "consumed",
+            "type": "bool"
           }
         ]
       }

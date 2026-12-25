@@ -258,7 +258,7 @@ contract EscrowCommitmentEventsTest is Test, TestHelpers {
         bytes32 depositId = expectedDepositId(permit, fixture.depositorAddr, depositWitness, depositSignature);
 
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, fixture.sourceAmount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, fixture.sourceAmount);
 
         depositInput = IEscrow.DepositInput({
             permit: permit,

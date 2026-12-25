@@ -13,13 +13,10 @@
 import { z } from 'zod';
 import { fromError } from 'zod-validation-error';
 import { normalizeAddress } from '@atum-labs/tvm-escrow-encoding';
-/**
- * Render a `ZodError` as a single readable line for logs and error messages.
- *
- * `fromError` accepts `unknown`, which side-steps the zod v3/v4 core type split.
- */
+/** Render a `ZodError` as a single readable line for logs and error messages. */
 export function formatZodError(error: z.ZodError): string {
-  return fromError(error).toString();
+  // Messages name config fields, which are camelCase; title-casing would rename them.
+  return fromError(error, { forceTitleCase: false }).toString();
 }
 
 /**

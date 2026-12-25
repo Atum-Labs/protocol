@@ -35,6 +35,7 @@ commented-out declaration instead of skipping.
 | Event topic0s vs the source ABI | `event_topic0_test.go` with `testdata/event_topic0_golden.json` | n/a |
 | Reserve signature verification: the escrow's signature rule, one signed reserve per chain and a refusal per witness member | sender-auth `reserve_auth_test.go` | sender-auth `reserve-auth.test.ts` |
 | SDK-built awards: the deposit (`sender_auth`) verifies with the reserve's signer as reserver and the fulfillment verifier as releaser, the reserve verifies, a reserve for another settler or amount is refused, the payment id is the deposit id | sender-auth `award_sdk_vectors_test.go` | sender-auth `award-sdk-vectors.test.ts` |
+| SDK-built awards of a direct deposit: the deposit to fund is the derived one, exactly the quote's `source_amount`, the award carries no `sender_auth`, the reserve verifies | sender-auth `direct_deposit_award_vectors_test.go` | payment-gateway-client `direct-deposit-award-vectors.test.ts` |
 
 The reserve signature vectors are `schemas/declarations/PaymentRequest/v1/conformance/reserve-auth-vectors.json`.
 Their EVM anchor is the reserve signature in `evm/conformance/direct-deposit-vectors.json`, which
@@ -45,6 +46,10 @@ written by payment-gateway-client `award-sdk-vectors.test.ts`, which fails when 
 anything else. `evm/source/test/Escrow.awardSdkVectors.t.sol` submits their EVM awards, signatures
 unchanged, to the real escrow and Permit2: each deposit clears with the SDK's payment id, and a
 witness with another settler or a lower source amount reverts.
+
+The SDK's direct-deposit awards are in `direct-deposit-award-vectors.json` beside it, written by
+payment-gateway-client `direct-deposit-award-vectors.test.ts`. The derivation they follow is pinned
+for both languages by `direct-deposit-quote-vectors.json` beside them.
 
 On Tron, `tvm/source/test/EscrowReserveSdk.test.js` builds the award at run time, because the
 escrow's address changes with every deployment. It builds the deposit and its payment id with the
@@ -68,6 +73,15 @@ layout, asserted by more than one implementation.
 | Reserve | includes `quote_hash` and `source_amount` (LE u64) | Rust `reserve_hash_matches_the_documented_v5_layout`, Go `v3_sourceamount_test.go`, TS `v5-source-amount.test.ts` |
 | Release, Refund | `deposit_hash` and `quote_hash` | one literal per leg at domain versions 3 and 5, shared by Rust `tests/encoder_anchors.rs`, Go `v2_quotehash_test.go` and TS `v4-destination.test.ts` |
 | Reserve signature verification | the reserve anchor above, signed with ed25519 | sender-auth Go `reserve_auth_test.go` and TS `reserve-auth.test.ts`, reading `schemas/declarations/PaymentRequest/v1/conformance/reserve-auth-vectors.json` |
+
+v5 escrows sign readable text, v4 escrows sign the raw hash, chosen per escrow. A v5 signer signs
+the escrow text `<label> <base64url-nopad(hash)>`, bare or in a `v1`/`v0` off-chain message
+envelope (layouts in `svm/source/docs/programs/escrow.md`, "Signed text").
+
+| Signed bytes | Pinned by |
+|---|---|
+| Text and the three forms for each label | `svm/conformance/signed-text.json`, written by Go `signed_text_test.go` (`REGEN_SIGNED_TEXT=1`), read by Go and TS `signed-text.test.ts`; the same hex is pinned in Rust `signed_text_tests` |
+| Signatures from a fixed seed, and a non-canonical-S signature strict verifiers reject | same file |
 
 Further shared checks:
 
@@ -147,7 +161,7 @@ a new contract id (no `upgrade` entrypoint), so the vectors are re-derived, not 
 ```sh
 for m in evm tvm svm stellar; do (cd contracts/$m/bindings/go/escrow-encoding && go test ./...); done
 for m in evm tvm svm stellar; do (cd contracts/$m/bindings/typescript/escrow-encoding && pnpm test); done
-(cd contracts/svm/source && cargo test -p escrow hash_anchor_tests)
+(cd contracts/svm/source && cargo test -p escrow -- hash_anchor_tests signed_text_tests)
 (cd contracts/stellar/source && cargo test --workspace)   # also the stellar-contracts CI lane
 python3 contracts/stellar/conformance/regenerate_vectors.py --check   # also the stellar-contracts CI lane
 node schemas/apis/payment-gateway/v1/bindings/go/client/scripts/flatten.mjs --check

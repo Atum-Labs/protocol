@@ -76,7 +76,7 @@ func targets() []addressTarget {
 
 func readExampleBytes(t *testing.T, schema string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(fmt.Sprintf("../../../%s/example.json", schema))
+	raw, err := os.ReadFile(fmt.Sprintf("../%s/testdata/base.json", schema))
 	if err != nil {
 		t.Fatal(err)
 	}

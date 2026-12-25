@@ -5,9 +5,9 @@ count once, not twice, and give you the **same** answer both times. On a payment
 that means you are charged once. The key to both properties is the `request_id`
 you send.
 
-One contract covers every write endpoint. Today that is `submitPayment` and
-`createQuoteRequest`; they use the same key, reject the same misuse the same way,
-and report a replay the same way, so what you learn on one applies to the other.
+One contract covers every write endpoint: `submitPayment`, `createQuoteRequest`
+and `awardQuote`. They use the same key, reject the same misuse the same way, and
+report a replay the same way, so what you learn on one applies to the others.
 Where an endpoint genuinely differs it is called out inline.
 
 ## Using the SDK
@@ -15,17 +15,20 @@ Where an endpoint genuinely differs it is called out inline.
 With `@atumlabs/payment-gateway-client` this is automatic. Pass a stable
 `request_id` and reuse it on retry. `request_id` is required on the payment path
 (`preparePaymentRequest`); the SDK derives the on-chain deposit nonce
-deterministically from it, so both guarantees below line up on their own. You
-never manage nonces — `request_id` is the only value you control.
+deterministically from it, so both guarantees below line up on their own.
+`awardQuote` takes `requestId` too, and derives the nonce of the deposit it signs
+from it. Unless you fund the deposit yourself, you never manage nonces —
+`request_id` is the only value you control.
 
 Reuse the same `request_id` across attempts of the same logical request. Use a
 fresh `request_id` only when you genuinely mean a new one.
 
-A deposit you fund yourself with `prepareDirectDepositRequest` is the exception: you choose its
-nonce, and the rules change. See [Direct deposits](#direct-deposits).
+A deposit you fund yourself, with `prepareDirectDepositRequest` or a quote request that declares
+`directDeposit`, is the exception: you choose its nonce, and the rules change. See
+[Direct deposits](#direct-deposits) and [Direct deposits for a quote](#direct-deposits-for-a-quote).
 
-Both builders require it: `preparePaymentRequest` and `prepareQuoteRequest` each
-take `requestId` explicitly, and neither invents one. That is deliberate — an id
+The SDK requires it: `preparePaymentRequest`, `prepareQuoteRequest` and
+`awardQuote` each take `requestId` explicitly, and none invents one. That is deliberate — an id
 the library chose for you is an id you cannot reuse on a retry, so the retry would
 create a second payment or open a second batch rather than recovering the first.
 
@@ -45,7 +48,8 @@ created the first time and creates nothing new:
 | Endpoint | A repeat returns | And does not |
 | -- | -- | -- |
 | `submitPayment` | the original payment — same `payment_id`, status and receipt | create a second payment or broadcast a second deposit |
-| `createQuoteRequest` | the original batch — same `quote_request_id` and its quotes | open a second batch or re-broadcast to settlement agents |
+| `createQuoteRequest` | the original batch — same `quote_request_id` and its quotes, with its `status` now | open a second batch or re-broadcast to settlement agents |
+| `awardQuote` | the original payment — same `payment_id`, with its `status` now, also after the quote's `award_deadline` | create a second payment or a second deposit |
 
 This holds whether you use the SDK or call the API directly, as long as you send a
 stable `request_id` and reuse it on retry.
@@ -54,26 +58,39 @@ stable `request_id` and reuse it on retry.
 is rejected rather than replayed. See
 [Reusing an id for different terms is rejected](#reusing-an-id-for-different-terms-is-rejected).
 
-### 2. On-chain single-settlement — payments only, enforced by the blockchain
+### 2. On-chain single-settlement — payments and awards, enforced by the blockchain
 
-This second guarantee applies where funds move, which today means `submitPayment`.
-A quote-request authorizes no spend — it carries no `sender_auth` and no deposit
-nonce — so guarantee 1 is the whole mechanism there. Nothing is charged either
-way; what a retry protects on that endpoint is your ability to find the batch
-again.
+This second guarantee applies where funds move: `submitPayment` and `awardQuote`.
+A quote-request authorizes no spend — it carries no `sender_auth` — so guarantee 1
+is the whole mechanism there. Nothing is charged either way; what a retry protects
+on that endpoint is your ability to find the batch again. A quote request that
+declares a direct deposit also carries the `deposit_nonce` you fund with, so
+re-send the body you stored, never a rebuilt one (see
+[Direct deposits for a quote](#direct-deposits-for-a-quote)).
 
 Each deposit authorization carries a nonce, and the chain guarantees a given
 nonce can settle at most once. This ties your retries together on-chain **only
 if** each retry carries the **same** nonce. The SDK derives that nonce from your
 `request_id`, so retries reuse it automatically. A direct caller sets the nonce
-themselves in the signed permit.
+themselves in the signed permit. A deposit you fund yourself carries the nonce you
+chose instead: see [Direct deposits](#direct-deposits) and
+[Direct deposits for a quote](#direct-deposits-for-a-quote).
+
+On EVM and Tron that nonce belongs to your paying account on the chain, not to an
+Atum environment: every environment that settles on a chain uses the same Permit2
+contract there, so any two Atum environments on one chain spend from the same
+nonces. Use each `request_id` in one environment only. A reused one is not refused
+when you submit it: the payment is accepted, then ends `failed` with
+`SETTLEMENT_FAILED`, because the other environment already spent the nonce. Before
+you retry that payment under a new `request_id`, look the old one up in the other
+environment, where the deposit may have landed.
 
 A changing `request_id` defeats both guarantees, because each attempt is then
 treated as a different request — keep it stable and reuse it on retry.
 
 ## Reusing an id for different terms is rejected
 
-One `request_id` identifies one payment, or one quote-request batch, so it cannot
+One `request_id` identifies one payment, award or quote-request batch, so it cannot
 be pointed at different economics. Re-submit an id you have already used with a
 changed amount, token, account or destination and the gateway answers **`409`**
 with `IDEMPOTENCY_TERMS_MISMATCH` rather than acting on it, and rather than
@@ -108,7 +125,10 @@ the request:
 - **The signature.** Re-signing is fine. So is re-sending the original signature.
 
 Which means both retry styles work: keep the exact bytes from the first attempt,
-or rebuild and re-sign. What must not change is the `request_id`.
+or rebuild and re-sign. What must not change is the `request_id`. A request that
+declares a direct deposit is the exception: its deadlines are part of the deposit
+you fund, so a rebuilt request names a deposit you did not fund. Re-send the bytes
+you stored.
 
 One consequence is specific to quote-requests: **the collection window belongs to
 the batch, not to your request.** Asking again with a later `quote_deadline` does
@@ -177,11 +197,17 @@ The rules above are all you need for payments. On `createQuoteRequest` they add 
 to one workflow worth spelling out, because it is the reason the endpoint behaves
 this way.
 
-If you lose the create response, re-send the request. You get your
+If you lose the create response, re-send the request; for a direct deposit, re-send
+the body you stored. You get your
 `quote_request_id` back and can read the batch's quotes — rather than being told
 your `quote_deadline` has expired while holding no id to look the batch up with.
 The collection window is short, so by the time you retry it usually *has* expired;
 that is exactly the case the deadline exemption exists to cover.
+
+`status` on that answer is the batch's state now, the value `getQuoteRequestStatus`
+returns: `awarded` means one of its quotes was already awarded, and `expired` means
+it holds quotes and every one is past its `award_deadline`, so a new attempt needs a
+new `request_id`.
 
 ## Chain-specific behavior
 
@@ -189,7 +215,8 @@ The SDK gives you the same guarantee on every chain; the on-chain half works
 slightly differently underneath:
 
 - **EVM / Tron:** the on-chain nonce is spent permanently, so guarantee 2 lasts
-  indefinitely.
+  indefinitely. It is spent in every Atum environment on that chain at once, so use
+  each `request_id` in one environment only (see guarantee 2 above).
 - **Stellar:** the escrow records every spent deposit nonce permanently, so guarantee 2
   lasts indefinitely, as on EVM. The SDK derives the nonce from `request_id` and the
   depositor, so a rebuild reuses it; a rebuilt deposit has a later `issued_at` and is a
@@ -260,6 +287,40 @@ other id at that version. Use `randomUUID()` for every direct deposit, so a gate
 version never changes what you send. Persist it with `depositNonce` and the returned
 `depositRequestHashVersion` before funding, and reuse them for this deposit. Version 1 is
 deprecated for direct deposits and will be retired.
+
+### Direct deposits for a quote
+
+When a quote request declares a direct deposit, you fund after you choose a quote, and the award
+names the deposit (see [Funding the deposit yourself](awarding.md#funding-the-deposit-yourself)):
+
+- Store the quote request body as you sent it, and the quote you chose, before you fund. The deposit
+  is exactly that quote's `source_amount` and commits the body's terms and deadlines, so a body built
+  again, or a quote with another `source_amount`, names another deposit, one you did not fund. To
+  retry `createQuoteRequest`, re-send the stored body.
+- `deriveQuoteDirectDeposit` gives the deposit back from the stored body and the quote's
+  `source_amount`, also once the quote has expired or been awarded, when `prepareQuoteDeposit` no
+  longer returns one.
+- A repeated `directDeposit` reverts, because the escrow accepts each `deposit_nonce` once per
+  account. Before you retry a funding call you lost track of, check whether the first one landed.
+- If `directDeposit` reverts with `NonceAlreadyUsed`, or `refundUnreserved` with `DepositNotFound`,
+  you may have funded another quote of this quote request. Do not fund again: derive the deposit for
+  each quote you may have funded, and compare its `unreservedHash` with the escrow's
+  `getDepositHash`.
+- To retry an award, call `awardQuote` again with the same `requestId`. It names the same deposit
+  every time, so `response.payment_id` is always `deposit.depositId`. If it is not, the payment does
+  not hold your deposit: take it back with `refundUnreserved`.
+- If you sent an award and got no answer, read `getQuoteRequestStatus` before you refund or award
+  another quote. If a quote carries `awarded_payment_id`, the award was accepted: retry with that
+  quote, or follow that payment, and do not refund yet: see the next point.
+- Once an award was accepted, take the deposit back with `refundUnreserved` only after its payment
+  has failed, or once the quote request's `fulfillment_deadline` has passed and no settler has
+  reserved the deposit (`getDepositHash` still returns its `unreservedHash`). It cannot pay another
+  quote of this quote request, which stays awarded.
+- If `refundUnreserved` reverts because a settler reserved the deposit, do not fund again: contact
+  support with the award's `request_id` and `deposit.depositId`.
+- A deposit you did not award stays in the escrow. Award an open quote of the same quote request
+  with the same `source_amount`, or take the deposit back with `refundUnreserved`. For a new quote
+  request, use a new `request_id`, a new `deposit_nonce` and a new deposit.
 
 ## A note on addresses
 

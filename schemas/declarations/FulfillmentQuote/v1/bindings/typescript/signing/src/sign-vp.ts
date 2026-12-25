@@ -41,30 +41,16 @@ import { SigningKey, getBytes } from "ethers";
 import {
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedData,
+  sessionPresentationTypedData,
   signTypedProof,
   type TypedDataSigner,
 } from "@atum-labs/ld-data-integrity";
-import {
-  assertDeclarationContextSupplied,
-  FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL,
-  SECP256K1_RECOVERY_CONTEXT_URL,
-  W3C_VC_V1_CONTEXT_URL,
-} from "./canonicalize.js";
-import { hashQuote } from "./hash.js";
-import { createDetachedJws } from "./jws.js";
+import type { HashResult } from "./hash.js";
+import { prepareVPHashes, type VPProofOptions } from "./prepare-vp.js";
 import type {
   FulfillmentQuoteEnvelope,
   VerifiableCredential,
 } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
-
-interface VPProofOptions {
-  type: "EcdsaSecp256k1RecoverySignature2020";
-  created: string;
-  verificationMethod: string;
-  proofPurpose: "authentication";
-  challenge: string;
-  domain: string;
-}
 
 interface VPDataIntegrityProofWithJws extends VPProofOptions {
   jws: string;
@@ -225,89 +211,52 @@ export async function signVPWithTypedDataSigner(
   });
 }
 
-// signVPWith is the core both forms share: `signature` returns the 65-byte r || s || v,
-// v ∈ {27, 28}, over whichever digest of the envelope's hashes its form signs.
+/**
+ * Signs a session presentation, the undeclared VerifiablePresentation an authorization service
+ * exchanges for a session token, in the typed form a key behind a typed-data policy signs: the
+ * signer is asked for an EIP-712 signature over AtumSessionPresentation{domain, challenge, holder,
+ * proofHash, docHash} (`sessionPresentationTypedData`), domain, challenge and holder being
+ * options.domain, options.challenge and options.holder. proofHash and docHash are the two hashes
+ * whose keccak256(proofHash || docHash) the raw form signs, so it binds exactly what the raw form
+ * binds. The proof options and the wire shape are the raw form's. verifyVP accepts it under
+ * `acceptSessionPresentationTypedProof`.
+ *
+ * The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
+ * accepts signatures from (verifyVP's `contractHolderSignature`); this function does not compare
+ * the two. A session presentation declares no type, so `options.declarationType` must be unset.
+ * Mirrors the Go half's SignSessionPresentationTyped.
+ */
+export async function signSessionPresentationWithTypedDataSigner(
+  verifiableCredentials: VerifiableCredential[],
+  signer: TypedDataSigner,
+  options: SignVPOptions
+): Promise<SignedFulfillmentQuoteEnvelope> {
+  if (!signer || typeof signer.signTypedData !== "function" || typeof signer.getAddress !== "function") {
+    throw new Error("signSessionPresentationWithTypedDataSigner: signer must implement getAddress and signTypedData");
+  }
+  if (options.declarationType !== undefined && options.declarationType !== "") {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation declares no type; declarationType is ${JSON.stringify(options.declarationType)}`
+    );
+  }
+  return signVPWith(verifiableCredentials, options, async (hashes) => {
+    const { signature } = await signTypedProof(
+      signer,
+      sessionPresentationTypedData(options.domain, options.challenge, options.holder, hashes.proofHash, hashes.docHash)
+    );
+    return signature;
+  });
+}
+
+// signVPWith is the core every form shares: it prepares the envelope, and `signature` returns the
+// 65-byte r || s || v, v 27 or 28, over whichever digest of its hashes the form signs.
 async function signVPWith(
   verifiableCredentials: VerifiableCredential[],
   options: SignVPOptions,
-  signature: (hashes: { signingInput: Uint8Array; proofHash: Uint8Array; docHash: Uint8Array }) => Promise<Uint8Array>
+  signature: (hashes: HashResult) => Promise<Uint8Array>
 ): Promise<SignedFulfillmentQuoteEnvelope> {
-  if (verifiableCredentials.length === 0) {
-    throw new Error(
-      "signVP: verifiableCredentials must contain at least one credential"
-    );
-  }
-  if (!options.holder) {
-    throw new Error("SignVPOptions.holder is required");
-  }
-  if (!options.verificationMethod) {
-    throw new Error("SignVPOptions.verificationMethod is required");
-  }
-  if (!options.challenge) {
-    throw new Error("SignVPOptions.challenge is required");
-  }
-  if (!options.domain) {
-    throw new Error("SignVPOptions.domain is required");
-  }
-
-  const proofOptions: VPProofOptions = {
-    type: "EcdsaSecp256k1RecoverySignature2020",
-    created: options.created ?? new Date().toISOString(),
-    verificationMethod: options.verificationMethod,
-    proofPurpose: "authentication",
-    challenge: options.challenge,
-    domain: options.domain,
-  };
-
-  // The declaration context written into both the body and the
-  // proof. Defaults to the FQE URL (settler side); a PRE producer overrides
-  // it (with extraEnvelopeContexts supplying the parsed PRE context so the
-  // URL resolves on the loader).
-  const envelopeContextUrl =
-    options.envelopeContextUrl ?? FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL;
-
-  // Fail loudly rather than silently mint an unbound VP when a non-FQE
-  // declaration type is requested without its declaration context.
-  assertDeclarationContextSupplied(
-    options.declarationType,
-    envelopeContextUrl,
-    options.extraEnvelopeContexts,
-  );
-
-  const vpBody = {
-    "@context": [
-      W3C_VC_V1_CONTEXT_URL,
-      envelopeContextUrl,
-      SECP256K1_RECOVERY_CONTEXT_URL,
-    ],
-    type: options.declarationType
-      ? ["VerifiablePresentation", options.declarationType]
-      : ["VerifiablePresentation"],
-    holder: options.holder,
-    verifiableCredential: verifiableCredentials,
-  };
-
-  const hashes = await hashQuote(vpBody as Record<string, unknown>, {
-    cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
-    proofOptions,
-    keepVerifiableCredential: true,
-    extraEnvelopeContexts: options.extraEnvelopeContexts,
-    // The cryptosuite context alone doesn't define challenge / domain;
-    // without the envelope context those replay-binding fields would
-    // be silently dropped from the canonical proof n-quads, defeating
-    // the whole point of the VP wrapper. Order is envelope-first so
-    // its @protected definitions win over the cryptosuite's overlapping
-    // (and identically-valued) entries for created / verificationMethod /
-    // proofPurpose.
-    proofContext: [envelopeContextUrl, SECP256K1_RECOVERY_CONTEXT_URL],
-  });
-
-  const jws = createDetachedJws(await signature(hashes));
-
-  return {
-    ...vpBody,
-    proof: { ...proofOptions, jws },
-  };
+  const { hashes, assemble } = await prepareVPHashes(verifiableCredentials, options);
+  return assemble(await signature(hashes));
 }
 
 // normalizeVPRecoveryByte enforces the VPDigestSigner contract and applies the W3C

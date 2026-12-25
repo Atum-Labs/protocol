@@ -13,6 +13,8 @@ export {
   ED25519_SIGNATURE_2020_V1_CTX_URL,
   KNOWN_TO_ATUM_V1_CONTEXT_URL,
   KNOWN_TO_ATUM_V2_CONTEXT_URL,
+  KYC_V1_CONTEXT_URL,
+  SENDER_COMPLIANCE_V1_CONTEXT_URL,
 } from "./documentLoader.js";
 
 export { canonicalize } from "./canonicalize.js";
@@ -40,7 +42,7 @@ export type {
 
 export { computeContentHash } from "./content-hash.js";
 
-export { buildSecp256k1JWS, parseSecp256k1JWS } from "./jws.js";
+export { buildSecp256k1JWS, parseSecp256k1JWS, secp256k1ProofJWS } from "./jws.js";
 export type { JWSHeader } from "./jws.js";
 
 export { recoverSecp256k1Signer, secp256k1ESRecoveryFromDER } from "./recovery.js";
@@ -65,19 +67,35 @@ export {
   paymentRequestProofTypedDigest,
   paymentRequestEnvelopeProofTypedDigest,
   recoverSecp256k1ProofSignerFrom,
+  recoverSecp256k1ProofSignerForm,
   signTypedProof,
 } from "./payment-request-proof.js";
 export type {
+  TypedDataRequest,
   TypedDataSigner,
   TypedProofDigest,
   TypedProofRequest,
 } from "./payment-request-proof.js";
 
 export {
+  SESSION_PRESENTATION_DOMAIN,
+  SESSION_PRESENTATION_PRIMARY_TYPE,
+  SESSION_PRESENTATION_TYPES,
+  sessionPresentationDomainSeparator,
+  sessionPresentationTypedData,
+  sessionPresentationTypedDigest,
+  sessionPresentationTypedProofDigest,
+} from "./session-presentation-proof.js";
+export type { SessionPresentationTypedData } from "./session-presentation-proof.js";
+
+export {
   encodeEd25519ProofValue,
   decodeEd25519ProofValue,
   signEd25519,
   verifyEd25519,
+  ed25519ProofMessage,
+  verifyEd25519Proof,
+  ED25519_PROOF_MESSAGE_PREFIX,
 } from "./ed25519.js";
 
 export {

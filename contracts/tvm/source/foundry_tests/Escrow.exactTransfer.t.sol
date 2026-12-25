@@ -79,7 +79,7 @@ contract EscrowExactTransferTest is Test, TestHelpers {
     }
 
     function _reserveWitness(bytes32 depositId) private view returns (IEscrow.ReserveWitness memory) {
-        return _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+        return _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
     }
 
     function _fundDepositor(address token) private {

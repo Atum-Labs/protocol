@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/x402-atum-escrow",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "description": "The atum-escrow x402 scheme as installable mechanisms: client (payer), server (resource-server 402 builder), facilitator (keyless relay to Atum), and a payment-identifier-aware fetch wrapper.",
   "author": "Atum Labs, Inc.",
   "license": "Apache-2.0",
@@ -71,15 +71,22 @@
     "prepublishOnly": "pnpm run build && pnpm run check:publishable"
   },
   "dependencies": {
-    "@x402/core": "2.17.0",
-    "@x402/fetch": "2.17.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
     "bs58": "^6.0.0",
     "ethers": "^6.13.0",
     "tweetnacl": "^1.0.3",
-    "zod": "^3.25.76",
-    "zod-validation-error": "^3.4.1"
+    "zod": "^4.6.6",
+    "zod-validation-error": "^5.0.0"
+  },
+  "peerDependencies": {
+    "@x402/core": ">=2.17.0 <2.35.0",
+    "@x402/fetch": ">=2.17.0 <2.35.0"
+  },
+  "peerDependenciesMeta": {
+    "@x402/fetch": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@atum-labs/atum-escrow": "workspace:*",
@@ -91,8 +98,10 @@
     "@atum-labs/solana-escrow-encoding": "workspace:*",
     "@atum-labs/tvm-escrow-encoding": "workspace:*",
     "@types/node": "^22.10.0",
-    "@x402/express": "2.17.0",
-    "@x402/extensions": "2.17.0",
+    "@x402/core": "2.34.0",
+    "@x402/express": "2.34.0",
+    "@x402/extensions": "2.34.0",
+    "@x402/fetch": "2.34.0",
     "tsup": "^8.5.1",
     "typescript": "^5.6.3",
     "vitest": "^4.1.11"

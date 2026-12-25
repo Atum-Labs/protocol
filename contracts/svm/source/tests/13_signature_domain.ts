@@ -13,7 +13,10 @@ import {
   ESCROW_SIGNATURE_DOMAIN_VERSION,
   ESCROW_TEST_CLUSTER_ID,
   createDelegate,
-  createEd25519Instruction,
+  depositSigIx,
+  refundSigIx,
+  releaseSigIx,
+  reserveSigIx,
   createMessage,
   createPaymentId,
   createValidNonce,
@@ -23,9 +26,8 @@ import {
   getOrCreateAssociatedTokenAccount,
   setupMintAndFund,
   treasurerKeypair,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
-  TEST_DESTINATION,
   destinationHash,
   depositComputeBudgetIx,
 } from "./helpers";
@@ -149,16 +151,15 @@ describe("13. Signature Domain", () => {
     const builder = escrowProgram.methods
       .deposit(
         Array.from(fixture.paymentId),
-        TEST_DESTINATION,
+        Array.from(await destinationHash()),
         DEPOSIT_AMOUNT,
-        fixture.reserver.publicKey,
-        fixture.releaser.publicKey,
         fixture.nonce,
         fixture.issuedAt,
-        fixture.deadline,
-        Array.from(fixture.depositHash)
+        fixture.deadline
       )
       .accountsPartial({
+        reserver: fixture.reserver.publicKey,
+        releaser: fixture.releaser.publicKey,
         escrowDelegate: fixture.delegate,
         authority: fixture.depositor.publicKey,
         replayBucket: fixture.replayBucket,
@@ -175,7 +176,7 @@ describe("13. Signature Domain", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .preInstructions([depositComputeBudgetIx(), 
-        createEd25519Instruction(fixture.delegateSigner, signingMessage),
+        depositSigIx(fixture.delegateSigner, signingMessage),
       ])
       .signers([fixture.payer]);
 
@@ -207,14 +208,14 @@ describe("13. Signature Domain", () => {
     expectedErrorCode?: string
   ) {
     const builder = escrowProgram.methods
-      .reserve(recipient, Array.from(DEFAULT_QUOTE_HASH), DEPOSIT_AMOUNT)
+      .reserve(recipient, Array.from(quoteHashFor(fixture.depositHash)), DEPOSIT_AMOUNT)
       .accountsPartial({
         deposit: fixture.deposit,
         protocolConfig,
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .preInstructions([
-        createEd25519Instruction(fixture.reserver, signingMessage),
+        reserveSigIx(fixture.reserver, signingMessage),
       ]);
 
     if (!expectedErrorCode) {
@@ -237,7 +238,7 @@ describe("13. Signature Domain", () => {
     const recipient = await generateFundedKeypair();
     const reserveMessage = await createMessage(
       "reserve",
-      [recipient.publicKey.toBuffer(), fixture.depositHash, DEFAULT_QUOTE_HASH,
+      [recipient.publicKey.toBuffer(), fixture.depositHash, quoteHashFor(fixture.depositHash),
         DEPOSIT_AMOUNT.toBuffer("le", 8),
       ],
       { protocolConfig }
@@ -286,7 +287,7 @@ describe("13. Signature Domain", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .preInstructions([
-        createEd25519Instruction(fixture.releaser, signingMessage),
+        releaseSigIx(fixture.releaser, signingMessage),
       ])
       .signers([fixture.payer]);
 
@@ -326,7 +327,7 @@ describe("13. Signature Domain", () => {
         instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .preInstructions([
-        createEd25519Instruction(fixture.releaser, signingMessage),
+        refundSigIx(fixture.releaser, signingMessage),
       ])
       .signers([fixture.payer]);
 
@@ -404,7 +405,7 @@ describe("13. Signature Domain", () => {
 
     const wrongMessage = await createMessage(
       "reserve",
-      [recipient.publicKey.toBuffer(), fixture.depositHash, DEFAULT_QUOTE_HASH,
+      [recipient.publicKey.toBuffer(), fixture.depositHash, quoteHashFor(fixture.depositHash),
         DEPOSIT_AMOUNT.toBuffer("le", 8),
       ],
       { protocolConfig, clusterId: wrongClusterId }
@@ -422,7 +423,7 @@ describe("13. Signature Domain", () => {
     const fixture = await buildReservedFixture();
     const wrongMessage = await createMessage(
       "release",
-      [fixture.depositHash, DEFAULT_QUOTE_HASH],
+      [fixture.depositHash, quoteHashFor(fixture.depositHash)],
       {
         protocolConfig,
         signatureDomainVersion: ESCROW_SIGNATURE_DOMAIN_VERSION + 1,

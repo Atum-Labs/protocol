@@ -16,6 +16,7 @@ import { describe, it, expect } from "vitest";
 import {
   KNOWN_TO_ATUM_V1_CONTEXT_URL,
   W3C_VC_V1_CONTEXT_URL,
+  recoverSecp256k1Signer,
 } from "@atum-labs/ld-data-integrity";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,14 +24,16 @@ import { dirname, resolve } from "node:path";
 
 import { verifyQuote } from "./verify.js";
 import { computeQuoteHash } from "./quote-hash.js";
-import { verifyVP, type VerifyVPOptions } from "./verify-vp.js";
+import { ContractSignatureUnavailableError, verifyVP, type VerifyVPOptions } from "./verify-vp.js";
 import {
   verifyVCProof,
   VPVCProofError,
   type IssuerKeyResolver,
   type VerificationMethodSet,
 } from "./verify-vc.js";
-import { canonicalize } from "./canonicalize.js";
+import { canonicalize, FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL } from "./canonicalize.js";
+import { checkCredentialContexts } from "./credential-contexts.js";
+import { checkCredentialMembersSigned } from "./credential-members.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Walk up out of src/ to the package dir, then up to the
@@ -238,6 +241,199 @@ describe("conformance: VP with a null credential issuanceDate is refused", () =>
   });
 });
 
+// The issuer of the pinned Known-to-Atum credential every VP fixture carries,
+// and the issuer on no trust list of the fixtures' checked credentials.
+const PINNED_ISSUER = "did:web:atumlabs.xyz";
+const IMPOSTOR = "did:web:impersonator.example";
+const pinnedOnly = (d: string) => ({ allowed: d === PINNED_ISSUER, enforced: true });
+
+// expectCheckedNotPassedThrough asserts the fixture's verifiableCredential[1]
+// is checked, not passed through: with only PINNED_ISSUER trusted it is
+// refused on its issuer, and trusting IMPOSTOR too makes the same fixture
+// verify with both credentials checked. Mirror of Go
+// assertCheckedNotPassedThrough.
+async function expectCheckedNotPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  await expect(verifyVP(text, { ...opts, isIssuerTrusted: pinnedOnly })).rejects.toThrow(
+    /verifiableCredential\[1\] issuer .* not in trust anchors/
+  );
+  const res = await verifyVP(text, {
+    ...opts,
+    isIssuerTrusted: (d: string) => ({ allowed: d === PINNED_ISSUER || d === IMPOSTOR, enforced: true }),
+  });
+  expect(res.attestedClaims).toHaveLength(2);
+  expect(res.passThroughClaims).toHaveLength(0);
+}
+
+// expectPassedThrough asserts the fixture verifies with verifiableCredential[0]
+// attested and verifiableCredential[1] passed through. Mirror of Go
+// assertPassedThrough.
+async function expectPassedThrough(text: string, opts: VerifyVPOptions): Promise<void> {
+  const vcs = (JSON.parse(text) as { verifiableCredential: Record<string, unknown>[] }).verifiableCredential;
+  expect(vcs).toHaveLength(2);
+  const res = await verifyVP(text, opts);
+  expect(res.attestedClaims).toEqual([vcs[0]]);
+  expect(res.passThroughClaims).toEqual([vcs[1]]);
+}
+
+// Mirror of the Go canonical's TestConformance_VPPassThroughThirdPartyCredential.
+// Each fixture carries the pinned Known-to-Atum credential followed by a
+// third-party credential from an unlisted issuer that fails every per-VC
+// check. With Known-to-Atum required (so reserved) and issuer trust strict on
+// the pinned issuer, every fixture verifies and the third-party credential
+// comes back in passThroughClaims; with no reserved set it is refused.
+describe("conformance: an unreserved third-party credential is passed through", () => {
+  const holderSecp = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const holderEd =
+    "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS";
+  const fixtures: ReadonlyArray<readonly [string, string]> = [
+    ["secp256k1-go-vp-pass-through.json", holderSecp],
+    ["secp256k1-ts-vp-pass-through.json", holderSecp],
+    ["ed25519-go-vp-pass-through.json", holderEd],
+    ["ed25519-ts-vp-pass-through.json", holderEd],
+  ];
+
+  for (const [file, holder] of fixtures) {
+    it(`${file}: verifies, with the third-party credential passed through`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const opts: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        isIssuerTrusted: pinnedOnly,
+      };
+      await expectPassedThrough(text, opts);
+
+      await expect(verifyVP(text, { ...opts, requiredVCTypes: undefined })).rejects.toThrow();
+    });
+  }
+
+  it("ed25519-go-vp-pass-through.json === ed25519-ts-vp-pass-through.json", () => {
+    const goSigned = readFixture("ed25519-go-vp-pass-through.json");
+    const tsSigned = readFixture("ed25519-ts-vp-pass-through.json");
+    expect(goSigned.equals(tsSigned)).toBe(true);
+  });
+});
+
+// Mirror of the Go canonical's TestConformance_VPReservedTypeSpellingsAreChecked.
+// Each fixture carries the pinned Known-to-Atum credential followed by a
+// credential from an issuer on no trust list whose type is the reserved type
+// in another JSON-LD spelling, a short name no context defines, no type at
+// all, or whose nested status entry has a type no context defines. With
+// Known-to-Atum required and issuer trust strict on the pinned issuer it is
+// refused on that credential's issuer; trusting that issuer too makes it
+// verify with both credentials checked, so it was checked, not passed
+// through. A type no context defines, on the credential or nested in it,
+// canonicalizes differently in jsonld.js and json-gold, so the Go-signed
+// "undefined" and "nested-undefined" fixtures never verify here: their holder
+// signature fails. They are refused either way.
+describe("conformance: a reserved type in another spelling is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const crossLanguageDivergent = new Set(["undefined", "nested-undefined"]);
+  for (const spelling of ["iri", "compact", "compact-no-context", "undefined", "empty", "nested-undefined"]) {
+    for (const signer of ["go", "ts"]) {
+      const file = `secp256k1-${signer}-vp-reserved-${spelling}.json`;
+      it(`${file}: checked, never passed through`, async () => {
+        const text = readFixture(file).toString("utf-8");
+        const base: VerifyVPOptions = {
+          ...vpHappyOpts(holder),
+          requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        };
+        if (crossLanguageDivergent.has(spelling) && signer === "go") {
+          await expect(
+            verifyVP(text, { ...base, isIssuerTrusted: () => ({ allowed: true, enforced: true }) })
+          ).rejects.toThrow(/signer|holder|signature/i);
+          return;
+        }
+        await expectCheckedNotPassedThrough(text, base);
+      });
+    }
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPPartnerContextCredentialPassesThrough
+// and TestConformance_VPSuppliedContextAliasIsChecked. A partner credential
+// under its own context passes through when the verifier is given that
+// context, and the presentation is refused without it; a partner context term
+// standing for the reserved type's IRI makes the credential reserved.
+describe("conformance: partner credentials under their own contexts", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  const contexts = (url: string, file: string): Record<string, unknown> => ({
+    [url]: JSON.parse(readFixture(file).toString("utf-8")),
+  });
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-context.json`;
+    it(`${file}: passes the partner credential through with its context, refused without it`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const opts: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        isIssuerTrusted: pinnedOnly,
+        extraCredentialContexts: contexts("https://partner.example/credentials/v1", "partner-credentials-v1-context.jsonld"),
+      };
+      await expectPassedThrough(text, opts);
+      await expect(verifyVP(text, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
+    });
+  }
+
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-alias.json`;
+    it(`${file}: a supplied term for the reserved type's IRI is refused`, async () => {
+      const text = readFixture(file).toString("utf-8");
+      const base: VerifyVPOptions = {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        extraCredentialContexts: contexts("https://partner.example/membership/v1", "partner-membership-v1-context.jsonld"),
+      };
+      await expect(verifyVP(text, base)).rejects.toThrow(/credential context refused/);
+    });
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPMergedNodeTypeIsChecked. A
+// credential whose declared types are all unreserved, but whose subject or
+// issuer object names the credential's own id with the Known-to-Atum type:
+// JSON-LD merges nodes sharing an @id, so the credential has that type and is
+// checked, refused at verifiableCredential[1] once its holder signature
+// verifies. It never passes through.
+describe("conformance: a type a nested node merges into the credential is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const name of ["subject-merge", "issuer-merge"]) {
+    for (const signer of ["go", "ts"]) {
+      const file = `secp256k1-${signer}-vp-reserved-${name}.json`;
+      it(`${file}: checked, never passed through`, async () => {
+        await expect(
+          verifyVP(readFixture(file).toString("utf-8"), {
+            ...vpHappyOpts(holder),
+            requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+            isIssuerTrusted: pinnedOnly,
+          })
+        ).rejects.toThrow(/verifiableCredential\[1\]/);
+      });
+    }
+  }
+});
+
+// Mirror of the Go canonical's TestConformance_VPSuppliedTypeAliasIsChecked.
+// A partner context that aliases @type lets a credential declare only
+// VerifiableCredential in `type` and the Known-to-Atum type's IRI in another
+// member; JSON-LD gives it that type, so it is reserved and checked.
+describe("conformance: a type written through a supplied alias of @type is checked", () => {
+  const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+  for (const signer of ["go", "ts"]) {
+    const file = `secp256k1-${signer}-vp-partner-type-alias.json`;
+    it(`${file}: checked, never passed through`, async () => {
+      await expectCheckedNotPassedThrough(readFixture(file).toString("utf-8"), {
+        ...vpHappyOpts(holder),
+        requiredVCTypes: ["KnownToAtumVerifiableCredential"],
+        extraCredentialContexts: {
+          "https://partner.example/type-alias/v1": JSON.parse(
+            readFixture("partner-type-alias-v1-context.jsonld").toString("utf-8")
+          ),
+        },
+      });
+    });
+  }
+});
+
 // PRE-side conformance — the declarationType-set path. The
 // fixtures are PaymentRequestEnvelopes (type
 // ["VerifiablePresentation","PaymentRequestEnvelope"], signed under the PRE
@@ -276,8 +472,78 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     const res = await verifyVP(signed, { ...vpHappyOptsPRE(holder), acceptPaymentRequestEnvelopeTypedProof: true });
     expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
     expect(res.attestedClaims).toHaveLength(1);
+    expect(res.proofForm).toBe("payment_request_typed");
     await expect(verifyVP(signed, vpHappyOptsPRE(holder))).rejects.toThrow();
   });
+
+  // The typed session presentation, by the Go signer: an EIP-712 signature by Hardhat #0 over
+  // AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. Accepted where the
+  // verifier accepts that form, refused where it doesn't.
+  it("secp256k1 typed session: recovers Hardhat account #0 where the session form is accepted", async () => {
+    const signed = readFixture("secp256k1-typed-go-session-vp.json").toString("utf-8");
+    const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
+    const res = await verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true });
+    expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
+    expect(res.proofForm).toBe("session_typed");
+    expect(res.contractHolder).toBe(false);
+    await expect(verifyVP(signed, vpHappyOpts(holder))).rejects.toThrow();
+  });
+
+  // The same, held by a contract wallet that accepts Hardhat #0's signatures (EIP-1271). The stand-in
+  // contract recovers the digest it is offered, so it accepts only a signature over the session
+  // typed digest.
+  it("secp256k1 typed session, contract holder: accepted where the contract accepts the signature", async () => {
+    const signed = readFixture("secp256k1-typed-go-session-vp-contract-holder.json").toString("utf-8");
+    const contract = "0x000000000000000000000000000000000000c0de";
+    const holder = `did:pkh:eip155:1:${contract}`;
+    const asked: string[] = [];
+    const contractHolderSignature = (chain: string, address: string, digest: Uint8Array, sig: Uint8Array) => {
+      asked.push(`${chain}:${address}`);
+      return recoverSecp256k1Signer(digest, sig).toLowerCase() === HARDHAT_ACCOUNT_0;
+    };
+    const res = await verifyVP(signed, {
+      ...vpHappyOpts(holder),
+      acceptSessionPresentationTypedProof: true,
+      contractHolderSignature,
+    });
+    expect(res.contractHolder).toBe(true);
+    expect(res.holder).toBe(holder);
+    expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
+    expect(asked).toEqual([`eip155:1:${contract}`]);
+    await expect(verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true })).rejects.toThrow();
+  });
+
+  // The contract is the last thing asked: a presentation whose credentials fail issuer trust or the
+  // required types is refused without a single ask, so a caller with no trusted credential for a
+  // contract can't make the verifier spend a network call and a chain read on it. The contract
+  // verifier here throws when asked, so asking it first would also turn the credential error into a
+  // ContractSignatureUnavailableError, which reads as retryable.
+  const credentialFailures: [string, Partial<VerifyVPOptions>, RegExp][] = [
+    ["untrusted issuer", { isIssuerTrusted: () => ({ allowed: false, enforced: true }) }, /not in trust anchors/],
+    ["required credential type missing", { requiredVCTypes: ["KYCCredential"] }, /no VC declared all requiredVCTypes/],
+  ];
+  for (const [name, weaken, want] of credentialFailures) {
+    it(`secp256k1 typed session, contract holder: the contract is never asked before the credentials pass (${name})`, async () => {
+      const signed = readFixture("secp256k1-typed-go-session-vp-contract-holder.json").toString("utf-8");
+      const contract = "0x000000000000000000000000000000000000c0de";
+      const holder = `did:pkh:eip155:1:${contract}`;
+      const asked: string[] = [];
+      const contractHolderSignature = (chain: string, address: string) => {
+        asked.push(`${chain}:${address}`);
+        throw new Error("node timeout");
+      };
+      const err = await verifyVP(signed, {
+        ...vpHappyOpts(holder),
+        acceptSessionPresentationTypedProof: true,
+        contractHolderSignature,
+        ...weaken,
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(ContractSignatureUnavailableError);
+      expect((err as Error).message).toMatch(want);
+      expect(asked).toEqual([]);
+    });
+  }
 
   it("ed25519: recovers the RFC 8032 zero-seed pubkey from the Go-signed PRE fixture", async () => {
     const signed = readFixture("ed25519-go-pre-vp.json");
@@ -328,13 +594,15 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
   // AND set expectedDeclarationType to match, so the includes-gate PASSES — then
   // assert the rejection is a SIGNATURE failure (the recovered signer no longer
   // matches the holder because the tampered type changed the signed bytes), NOT
-  // the type gate.
+  // the type gate. The FQE context is added too, so the new type is one the envelope's
+  // contexts define.
   it("rejects a relabeled PRE on signature mismatch even when the includes-gate passes", async () => {
     const doc = JSON.parse(
       readFixture("secp256k1-go-pre-vp.json").toString("utf-8")
     ) as Record<string, unknown>;
     const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
 
+    doc["@context"] = [...(doc["@context"] as string[]), FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL];
     doc.type = ["VerifiablePresentation", "FulfillmentQuoteEnvelope"];
     const opts: VerifyVPOptions = {
       ...vpHappyOptsPRE(holder),
@@ -345,6 +613,34 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     await expect(verifyVP(JSON.stringify(doc), opts)).rejects.toThrow(
       /VP signer\/holder mismatch/
     );
+  });
+
+  // Every type name must be one the envelope's contexts define, on each cryptosuite, whether
+  // or not the caller expects that name. The Go verifier runs the same cases.
+  it.each([
+    ["secp256k1", "secp256k1-go-pre-vp.json", `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`],
+    [
+      "ed25519",
+      "ed25519-go-pre-vp.json",
+      "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS",
+    ],
+  ])("%s: refuses a PRE with a type appended that its contexts do not define", async (_s, fixture, holder) => {
+    const doc = JSON.parse(readFixture(fixture).toString("utf-8")) as Record<string, unknown>;
+    await expect(verifyVP(JSON.stringify(doc), vpHappyOptsPRE(holder))).resolves.toBeDefined();
+
+    for (const [appended, expected] of [
+      ["FulfillmentQuoteEnvelope", "FulfillmentQuoteEnvelope"],
+      ["FulfillmentQuoteEnvelope", "PaymentRequestEnvelope"],
+      ["Unknown", "PaymentRequestEnvelope"],
+    ]) {
+      const relabeled = { ...doc, type: [...(doc.type as string[]), appended] };
+      await expect(
+        verifyVP(JSON.stringify(relabeled), {
+          ...vpHappyOptsPRE(holder),
+          expectedDeclarationType: expected,
+        }),
+      ).rejects.toThrow(/names a type its @context does not define/);
+    }
   });
 });
 
@@ -540,10 +836,11 @@ async function expectSignatureInvalid(
   change: string,
   vc: Record<string, unknown>,
   resolver: IssuerKeyResolver,
+  extraCredentialContexts?: Record<string, unknown>,
 ): Promise<void> {
   let caught: unknown;
   try {
-    await verifyVCProof(vc, resolver);
+    await verifyVCProof(vc, resolver, { extraCredentialContexts });
   } catch (err) {
     caught = err;
   }
@@ -590,6 +887,170 @@ describe("conformance: TS verifies Go-signed known-to-atum v2 credentials", () =
   });
 });
 
+// Mirror of conformance_test.go's TestConformance_PartnerVCProof and
+// TestConformance_PartnerPREVP. A credential under a partner's own context,
+// signed in each language with that context supplied: the other language
+// verifies it with the context and refuses it without, and its signature
+// covers riskScore, a term the partner context defines. The same credential,
+// about the holder, inside a PaymentRequestEnvelope verifies with every
+// credential checked.
+const PARTNER_CONTEXT_URL = "https://partner.example/credentials/v1";
+const partnerContexts = (): Record<string, unknown> => ({
+  [PARTNER_CONTEXT_URL]: JSON.parse(readFixture("partner-credentials-v1-context.jsonld").toString("utf-8")),
+});
+const PARTNER_SUITES = [
+  { suite: "secp256k1", sidecar: "vc-issuer-secp256k1.jwk.json", holder: `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}` },
+  {
+    suite: "ed25519",
+    sidecar: "vc-issuer-ed25519.jwk.json",
+    holder: "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS",
+  },
+];
+
+describe("conformance: a partner credential signed under its own context", () => {
+  for (const s of PARTNER_SUITES) {
+    for (const signer of ["go", "ts"]) {
+      const file = `${s.suite}-${signer}-vc-proof-partner.json`;
+      it(`${file}: verifies with the partner context, refused without it, and covers riskScore`, async () => {
+        const vc = JSON.parse(readFixture(file).toString("utf-8")) as Record<string, unknown>;
+        const resolver = jwkSidecarResolver(s.sidecar);
+        await expect(verifyVCProof(vc, resolver, { extraCredentialContexts: partnerContexts() })).resolves.toBeUndefined();
+        await expect(verifyVCProof(vc, resolver)).rejects.toThrow(PARTNER_CONTEXT_URL);
+
+        expect((vc.credentialSubject as Record<string, unknown>).riskScore).toBe("low");
+        const flipped = structuredClone(vc);
+        (flipped.credentialSubject as Record<string, unknown>).riskScore = "high";
+        await expectSignatureInvalid("riskScore high", flipped, resolver, partnerContexts());
+      });
+    }
+  }
+
+  // Mirror of conformance_test.go's TestConformance_Ed25519ProofValueIsReadByItsExactName.
+  it("an ed25519 proofValue under another letter case is no proofValue", async () => {
+    for (const signer of ["go", "ts"]) {
+      const vc = JSON.parse(readFixture(`ed25519-${signer}-vc-proof-partner.json`).toString("utf-8")) as Record<
+        string,
+        unknown
+      >;
+      const { proofValue, ...proof } = vc.proof as Record<string, unknown>;
+      const renamed = { ...vc, proof: { ...proof, ProofValue: proofValue } };
+      await expect(
+        verifyVCProof(renamed, jwkSidecarResolver("vc-issuer-ed25519.jwk.json"), {
+          extraCredentialContexts: partnerContexts(),
+        })
+      ).rejects.toThrow(/"proofValue" is missing/);
+    }
+  });
+
+  it("ed25519 partner fixtures are byte-identical across languages", () => {
+    for (const s of PARTNER_SUITES.filter((p) => p.suite === "ed25519")) {
+      for (const kind of ["vc-proof-partner", "pre-vp-partner"]) {
+        const goSigned = readFixture(`${s.suite}-go-${kind}.json`);
+        const tsSigned = readFixture(`${s.suite}-ts-${kind}.json`);
+        expect(goSigned.equals(tsSigned), `${s.suite} ${kind} fixtures byte-diverged`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("conformance: a PaymentRequestEnvelope carrying a partner credential", () => {
+  for (const s of PARTNER_SUITES) {
+    for (const signer of ["go", "ts"]) {
+      const file = `${s.suite}-${signer}-pre-vp-partner.json`;
+      it(`${file}: verifies with every credential checked, and only with the partner context`, async () => {
+        const text = readFixture(file).toString("utf-8");
+        const opts: VerifyVPOptions = { ...vpHappyOptsPRE(s.holder), extraCredentialContexts: partnerContexts() };
+        const res = await verifyVP(text, opts);
+        expect(res.holder).toBe(s.holder);
+        expect(res.attestedClaims).toHaveLength(2);
+        expect(res.passThroughClaims).toHaveLength(0);
+
+        const partner = res.attestedClaims[1] as Record<string, unknown>;
+        expect(partner.type).toEqual(["VerifiableCredential", "PartnerAttestationCredential"]);
+        await expect(
+          verifyVCProof(partner, jwkSidecarResolver(s.sidecar), { extraCredentialContexts: partnerContexts() })
+        ).resolves.toBeUndefined();
+
+        // A partner credential declaring a required type has its proof checked under the same
+        // contexts.
+        const checked = await verifyVP(text, {
+          ...opts,
+          requiredVCTypes: ["PartnerAttestationCredential"],
+          verifyVCProofs: jwkSidecarResolver(s.sidecar),
+        });
+        expect(checked.vcProofsVerifiedCount).toBe(1);
+        expect(checked.attestedClaims).toHaveLength(1);
+        expect(checked.passThroughClaims).toHaveLength(1);
+
+        // verifyVP refuses what checkCredentialContexts refuses.
+        const httpURL = { "http://partner.example/credentials/v1": partnerContexts()[PARTNER_CONTEXT_URL] };
+        await expect(verifyVP(text, { ...opts, extraCredentialContexts: httpURL })).rejects.toThrow(
+          /credential context refused: .* must be an https URL/
+        );
+
+        await expect(verifyVP(text, { ...opts, extraCredentialContexts: undefined })).rejects.toThrow();
+        await expect(verifyVP(text, { ...opts, expectedChallenge: "req-fixture-2" })).rejects.toThrow();
+      });
+    }
+  }
+});
+
+// Mirror of conformance_test.go's TestConformance_CredentialContextDocumentRefusals: both
+// languages give every row of the committed table its verdict. Each row's context is JSON text,
+// the @context of a document supplied under a partner URL.
+describe("conformance: credential context document refusals", () => {
+  const table = JSON.parse(readFixture("credential-context-document-refusals.json").toString("utf-8")) as {
+    contexts: { name: string; context: string; refused: boolean }[];
+  };
+  it("has rows", () => expect(table.contexts.length).toBeGreaterThan(0));
+  for (const row of table.contexts) {
+    it(`${row.name}: ${row.refused ? "refused" : "accepted"}`, () => {
+      const document = { "@context": JSON.parse(row.context) as unknown };
+      const check = () => checkCredentialContexts({ [PARTNER_CONTEXT_URL]: document }, "test");
+      if (row.refused) expect(check).toThrow(/^test: credential context refused: /);
+      else expect(check).not.toThrow();
+    });
+  }
+});
+
+// Mirror of credential_members_test.go's TestConformance_CredentialMemberRefusals: both languages
+// give every row of the committed table its verdict and reason.
+describe("conformance: credential member refusals", () => {
+  const table = JSON.parse(readFixture("credential-member-refusals.json").toString("utf-8")) as {
+    rows: { name: string; edits: { path: string[]; value: unknown }[]; refused: string | null }[];
+  };
+  it("has rows", () => expect(table.rows.length).toBeGreaterThan(0));
+  for (const row of table.rows) {
+    it(`${row.name}: ${row.refused ?? "accepted"}`, async () => {
+      const vc = JSON.parse(readFixture("secp256k1-ts-vc-proof-partner.json").toString("utf-8")) as Record<string, unknown>;
+      for (const edit of row.edits) {
+        let node = vc;
+        for (const key of edit.path.slice(0, -1)) node = node[key] as Record<string, unknown>;
+        node[edit.path[edit.path.length - 1]] = edit.value;
+      }
+      const check = checkCredentialMembersSigned(vc, partnerContexts(), "test");
+      if (row.refused === null) await expect(check).resolves.toBeUndefined();
+      else await expect(check).rejects.toThrow(`test: credential member not signed: ${row.refused}, which no signature covers`);
+    });
+  }
+});
+
+// Mirror of conformance_test.go's TestConformance_CredentialContextRefusals:
+// both languages give every row of the committed table its verdict.
+describe("conformance: credential context refusals", () => {
+  const table = JSON.parse(readFixture("credential-context-refusals.json").toString("utf-8")) as {
+    urls: { url: string; refused: boolean; why: string }[];
+  };
+  const document = partnerContexts()[PARTNER_CONTEXT_URL];
+  for (const row of table.urls) {
+    it(`${JSON.stringify(row.url)}: ${row.refused ? "refused" : "accepted"} (${row.why})`, () => {
+      const check = () => checkCredentialContexts({ [row.url]: document }, "test");
+      if (row.refused) expect(check).toThrow(/^test: credential context refused: /);
+      else expect(check).not.toThrow();
+    });
+  }
+});
+
 // TS leg of the content-addressed quote_hash parity contract. Asserts
 // computeQuoteHash reproduces the committed golden for every signed fixture;
 // the Go conformance_test.go (TestConformance_QuoteHashMatchesGolden) asserts
@@ -609,6 +1070,77 @@ describe("conformance: content-addressed quote_hash parity (Go↔TS golden)", ()
     it(`${name}: computeQuoteHash matches the committed golden`, async () => {
       const got = await computeQuoteHash(readFixture(name).toString("utf-8"));
       expect(got).toBe(golden[name]);
+    });
+  }
+});
+
+// Mirror of conformance_test.go's TestConformance_EnvelopeDecodeRefusals: the
+// verifier refuses while decoding exactly the rows the committed table marks
+// refused, a credential row's credential on its own too, and accepts exactly
+// the rows marked accepted, as Go does.
+describe("conformance: envelope decode refusals", () => {
+  type Row = {
+    name: string;
+    at: "envelope" | "proof" | "credential" | "first credential";
+    member: string;
+    value?: unknown;
+    absent?: boolean;
+    rename?: string;
+    whole?: unknown;
+    copies?: number;
+    refused: boolean;
+    accepted?: boolean;
+  };
+  const table = JSON.parse(readFixture("envelope-decode-refusals.json").toString("utf-8")) as { rows: Row[] };
+  const base = readFixture("secp256k1-ts-pre-vp-partner.json").toString("utf-8");
+  const opts: VerifyVPOptions = { ...vpHappyOptsPRE(PARTNER_SUITES[0].holder), extraCredentialContexts: partnerContexts() };
+  const issuerKeys = jwkSidecarResolver("vc-issuer-secp256k1.jwk.json");
+
+  function apply(doc: Record<string, any>, row: Row): void {
+    const vcs = doc.verifiableCredential as unknown[];
+    if ("whole" in row) {
+      vcs[1] = row.whole;
+      return;
+    }
+    if (row.copies) {
+      doc.verifiableCredential = Array.from({ length: row.copies }, () => vcs[1]);
+      return;
+    }
+    const target = {
+      envelope: doc,
+      proof: doc.proof,
+      credential: vcs[1] as Record<string, unknown>,
+      "first credential": vcs[0] as Record<string, unknown>,
+    }[row.at];
+    if (row.absent) {
+      delete target[row.member];
+    } else if (row.rename) {
+      const value = "value" in row ? row.value : target[row.member];
+      delete target[row.member];
+      target[row.rename] = value;
+    } else {
+      target[row.member] = row.value;
+    }
+  }
+
+  it("has rows", () => expect(table.rows.length).toBeGreaterThan(0));
+  for (const row of table.rows) {
+    it(`${row.name}: ${row.refused ? "refused" : "decodes"}`, async () => {
+      const doc = JSON.parse(base) as Record<string, any>;
+      apply(doc, row);
+      const message = await verifyVP(JSON.stringify(doc), opts).then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e))
+      );
+      expect(message.startsWith("verifyVP: malformed envelope: ")).toBe(row.refused);
+      expect(message === "").toBe(row.accepted === true);
+      if (row.at !== "credential") return;
+      const vc = (doc.verifiableCredential as unknown[])[1] as Record<string, unknown>;
+      const alone = await verifyVCProof(vc, issuerKeys, { extraCredentialContexts: partnerContexts() }).then(
+        () => "",
+        (e: unknown) => (e instanceof Error ? e.message : String(e))
+      );
+      expect(alone.startsWith("verifyVCProof: malformed credential: ")).toBe(row.refused);
     });
   }
 });

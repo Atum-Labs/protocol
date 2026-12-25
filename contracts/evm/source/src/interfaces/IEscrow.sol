@@ -520,6 +520,10 @@ interface IEscrow {
     /// @notice Deposit with this ID already exists (signature reuse)
     error DepositAlreadyExists(bytes32 depositId);
 
+    /// @notice The quote key for this reserver was already consumed.
+    /// @param activeDepositId The deposit that consumed the key, including after release or refund.
+    error QuoteHashAlreadyActive(address reserver, bytes32 quoteHash, bytes32 activeDepositId);
+
     /// @notice Deposit not found - either never existed or already completed (storage cleared)
     /// @dev This error is returned for completed deposits due to storage optimization
     error DepositNotFound(bytes32 depositId);

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Lifecycle and policy tests against the compiled contract in the host-native test environment.
 
 use std::boxed::Box;
@@ -15,7 +16,7 @@ use soroban_sdk::{
 };
 
 use crate::signatures::{self, Domain};
-use crate::storage::{DataKey, BUMP_WINDOW};
+use crate::storage::{DataKey, BUMP_WINDOW, DAY_IN_LEDGERS};
 use crate::*;
 
 const T0: u64 = 1_700_000_000;
@@ -59,6 +60,40 @@ impl FeeOnTransferToken {
         e.storage()
             .persistent()
             .set(&to, &(t + amount - amount / 100));
+    }
+}
+
+/// A release witness built from the stored `ActiveDeposit` and its id.
+fn release_witness_of(deposit_id: &BytesN<32>, d: &ActiveDeposit) -> ReleaseWitness {
+    ReleaseWitness {
+        deposit_id: deposit_id.clone(),
+        quote_hash: d.quote_hash.clone(),
+        deposit_request_hash: d.deposit_request_hash.clone(),
+        destination_hash: d.destination_hash.clone(),
+        depositor: d.depositor.clone(),
+        token: d.token.clone(),
+        amount: d.amount,
+        fee_amount: d.fee_amount,
+        reserver: d.reserver.clone(),
+        releaser: d.releaser.clone(),
+        settler: d.settler.clone(),
+    }
+}
+
+/// The refund witness with the same eleven members as `w`.
+fn refund_of(w: ReleaseWitness) -> RefundWitness {
+    RefundWitness {
+        deposit_id: w.deposit_id,
+        quote_hash: w.quote_hash,
+        deposit_request_hash: w.deposit_request_hash,
+        destination_hash: w.destination_hash,
+        depositor: w.depositor,
+        token: w.token,
+        amount: w.amount,
+        fee_amount: w.fee_amount,
+        reserver: w.reserver,
+        releaser: w.releaser,
+        settler: w.settler,
     }
 }
 
@@ -307,37 +342,11 @@ impl<'a> Fx<'a> {
     }
 
     fn release_witness(&self, input: &DepositInput, fee: i128) -> ReleaseWitness {
-        let a = self.active(input, fee);
-        ReleaseWitness {
-            deposit_id: input.reserve_witness.deposit_id.clone(),
-            quote_hash: a.quote_hash,
-            deposit_request_hash: a.deposit_request_hash,
-            destination_hash: a.destination_hash,
-            depositor: a.depositor,
-            token: a.token,
-            amount: a.amount,
-            fee_amount: a.fee_amount,
-            reserver: a.reserver,
-            releaser: a.releaser,
-            settler: a.settler,
-        }
+        release_witness_of(&input.reserve_witness.deposit_id, &self.active(input, fee))
     }
 
     fn refund_witness(&self, input: &DepositInput, fee: i128) -> RefundWitness {
-        let w = self.release_witness(input, fee);
-        RefundWitness {
-            deposit_id: w.deposit_id,
-            quote_hash: w.quote_hash,
-            deposit_request_hash: w.deposit_request_hash,
-            destination_hash: w.destination_hash,
-            depositor: w.depositor,
-            token: w.token,
-            amount: w.amount,
-            fee_amount: w.fee_amount,
-            reserver: w.reserver,
-            releaser: w.releaser,
-            settler: w.settler,
-        }
+        refund_of(self.release_witness(input, fee))
     }
 
     fn release_sig(&self, w: &ReleaseWitness, signer: &SigningKey) -> BytesN<64> {
@@ -3056,4 +3065,147 @@ fn the_epoch_is_in_the_create_revoke_and_renounce_events_and_the_create_result()
         }
         .to_xdr(&f.env, &f.escrow.address)]
     );
+}
+
+// ---------------------------------------------------------- stored record
+
+/// Soroban RPC keeps about seven days of events; the tests below move past that window.
+const PAST_EVENT_WINDOW: u64 = 8 * DAY;
+
+/// Moves the ledger `secs` forward, at the 5 s close time.
+fn advance(f: &Fx, secs: u64) {
+    let l = f.env.ledger().get();
+    f.env.ledger().set_timestamp(l.timestamp + secs);
+    f.env
+        .ledger()
+        .set_sequence_number(l.sequence_number + (secs / 5) as u32);
+}
+
+/// A release witness built from the deposit id and `get_deposit` alone: no event, no `DepositInput`.
+fn release_from_record(f: &Fx, id: &BytesN<32>) -> ReleaseWitness {
+    release_witness_of(id, &f.escrow.get_deposit(id).unwrap())
+}
+
+fn refund_from_record(f: &Fx, id: &BytesN<32>) -> RefundWitness {
+    refund_of(release_from_record(f, id))
+}
+
+#[test]
+fn a_deposit_stores_its_full_record_and_the_hash_view_is_unchanged() {
+    let f = Fx::new();
+    let (input, id) = f.deposit(&f.params());
+    let fee = f.fee_for(input.reserve_witness.source_amount);
+    let record = f.escrow.get_deposit(&id).unwrap();
+    assert_eq!(record, f.active(&input, fee));
+    // `get_deposit_hash` matches the digest computed from the stored record
+    assert_eq!(
+        f.escrow.get_deposit_hash(&id).unwrap(),
+        signatures::compute_active_deposit_hash(&f.env, &record)
+    );
+    assert_eq!(f.escrow.get_deposit(&f.b32(0x01)), None);
+    assert_eq!(f.escrow.get_deposit_hash(&f.b32(0x01)), None);
+}
+
+#[test]
+fn a_deposit_older_than_the_event_window_releases_from_the_stored_record_alone() {
+    let f = Fx::new();
+    let (input, id) = f.deposit(&f.params());
+    let fee = f.fee_for(input.reserve_witness.source_amount);
+    advance(&f, PAST_EVENT_WINDOW);
+
+    let w = release_from_record(&f, &id);
+    f.escrow.release(&w, &f.release_sig(&w, &f.releaser));
+    assert_eq!(f.bal(&f.settler), input.reserve_witness.source_amount - fee);
+    assert_eq!(f.escrow.get_deposit(&id), None);
+    assert_eq!(f.escrow.get_deposit_hash(&id), None);
+    assert_eq!(
+        f.escrow.try_release(&w, &f.release_sig(&w, &f.releaser)),
+        Err(Ok(Error::DepositNotFound))
+    );
+}
+
+#[test]
+fn a_deposit_older_than_the_event_window_refunds_from_the_stored_record_alone() {
+    let f = Fx::new();
+    let start = f.bal(&f.depositor);
+    let (_, id) = f.deposit(&f.params());
+    advance(&f, PAST_EVENT_WINDOW);
+
+    let w = refund_from_record(&f, &id);
+    f.escrow.refund(&w, &f.refund_sig(&w, &f.releaser));
+    assert_eq!(f.bal(&f.depositor), start);
+    assert_eq!(f.escrow.get_deposit(&id), None);
+    assert_eq!(f.escrow.get_deposit_hash(&id), None);
+    assert_eq!(
+        f.escrow.try_refund(&w, &f.refund_sig(&w, &f.releaser)),
+        Err(Ok(Error::DepositNotFound))
+    );
+}
+
+#[test]
+fn every_member_of_the_record_is_compared_on_release_and_refund() {
+    let f = Fx::new();
+    let (_, id) = f.deposit(&f.params());
+    type Tamper = fn(&mut ReleaseWitness, &Env);
+    let tampered: [(&str, Tamper); 10] = [
+        ("quote_hash", |w, e| {
+            w.quote_hash = BytesN::from_array(e, &[0x5a; 32])
+        }),
+        ("deposit_request_hash", |w, e| {
+            w.deposit_request_hash = BytesN::from_array(e, &[0x5a; 32])
+        }),
+        ("destination_hash", |w, e| {
+            w.destination_hash = BytesN::from_array(e, &[0x5a; 32])
+        }),
+        ("depositor", |w, e| w.depositor = Address::generate(e)),
+        ("token", |w, e| w.token = Address::generate(e)),
+        ("amount", |w, _| w.amount -= 1),
+        ("fee_amount", |w, _| w.fee_amount += 1),
+        ("reserver", |w, e| {
+            w.reserver = BytesN::from_array(e, &[0x5a; 32])
+        }),
+        ("releaser", |w, e| {
+            w.releaser = BytesN::from_array(e, &[0x5a; 32])
+        }),
+        ("settler", |w, e| w.settler = Address::generate(e)),
+    ];
+    for (name, mutate) in tampered {
+        let mut w = release_from_record(&f, &id);
+        mutate(&mut w, &f.env);
+        assert_eq!(
+            f.escrow.try_release(&w, &f.release_sig(&w, &f.releaser)),
+            Err(Ok(Error::InvalidWitnessValues)),
+            "release, {name}"
+        );
+        let r = refund_of(w);
+        assert_eq!(
+            f.escrow.try_refund(&r, &f.refund_sig(&r, &f.releaser)),
+            Err(Ok(Error::InvalidWitnessValues)),
+            "refund, {name}"
+        );
+    }
+    // Nothing was consumed
+    assert!(f.escrow.get_deposit(&id).is_some());
+}
+
+#[test]
+fn the_record_lives_past_the_longest_deadline_plus_a_margin() {
+    // payment-gw caps a fulfilment deadline at 30 days; release or refund needs a few days after it
+    const DEADLINE_CAP_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+    const MARGIN_LEDGERS: u32 = 7 * DAY_IN_LEDGERS;
+    let f = Fx::new();
+    let (input, id) = f.deposit(&f.params());
+    let fee = f.fee_for(input.reserve_witness.source_amount);
+    let ttl = f.deposit_ttl(&id);
+    assert_eq!(ttl, f.max_ttl());
+    assert!(ttl >= DEADLINE_CAP_LEDGERS + MARGIN_LEDGERS, "ttl {ttl}");
+
+    // At the last ledger of that span, with no keep-alive, the record still reads and refunds
+    let last = SEQ0 + DEADLINE_CAP_LEDGERS + MARGIN_LEDGERS;
+    f.env.ledger().set_sequence_number(last);
+    assert!(f.deposit_ttl(&id) > 0);
+    assert_eq!(f.escrow.get_deposit(&id).unwrap(), f.active(&input, fee));
+    let w = refund_from_record(&f, &id);
+    f.escrow.refund(&w, &f.refund_sig(&w, &f.releaser));
+    assert_eq!(f.escrow.get_deposit(&id), None);
 }

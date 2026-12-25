@@ -9,9 +9,8 @@ import {
   DELEGATE_CAPACITY,
   MAX_TRANSFER_SIZE,
   DEPOSIT_AMOUNT,
-  DEFAULT_QUOTE_HASH,
+  quoteHashFor,
   ZERO_QUOTE_HASH,
-  TEST_DESTINATION,
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -20,13 +19,15 @@ import {
   PublicKey,
   SystemProgram,
   computeExpectedFeeAtoms,
-  createEd25519Instruction,
+  depositSigIx,
+  refundSigIx,
+  releaseSigIx,
+  reserveSigIx,
   createMessage,
   createPaymentId,
   createStrictFulfillArgs,
-  createStrictFulfillReplayArgs,
+  createStrictFulfillTimingArgs,
   createValidNonce,
-  deriveFulfillmentReplayBucket,
   depositComputeBudgetIx,
   destinationHash,
   ensureFulfillmentProxyInitialized,
@@ -39,6 +40,7 @@ import {
   getAssociatedTokenAddressSync,
   getExtensionTypes,
   getOrCreateAssociatedTokenAccount,
+  getPermanentDelegate,
   getTransferFeeConfig,
   getTransferHook,
   mintToChecked,
@@ -214,16 +216,15 @@ describe("15 Real Token Compatibility", () => {
         await escrowProgram.methods
           .deposit(
             Array.from(paymentId),
-            TEST_DESTINATION,
+            Array.from(await destinationHash()),
             DEPOSIT_AMOUNT,
-            reserver.publicKey,
-            releaser.publicKey,
             nonce,
             issuedAt,
-            deadline,
-            Array.from(depositHash)
+            deadline
           )
           .accountsPartial({
+            reserver: reserver.publicKey,
+            releaser: releaser.publicKey,
             escrowDelegate: PublicKey.findProgramAddressSync(
               [
                 ESCROW_DELEGATE_SEED,
@@ -255,7 +256,7 @@ describe("15 Real Token Compatibility", () => {
           })
           .preInstructions([
             depositComputeBudgetIx(),
-            createEd25519Instruction(delegateSigner, depositHash),
+            depositSigIx(delegateSigner, depositHash),
           ])
           .signers([payer])
           .rpc();
@@ -290,6 +291,13 @@ describe("15 Real Token Compatibility", () => {
           [...getExtensionTypes(parsed.tlvData)].sort((a, b) => a - b)
         ).to.deep.equal(row.extensions);
 
+        // A cleared delegate reads as the default key, which the manifest writes as null.
+        const delegate =
+          getPermanentDelegate(parsed)?.delegate.toBase58() ?? null;
+        expect(
+          delegate === PublicKey.default.toBase58() ? null : delegate
+        ).to.equal(row.permanentDelegate);
+
         const hook = getTransferHook(parsed);
         if (hook) {
           expect(hook.programId.toBase58()).to.equal(
@@ -306,17 +314,38 @@ describe("15 Real Token Compatibility", () => {
       });
 
       it(`15.${row.name}.b allowMint: ${row.expectAllowMint}`, async () => {
-        const allowMint = escrowProgram.methods
-          .allowMint()
-          .accountsPartial({
-            tokenConfigAuthority: provider.wallet.publicKey,
-            protocolConfig,
-            mintAccount: mint,
-            mintFeeConfig,
-            tokenProgram,
-            systemProgram: SystemProgram.programId,
-          })
-          .rpc();
+        const permanentDelegate = row.permanentDelegate
+          ? new PublicKey(row.permanentDelegate)
+          : PublicKey.default;
+        const allowMintWith = (expected: PublicKey) =>
+          escrowProgram.methods
+            .allowMint(expected)
+            .accountsPartial({
+              tokenConfigAuthority: provider.wallet.publicKey,
+              protocolConfig,
+              mintAccount: mint,
+              mintFeeConfig,
+              tokenProgram,
+              systemProgram: SystemProgram.programId,
+            })
+            .rpc();
+
+        if (allowed && row.permanentDelegate) {
+          // The real delegate is pinned only when it is the key the caller expected.
+          let refused: any;
+          try {
+            await allowMintWith(PublicKey.default);
+          } catch (err) {
+            refused = err;
+          }
+          expect(refused, "allowMint should fail").to.exist;
+          expect(refused.error?.errorCode?.code).to.equal(
+            "PermanentDelegateChanged"
+          );
+          expect(await provider.connection.getAccountInfo(mintFeeConfig)).to.be
+            .null;
+        }
+        const allowMint = allowMintWith(permanentDelegate);
 
         if (allowed) {
           await allowMint;
@@ -324,6 +353,9 @@ describe("15 Real Token Compatibility", () => {
             mintFeeConfig
           );
           expect(config.mint.toBase58()).to.equal(mint.toBase58());
+          expect(config.permanentDelegate.toBase58()).to.equal(
+            permanentDelegate.toBase58()
+          );
           return;
         }
         try {
@@ -394,7 +426,7 @@ describe("15 Real Token Compatibility", () => {
           await escrowProgram.methods
             .reserve(
               recipient.publicKey,
-              Array.from(DEFAULT_QUOTE_HASH),
+              Array.from(quoteHashFor(depositHash)),
               RESERVED_AMOUNT
             )
             .accountsPartial({
@@ -403,12 +435,12 @@ describe("15 Real Token Compatibility", () => {
               instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
             })
             .preInstructions([
-              createEd25519Instruction(
+              reserveSigIx(
                 reserver,
                 await createMessage("reserve", [
                   recipient.publicKey.toBuffer(),
                   depositHash,
-                  DEFAULT_QUOTE_HASH,
+                  quoteHashFor(depositHash),
                   RESERVED_AMOUNT.toBuffer("le", 8),
                 ])
               ),
@@ -450,11 +482,13 @@ describe("15 Real Token Compatibility", () => {
               instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
             })
             .preInstructions([
-              createEd25519Instruction(
+              // Creating the recipient and treasury ATAs puts this release near the default 200k.
+              depositComputeBudgetIx(),
+              releaseSigIx(
                 releaser,
                 await createMessage("release", [
                   depositHash,
-                  DEFAULT_QUOTE_HASH,
+                  quoteHashFor(depositHash),
                 ])
               ),
             ])
@@ -504,7 +538,8 @@ describe("15 Real Token Compatibility", () => {
               instructions: anchor.web3.SYSVAR_INSTRUCTIONS_PUBKEY,
             })
             .preInstructions([
-              createEd25519Instruction(
+              depositComputeBudgetIx(),
+              refundSigIx(
                 releaser,
                 await createMessage("refund", [depositHash, ZERO_QUOTE_HASH])
               ),
@@ -522,7 +557,7 @@ describe("15 Real Token Compatibility", () => {
       }
 
       // The proxy takes any mint (no escrow allowlist), so this runs for every row.
-      it(`15.${row.name}.e fulfillment proxy fulfill and strictFulfill`, async () => {
+      it(`15.${row.name}.e fulfillment proxy fulfill and strictFulfillV2`, async () => {
         const settler = await generateFundedKeypair();
         const to = Keypair.generate();
         const fromAta = await fund(settler.publicKey, DEPOSIT_AMOUNT.muln(2));
@@ -550,22 +585,16 @@ describe("15 Real Token Compatibility", () => {
           DEPOSIT_AMOUNT.toString()
         );
 
-        const replayArgs = createStrictFulfillReplayArgs();
+        const timingArgs = createStrictFulfillTimingArgs();
         await fulfillmentProgram.methods
-          .strictFulfill(
+          .strictFulfillV2(
             ...createStrictFulfillArgs(
               createPaymentId(),
               DEPOSIT_AMOUNT,
-              replayArgs
+              timingArgs
             )
           )
-          .accountsPartial({
-            ...accounts,
-            replayBucket: deriveFulfillmentReplayBucket(
-              replayArgs.nonce,
-              settler.publicKey
-            )[0],
-          })
+          .accountsPartial(accounts)
           .signers([settler])
           .rpc();
 

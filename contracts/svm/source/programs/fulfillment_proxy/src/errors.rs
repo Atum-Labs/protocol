@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
 
 #[error_code]
@@ -59,4 +60,10 @@ pub enum ErrorCode {
     /// The event reports `amount`, so a short credit must not succeed.
     #[msg("Recipient did not receive the exact fulfillment amount")]
     NonExactTransfer,
+
+    #[msg("The predecessor proxy must be a different, nonzero program address")]
+    InvalidPredecessorProxy,
+
+    #[msg("The predecessor settler allowlist must be enforced before v2 strict fulfill")]
+    PredecessorAllowlistNotEnforced,
 }

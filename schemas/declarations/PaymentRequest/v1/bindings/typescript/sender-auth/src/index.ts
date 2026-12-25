@@ -30,7 +30,11 @@ export type {
   DepositRequestHashShadow,
   DepositRequestHashVersionNumber,
 } from './deposit-request-hash-producer.js';
-export { deriveDirectDeposit, DirectDepositError } from './direct-deposit.js';
+export {
+  deriveDirectDeposit,
+  deriveQuoteDirectDeposit,
+  DirectDepositError,
+} from './direct-deposit.js';
 export type {
   DerivedDirectDepositInput,
   DirectDeposit,
@@ -51,6 +55,7 @@ export {
 export {
   firstAmbiguousMember,
   firstAmbiguousMemberIn,
+  foldMemberName,
   InvalidJsonError,
   MAX_JSON_DEPTH,
 } from './json-members.js';
@@ -74,6 +79,7 @@ export type {
   SolanaDomain,
 } from './commitment.js';
 export { localKeySigner } from './signer.js';
+export { solanaWitnessKind } from './solana-witness.js';
 export type { SenderSigner, SenderSignature } from './signer.js';
 export { recoverPermit2EOA, verifyDepositorSignature } from './depositor-signature.js';
 export { verifyReserveAuth } from './reserve-auth.js';

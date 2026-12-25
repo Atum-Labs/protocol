@@ -35,6 +35,11 @@
     "issued_at": {
       "@id": "atum:issuedAt",
       "@type": "xsd:string"
+    },
+
+    "min_source_amount": {
+      "@id": "atum:minSourceAmount",
+      "@type": "xsd:string"
     }
   }
 }

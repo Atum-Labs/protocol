@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
+import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareUnsignedQuoteRequestData, PrepareUnsignedQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
 
 export class PaymentsService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -79,12 +79,16 @@ export class PaymentsService {
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request, including `auto_accept=true` without `max_source_amount`',
-                401: 'Signature or sender authorization could not be verified',
+                401: `Signature or sender authorization could not be verified. \`UNAUTHENTICATED\` when the
+request does not prove its originator.
+`,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
 - \`AMOUNT_LIMIT_EXCEEDED\`: over the per-payment amount limit for the paying account.
 - \`VOLUME_LIMIT_EXCEEDED\`: over the paying account's daily limit, which resets at
   00:00 UTC.
+- \`SESSION_SIGNER_MISMATCH\`: the session sent with the request belongs to a different
+  key than the one that signed it.
 
 Neither limit code states the limit's amount.
 `,
@@ -107,6 +111,20 @@ fund the deposit: its source token balance, or its Permit2 approval, is below th
 this payment needs. Fix the paying account, then submit with a new \`request_id\`;
 re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\` and
 \`idempotent_replay\` \`true\`.
+
+With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
+before making any deposit because it could no longer pay it out. If you funded the
+escrow yourself (a direct deposit), first take back the deposit you made, as for
+\`DIRECT_DEPOSIT_NOT_PROVEN\` below. Then submit with a new \`request_id\`; re-submitting
+the same \`request_id\` answers \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+
+With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
+your direct deposit in the escrow with the request's \`max_source_amount\` and terms, and
+that it moved no funds. Take the deposit back with \`refundUnreserved\`, then pay again
+with a new \`request_id\` and a new \`deposit_nonce\`: a refund does not free the nonce. If
+\`refundUnreserved\` reverts because a settler reserved the deposit, do not fund again:
+contact support with the \`payment_id\`. Re-submitting the same \`request_id\` answers
+\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists and
 may still settle (with \`code\` \`SETTLEMENT_OUTCOME_UNKNOWN\`, settlement may already have
@@ -206,12 +224,14 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
      * This endpoint allows clients to:
      * 1. Use friendly asset identifiers (e.g., "ethereum/usdc" instead of full CAIP-19)
      * 2. Specify amounts in decimal format
-     * 3. Get back a complete PaymentRequest with typed data (eg EIP-712 for EVM-compatible chains) ready for signing
+     * 3. Get back a complete PaymentRequest, with the message to sign and, for an EVM source, the EIP-712 typed data it is the hash of
      *
      * The response includes everything needed to sign and submit a payment, except the signature itself.
      *
      * Not available on every gateway or every source chain; where it is not, this
-     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`.
+     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`. How to
+     * check what you sign, sign it and submit it is described on the response,
+     * `PreparePaymentResponse`.
      *
      * @param data The data for the request.
      * @param data.requestBody
@@ -226,7 +246,20 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
             mediaType: 'application/json',
             errors: {
                 400: 'Invalid request parameters',
-                501: 'Endpoint not yet implemented'
+                413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the request body is over the size limit. Nothing was
+prepared.
+`,
+                500: `Internal server error. Nothing was prepared and there is nothing to sign.
+`,
+                501: `With \`code\` \`PREPARE_PAYMENT_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare
+requests for the source chain. Nothing was prepared: build and sign the
+\`PaymentRequest\` client-side and submit it to \`POST /v1/payments\`. A gateway may
+answer the same \`501\` with \`NOT_IMPLEMENTED\` instead; on this route, either code
+means build the request client-side.
+`,
+                503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+delay.
+`
             }
         });
     }
@@ -263,9 +296,11 @@ export class AuthorizationsService {
                 400: `The request was rejected before authorization was attempted, so no
 authorization outcome exists.
 `,
-                401: `The counterparty's proof was rejected (\`PROOF_INVALID\` or \`PROOF_STALE\`).
-This is an authorization outcome, so the body is an \`AuthorizationResult\`
-with \`status: error\`.
+                401: `Either shape, depending on what was refused. A request refused before
+authorization was attempted, because it does not prove its originator, returns
+\`ErrorResponse\` with \`code\` \`UNAUTHENTICATED\`, as on POST /v1/payments. A
+rejected counterparty proof (\`PROOF_INVALID\` or \`PROOF_STALE\`) is an
+authorization outcome, so it returns \`AuthorizationResult\` with \`status: error\`.
 `,
                 404: `Counterparty not found (no registration for the resolved DID). An
 authorization outcome, so the body is an \`AuthorizationResult\` with
@@ -300,6 +335,24 @@ export class QuoteRequestsService {
      * originator later picks one quote and commits in a separate POST /v1/payments/awards call.
      * No spend authorization is supplied here; `sender_auth` is deferred to award time.
      *
+     * **Direct deposit.** A payer that cannot sign a Permit2 authorization, such as a contract
+     * account without ERC-1271, can fund the escrow itself with `directDeposit`. The source must
+     * be an ERC-20 on an EVM chain. Declare it here, then fund only after you have chosen a quote:
+     * 1. Open the quote request with `executor` `{deposit: originator, reserve: settler,
+     * fulfill: settler}` and a `deposit_nonce` you have not used before.
+     * 2. Choose a quote.
+     * 3. From `source.account`, approve the escrow and call `directDeposit` with that nonce,
+     * exactly the quote's `source_amount`, and a witness that commits this request at
+     * depositRequestHash version 2. Keep the body you sent and the quote.
+     * 4. Once the deposit is mined, award the quote with `reserve_auth` and no `sender_auth`,
+     * before its `award_deadline`.
+     *
+     * You do not wait for the source chain to finalize the deposit. The settler decides how long
+     * it waits before it pays out, so set a `fulfillment_deadline` that leaves room for that wait.
+     *
+     * A direct deposit is not available on every gateway; where it is not, this returns `501` and
+     * nothing is created.
+     *
      * Wait modes (the `wait` query parameter):
      * - `wait=false` (default): return 202 immediately with status `collecting`; poll
      * GET /v1/payments/quote-requests/{quoteRequestId}. Quotes are listed as they arrive, and
@@ -326,12 +379,19 @@ export class QuoteRequestsService {
      * exists rather than used to open one. There is no `sender_auth` to re-sign here: this
      * endpoint rejects it, because the spend authorization belongs to the award call.
      *
+     * A direct deposit is the exception: the deposit commits the request, its deadlines too, so
+     * re-send the same body unchanged. A changed body names a deposit other than the one this
+     * quote request is awarded against.
+     *
      * The collection window belongs to the BATCH, not to the request. Asking again with a
      * later `quote_deadline` does not extend a window already open; `quote_deadline` in the
-     * response is the batch's own, and `status` says whether collection is still running.
+     * response is the batch's own. On a replay, `status` is the batch's state now, the same
+     * value GET /v1/payments/quote-requests/{quoteRequestId} returns: a batch asked for
+     * earlier may already be `ready`, `awarded` or `expired`.
      *
      * What must NOT differ is the corridor's economics — source account and asset,
-     * destination accounts and assets, `fulfillment_amount`, and `max_source_amount`.
+     * destination accounts and assets, `fulfillment_amount`, `max_source_amount`, and a direct
+     * deposit's `deposit_nonce`.
      * Re-using one `request_id` for a genuinely different corridor is a client bug that
      * would otherwise be silently collapsed onto the first batch, returning quotes for a
      * corridor that was never requested. It is rejected with `409` and
@@ -340,10 +400,13 @@ export class QuoteRequestsService {
      * @param data The data for the request.
      * @param data.requestBody
      * @param data.wait Return a handle immediately (`false`, default) or hold the connection for collected quotes (`true`).
-     * @returns QuoteRequestResponse Quote-request resolved synchronously. `status` is `ready` when quotes were collected,
-     * or `collecting` when the sync wait cap fired before the quote deadline.
+     * @returns QuoteRequestResponse Quote-request resolved synchronously. For a new batch, `status` is `ready` when
+     * collection completed, or `collecting` when the sync wait cap fired before the quote
+     * deadline. On a replay (`idempotent_replay` `true`), `status` is the batch's state now.
      *
-     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously.
+     * @returns QuoteRequestAccepted Quote-request accepted; collection continues asynchronously. On a replay
+     * (`idempotent_replay` `true`), `status` is the batch's state now.
+     *
      * @throws ApiError
      */
     public createQuoteRequest(data: CreateQuoteRequestData): CancelablePromise<CreateQuoteRequestResponse> {
@@ -372,7 +435,82 @@ retry is made safe, so it must identify one batch; use a distinct \`request_id\`
 per quote-request.
 `,
                 500: 'Internal server error',
+                501: `The request declares a direct deposit, which is not available on this gateway. Nothing
+was created.
+`,
                 503: 'The request was not accepted: a dependency is temporarily unavailable, or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
+            }
+        });
+    }
+    
+    /**
+     * Prepare an unsigned quote request
+     * Builds a quote request from human-readable inputs: the gateway fills in the chain
+     * defaults (`GET /v1/defaults`), converts decimal amounts to the token's smallest units and
+     * stamps the deadlines, then returns the request with its `request_hash`. Post it unchanged
+     * to `POST /v1/payments/quote-requests`. Nothing is signed, stored or sent, and no funds
+     * move: the spend authorization is given later, at award.
+     *
+     * Not available on every gateway or every source chain; where it is not, this returns
+     * `501`, and the request can be built client-side instead.
+     *
+     * Amounts: give `fulfillment_amount` alone for no cap on what the source pays, or with
+     * `max_source_amount` for a cap. `max_source_amount` alone is refused, and so is
+     * `amount`, which this route does not define. Every quote states its source amount, so the
+     * choice is made at award.
+     *
+     * `quote_selector` is the account that signs the award's `reserve_auth`. It defaults to
+     * `source_account`. It cannot be the gateway's own selector (`400`
+     * `QUOTE_SELECTOR_NOT_ALLOWED`), and an empty value is refused with `400`
+     * `MISSING_QUOTE_SELECTOR`.
+     *
+     * Members this operation does not define are refused at every level, inside
+     * `settler_requirements` too, so a misspelled member is never dropped in silence.
+     *
+     * If the post is refused with a `400`, nothing was created: fix the request and prepare
+     * again, with the same `request_id`. If the post's response was lost, post the same body
+     * again; the gateway returns the quote request it already created. Once accepted, a
+     * `request_id` stays bound, for the same `source_account`, to the source asset, the
+     * destination accounts and assets, `fulfillment_amount` and `max_source_amount`: a post that
+     * changes any of them is refused with `409` `IDEMPOTENCY_TERMS_MISMATCH`. A post that
+     * changes only the deadlines, `quote_selector` or `settler_requirements` gets back the quote
+     * request already created, without the change. Either way, a new quote request needs a new
+     * `request_id`. A `503` `SERVICE_PAUSED` from the post is retried with the same body, as
+     * long as its `quote_deadline` has not passed.
+     *
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns PrepareQuoteRequestResponse Quote request prepared
+     * @throws ApiError
+     */
+    public prepareUnsignedQuoteRequest(data: PrepareUnsignedQuoteRequestData): CancelablePromise<PrepareUnsignedQuoteRequestResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/payments/quote-requests/prepare',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid request parameters. Nothing was prepared. \`MISSING_QUOTE_SELECTOR\`:
+\`quote_selector\` is empty. \`QUOTE_SELECTOR_NOT_ALLOWED\`: \`quote_selector\`, or
+\`source_account\` when \`quote_selector\` is omitted, is the gateway's own selector.
+\`INVALID_QUOTE_SELECTOR\`: \`quote_selector\` is not a valid account on the source chain:
+send it without surrounding whitespace, and write an EVM address with a lowercase \`0x\`
+prefix and, if it is mixed-case, a valid EIP-55 checksum.
+`,
+                413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the request body is over the size limit. Nothing was
+prepared.
+`,
+                500: `Internal server error. Nothing was prepared.
+`,
+                501: `With \`code\` \`PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN\`, this gateway does not prepare
+quote requests for the source chain. Nothing was prepared: build the
+\`CreateQuoteRequest\` client-side and post it to \`POST /v1/payments/quote-requests\`. A
+gateway may answer the same \`501\` with \`NOT_IMPLEMENTED\` instead; on this route, either
+code means build the quote request client-side.
+`,
+                503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
+delay.
+`
             }
         });
     }
@@ -410,7 +548,7 @@ per quote-request.
     /**
      * Award a quote
      * Commits to a payment by awarding one quote from a quote request. Name the quote request
-     * and the chosen quote, and send two signatures:
+     * and the chosen quote, and send two signatures, or only `reserve_auth` for a direct deposit:
      *
      * - `sender_auth`, signed by the owner of the quote request's `source.account`: the
      * deposit of exactly the chosen quote's `source_amount`. It names the quote request's
@@ -423,12 +561,26 @@ per quote-request.
      * payment service provider paying for a customer names its own address as
      * `quote_selector`, so the customer signs only `sender_auth`.
      *
+     * **Direct deposit.** When the quote request declares one (`executor.deposit` is
+     * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
+     * `sender_auth`. Call it once the deposit is mined: while the escrow does not hold it yet, the
+     * award is refused with `409` `DIRECT_DEPOSIT_NOT_FOUND` and nothing is created, and a settler
+     * that later cannot find the deposit refuses the award, so the payment fails. You do not wait
+     * for finality; the settler decides how long it waits before it pays out. The `payment_id` is
+     * the id of that deposit. The deposit is exactly the chosen quote's `source_amount`, so award
+     * only a quote with that `source_amount`.
+     * If the chosen quote expires and no other open quote of the same quote request has it, or the
+     * payment fails before the deposit is reserved, the payer takes the deposit back with the
+     * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
+     * failed, or once the quote request's `fulfillment_deadline` has passed and no settler has
+     * reserved the deposit. A new quote request needs a new `deposit_nonce` and a new deposit.
+     *
      * **Award deadline.** Each quote carries an `award_deadline`, the time until which its
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
      * spent waiting for more quotes comes out of the time left to award. A quote can be awarded
-     * as soon as it is listed. Reading the quotes, signing and posting the award all have to
-     * happen before its `award_deadline`, and an award that arrives too close to it is refused
-     * with `422` `QUOTES_EXPIRED`.
+     * as soon as it is listed. Reading the quotes, funding a direct deposit, signing and posting
+     * the award all have to happen before its `award_deadline`, and an award that arrives too
+     * close to it is refused with `422` `QUOTES_EXPIRED`.
      *
      * **Idempotency.** `request_id` is the idempotency key of the award call, scoped to the
      * source account and originator. It shares one namespace with the `request_id` of
@@ -481,6 +633,8 @@ per quote-request.
                 400: `Invalid award. Nothing was created, so the same \`request_id\` may be sent again once
 the body is fixed. The award-specific codes:
 - \`MISSING_SENDER_AUTH\` or \`MISSING_RESERVE_AUTH\`: a signature is missing.
+- \`SENDER_AUTH_NOT_ALLOWED\`: the quote request declares a direct deposit, so its award
+  must not carry \`sender_auth\`.
 - \`RESERVER_MISMATCH\`: \`sender_auth\` names a \`reserver\` other than the quote
   request's \`quote_selector\`.
 - \`PERMIT_AMOUNT_MISMATCH\`: \`sender_auth\` authorizes an amount other than the chosen
@@ -489,10 +643,18 @@ the body is fixed. The award-specific codes:
   request's source asset.
 - \`RESERVE_AUTH_INVALID\`: \`reserve_auth\` is malformed, or does not name this deposit
   and the chosen quote's hash, settler and \`source_amount\`.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 401: `A signature could not be verified. \`UNAUTHENTICATED\` when \`sender_auth\` does not
 verify, as on POST /v1/payments. \`AWARD_SIGNER_MISMATCH\` when \`reserve_auth\` is not
 signed by the quote request's \`quote_selector\`.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
@@ -501,24 +663,64 @@ signed by the quote request's \`quote_selector\`.
   00:00 UTC.
 
 Neither limit code states the limit's amount.
+
+If you funded a direct deposit, it is still in the escrow, and sending the same award
+again does not help. Take the deposit back with \`refundUnreserved\`, then open a new
+quote request: after \`AMOUNT_LIMIT_EXCEEDED\` with a lower \`max_source_amount\`, after
+\`VOLUME_LIMIT_EXCEEDED\` once the daily limit allows the amount. Do not fund again until
+the refund lands.
 `,
                 404: `\`QUOTE_REQUEST_NOT_FOUND\`: no quote request with this \`quote_request_id\` exists for
 this originator. \`QUOTE_NOT_FOUND\`: the quote request holds no quote with this
 \`quote_id\`.
+
+If you funded a direct deposit, it is still in the escrow. Correct the ids and send the
+award again before the chosen quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 409: `\`QUOTE_REQUEST_ALREADY_AWARDED\`: a quote of this quote request has already been
 awarded, and its payment is listed on the quote request's status.
 \`IDEMPOTENCY_TERMS_MISMATCH\`: this \`request_id\` was already used for a different
 award or payment.
+\`DIRECT_DEPOSIT_NOT_FOUND\`: the quote request declares a direct deposit, and the escrow
+holds no deposit at the award's \`payment_id\` yet. Nothing was created. If you have not
+funded it yet, fund the deposit of exactly the chosen quote's \`source_amount\`, wait until
+it is mined, and send the same award again. If you already funded a different amount
+under this quote request, or took the deposit back, do not fund again: the escrow takes
+one deposit per payer and \`deposit_nonce\`. The same holds if your deposit is mined and
+this answer persists: the deposit does not match the award. Check the quote request's
+status first. If no quote was awarded, take the deposit back with \`refundUnreserved\` and
+open a new quote request with a new \`deposit_nonce\`, or, if you funded a different
+amount, award another open quote whose \`source_amount\` is what you funded.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
-request.
+request. A direct deposit you already funded stays in the escrow, so do not fund again.
+Check the quote request's status first. If no quote was awarded, award another open quote
+whose \`source_amount\` is what you funded, if the quote request's \`fulfillment_deadline\`
+has not passed, or take the deposit back with \`refundUnreserved\`. A new quote request
+needs a new \`deposit_nonce\`.
 
 With \`wait=true\`, \`INSUFFICIENT_FUNDS\` or \`MISSING_TOKEN_APPROVAL\`: the paying account
 could not fund the deposit: its source token balance, or its Permit2 approval, is below
 the chosen quote's \`source_amount\`. The quote request stays awarded, so fix the paying
 account, then open a new quote request; re-sending the same award answers \`200\` with
+\`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+
+With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
+before making any deposit because it could no longer pay the chosen quote out. If the
+payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+made, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below. The quote request stays awarded, so open
+a new quote request; re-sending the same award answers \`200\` with \`status\` \`failed\` and
+\`idempotent_replay\` \`true\`.
+
+With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
+find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,
+and that it moved no funds. The quote request stays awarded, so the payer takes the
+deposit back with \`refundUnreserved\` and you open a new quote request with a new
+\`deposit_nonce\`: a refund does not free the nonce. If \`refundUnreserved\` reverts because
+a settler reserved the deposit, do not fund again: contact support with the award's
+\`request_id\` and the \`payment_id\`. Re-sending the same award answers \`200\` with
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists
@@ -532,8 +734,13 @@ read \`GET /v1/payments/{paymentId}/status\` for the failure detail and
 \`failed\` and \`idempotent_replay\` \`true\`, and the quote request stays awarded, so a
 genuine re-attempt needs a new quote request. A \`502\` with any other \`code\`, or none,
 is not a settlement failure.
+
+If the payment failed, a direct deposit you funded cannot pay another quote of this
+quote request: the payer takes it back with \`refundUnreserved\`. If that reverts because
+a settler reserved the deposit, do not fund again: contact support with the
+\`payment_id\`.
 `,
-                503: 'The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
+                503: "The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry. If you funded a direct deposit, it is still in the escrow. Fix the cause and send the award again before the quote's `award_deadline`, or take the deposit back with `refundUnreserved`. Do not fund again."
             }
         });
     }

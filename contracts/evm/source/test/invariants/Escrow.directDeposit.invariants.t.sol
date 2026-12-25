@@ -130,7 +130,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
             _constructDepositSignature(permit, witness, s_permit2, address(s_escrow), ownerPrivateKey);
         bytes32 depositId = keccak256(abi.encode(owner, depositSignature, nonce));
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, amount);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, amount);
         IEscrow.DepositInput memory input = IEscrow.DepositInput({
             permit: permit,
             depositor: owner,
@@ -153,7 +153,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         Active storage active = s_active[index];
         sourceAmount = bound(sourceAmount, MIN_AMOUNT, active.amount);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(active.depositId, DEFAULT_QUOTE_HASH, settler, sourceAmount);
+            _constructReserveWitness(active.depositId, _quoteHashFor(active.depositId), settler, sourceAmount);
         s_escrow.reserve(
             IEscrow.ReserveInput({
                 depositor: owner,
@@ -178,7 +178,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         Active memory active = s_active[index];
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: active.depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(active.depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: owner,
@@ -210,7 +210,7 @@ contract EscrowDirectDepositHandler is TestHelpers {
         if (active.reserved) {
             IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
                 depositId: active.depositId,
-                quoteHash: DEFAULT_QUOTE_HASH,
+                quoteHash: _quoteHashFor(active.depositId),
                 depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
                 destinationHash: DEFAULT_DESTINATION_HASH,
                 depositor: owner,
@@ -339,8 +339,8 @@ contract EscrowDirectDepositInvariantTest is Test {
         // Deposits are reached by any full-depth run. Reserves, releases, both refunds and fee
         // withdrawals each need an earlier action first, so a run can legitimately miss them:
         // asserting on them was observed to fail on a rare seed (a reserve-less run failed the
-        // reserve assert on 2026-11-15 at 64 runs), and the nightly profile's thousands of runs
-        // would hit such a seed every night. Their counts are logged above.
+        // reserve assert at 64 runs), and CI draws a new seed on every push. Their counts are
+        // logged above.
         assertGt(s_handler.s_directDeposits(), 0, "no direct deposit in this run");
         assertGt(s_handler.s_permit2Deposits(), 0, "no permit2 deposit in this run");
     }

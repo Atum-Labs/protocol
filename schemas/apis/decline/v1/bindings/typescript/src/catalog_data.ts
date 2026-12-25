@@ -134,6 +134,18 @@ export const catalog = {
       "public_message": "The destination account cannot receive this asset, for example because it is frozen or blocked by the issuer or only accepts certain transfers. Use a destination account that can receive this asset, or have the recipient or the issuer lift the restriction first.",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "docs_slug": "destination-account-restricted"
+    },
+    "SOURCE_AMOUNT_BELOW_FEE_MINIMUM": {
+      "public_code": "SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+      "public_message": "The quoted source amount could not cover the escrow fee. Raise the payment amount, or max_source_amount when it caps the quote, until the quoted source amount is at least the min_source_amount on the decline_summary entry when it carries one. Settlers may still decline at that amount for other reasons.",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "docs_slug": "source-amount-below-fee-minimum"
+    },
+    "PAYER_NOT_SERVED": {
+      "public_code": "PAYER_NOT_SERVED",
+      "public_message": "The settler quotes only for a fixed set of payers, and the payer of this request is not one of them.",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "docs_slug": "payer-not-served"
     }
   }
 }

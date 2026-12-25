@@ -1,4 +1,5 @@
-//! Hash-anchor tests for every signed or stored digest.
+// SPDX-License-Identifier: MIT
+//! Hash-anchor tests for every signed digest and the `get_deposit_hash` view.
 //!
 //! Every constant below was derived OUT OF BAND: the layout in `docs/witness-layouts.md` was
 //! transcribed into a script (`cast keccak` as the independent keccak-256) and run on the fixture

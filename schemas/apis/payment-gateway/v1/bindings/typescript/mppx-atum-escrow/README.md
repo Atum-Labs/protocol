@@ -68,15 +68,14 @@ and the method picks the right signing scheme for its chain.
 ## Install
 
 ```sh
-npm install @atumlabs/mppx-atum-escrow "mppx@^0.8.12" "zod@^4.4.3" "viem@>=2.54.0 <2.57.16"
+npm install @atumlabs/mppx-atum-escrow "mppx@>=0.8.12 <0.21.3" "zod@^4.6.7"
 ```
 
 This package is an `mppx` plugin, so **`mppx` and `zod` are peer dependencies** — it registers into
 _your_ `mppx` instance and must share the same `mppx` and `zod` as the rest of your integration.
-It supports `mppx` 0.8.x. `viem` is a peer of `mppx`, and viem 2.57.16 and later only accept
-`mppx` 0.17 or newer, so keep `viem` below 2.57.16; without that bound npm fails with `ERESOLVE`.
-The command adds that `viem` range to your own dependencies, so a project already on `viem` 2.57.16
-or later is moved back below it.
+It supports `mppx` 0.8.12 to 0.21.2. From 0.16, `mppx` depends on `zod` 4.6.7 or later, so keep your
+own `zod` at that version or later and npm installs a single copy. A project already on `mppx` 0.8
+can upgrade this package alone (`npm install @atumlabs/mppx-atum-escrow@latest`) and keep its `mppx`.
 
 The merchant examples below also use
 [`@atumlabs/payment-gateway-client`](https://www.npmjs.com/package/@atumlabs/payment-gateway-client)

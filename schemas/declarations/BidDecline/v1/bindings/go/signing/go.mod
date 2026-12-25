@@ -24,3 +24,7 @@ require (
 replace github.com/atum-labs/protocol/schemas/declarations/BidDecline/v1/bindings/go => ..
 
 replace github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go => ../../../../../common/ld-data-integrity/go
+
+require github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go v0.2.0 // indirect
+
+replace github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go => ../../../../../PaymentRequest/v1/bindings/go

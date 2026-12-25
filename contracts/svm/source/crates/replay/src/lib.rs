@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: MIT
 pub mod check;
 pub mod errors;
 
-pub use check::{check_replay, is_used};
+pub use check::{check_replay, check_time_window, is_used};
 pub use errors::ReplayError;
 
 /// How long a signed authorization stays valid after its `issued_at`.

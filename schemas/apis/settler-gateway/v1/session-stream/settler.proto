@@ -89,7 +89,7 @@ message SessionInit {
   //   -1: Skip replay entirely (start fresh, receive only new events)
   //    0: Replay ALL events from the very beginning (sequence 1)
   //   >0: Replay events starting from this sequence ID (inclusive)
-  //   <-1: Invalid (will be rejected by the gateway)
+  //   <-1: Invalid. The gateway treats it as -1; don't send it.
   //
   // Note: Agent-scoped sequences are 1-indexed. The first event an agent receives has sequence 1.
   int64 from_sequence_id = 4;
@@ -289,7 +289,7 @@ message SignedMessage {
   // Pre-image of message_hash, when message_hash is the hash of structured data.
   // For EIP-712, this is the JSON-encoded TypedData (domain, primaryType, types,
   // message). Optional but typically populated so the receiver can extract the
-  // witness fields (paymentId, settler, reserver/releaser, amounts, etc.)
+  // witness fields (depositId, quoteHash, settler, reserver/releaser, amounts, etc.)
   // without needing to re-derive them from elsewhere.
   optional string message_prehash = 3;
 }
@@ -306,8 +306,8 @@ message BidAwarded {
   // Contains the full bid award JSON schema as a raw json string (see schemas/declarations/BidAward/v1/schema.json)
   string metadata = 2;
   // Reserve authorization. Apply it when you deposit - whether it rides inside the deposit call
-  // or is a separate instruction depends on the source chain's escrow. It always names the
-  // awarded settler as the reserver.
+  // or is a separate instruction depends on the source chain's escrow. It names the awarded
+  // settler, and is signed by the reserver the deposit authorization names.
   SignedMessage reserve_msg = 3;
   // Reserved for a pre-signed refund authorization; currently always empty. Request the refund
   // authorization from the verification service once the fulfillment deadline has passed.
@@ -326,7 +326,8 @@ message BidAwarded {
   // award_hash(payment_id, quote_hash, settler_id) from this + settler_id (below) +
   // payment_id and asserts it equals presentation's proof.challenge — so it binds
   // the identical value the gateway signed WITHOUT re-deriving quote_hash from the
-  // lossy re-marshaled metadata quote. Empty when no authority signature accompanies the award.
+  // lossy re-marshaled metadata quote. Set on every award, whether or not an authority
+  // signature accompanies it.
   //
   // WIRE CONTRACT: award_hash proves an authorized awarder
   // signed THIS (payment_id, quote_hash, settler_id) tuple; it does NOT prove the
@@ -508,6 +509,18 @@ enum DeclineReason {
   // asset, or has the restriction lifted first.
   DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED = 22;
 
+  // The escrow fee charged on the quoted source amount would be at least that amount, so nothing
+  // would remain to fund the payout. The BidDecline declaration may carry min_source_amount, the
+  // lowest source amount the settler's fee terms would accept. The requester raises the payment
+  // amount, or max_source_amount when it caps the quote.
+  DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23;
+
+  // The settler bids only for a fixed set of payers, and the request's payer (its source account
+  // on its source chain) is not one of them. The same request gets the same answer from this
+  // settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+  // projection tells the payer to contact support.
+  DECLINE_REASON_PAYER_NOT_SERVED = 24;
+
   reserved 6, 16;
   reserved "DECLINE_REASON_NOT_CONFIGURED", "DECLINE_REASON_UNSUPPORTED_ESCROW";
 }
@@ -549,6 +562,14 @@ message SettlementResult {
   // SettlementResult/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers
   // MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
   string settlement_result_json = 10;
+  // FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
+  // payment (the veri-fill FulfillmentVerdict object, as JSON). Empty on every other report and
+  // when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
+  // not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
+  // the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+  // At most 8 KiB of UTF-8: a gateway treats a larger verdict as missing. The object is
+  // FulfillmentVerdict in schemas/apis/veri-fill/v1/openapi.yaml.
+  string fulfillment_verdict_json = 11;
 }
 
 // Settler authorized the originator to fulfill. Settlement has not occurred.
@@ -581,7 +602,9 @@ message BidDeclined {
   // source of truth for the reason set. Readers prefer this: a reason the reader has not
   // heard of arrives as a legible string rather than an unmapped enum number.
   string reason_code = 6;
-  // BidDecline/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers MUST
-  // read acted-on fields from it and every declared scalar above except the reason enum MUST equal it; reason_code carries the declared reason.
+  // BidDecline/v1 declaration JSON that `presentation` attests. A settler may send it with an empty
+  // `presentation` when it cannot sign, so its fields are the settler's unverified claim; empty when no
+  // declaration is sent. When set, consumers MUST read acted-on fields from it and every declared scalar
+  // above except the reason enum MUST equal it; reason_code carries the declared reason.
   string bid_decline_json = 7;
 }

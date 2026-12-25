@@ -11,7 +11,10 @@
  */
 import bs58 from 'bs58';
 import { getAddress } from 'ethers';
-import { Address as StellarAddress, CONTRACT_ADDRESS as STELLAR_CONTRACT_ADDRESS } from '@atum-labs/stellar-escrow-encoding';
+import {
+  Address as StellarAddress,
+  CONTRACT_ADDRESS as STELLAR_CONTRACT_ADDRESS,
+} from '@atum-labs/stellar-escrow-encoding';
 import { base58ToHex } from '@atum-labs/tvm-escrow-encoding';
 
 /** CAIP-2 namespaces this package knows address rules for. */
@@ -109,10 +112,18 @@ export function supportedNamespaces(): string[] {
  * whitespace rather than that its address is unreadable.
  */
 function trimSurrounding(value: string): string {
-  // Built per call rather than shared: a global regex carries lastIndex, and this runs twice per
-  // parse, so a shared one is state waiting to be tripped over by the next reader.
-  return value.replace(/^[\s\u0085]+|[\s\u0085]+$/gu, '');
+  // Scanned rather than replaced with an anchored regex: `[...]+$` retries from every position in a
+  // run of whitespace, which is quadratic in an account this does not control. Every character in
+  // the set is a single UTF-16 unit, so testing one unit at a time sees all of them.
+  let start = 0;
+  let end = value.length;
+  while (start < end && SURROUNDING.test(value[start])) start++;
+  while (end > start && SURROUNDING.test(value[end - 1])) end--;
+  return value.slice(start, end);
 }
+
+// Not global, so it carries no lastIndex between calls.
+const SURROUNDING = /^[\s\u0085]$/u;
 
 /**
  * Applies the form rules: present, no surrounding whitespace, parseable under the chain's rules.
@@ -268,7 +279,10 @@ function parseSolana(account: string): Uint8Array {
  */
 function parseStellar(account: string): { bytes: Uint8Array; kind: AccountKind } {
   const address = StellarAddress.fromStrkey(account);
-  return { bytes: address.toBytes(), kind: address.type === STELLAR_CONTRACT_ADDRESS ? 'contract' : 'account' };
+  return {
+    bytes: address.toBytes(),
+    kind: address.type === STELLAR_CONTRACT_ADDRESS ? 'contract' : 'account',
+  };
 }
 
 /** Hex body, so the helper below can never be handed anything it would silently mangle. */

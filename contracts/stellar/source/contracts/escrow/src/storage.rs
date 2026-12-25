@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Storage keys and the TTL policy.
 //!
 //! TTL POLICY. A persistent entry that outlives its TTL is archived and cannot be read until
@@ -41,7 +42,7 @@ pub enum DataKey {
     TokenConfig(Address),
     AllowedTokens,
     FeeRevenue(Address),
-    /// deposit id -> hash of the `ActiveDeposit`
+    /// deposit id -> `ActiveDeposit`
     ActiveDeposit(BytesN<32>),
     /// (owner, token, nonce >> 7) -> bitmap; a set bit is never cleared
     Nonce(Address, Address, u64),

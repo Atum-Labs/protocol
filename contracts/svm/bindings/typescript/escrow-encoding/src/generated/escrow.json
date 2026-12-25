@@ -146,7 +146,12 @@
           "address": "11111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "expected_permanent_delegate",
+          "type": "pubkey"
+        }
+      ]
     },
     {
       "name": "begin_default_admin_transfer",
@@ -609,28 +614,44 @@
           }
         },
         {
-          "name": "deposit",
-          "writable": true,
+          "name": "protocol_config",
+          "docs": [
+            "Protocol configuration - required for pause check"
+          ],
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  100,
-                  101,
                   112,
+                  114,
                   111,
-                  115,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
                   105,
-                  116
+                  103
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "deposit_hash"
               }
             ]
           }
+        },
+        {
+          "name": "reserver"
+        },
+        {
+          "name": "releaser"
+        },
+        {
+          "name": "deposit",
+          "writable": true
         },
         {
           "name": "escrow_ata",
@@ -691,36 +712,6 @@
         },
         {
           "name": "mint"
-        },
-        {
-          "name": "protocol_config",
-          "docs": [
-            "Protocol configuration - required for pause check"
-          ],
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  112,
-                  114,
-                  111,
-                  116,
-                  111,
-                  99,
-                  111,
-                  108,
-                  95,
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
         },
         {
           "name": "mint_fee_config",
@@ -788,20 +779,17 @@
           }
         },
         {
-          "name": "destination",
-          "type": "string"
+          "name": "destination_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
         },
         {
           "name": "amount",
           "type": "u64"
-        },
-        {
-          "name": "reserver",
-          "type": "pubkey"
-        },
-        {
-          "name": "releaser",
-          "type": "pubkey"
         },
         {
           "name": "nonce",
@@ -814,15 +802,6 @@
         {
           "name": "deadline",
           "type": "u64"
-        },
-        {
-          "name": "deposit_hash",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         }
       ]
     },
@@ -1051,6 +1030,100 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "pin_mint_permanent_delegate",
+      "discriminator": [
+        176,
+        167,
+        38,
+        30,
+        184,
+        17,
+        189,
+        54
+      ],
+      "accounts": [
+        {
+          "name": "token_config_authority",
+          "signer": true
+        },
+        {
+          "name": "protocol_config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint_account",
+          "docs": [
+            "The mint (for Token-2022 validation)"
+          ]
+        },
+        {
+          "name": "mint_fee_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116,
+                  95,
+                  102,
+                  101,
+                  101,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint_fee_config.mint",
+                "account": "MintFeeConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "expected_permanent_delegate",
+          "type": "pubkey"
+        }
+      ]
     },
     {
       "name": "refund",
@@ -1685,6 +1758,56 @@
         {
           "name": "instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "quote_lock",
+          "docs": [
+            "One permanent marker per (reserver, quote_hash). `init_if_needed` rather than `init` so a",
+            "taken key reports `QuoteHashAlreadyActive` instead of the system program's \"already in use\", and",
+            "so lamports sent to the address in advance cannot block the reserve. The handler refuses a lock",
+            "that is already consumed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  113,
+                  117,
+                  111,
+                  116,
+                  101,
+                  95,
+                  108,
+                  111,
+                  99,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deposit.reserver",
+                "account": "DepositInfo"
+              },
+              {
+                "kind": "arg",
+                "path": "quote_hash"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the permanent marker's rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -2281,6 +2404,19 @@
       ]
     },
     {
+      "name": "QuoteLock",
+      "discriminator": [
+        195,
+        231,
+        162,
+        136,
+        177,
+        160,
+        235,
+        106
+      ]
+    },
+    {
       "name": "ReplayBucket",
       "discriminator": [
         131,
@@ -2423,6 +2559,19 @@
         60,
         136,
         174
+      ]
+    },
+    {
+      "name": "MintPermanentDelegatePinned",
+      "discriminator": [
+        171,
+        170,
+        3,
+        191,
+        158,
+        252,
+        5,
+        232
       ]
     },
     {
@@ -2722,12 +2871,12 @@
     {
       "code": 6035,
       "name": "DestinationEmpty",
-      "msg": "The committed destination cannot be empty"
+      "msg": "The committed destination hash cannot be zero"
     },
     {
       "code": 6036,
       "name": "DestinationTooLong",
-      "msg": "The committed destination exceeds 256 bytes"
+      "msg": "Not raised by this program: the 256-byte destination limit is enforced off chain"
     },
     {
       "code": 6037,
@@ -2798,6 +2947,26 @@
       "code": 6050,
       "name": "PermanentDelegateMintNotAllowed",
       "msg": "Mints with a permanent delegate are not allowed"
+    },
+    {
+      "code": 6051,
+      "name": "MintExtensionNotAllowed",
+      "msg": "The mint carries a Token-2022 extension the escrow does not accept"
+    },
+    {
+      "code": 6052,
+      "name": "HookAccountSignerNotAllowed",
+      "msg": "A transfer hook account other than the transfer authority is a signer"
+    },
+    {
+      "code": 6053,
+      "name": "PermanentDelegateChanged",
+      "msg": "The mint's permanent delegate is not the pinned key"
+    },
+    {
+      "code": 6054,
+      "name": "QuoteHashAlreadyActive",
+      "msg": "A deposit already consumed this reserver and quote hash"
     }
   ],
   "types": [
@@ -3066,6 +3235,13 @@
           {
             "name": "mint",
             "type": "pubkey"
+          },
+          {
+            "name": "permanent_delegate",
+            "docs": [
+              "The pinned permanent delegate, `Pubkey::default()` when the mint has none."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -3119,6 +3295,15 @@
               "Maximum fee in 6-decimal normalized units (0 = disabled)"
             ],
             "type": "u64"
+          },
+          {
+            "name": "permanent_delegate",
+            "docs": [
+              "The mint's permanent delegate reviewed at `allow_mint` or `pin_mint_permanent_delegate`, or",
+              "`Pubkey::default()` when it had none. A deposit is refused while the live delegate is another",
+              "key. A live delegate is never the default key, so default means none or cleared."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -3155,6 +3340,29 @@
           {
             "name": "max_fee_6",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MintPermanentDelegatePinned",
+      "docs": [
+        "`pin_mint_permanent_delegate` replaced the stored permanent delegate."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "previous",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate",
+            "type": "pubkey"
           }
         ]
       }
@@ -3315,6 +3523,22 @@
           {
             "name": "default_admin_delay_seconds",
             "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "QuoteLock",
+      "docs": [
+        "Persistent record that a reserver consumed a quote hash.",
+        "Seeds: [\"quote_lock\", reserver, quote_hash]"
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "consumed",
+            "type": "bool"
           }
         ]
       }

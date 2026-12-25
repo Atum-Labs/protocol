@@ -324,6 +324,20 @@ export enum DeclineReason {
    * asset, or has the restriction lifted first.
    */
   DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED = 22,
+  /**
+   * DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM - The escrow fee charged on the quoted source amount would be at least that amount, so nothing
+   * would remain to fund the payout. The BidDecline declaration may carry min_source_amount, the
+   * lowest source amount the settler's fee terms would accept. The requester raises the payment
+   * amount, or max_source_amount when it caps the quote.
+   */
+  DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM = 23,
+  /**
+   * DECLINE_REASON_PAYER_NOT_SERVED - The settler bids only for a fixed set of payers, and the request's payer (its source account
+   * on its source chain) is not one of them. The same request gets the same answer from this
+   * settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+   * projection tells the payer to contact support.
+   */
+  DECLINE_REASON_PAYER_NOT_SERVED = 24,
   UNRECOGNIZED = -1,
 }
 
@@ -392,6 +406,12 @@ export function declineReasonFromJSON(object: any): DeclineReason {
     case 22:
     case "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED":
       return DeclineReason.DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED;
+    case 23:
+    case "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM":
+      return DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM;
+    case 24:
+    case "DECLINE_REASON_PAYER_NOT_SERVED":
+      return DeclineReason.DECLINE_REASON_PAYER_NOT_SERVED;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -443,6 +463,10 @@ export function declineReasonToJSON(object: DeclineReason): string {
       return "DECLINE_REASON_ASSET_PAUSED";
     case DeclineReason.DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED:
       return "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED";
+    case DeclineReason.DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM:
+      return "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM";
+    case DeclineReason.DECLINE_REASON_PAYER_NOT_SERVED:
+      return "DECLINE_REASON_PAYER_NOT_SERVED";
     case DeclineReason.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -559,7 +583,7 @@ export interface SessionInit {
    *   -1: Skip replay entirely (start fresh, receive only new events)
    *    0: Replay ALL events from the very beginning (sequence 1)
    *   >0: Replay events starting from this sequence ID (inclusive)
-   *   <-1: Invalid (will be rejected by the gateway)
+   *   <-1: Invalid. The gateway treats it as -1; don't send it.
    *
    * Note: Agent-scoped sequences are 1-indexed. The first event an agent receives has sequence 1.
    */
@@ -790,7 +814,7 @@ export interface SignedMessage {
    * Pre-image of message_hash, when message_hash is the hash of structured data.
    * For EIP-712, this is the JSON-encoded TypedData (domain, primaryType, types,
    * message). Optional but typically populated so the receiver can extract the
-   * witness fields (paymentId, settler, reserver/releaser, amounts, etc.)
+   * witness fields (depositId, quoteHash, settler, reserver/releaser, amounts, etc.)
    * without needing to re-derive them from elsewhere.
    */
   messagePrehash?: string | undefined;
@@ -811,8 +835,8 @@ export interface BidAwarded {
   metadata: string;
   /**
    * Reserve authorization. Apply it when you deposit - whether it rides inside the deposit call
-   * or is a separate instruction depends on the source chain's escrow. It always names the
-   * awarded settler as the reserver.
+   * or is a separate instruction depends on the source chain's escrow. It names the awarded
+   * settler, and is signed by the reserver the deposit authorization names.
    */
   reserveMsg:
     | SignedMessage
@@ -841,7 +865,8 @@ export interface BidAwarded {
    * award_hash(payment_id, quote_hash, settler_id) from this + settler_id (below) +
    * payment_id and asserts it equals presentation's proof.challenge — so it binds
    * the identical value the gateway signed WITHOUT re-deriving quote_hash from the
-   * lossy re-marshaled metadata quote. Empty when no authority signature accompanies the award.
+   * lossy re-marshaled metadata quote. Set on every award, whether or not an authority
+   * signature accompanies it.
    *
    * WIRE CONTRACT: award_hash proves an authorized awarder
    * signed THIS (payment_id, quote_hash, settler_id) tuple; it does NOT prove the
@@ -944,6 +969,16 @@ export interface SettlementResult {
    * MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
    */
   settlementResultJson: string;
+  /**
+   * FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
+   * payment (the veri-fill FulfillmentVerdict object, as JSON). Empty on every other report and
+   * when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
+   * not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
+   * the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+   * At most 8 KiB of UTF-8: a gateway treats a larger verdict as missing. The object is
+   * FulfillmentVerdict in schemas/apis/veri-fill/v1/openapi.yaml.
+   */
+  fulfillmentVerdictJson: string;
 }
 
 /**
@@ -987,8 +1022,10 @@ export interface BidDeclined {
    */
   reasonCode: string;
   /**
-   * BidDecline/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers MUST
-   * read acted-on fields from it and every declared scalar above except the reason enum MUST equal it; reason_code carries the declared reason.
+   * BidDecline/v1 declaration JSON that `presentation` attests. A settler may send it with an empty
+   * `presentation` when it cannot sign, so its fields are the settler's unverified claim; empty when no
+   * declaration is sent. When set, consumers MUST read acted-on fields from it and every declared scalar
+   * above except the reason enum MUST equal it; reason_code carries the declared reason.
    */
   bidDeclineJson: string;
 }
@@ -3518,6 +3555,7 @@ function createBaseSettlementResult(): SettlementResult {
     presentation: "",
     blockNumber: undefined,
     settlementResultJson: "",
+    fulfillmentVerdictJson: "",
   };
 }
 
@@ -3552,6 +3590,9 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     }
     if (message.settlementResultJson !== "") {
       writer.uint32(82).string(message.settlementResultJson);
+    }
+    if (message.fulfillmentVerdictJson !== "") {
+      writer.uint32(90).string(message.fulfillmentVerdictJson);
     }
     return writer;
   },
@@ -3643,6 +3684,14 @@ export const SettlementResult: MessageFns<SettlementResult> = {
           message.settlementResultJson = reader.string();
           continue;
         }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.fulfillmentVerdictJson = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3692,6 +3741,11 @@ export const SettlementResult: MessageFns<SettlementResult> = {
         : isSet(object.settlement_result_json)
         ? globalThis.String(object.settlement_result_json)
         : "",
+      fulfillmentVerdictJson: isSet(object.fulfillmentVerdictJson)
+        ? globalThis.String(object.fulfillmentVerdictJson)
+        : isSet(object.fulfillment_verdict_json)
+        ? globalThis.String(object.fulfillment_verdict_json)
+        : "",
     };
   },
 
@@ -3727,6 +3781,9 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     if (message.settlementResultJson !== "") {
       obj.settlementResultJson = message.settlementResultJson;
     }
+    if (message.fulfillmentVerdictJson !== "") {
+      obj.fulfillmentVerdictJson = message.fulfillmentVerdictJson;
+    }
     return obj;
   },
 
@@ -3745,6 +3802,7 @@ export const SettlementResult: MessageFns<SettlementResult> = {
     message.presentation = object.presentation ?? "";
     message.blockNumber = object.blockNumber ?? undefined;
     message.settlementResultJson = object.settlementResultJson ?? "";
+    message.fulfillmentVerdictJson = object.fulfillmentVerdictJson ?? "";
     return message;
   },
 };

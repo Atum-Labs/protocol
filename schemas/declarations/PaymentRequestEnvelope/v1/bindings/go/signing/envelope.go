@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	fqsigning "github.com/atum-labs/protocol/schemas/declarations/FulfillmentQuote/v1/bindings/go/signing"
@@ -107,6 +108,13 @@ type Options struct {
 	// so a test can pin an instant; it is inside the signed payload, so two
 	// signatures over the same inputs differ unless it is fixed.
 	Now time.Time
+
+	// ExtraCredentialContexts holds the JSON-LD contexts of credentials in HolderVCs that this
+	// package does not bundle, such as a partner's own credential: context URL → the parsed
+	// context document. Optional; without it, a credential under such a context fails to
+	// canonicalize. The signature covers only the terms a context defines. Checked by
+	// fqsigning.CheckCredentialContexts.
+	ExtraCredentialContexts map[string]any
 }
 
 // HolderDID returns the did:pkh identifier the envelope's holder is named by.
@@ -128,6 +136,9 @@ func (o Options) VerificationMethod() string {
 // signer is this envelope's holder. Keeping them apart avoids signing the same
 // key's inner proof twice when a producer needs both.
 func BuildEnvelope(opts Options) ([]byte, error) {
+	if err := requireSigner(opts); err != nil {
+		return nil, err
+	}
 	if err := validateEnvelopeOptions(opts); err != nil {
 		return nil, err
 	}
@@ -137,7 +148,16 @@ func BuildEnvelope(opts Options) ([]byte, error) {
 		return nil, err
 	}
 
-	envelopeJSON, err := fqsigning.SignVPWithSigner(opts.HolderVCs, opts.Signer, fqsigning.SignVPOptions{
+	envelopeJSON, err := fqsigning.SignVPWithSigner(opts.HolderVCs, opts.Signer, envelopeSignOptions(opts, envelopeCtx))
+	if err != nil {
+		return nil, fmt.Errorf("pre: sign PaymentRequestEnvelope: %w", err)
+	}
+	return envelopeJSON, nil
+}
+
+// envelopeSignOptions is what makes a presentation a PaymentRequestEnvelope of opts.
+func envelopeSignOptions(opts Options, envelopeCtx any) fqsigning.SignVPOptions {
+	return fqsigning.SignVPOptions{
 		Holder:             opts.HolderDID(),
 		VerificationMethod: opts.VerificationMethod(),
 		Challenge:          opts.Challenge,
@@ -154,12 +174,17 @@ func BuildEnvelope(opts Options) ([]byte, error) {
 		// json-gold mutates it is not the point: the cost of one parse is small enough that
 		// the safety of every later envelope in the process should not rest on a third
 		// party's internals while the accessor beside it takes the opposite view.
-		ExtraEnvelopeContexts: map[string]any{paymentrequestenvelope.ContextURL: envelopeCtx},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("pre: sign PaymentRequestEnvelope: %w", err)
+		ExtraEnvelopeContexts: envelopeContexts(opts.ExtraCredentialContexts, envelopeCtx),
 	}
-	return envelopeJSON, nil
+}
+
+// envelopeContexts is the caller's credential contexts plus the PRE context. The PRE entry is
+// set last, although CheckCredentialContexts already refuses its URL.
+func envelopeContexts(credentialContexts map[string]any, envelopeCtx any) map[string]any {
+	contexts := make(map[string]any, len(credentialContexts)+1)
+	maps.Copy(contexts, credentialContexts)
+	contexts[paymentrequestenvelope.ContextURL] = envelopeCtx
+	return contexts
 }
 
 // SignInnerPaymentRequest signs ONLY the inner PaymentRequest and returns its
@@ -167,19 +192,38 @@ func BuildEnvelope(opts Options) ([]byte, error) {
 // so the inner signer and the outer holder are the same did:pkh — the
 // consistency the envelope verifier anchors on.
 func SignInnerPaymentRequest(opts Options) ([]byte, error) {
-	if err := validateInnerOptions(opts); err != nil {
+	if err := requirePaymentRequestDoc(opts); err != nil {
 		return nil, err
 	}
-	return prsigning.SignPaymentRequestWithSigner(opts.PaymentRequestDoc, opts.Signer, prsigning.SignOptions{
+	if err := requireSigner(opts); err != nil {
+		return nil, err
+	}
+	if err := validateSharedOptions(opts); err != nil {
+		return nil, err
+	}
+	return prsigning.SignPaymentRequestWithSigner(opts.PaymentRequestDoc, opts.Signer, innerSignOptions(opts))
+}
+
+func innerSignOptions(opts Options) prsigning.SignOptions {
+	return prsigning.SignOptions{
 		VerificationMethod: opts.VerificationMethod(),
 		ProofPurpose:       innerProofPurpose,
 		Created:            opts.Now,
-	})
+	}
 }
 
-// validateEnvelopeOptions checks what BuildEnvelope actually READS.
+// requireSigner is separate from the checks below because PrepareProofs shares those and has no
+// signer.
+func requireSigner(opts Options) error {
+	if opts.Signer == nil {
+		return errors.New("pre: Signer required")
+	}
+	return nil
+}
+
+// validateEnvelopeOptions checks what BuildEnvelope actually READS, its signer apart.
 //
-// It deliberately does not chain through validateInnerOptions: PaymentRequestDoc belongs to
+// It deliberately does not call requirePaymentRequestDoc: PaymentRequestDoc belongs to
 // SignInnerPaymentRequest, and requiring it here forced a caller who wants only an envelope to
 // invent a dummy map to get past validation. The TypeScript buildEnvelope asks for no such
 // thing, so the two halves of one SDK disagreed about their required inputs -- which is exactly
@@ -197,23 +241,23 @@ func validateEnvelopeOptions(opts Options) error {
 	if opts.Domain == "" {
 		return errors.New("pre: Domain required (network-wide env-suffixed did:web replay binding)")
 	}
+	if err := fqsigning.CheckCredentialContexts(opts.ExtraCredentialContexts); err != nil {
+		return fmt.Errorf("pre: %w", err)
+	}
 	return nil
 }
 
-// validateInnerOptions is validateSharedOptions plus the inner document, which only
-// SignInnerPaymentRequest reads.
-func validateInnerOptions(opts Options) error {
+// requirePaymentRequestDoc is apart from validateSharedOptions because BuildEnvelope doesn't read
+// the inner document.
+func requirePaymentRequestDoc(opts Options) error {
 	if opts.PaymentRequestDoc == nil {
 		return errors.New("pre: PaymentRequestDoc required")
 	}
-	return validateSharedOptions(opts)
+	return nil
 }
 
-// validateSharedOptions checks the fields BOTH entry points read.
+// validateSharedOptions checks the fields every entry point reads.
 func validateSharedOptions(opts Options) error {
-	if opts.Signer == nil {
-		return errors.New("pre: Signer required")
-	}
 	if opts.ChainID == "" {
 		return errors.New("pre: ChainID required")
 	}

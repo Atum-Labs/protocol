@@ -2,7 +2,8 @@
 
 A quote request lets settlers compete on price before anything is signed. You open it, read the
 quotes, choose one, and award it. Only the award signs, and it signs for the chosen quote's exact
-`source_amount`.
+`source_amount`. A payer that [funds the deposit itself](#funding-the-deposit-yourself) deposits
+before the award, which then signs only the reserve.
 
 | Step | Call | Signs |
 |---|---|---|
@@ -39,7 +40,7 @@ A Stellar award is signed as on the other chains, with these differences:
 
 ## Who signs what
 
-An award carries two signatures:
+An award carries two signatures, or only `reserve_auth` when the payer funded the deposit itself:
 
 | Signature | Signed by | What it authorizes |
 |---|---|---|
@@ -50,7 +51,8 @@ An award carries two signatures:
 signature can reserve the deposit for a settler. There are two ways to set it:
 
 - **You choose for your own deposit.** Leave `quoteSelector` unset. `prepareQuoteRequest` names
-  the depositor, and one signer signs both messages.
+  the depositor, and one signer signs both messages. A quote request with `directDeposit` has no
+  default: name the account yourself.
 - **Someone else chooses for the depositor**, for example a payment provider that awards quotes for
   its customer's wallet. Pass that account as `quoteSelector` when you build the quote request,
   and pass its signer as `selectorSigner` when you award.
@@ -121,10 +123,14 @@ It refuses these before it signs anything:
   its `source.account` must be this body's;
 - a quote whose `award_deadline` has passed, unless it carries `awarded_payment_id` (see
   [Retries](#retries));
+- for a direct deposit, a `quote_selector` that is the gateway's own, or a gateway that does not
+  publish depositRequestHash version 2 for direct deposits, unless the quote carries
+  `awarded_payment_id`;
 - a quote whose `source_amount` is above the request's `max_source_amount`;
 - a quote request that names no `quote_selector`, or a blank one;
 - a quote request that names another account as `quote_selector`, when no `selectorSigner` is
-  passed.
+  passed;
+- a missing `depositorSigner`, unless the quote request declares a direct deposit.
 
 It does not judge the settler, and it signs the quote's `source_amount` and `settler_address` as
 given. `verifyFulfillmentQuote` checks that a quote's signature verifies and that `quote_id` is its
@@ -135,22 +141,258 @@ one.
 
 ### Retries
 
-`requestId` is the award's idempotency key, and the deposit nonce derives from it. Re-sending an
-award with the same `requestId` resolves to the payment the first one made, so a lost response is
-safe to retry. It shares one namespace with the `request_id` of `POST /v1/payments`, so use a value
-you do not use there, such as an `award-` prefix.
+`requestId` is the award's idempotency key, and the nonce of the deposit it signs derives from it.
+Re-sending an award with the same `requestId` resolves to the payment the first one made, so a lost
+response is safe to retry. It shares one namespace with the `request_id` of `POST /v1/payments`, so
+use a value you do not use there, such as an `award-` prefix.
 
 The gateway answers a re-sent award even after the quote's `award_deadline`. To retry then, pass the
 quote as `getQuoteRequestStatus` lists it: the awarded quote carries `awarded_payment_id`, and
-`awardQuote` skips its deadline check.
+`awardQuote` skips its deadline check, and for a direct deposit the checks against
+`GET /v1/defaults`.
 
-`paymentId` is the id the escrow gives the deposit this call signed. It equals
-`response.payment_id`, except on a retry whose first attempt signed a different deposit. On Solana a
-retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then answers with
-the first payment, and `response.payment_id` is the one to track.
+`paymentId` is the id the escrow gives the deposit this call signed, or the direct deposit the payer
+funded. It equals `response.payment_id`, except on a retry whose first attempt signed a different
+deposit. On Solana and Stellar a retry stamps a fresh `issued_at`, so it signs a different deposit; the gateway then
+answers with the first payment, and `response.payment_id` is the one to track.
 
 One quote request is awarded once. After a successful award, awarding another of its quotes is
 refused with `409 QUOTE_REQUEST_ALREADY_AWARDED`.
+
+### Funding the deposit yourself
+
+A payer that cannot sign a Permit2 authorization can fund the escrow with `approve` and
+`directDeposit`, and still choose a quote first. The award then carries only the reserve. The source
+must be an ERC-20 on an EVM chain, and everything from funding to the award has to fit before the
+quote's `award_deadline`. A contract account that signs under ERC-1271, such as a Safe, can sign the
+deposit and does not need this.
+
+| Step | Call | Who acts |
+|---|---|---|
+| 1. Open the quote request | `prepareQuoteRequest` with `directDeposit`, then `createQuoteRequest` | you |
+| 2. Choose a quote | as above | you |
+| 3. Get the deposit to fund, create the selector signer | `prepareQuoteDeposit`, `createSenderSigner` with `pinnedAddress` | you |
+| 4. Fund it | `prepareQuoteDeposit` again, then `approve` and `directDeposit`, in one transaction where the wallet can | the payer's wallet |
+| 5. Check that the escrow holds the deposit | your RPC | you |
+| 6. Award the quote | `awardQuote` with `selectorSigner` | the `quote_selector` |
+
+```typescript
+import { Contract } from 'ethers';
+import { encodeDirectDepositCalldata } from '@atumlabs/payment-gateway-client';
+
+// 1. Declare the direct deposit, and store the body before you fund anything.
+const sourceDefaults = await client.fetchChainDefaults('eip155:4217');
+const quoteRequest = await client.prepareQuoteRequest({
+  depositor: contractAccount,
+  fulfillmentAmount: '100000',
+  sourceAsset: `eip155:4217/erc20:${sourceToken}`,
+  destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+  destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+  maxSourceAmount: '101000', // recommended: refuses any quote above it
+  requestId: 'quote-order-1234',
+  quoteSelector: selectorAddress, // the account that signs the award
+  fulfillmentDeadlineSeconds: 3600, // example; funding, the settler's wait and the payout
+  directDeposit: { depositNonce: 4711n, fulfill: 'settler' },
+  // An escrow with directDeposit, which GET /v1/defaults may not list first.
+  resolvedDefaults: { source: { ...sourceDefaults, escrowContract: directDepositEscrow } },
+});
+const storedQuoteRequest = JSON.stringify(quoteRequest);
+const opened = await client.quoteRequests.createQuoteRequest({
+  requestBody: quoteRequest,
+  wait: true,
+});
+
+// 2. Choose a quote as above, then check it and get the deposit, exactly its source_amount.
+//    Store the quote as well, and create the award's signer: a key that does not derive
+//    selectorAddress throws here. Nothing has moved yet.
+const depositParams = {
+  quoteRequestId: opened.quote_request_id,
+  quoteRequest,
+  quote: chosen,
+  now: () => Date.now() + 30_000, // example; the time you need to fund and award
+};
+const { deposit } = await client.prepareQuoteDeposit(depositParams);
+const storedQuote = JSON.stringify(chosen);
+const selectorSigner = createSenderSigner('eip155:4217', {
+  privateKey: process.env.SELECTOR_KEY!,
+  pinnedAddress: selectorAddress,
+});
+
+// 3. Check the quote again right before funding, then fund it from the payer's account in one
+//    transaction, and check that the escrow holds it. sendFromContractAccount is your wallet's
+//    own call; it sends the calls as one batch and resolves once the batch is mined.
+await client.prepareQuoteDeposit(depositParams); // throws if, by now(), the quote has expired
+const escrow = quoteRequest.escrow_contract_address;
+await sendFromContractAccount([
+  {
+    to: deposit.input.token,
+    data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+  },
+  { to: escrow, data: encodeDirectDepositCalldata(deposit.input) },
+]);
+const escrowContract = new Contract(
+  escrow,
+  ['function getDepositHash(bytes32 depositId) view returns (bytes32)'],
+  provider,
+);
+const isFunded = async () =>
+  (await escrowContract.getDepositHash(deposit.depositId)) === deposit.unreservedHash;
+const awardBy = Date.parse(chosen.fulfillment_quote.award_deadline as string);
+while (!(await isFunded()) && Date.now() < awardBy) {
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+}
+// Again after the last read, which can return after the deadline.
+if (Date.now() >= awardBy) {
+  throw new Error('the quote expired: see "If the quote expires after you fund"');
+}
+
+// 4. Award it before its award_deadline. No depositorSigner: the deposit is already made.
+const { response } = await client.awardQuote({
+  requestId: 'award-order-1234',
+  quoteRequestId: opened.quote_request_id,
+  quoteRequest,
+  quote: chosen,
+  depositId: deposit.depositId, // refuses a quote that names another deposit
+  selectorSigner,
+});
+if (response.payment_id !== deposit.depositId) {
+  throw new Error(
+    'the gateway named another deposit: refund yours, and do not fund again until the refund lands',
+  );
+}
+console.log(response.status);
+```
+
+- **Check the quote's signature before you fund.** `prepareQuoteDeposit` does not check who signed the
+  quote: run `verifyFulfillmentQuote` first, as above. Set `maxSourceAmount` to bound what you can be
+  asked to deposit.
+- **Check that the paying account can call `refundUnreserved`.** Only the account that funded a
+  deposit can take it back. A contract account that can only approve and deposit leaves a deposit
+  no payment uses locked in the escrow.
+- **Account limits are checked at the award, not when you open the quote request.** The per-payment
+  limit is checked against the quote request's `max_source_amount` (its `fulfillment_amount` when it
+  has none), not the quote's `source_amount`. Keep `max_source_amount` within the paying account's
+  limits: an award refused with `403` leaves the funded deposit in the escrow, and sending it again
+  does not help.
+- **Call `prepareQuoteDeposit` before any money moves.** It makes every check `awardQuote` makes on
+  the quote and the deposit, except the `depositId` comparison, and returns no deposit when one
+  fails. It also refuses a quote already awarded and a passed `fulfillment_deadline`. It does not
+  see the award's `requestId`, signer or `originator`, so have those ready before you fund. Call it
+  again right before you fund, as above, because a wallet confirmation can outlast the quote. Send
+  `approve` and `directDeposit` in one transaction where the wallet can; otherwise call it again
+  between the two.
+- **Leave time before you fund.** A quote can expire seconds after you choose it. Pass `now` as a
+  later time, as above, to refuse a quote without enough time left to fund and award.
+- **Check that the escrow holds the deposit, not only that your transaction was mined.** A contract
+  account's transaction can succeed while the call inside it fails. `getDepositHash` returns
+  `deposit.unreservedHash` once the deposit exists, and zero before.
+- **Award as soon as the deposit is mined, before the quote's `award_deadline`**, for example a
+  minute after the settler's bid. Do not wait for finality: the settler decides how long it waits
+  before it pays out. If the deadline passes before you send an award, see
+  [below](#if-the-quote-expires-after-you-fund).
+- **Check that `response.payment_id` is `deposit.depositId`.** Signing again does not change the
+  deposit, so the two are always equal. If they differ, the payment does not hold your deposit: take
+  it back with `refundUnreserved`. If that reverts because a settler reserved it, do not fund again:
+  contact support with the award's `request_id` and `deposit.depositId`.
+- **The deposit is exactly the quote's `source_amount`.** Award only a quote with the
+  `source_amount` you deposited: another amount names another deposit, which you did not fund. Pass
+  `depositId` to `awardQuote`, as above, and it refuses such a quote before it signs anything.
+- **`quoteSelector` is required and must be able to sign.** For a contract account without
+  ERC-1271, name a key account of yours. A depositor that can sign can name itself. Create its
+  signer before you fund, with `pinnedAddress` set to the `quoteSelector` address, as above, so a
+  wrong key throws before any money moves.
+- **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
+  request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
+- **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
+  depositing account, so a repeated funding call reverts.
+- **The gateway must derive direct deposits at depositRequestHash version 2**, as
+  `direct_deposit_request_hash_version` in `GET /v1/defaults` says. Otherwise all three calls throw
+  a `DirectDepositError`. A gateway that does not offer direct deposits for quote requests answers
+  `createQuoteRequest` with `501`, before you fund anything.
+
+Name an escrow that offers `directDeposit`, as the example does: pass `prepareQuoteRequest` the
+source chain's defaults (`fetchChainDefaults`) with that `escrowContract` in
+`resolvedDefaults.source`. The escrow `GET /v1/defaults` lists first may not offer it. The deposit
+and the award take the escrow from the quote request.
+
+**If you sent an award and got no answer**, do not refund and do not award another quote yet. Read
+`getQuoteRequestStatus` first. If a quote carries `awarded_payment_id`, the award was accepted:
+retry it with that quote and the same `requestId`, or follow that payment. If none does, send the
+same award again, or, once its `award_deadline` has passed, continue as below.
+
+#### If the quote expires after you fund
+
+If you have not awarded it, the deposit can pay another open quote of the same quote request only if
+its `source_amount` is the same and the quote request's `fulfillment_deadline` has not passed.
+Otherwise take the deposit back from the payer's account with the
+escrow's `refundUnreserved`, then open a new quote request with a new `depositNonce`, as
+[Getting the deposit back](../README.md#funding-the-deposit-yourself) shows. Nothing returns it on
+its own. A refund races a settler's reservation, and whichever lands first wins.
+
+**Once an award was accepted**, take the deposit back only after its payment has failed, or once
+the quote request's `fulfillment_deadline` has passed and no settler has reserved the deposit
+(`getDepositHash` still returns `deposit.unreservedHash`). The quote request stays
+awarded, so the deposit cannot pay another of its quotes: take it back, then open a new quote request
+with a new `depositNonce`. If `refundUnreserved` reverts because a settler reserved the deposit, do
+not fund again: contact support with the `payment_id`. See
+[Direct deposits for a quote](idempotency.md#direct-deposits-for-a-quote) for retries.
+
+### Presenting your identity
+
+An award can carry the originator's identity: a presentation of its issuer-signed credentials,
+signed by the holder it names, in the
+[AwardRequestEnvelope](https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json)
+form. `awardQuote` binds it to the award it signs: its `proof.challenge`
+is the award hash of `paymentId` (the deposit this call signed, or the direct deposit the payer
+funded), the `quote_id` and the quote's
+`settler_address`, so it cannot be presented on another award. On a retry that signs a new deposit,
+it binds the new deposit's id, not the `response.payment_id` of the payment the gateway replays. Make the originator with `createAwardOriginator` from
+`/signing`, and pass it as `originator`:
+
+```typescript
+import {
+  createAwardOriginator,
+  didForAccount,
+  signerFromEthersWallet,
+  verificationMethodForAccount,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const originator = createAwardOriginator({
+  holderVCs: [knownToAtumCredential],
+  signer: signerFromEthersWallet(wallet),
+  holder: didForAccount('eip155:42161', wallet.address),
+  verificationMethod: verificationMethodForAccount('eip155:42161', wallet.address),
+  // The environment the gateway you call expects, compared exactly. Take it from that
+  // environment's configuration rather than deriving it from the gateway URL.
+  domain: envelopeDomainForYourEnvironment,
+});
+
+const { paymentId, response } = await client.awardQuote({
+  requestId: 'award-order-1234',
+  quoteRequestId: opened.quote_request_id,
+  quoteRequest,
+  quote: chosen,
+  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  originator,
+});
+```
+
+The holder can be the depositor or another account, such as a payment provider awarding for its
+customer; pass the holder's own credentials. The signer is the one
+`buildEnvelope` takes (see [The identity envelope](signing.md#the-identity-envelope)): a secp256k1
+signer for an EVM or Tron holder, an ed25519 signer such as
+`ed25519SignerFromSecretKey(keypair.secretKey)` for a Solana or Stellar holder.
+When you call it, `createAwardOriginator` refuses a missing input, a holder that does not match the
+envelope schema's `did:pkh` pattern, a signer whose key type the holder's chain does not use, and,
+with an ed25519 signer, a `verificationMethod` that is not a well-formed Solana or Stellar `did:pkh`
+or that names another chain or key than the holder's, or a credential that is not a JSON object,
+or more than 16. It also refuses `extraCredentialContexts`: an award presentation carries only
+credentials under contexts this package bundles. Before the deposit is signed, `awardQuote` also
+builds the presentation once without signing it, so credentials it cannot carry fail before
+anything is signed. Whether
+the signer holds the holder's key is checked only by the verifier. The presentation is signed
+last, with a fresh `proof.created`: to retry an award later, call `awardQuote` again rather than
+re-sending the old body.
 
 ## Awarding from the command line
 
@@ -197,6 +439,11 @@ It reads the depositor key as `send-payment` does: `PRIVATE_KEY`, a prompt, or
 `--provider turnkey`. One key signs both the deposit and the reserve, so the CLI awards only quote
 requests that name the depositor as `quote_selector`, which is what `request-quote` sends. To award
 for another account, use `awardQuote` with a `selectorSigner`.
+
+`--credential <file>` adds your identity: the file holds your credential, or an array of them, and
+`--envelope-domain` names the environment the presentation is for. The presentation is signed with
+`PRIVATE_KEY` as `source.account`, for an EVM, Tron or Solana source. With `--provider turnkey`, or
+for a Stellar source, award with `awardQuote` and `createAwardOriginator`.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see

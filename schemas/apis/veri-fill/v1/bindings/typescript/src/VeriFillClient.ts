@@ -9,7 +9,6 @@ import { FulfillmentService } from './services.gen';
 import { HealthService } from './services.gen';
 import { KeysService } from './services.gen';
 import { RefundService } from './services.gen';
-import { SignaturesService } from './services.gen';
 
 type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
 
@@ -21,7 +20,6 @@ export class VeriFillClient {
 	public readonly health: HealthService;
 	public readonly keys: KeysService;
 	public readonly refund: RefundService;
-	public readonly signatures: SignaturesService;
 
 	public readonly request: BaseHttpRequest;
 
@@ -48,6 +46,5 @@ export class VeriFillClient {
 		this.health = new HealthService(this.request);
 		this.keys = new KeysService(this.request);
 		this.refund = new RefundService(this.request);
-		this.signatures = new SignaturesService(this.request);
 	}
 }

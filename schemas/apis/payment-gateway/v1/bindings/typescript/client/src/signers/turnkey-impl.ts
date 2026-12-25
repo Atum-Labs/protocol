@@ -13,10 +13,14 @@ import {
 } from '@atum-labs/turnkey-signer';
 import type { TurnkeyClient, Logger, Meter } from '@atum-labs/turnkey-signer';
 import { TypedDataEncoder } from 'ethers';
+import { permitTypedDataForSigning } from '@atum-labs/evm-escrow-encoding';
 // The signer's own typed-data triple, not ethers' — this function exists to feed
 // `signer.signTypedData`, so it should name the types that call actually accepts.
 // (ethers' domain is the wider of the two, so it still accepts what we hand it.)
 import type { TypedDataDomain, TypedDataTypes } from '@atum-labs/km-core';
+
+import { signingBytes } from '@atum-labs/solana-escrow-encoding';
+import { solanaWitnessKind } from '@atum-labs/payment-request-sender-auth';
 
 import { requirePinnedSender } from './pinned-address';
 import { STELLAR_TURNKEY_UNSUPPORTED } from './stellar-turnkey';
@@ -63,6 +67,7 @@ export async function turnkeySign(
   cfg: TurnkeyImplConfig,
   message: string,
   messagePrehash: string | undefined,
+  svmMessageScheme?: string,
 ): Promise<TurnkeySignResult> {
   const client = getOrCreateTurnkeyClient({
     organizationId: cfg.organizationId,
@@ -74,7 +79,65 @@ export async function turnkeySign(
     log: cfg.logger ?? noopLogger,
     meter: cfg.meter ?? noopMeter,
   });
-  return signWithTurnkeyClient(client, chainPrefix, cfg, message, messagePrehash);
+  return signWithTurnkeyClient(client, chainPrefix, cfg, message, messagePrehash, svmMessageScheme);
+}
+
+/**
+ * A session signer over the Turnkey wallet's EVM account: it signs the session presentation's typed
+ * form as typed data (PAYLOAD_ENCODING_EIP712), so Turnkey's policy engine reads the struct and a
+ * policy can allow exactly the AtumSessionPresentation for one holder and one environment. The
+ * account is discovered (and checked against `pinnedAddress`, when set) before it is returned.
+ */
+export async function turnkeySessionSigner(cfg: TurnkeyImplConfig): Promise<{
+  address: string;
+  signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, { name: string; type: string }[]>,
+    message: Record<string, unknown>,
+  ): Promise<string>;
+}> {
+  const pinnedAddress = requirePinnedSender(cfg.pinnedAddress);
+  const client = getOrCreateTurnkeyClient({
+    organizationId: cfg.organizationId,
+    apiUrl: TURNKEY_API_URL,
+    apiPublicKey: cfg.apiPublicKey,
+    apiPrivateKey: cfg.apiPrivateKey,
+    concurrencyLimit: cfg.concurrencyLimit ?? DEFAULTS.concurrencyLimit,
+    requestTimeoutMs: cfg.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
+    log: cfg.logger ?? noopLogger,
+    meter: cfg.meter ?? noopMeter,
+  });
+  return turnkeySessionSignerWithClient(client, {
+    ...cfg,
+    ...(pinnedAddress ? { pinnedAddress } : {}),
+  });
+}
+
+/** turnkeySessionSigner with an injectable client (tests pass a fake). */
+export async function turnkeySessionSignerWithClient(
+  client: TurnkeyClient,
+  cfg: TurnkeyImplConfig,
+): Promise<{
+  address: string;
+  signTypedData(
+    domain: Record<string, unknown>,
+    types: Record<string, { name: string; type: string }[]>,
+    message: Record<string, unknown>,
+  ): Promise<string>;
+}> {
+  const pinnedAddress = requirePinnedSender(cfg.pinnedAddress);
+  const signer = new TurnkeyEvmSigner(client, {
+    walletId: cfg.walletId,
+    log: cfg.logger ?? noopLogger,
+    discoveryTimeoutMs: cfg.discoveryTimeoutMs ?? DEFAULTS.discoveryTimeoutMs,
+    ...(pinnedAddress ? { pinnedAddress } : {}),
+  });
+  await signer.initialize();
+  return {
+    address: signer.identity.address,
+    signTypedData: (domain, types, message) =>
+      signer.signTypedData(domain as TypedDataDomain, types as TypedDataTypes, message),
+  };
 }
 
 /** A Turnkey wallet account address with the format tag Turnkey returns. */
@@ -116,6 +179,7 @@ export async function signWithTurnkeyClient(
   cfg: TurnkeyImplConfig,
   message: string,
   messagePrehash: string | undefined,
+  svmMessageScheme?: string,
 ): Promise<TurnkeySignResult> {
   // A blank pin would be dropped by the spread below and take the sender-vs-wallet
   // comparison with it, so it is rejected before any network call.
@@ -146,7 +210,16 @@ export async function signWithTurnkeyClient(
       return { signature: await signer.signTypedData(domain, types, typedMessage) };
     }
     case 'solana': {
-      const bytes = decodeSolanaMessageHex(message);
+      // The raw hash by default; the escrow text when the escrow's message scheme says so.
+      let bytes = decodeSolanaMessageHex(message);
+      if (svmMessageScheme) {
+        if (bytes.length !== 32) {
+          throw new Error(
+            'Turnkey Solana signing requires signed_messages[0].message to be the 32-byte escrow hash',
+          );
+        }
+        bytes = signingBytes(svmMessageScheme, solanaWitnessKind(messagePrehash), bytes);
+      }
       const signer = new TurnkeySolanaSigner(client, deps);
       await signer.initialize();
       const sig = await signer.signMessage(bytes);
@@ -156,7 +229,7 @@ export async function signWithTurnkeyClient(
       };
     }
     case 'stellar':
-      // SEAM(turnkey-stellar): Turnkey's Stellar address format is unconfirmed; refuse, never guess.
+      // SEAM(turnkey-stellar): no Stellar signing path through Turnkey here yet, so refuse.
       throw new Error(STELLAR_TURNKEY_UNSUPPORTED);
     default:
       throw new Error(`Unsupported source chain for Turnkey signing: ${chainPrefix}`);
@@ -217,14 +290,20 @@ function parsePrehash(
   }
   // We sign the prehash but `message` is what downstream verifiers read, and both are caller
   // supplied, so require them to agree. Go-built prehashes carry an explicit EIP712Domain entry
-  // that ethers derives itself and rejects as unused, so drop it before hashing.
-  const { EIP712Domain: _derived, ...structTypes } = parsed.types as Record<string, unknown>;
+  // that ethers derives itself and rejects as unused, and write unset domain members as empty
+  // strings that go-ethereum leaves out of the hash; permitTypedDataForSigning turns them into the
+  // form ethers hashes and signs.
+  const signable = permitTypedDataForSigning({
+    domain: parsed.domain,
+    types: parsed.types,
+    message: parsed.message,
+  });
   // The three casts below are the one boundary where runtime-validated shapes become the
   // signer's static types. isObject has proven each is a non-array object; nothing beyond
   // that is knowable from caller-supplied JSON, and ethers validates the rest itself.
-  const domain = parsed.domain as TypedDataDomain;
-  const types = structTypes as TypedDataTypes;
-  const message = parsed.message as Record<string, unknown>;
+  const domain = signable.domain as TypedDataDomain;
+  const types = signable.types as TypedDataTypes;
+  const message = signable.message;
   const prehashDigest = TypedDataEncoder.hash(domain, types, message);
   if (prehashDigest.toLowerCase() !== advertisedDigest.toLowerCase()) {
     throw new Error(

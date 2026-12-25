@@ -157,58 +157,45 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 	})
 }
 
-// signVP is the core both forms share; digestOf picks the 32-byte digest the signer signs from
-// the envelope's hashes.
+// SignSessionPresentationTyped signs a session presentation, the undeclared VerifiablePresentation
+// an authorization service exchanges for a session token, in the typed form a key behind a
+// typed-data policy signs: the signature is over the EIP-712 digest of
+// AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}
+// (lddataintegrity.SessionPresentationTypedDigest), domain, challenge and holder being opts.Domain,
+// opts.Challenge and opts.Holder. The proof options and the wire shape are the raw form's.
+// VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
+//
+// The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
+// accepts signatures from (VerifyVPOptions.ContractHolderSignature); this function does not compare
+// the two. A session presentation declares no type, so opts.DeclarationType must be empty.
+func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
+	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	return SignSessionPresentationTypedWithCreatedString(vcs, signer, opts, createdStr)
+}
+
+// SignSessionPresentationTypedWithCreatedString is SignSessionPresentationTyped with proof.created
+// forwarded verbatim (the conformance generator pins it). opts.Created is ignored.
+func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string) ([]byte, error) {
+	if opts.DeclarationType != "" {
+		return nil, fmt.Errorf("SignVP: a session presentation declares no type; DeclarationType is %q", opts.DeclarationType)
+	}
+	return signVP(vcs, signer, opts, createdStr, func(hash HashResult) ([]byte, error) {
+		return lddataintegrity.SessionPresentationTypedProofDigest(opts.Domain, opts.Challenge, opts.Holder)(hash.ProofHash, hash.DocHash)
+	})
+}
+
+// signVP is the core every form shares: it prepares the envelope and signs the 32-byte digest
+// digestOf picks from its hashes.
 func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string, digestOf func(HashResult) ([]byte, error)) ([]byte, error) {
 	if signer == nil {
 		return nil, errors.New("SignVP: nil signer")
 	}
-	if err := validateSignVPOptions(opts); err != nil {
-		return nil, err
-	}
-
-	// The declaration context URL defaults to FQE; PRE producers
-	// override it via EnvelopeContextURL + ExtraEnvelopeContexts so the
-	// originator envelope carries its own declaration context.
-	envCtxURL := opts.EnvelopeContextURL
-	if envCtxURL == "" {
-		envCtxURL = fulfillmentQuoteEnvelopeContextURL
-	}
-
-	vpBody, vcsAny, err := buildVPBody(vcs, opts, []any{
-		w3cVCV1ContextURL,
-		envCtxURL,
-		secp256k1Recovery2020V2CtxURL,
-	})
+	prepared, err := prepareVP(vcs, opts, createdStr)
 	if err != nil {
 		return nil, err
 	}
 
-	hash, err := HashQuote(vpBody, HashQuoteOptions{
-		Cryptosuite:              ProofTypeSecp256k1Recovery2020,
-		KeepVerifiableCredential: true,
-		ProofOptions: HashableProofOptions{
-			Type:               ProofTypeSecp256k1Recovery2020,
-			Created:            createdStr,
-			VerificationMethod: opts.VerificationMethod,
-			ProofPurpose:       expectedVPProofPurpose,
-			Challenge:          opts.Challenge,
-			Domain:             opts.Domain,
-			// Multi-context proof block — this is load-bearing
-			// (cryptosuite alone doesn't bind challenge /
-			// domain; envelope context provides those terms).
-			Context: []any{envCtxURL, secp256k1Recovery2020V2CtxURL},
-		},
-		// Overlay the declaration context (PRE) for the sign-time
-		// canonicalization. Nil/empty extras → process-global
-		// fqLoader (FQE-only default).
-		Loader: loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: hash: %w", err)
-	}
-
-	digest, err := digestOf(hash)
+	digest, err := digestOf(prepared.hash)
 	if err != nil {
 		return nil, fmt.Errorf("SignVP: digest: %w", err)
 	}
@@ -220,34 +207,11 @@ func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts 
 		return nil, fmt.Errorf("SignVP: signer returned %d-byte signature, want 65 (r||s||v)", len(sig))
 	}
 	if sig[64] > 1 {
-		// Contract: Secp256k1Signer returns v ∈ {0,1}. A larger v means the
-		// signer already applied +27; double-adding would corrupt the
-		// recovery id, so fail closed rather than emit an unverifiable proof.
+		// Contract: Secp256k1Signer returns v ∈ {0,1}. A signer that applies the +27 itself is
+		// broken, so fail closed on it here; assemble takes either form.
 		return nil, fmt.Errorf("SignVP: signer returned v=%d, want 0 or 1 (must not pre-apply +27)", sig[64])
 	}
-	// Align v with ethers.js / W3C secp256k1recovery: v ∈ {27,28}.
-	sig[64] += 27
-
-	jws, err := lddataintegrity.BuildSecp256k1JWS(sig)
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: build JWS: %w", err)
-	}
-
-	signed := assembleSignedVP(vpBody, vcsAny, map[string]any{
-		"type":               ProofTypeSecp256k1Recovery2020,
-		"created":            createdStr,
-		"verificationMethod": opts.VerificationMethod,
-		"proofPurpose":       expectedVPProofPurpose,
-		"challenge":          opts.Challenge,
-		"domain":             opts.Domain,
-		"jws":                jws,
-	})
-
-	out, err := json.Marshal(signed)
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: marshal: %w", err)
-	}
-	return out, nil
+	return prepared.assemble(sig)
 }
 
 // buildVPBody composes the canonical VP doc (sans proof) the signer feeds
@@ -268,6 +232,9 @@ func buildVPBody(vcs []json.RawMessage, opts SignVPOptions, ctxArr []any) (map[s
 		var v any
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return nil, nil, fmt.Errorf("SignVP: parse verifiableCredential[%d]: %w", i, err)
+		}
+		if err := checkCredentialProofsDefined(i, v, ctxArr); err != nil {
+			return nil, nil, err
 		}
 		vcsAny = append(vcsAny, v)
 	}
@@ -316,4 +283,86 @@ func validateSignVPOptions(opts SignVPOptions) error {
 		return errors.New("SignVP: Domain required")
 	}
 	return nil
+}
+
+// proofSuiteContexts maps each proof type these signers produce to the suite
+// context that defines it.
+var proofSuiteContexts = map[string]string{
+	ProofTypeSecp256k1Recovery2020: secp256k1Recovery2020V2CtxURL,
+	ProofTypeEd25519Signature2020:  ed25519Signature2020V1CtxURL,
+}
+
+// checkCredentialProofsDefined refuses verifiableCredential[i] when one of its
+// proofs is of the other suite than the presentation, whose suite context is
+// the last entry of ctxArr, and neither the proof's own @context nor the
+// credential's names that suite's context. JSON-LD carries a credential's
+// @context into its proof, so either one defines the proof's type; with
+// neither, the presentation's contexts would not define it, and the holder's
+// signature would not cover it the same way in every implementation. Every
+// credential these libraries sign names it on its proof. It also refuses,
+// before reading the credential's context, such a proof whose @context is not
+// a URL or a list of URLs: a null one drops the context the proof inherits
+// from its credential, and an inline one can redefine its terms. A proof of the
+// presentation's own suite, or of a type neither suite defines, is left to the
+// existing checks. The TypeScript twin is assertCredentialProofsDefined.
+func checkCredentialProofsDefined(i int, vc any, ctxArr []any) error {
+	presentationSuite, _ := ctxArr[len(ctxArr)-1].(string)
+	m, ok := vc.(map[string]any)
+	if !ok {
+		return nil
+	}
+	proofs, isList := m["proof"].([]any)
+	if !isList {
+		proofs = []any{m["proof"]}
+	}
+	for _, p := range proofs {
+		proof, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		proofType, _ := proof["type"].(string)
+		suite, known := proofSuiteContexts[proofType]
+		if !known || suite == presentationSuite {
+			continue
+		}
+		if proofContext, present := proof["@context"]; present && !isContextURLs(proofContext) {
+			return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof's @context must be a URL or a list of URLs, since a null context drops the credential's and an inline one can redefine its terms: %w",
+				i, proofType, ErrVPVCUnsupportedProofType)
+		}
+		if namesContext(proof["@context"], suite) || namesContext(m["@context"], suite) {
+			continue
+		}
+		return fmt.Errorf("SignVP: verifiableCredential[%d]: its %s proof must name %s in its own @context or the credential's, since this presentation is signed under %s: %w",
+			i, proofType, suite, presentationSuite, ErrVPVCUnsupportedProofType)
+	}
+	return nil
+}
+
+func isContextURLs(context any) bool {
+	switch c := context.(type) {
+	case string:
+		return true
+	case []any:
+		for _, e := range c {
+			if _, ok := e.(string); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func namesContext(context any, url string) bool {
+	switch c := context.(type) {
+	case string:
+		return c == url
+	case []any:
+		for _, e := range c {
+			if e == url {
+				return true
+			}
+		}
+	}
+	return false
 }

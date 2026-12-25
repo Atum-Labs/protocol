@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-const (
-	PaymentGatewayIdTokenScopes = "paymentGatewayIdToken.Scopes"
-)
-
 // Defines values for ChainFinalityConfigCommitment.
 const (
 	Confirmed ChainFinalityConfigCommitment = "confirmed"
@@ -63,28 +59,11 @@ const (
 	RefundSignatureResponseErrorUNSUPPORTEDCHAIN       RefundSignatureResponseError = "UNSUPPORTED_CHAIN"
 )
 
-// Defines values for SignatureValidityPath.
-const (
-	SignatureValidityPathContract SignatureValidityPath = "contract"
-	SignatureValidityPathEoa      SignatureValidityPath = "eoa"
-	SignatureValidityPathNone     SignatureValidityPath = "none"
-)
-
-// Defines values for SignatureValidityReason.
-const (
-	SignatureValidityReasonContractSignatureRejected SignatureValidityReason = "contract_signature_rejected"
-	SignatureValidityReasonMalformed                 SignatureValidityReason = "malformed"
-	SignatureValidityReasonSignatureUnverifiable     SignatureValidityReason = "signature_unverifiable"
-	SignatureValidityReasonSignerMismatch            SignatureValidityReason = "signer_mismatch"
-	SignatureValidityReasonUnsupportedChain          SignatureValidityReason = "unsupported_chain"
-	SignatureValidityReasonVerified                  SignatureValidityReason = "verified"
-)
-
 // Defines values for VerdictSignatureScheme.
 const (
 	VerdictSignatureSchemeEd25519Raw      VerdictSignatureScheme = "ed25519-raw"
 	VerdictSignatureSchemeEip712Secp256k1 VerdictSignatureScheme = "eip712-secp256k1"
-	VerdictSignatureSchemeTip191Secp256k1 VerdictSignatureScheme = "tip191-secp256k1"
+	VerdictSignatureSchemeTip712Secp256k1 VerdictSignatureScheme = "tip712-secp256k1"
 )
 
 // Defines values for VerifyFulfillmentResponseError.
@@ -200,11 +179,14 @@ type ChainFinalityConfigCommitment string
 // CAIP-2 `chain_id` string and `blockNumber` the decimal `block_number`. An empty
 // `transaction_hash` is encoded as the zero bytes32. That is unambiguous because the
 // member is populated exactly when `outcome` is `held`, and a producer never spells
-// the zero value explicitly. A consumer MUST reject an eip155 verdict whose
+// the zero value explicitly. A consumer MUST reject an eip155 or tron verdict whose
 // `transaction_hash` spells the zero hash, since it signs the same digest as an empty
 // one.
 //
-// On `tron:*` and `solana:*` it is a preimage on the same framing as
+// On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+// on `VerdictSignatureScheme`.
+//
+// On `solana:*` it is a preimage on the same framing as
 // `FulfillmentVerdict`: UTF-8, one LF (0x0A) terminating every line including the last,
 // no 0x0D, `<n>` the length in bytes of the value that follows in base-10 with no
 // leading zeros, and `<n>:` present even when the value is empty. See that object for
@@ -389,7 +371,7 @@ type DepositVerdict struct {
 	// 130-character signature.
 	//
 	// The mapping is a closed bijection on the `chain_id` namespace - `eip155` to
-	// `eip712-secp256k1`, `tron` to `tip191-secp256k1`, `solana` to `ed25519-raw` - and
+	// `eip712-secp256k1`, `tron` to `tip712-secp256k1`, `solana` to `ed25519-raw` - and
 	// a consumer MUST reject a verdict whose scheme does not match its namespace.
 	//
 	// `eip712-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over the EIP-712
@@ -411,10 +393,22 @@ type DepositVerdict struct {
 	// validate the verdict against every member's pattern and the outcome rule before
 	// signing.
 	//
-	// `tip191-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over
-	// `keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
-	// preimage)`. Note the length is in BYTES; the preimage is all-ASCII so a
-	// code-unit length coincides, but only because every member's pattern is ASCII.
+	// `tip712-secp256k1`: 65 bytes, `r || s || v`. TIP-712, which is byte-identical to
+	// `eip712-secp256k1` - same domain type, name, version, primary types and digest - with
+	// two differences. The domain chainId is the Tron cluster's TVM `block.chainid` from this
+	// table, and a cluster not in it MUST be rejected:
+	//
+	//   * `tron:mainnet`: 728126428
+	//   * `tron:shasta`: 2494104990
+	//
+	// An `address` member (`fulfiller`, `escrowAddress`) is spelled on the wire as a
+	// base58check `T` address and encoded as the 20 account bytes that follow its 0x41
+	// version byte, decoded as described below for the served address. In the typed data
+	// handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+	// A consumer MUST reject the Tron zero address `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb` in
+	// either member, which an empty member already encodes. The `chainId` string member
+	// carries the whole CAIP-2 `chain_id`, so a `tron:*` verdict and an `eip155:*` verdict
+	// under the same numeric chainId never share a digest.
 	//
 	// `ed25519-raw`: 64 bytes, verified over the preimage BYTES with no hashing step.
 	//
@@ -445,7 +439,7 @@ type DepositVerdict struct {
 	// into a second distinct signature over the same verdict.
 	//
 	// Domain separation for `ed25519-raw` rests entirely on the preimage's first line,
-	// because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+	// because unlike the two secp256k1 schemes it adds no typed-data domain of
 	// its own. That is sufficient against any payload that cannot begin with those bytes,
 	// and a key this service holds for a chain also signs escrow witnesses for that chain
 	// when it is the source. A signer MUST therefore never raw-sign a
@@ -714,12 +708,15 @@ type FulfillmentAuthorizationScheme string
 // `transaction_hash` is encoded as the zero bytes32 and an empty `fulfiller` as the
 // zero address. That is unambiguous because both members are populated exactly when
 // `outcome` is `delivered`, and a producer never spells a zero value explicitly. A
-// consumer MUST reject an eip155 verdict whose `transaction_hash` or `fulfiller`
+// consumer MUST reject an eip155 or tron verdict whose `transaction_hash` or `fulfiller`
 // spells the zero value, since it signs the same digest as an empty one. The primary
 // type names the attestation kind, so typed data for one kind never hashes to the
 // digest of another.
 //
-// On `tron:*` and `solana:*` it is a preimage. The preimage is UTF-8 and consists of
+// On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+// on `VerdictSignatureScheme`.
+//
+// On `solana:*` it is a preimage. The preimage is UTF-8 and consists of
 // exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
 // contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
 // The order is fixed and no other line may appear:
@@ -798,7 +795,7 @@ type FulfillmentAuthorizationScheme string
 //     read. Without this step a verdict issued by one deployment verifies as a verdict
 //     from another whenever they derive from a shared signing backend.
 //  6. Derive what was signed from the members of THIS object: the typed data for
-//     `eip712-secp256k1`, the preimage for the other schemes.
+//     `eip712-secp256k1` and `tip712-secp256k1`, the preimage for `ed25519-raw`.
 //  7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
 //     fulfillment verifier endpoint the payment names.
 //  8. Verify per `signature_scheme`, and treat an unrecognised scheme as a rejection
@@ -1037,7 +1034,7 @@ type FulfillmentVerdict struct {
 	// 130-character signature.
 	//
 	// The mapping is a closed bijection on the `chain_id` namespace - `eip155` to
-	// `eip712-secp256k1`, `tron` to `tip191-secp256k1`, `solana` to `ed25519-raw` - and
+	// `eip712-secp256k1`, `tron` to `tip712-secp256k1`, `solana` to `ed25519-raw` - and
 	// a consumer MUST reject a verdict whose scheme does not match its namespace.
 	//
 	// `eip712-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over the EIP-712
@@ -1059,10 +1056,22 @@ type FulfillmentVerdict struct {
 	// validate the verdict against every member's pattern and the outcome rule before
 	// signing.
 	//
-	// `tip191-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over
-	// `keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
-	// preimage)`. Note the length is in BYTES; the preimage is all-ASCII so a
-	// code-unit length coincides, but only because every member's pattern is ASCII.
+	// `tip712-secp256k1`: 65 bytes, `r || s || v`. TIP-712, which is byte-identical to
+	// `eip712-secp256k1` - same domain type, name, version, primary types and digest - with
+	// two differences. The domain chainId is the Tron cluster's TVM `block.chainid` from this
+	// table, and a cluster not in it MUST be rejected:
+	//
+	//   * `tron:mainnet`: 728126428
+	//   * `tron:shasta`: 2494104990
+	//
+	// An `address` member (`fulfiller`, `escrowAddress`) is spelled on the wire as a
+	// base58check `T` address and encoded as the 20 account bytes that follow its 0x41
+	// version byte, decoded as described below for the served address. In the typed data
+	// handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+	// A consumer MUST reject the Tron zero address `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb` in
+	// either member, which an empty member already encodes. The `chainId` string member
+	// carries the whole CAIP-2 `chain_id`, so a `tron:*` verdict and an `eip155:*` verdict
+	// under the same numeric chainId never share a digest.
 	//
 	// `ed25519-raw`: 64 bytes, verified over the preimage BYTES with no hashing step.
 	//
@@ -1093,7 +1102,7 @@ type FulfillmentVerdict struct {
 	// into a second distinct signature over the same verdict.
 	//
 	// Domain separation for `ed25519-raw` rests entirely on the preimage's first line,
-	// because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+	// because unlike the two secp256k1 schemes it adds no typed-data domain of
 	// its own. That is sufficient against any payload that cannot begin with those bytes,
 	// and a key this service holds for a chain also signs escrow witnesses for that chain
 	// when it is the source. A signer MUST therefore never raw-sign a
@@ -1426,11 +1435,14 @@ type RefundSignatureResponse struct {
 	// CAIP-2 `chain_id` string and `blockNumber` the decimal `block_number`. An empty
 	// `transaction_hash` is encoded as the zero bytes32. That is unambiguous because the
 	// member is populated exactly when `outcome` is `held`, and a producer never spells
-	// the zero value explicitly. A consumer MUST reject an eip155 verdict whose
+	// the zero value explicitly. A consumer MUST reject an eip155 or tron verdict whose
 	// `transaction_hash` spells the zero hash, since it signs the same digest as an empty
 	// one.
 	//
-	// On `tron:*` and `solana:*` it is a preimage on the same framing as
+	// On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+	// on `VerdictSignatureScheme`.
+	//
+	// On `solana:*` it is a preimage on the same framing as
 	// `FulfillmentVerdict`: UTF-8, one LF (0x0A) terminating every line including the last,
 	// no 0x0D, `<n>` the length in bytes of the value that follows in base-10 with no
 	// leading zeros, and `<n>:` present even when the value is empty. See that object for
@@ -1728,12 +1740,15 @@ type RefundSignatureResponse struct {
 	// `transaction_hash` is encoded as the zero bytes32 and an empty `fulfiller` as the
 	// zero address. That is unambiguous because both members are populated exactly when
 	// `outcome` is `delivered`, and a producer never spells a zero value explicitly. A
-	// consumer MUST reject an eip155 verdict whose `transaction_hash` or `fulfiller`
+	// consumer MUST reject an eip155 or tron verdict whose `transaction_hash` or `fulfiller`
 	// spells the zero value, since it signs the same digest as an empty one. The primary
 	// type names the attestation kind, so typed data for one kind never hashes to the
 	// digest of another.
 	//
-	// On `tron:*` and `solana:*` it is a preimage. The preimage is UTF-8 and consists of
+	// On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+	// on `VerdictSignatureScheme`.
+	//
+	// On `solana:*` it is a preimage. The preimage is UTF-8 and consists of
 	// exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
 	// contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
 	// The order is fixed and no other line may appear:
@@ -1812,7 +1827,7 @@ type RefundSignatureResponse struct {
 	//      read. Without this step a verdict issued by one deployment verifies as a verdict
 	//      from another whenever they derive from a shared signing backend.
 	//   6. Derive what was signed from the members of THIS object: the typed data for
-	//      `eip712-secp256k1`, the preimage for the other schemes.
+	//      `eip712-secp256k1` and `tip712-secp256k1`, the preimage for `ed25519-raw`.
 	//   7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
 	//      fulfillment verifier endpoint the payment names.
 	//   8. Verify per `signature_scheme`, and treat an unrecognised scheme as a rejection
@@ -2062,33 +2077,6 @@ type ReserveLocation struct {
 	TransactionHash string `json:"transaction_hash"`
 }
 
-// ReserveSignatureValidityRequest One reserve signature to check: the reserver, the reserve digest it signed, the
-// signature, and the escrow that will verify it at deposit.
-type ReserveSignatureValidityRequest struct {
-	// Account The reserver the deposit authorization names, whose signature the escrow checks. EVM
-	// hex on `eip155:*`, and on `tron:*` base58check or hex, with or without the 0x41
-	// prefix byte.
-	Account string `json:"account"`
-
-	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-	// `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-	// answered with `unsupported_chain`.
-	ChainId string `json:"chain_id"`
-
-	// Digest The 32-byte reserve digest the reserver signed, `reserve_auth.message`.
-	Digest string `json:"digest"`
-
-	// Escrow The escrow the reserve digest is bound to (its EIP-712 or TIP-712
-	// `verifyingContract`), in any address spelling the chain accepts. It selects one of the
-	// escrows this service is configured with for `chain_id`: any other address is answered
-	// with `unsupported_chain`, and a value that is not an address with `malformed`.
-	Escrow string `json:"escrow"`
-
-	// Signature `reserve_auth.signature`, passed to `isValidSignature` exactly as sent. At most
-	// 65536 characters, the `0x` included; a longer one is answered `malformed`.
-	Signature string `json:"signature"`
-}
-
 // SettlementReport The awarded settler's signed statement that it gave up on fulfilling this payment: a
 // SettlementResult declaration with phase FULFILLMENT and outcome ERROR, and the
 // SettlementResultEnvelope holder VP whose proof.challenge is that declaration's content
@@ -2109,114 +2097,6 @@ type SettlementReport struct {
 
 	// SettlementResultJson The SettlementResult declaration JSON, exactly as signed.
 	SettlementResultJson string `json:"settlement_result_json"`
-}
-
-// SignatureValidityPath The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
-// depositor signature, the escrow for a reserve signature. `eoa`: the signer is recovered
-// from the signature. `contract`: the account has code, and the verifying contract asks
-// its `isValidSignature`. `none`: no branch was reached, because the request could not be
-// evaluated or the account's code could not be read.
-type SignatureValidityPath string
-
-// SignatureValidityReason Why the signature is, or is not, valid. Only `verified` is valid. The verifying contract
-// is Permit2 for a depositor signature and the escrow for a reserve signature.
-//
-// `verified`: the signature recovers to the account, or the account's `isValidSignature`
-// returned the magic value when called from the verifying contract.
-// `signer_mismatch`: the account has no code, and the signature does not recover to it with
-// the verifying contract's spelling. The verifying contract would refuse it.
-// `contract_signature_rejected`: the account has code, and `isValidSignature` reverted or
-// returned anything but the magic value. The verifying contract would refuse it.
-// `signature_unverifiable`: a chain read the rule needs failed. Nothing is known about the
-// signature.
-// `unsupported_chain`: `chain_id` is not an `eip155` or `tron` chain this instance serves,
-// no Permit2 is configured for it, or a reserve check names an escrow it is not configured
-// with.
-// `malformed`: a member cannot be read as its type, or `signature` is longer than its
-// `maxLength`.
-//
-// A consumer MUST refuse on `signer_mismatch`, `contract_signature_rejected` and
-// `malformed`. The verifying contract refuses the first two. A `malformed` value breaks the
-// spelling the signed message requires or the route's length bound, and is chosen by the
-// submitter alone, so admitting it would let a submitter skip this check by respelling or
-// padding a signature. `signature_unverifiable`, `unsupported_chain`, and any value this
-// enum does not list are not refusals, so a consumer built against this set degrades safely
-// if it grows.
-type SignatureValidityReason string
-
-// SignatureValidityRequest One depositor signature to check: the payment's source chain and account, and
-// `signed_messages[0]` of its `sender_auth`, the message Permit2 checks. The Permit2 the
-// contract path calls from is not a member: it comes from this service's configuration,
-// never from the caller.
-type SignatureValidityRequest struct {
-	// Account The depositor, the permit owner Permit2 checks the signature for: the payment's
-	// `source.account`. EVM hex on `eip155:*`, and on `tron:*` base58check or hex, with or
-	// without the 0x41 prefix byte.
-	Account string `json:"account"`
-
-	// ChainId The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-	// `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-	// answered with `unsupported_chain`.
-	ChainId string `json:"chain_id"`
-
-	// Digest The 32-byte digest the depositor signed, `signed_messages[0].message`.
-	Digest string `json:"digest"`
-
-	// Signature `signed_messages[0].signature`, passed to `isValidSignature` exactly as sent. A
-	// contract account's signature is opaque: a multi-owner Safe's is 65 bytes per owner,
-	// and one approved on chain is empty (`0x`). At most 65536 characters, the `0x`
-	// included, which is 32767 bytes; a longer one is answered `malformed`.
-	Signature string `json:"signature"`
-}
-
-// SignatureValidityResponse The verdict on one signature: a depositor signature (`POST /v1/signature-validity`) or a
-// reserve signature (`POST /v1/reserve-signature-validity`).
-type SignatureValidityResponse struct {
-	// BlockNumber Height of the block of the last chain read the verdict used, as a base-10 string:
-	// the `isValidSignature` call when one was made, otherwise the code read. The two
-	// reads are separate and each is at the latest block, so the code read can be earlier.
-	// Absent when the chain was not read (the signature recovers to the account,
-	// `unsupported_chain`, `malformed`) and when the reader could not report the block. It
-	// records what the answer is about, and is not a promise that the answer still holds.
-	//
-	// A STRING, not a JSON number, for the same reason as `FulfillmentVerdict.block_number`.
-	BlockNumber *string `json:"block_number,omitempty"`
-
-	// Path The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
-	// depositor signature, the escrow for a reserve signature. `eoa`: the signer is recovered
-	// from the signature. `contract`: the account has code, and the verifying contract asks
-	// its `isValidSignature`. `none`: no branch was reached, because the request could not be
-	// evaluated or the account's code could not be read.
-	Path SignatureValidityPath `json:"path"`
-
-	// Reason Why the signature is, or is not, valid. Only `verified` is valid. The verifying contract
-	// is Permit2 for a depositor signature and the escrow for a reserve signature.
-	//
-	// `verified`: the signature recovers to the account, or the account's `isValidSignature`
-	// returned the magic value when called from the verifying contract.
-	// `signer_mismatch`: the account has no code, and the signature does not recover to it with
-	// the verifying contract's spelling. The verifying contract would refuse it.
-	// `contract_signature_rejected`: the account has code, and `isValidSignature` reverted or
-	// returned anything but the magic value. The verifying contract would refuse it.
-	// `signature_unverifiable`: a chain read the rule needs failed. Nothing is known about the
-	// signature.
-	// `unsupported_chain`: `chain_id` is not an `eip155` or `tron` chain this instance serves,
-	// no Permit2 is configured for it, or a reserve check names an escrow it is not configured
-	// with.
-	// `malformed`: a member cannot be read as its type, or `signature` is longer than its
-	// `maxLength`.
-	//
-	// A consumer MUST refuse on `signer_mismatch`, `contract_signature_rejected` and
-	// `malformed`. The verifying contract refuses the first two. A `malformed` value breaks the
-	// spelling the signed message requires or the route's length bound, and is chosen by the
-	// submitter alone, so admitting it would let a submitter skip this check by respelling or
-	// padding a signature. `signature_unverifiable`, `unsupported_chain`, and any value this
-	// enum does not list are not refusals, so a consumer built against this set degrades safely
-	// if it grows.
-	Reason SignatureValidityReason `json:"reason"`
-
-	// Valid True exactly when `reason` is `verified`.
-	Valid bool `json:"valid"`
 }
 
 // SignedMessage The EIP-3009 authorization carried on the fulfillment authorization.
@@ -2247,7 +2127,7 @@ type SignedMessage struct {
 // 130-character signature.
 //
 // The mapping is a closed bijection on the `chain_id` namespace - `eip155` to
-// `eip712-secp256k1`, `tron` to `tip191-secp256k1`, `solana` to `ed25519-raw` - and
+// `eip712-secp256k1`, `tron` to `tip712-secp256k1`, `solana` to `ed25519-raw` - and
 // a consumer MUST reject a verdict whose scheme does not match its namespace.
 //
 // `eip712-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over the EIP-712
@@ -2269,10 +2149,22 @@ type SignedMessage struct {
 // validate the verdict against every member's pattern and the outcome rule before
 // signing.
 //
-// `tip191-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over
-// `keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
-// preimage)`. Note the length is in BYTES; the preimage is all-ASCII so a
-// code-unit length coincides, but only because every member's pattern is ASCII.
+// `tip712-secp256k1`: 65 bytes, `r || s || v`. TIP-712, which is byte-identical to
+// `eip712-secp256k1` - same domain type, name, version, primary types and digest - with
+// two differences. The domain chainId is the Tron cluster's TVM `block.chainid` from this
+// table, and a cluster not in it MUST be rejected:
+//
+//   - `tron:mainnet`: 728126428
+//   - `tron:shasta`: 2494104990
+//
+// An `address` member (`fulfiller`, `escrowAddress`) is spelled on the wire as a
+// base58check `T` address and encoded as the 20 account bytes that follow its 0x41
+// version byte, decoded as described below for the served address. In the typed data
+// handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+// A consumer MUST reject the Tron zero address `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb` in
+// either member, which an empty member already encodes. The `chainId` string member
+// carries the whole CAIP-2 `chain_id`, so a `tron:*` verdict and an `eip155:*` verdict
+// under the same numeric chainId never share a digest.
 //
 // `ed25519-raw`: 64 bytes, verified over the preimage BYTES with no hashing step.
 //
@@ -2303,7 +2195,7 @@ type SignedMessage struct {
 // into a second distinct signature over the same verdict.
 //
 // Domain separation for `ed25519-raw` rests entirely on the preimage's first line,
-// because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+// because unlike the two secp256k1 schemes it adds no typed-data domain of
 // its own. That is sufficient against any payload that cannot begin with those bytes,
 // and a key this service holds for a chain also signs escrow witnesses for that chain
 // when it is the source. A signer MUST therefore never raw-sign a
@@ -2611,12 +2503,15 @@ type VerifyFulfillmentResponse struct {
 	// `transaction_hash` is encoded as the zero bytes32 and an empty `fulfiller` as the
 	// zero address. That is unambiguous because both members are populated exactly when
 	// `outcome` is `delivered`, and a producer never spells a zero value explicitly. A
-	// consumer MUST reject an eip155 verdict whose `transaction_hash` or `fulfiller`
+	// consumer MUST reject an eip155 or tron verdict whose `transaction_hash` or `fulfiller`
 	// spells the zero value, since it signs the same digest as an empty one. The primary
 	// type names the attestation kind, so typed data for one kind never hashes to the
 	// digest of another.
 	//
-	// On `tron:*` and `solana:*` it is a preimage. The preimage is UTF-8 and consists of
+	// On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+	// on `VerdictSignatureScheme`.
+	//
+	// On `solana:*` it is a preimage. The preimage is UTF-8 and consists of
 	// exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
 	// contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
 	// The order is fixed and no other line may appear:
@@ -2695,7 +2590,7 @@ type VerifyFulfillmentResponse struct {
 	//      read. Without this step a verdict issued by one deployment verifies as a verdict
 	//      from another whenever they derive from a shared signing backend.
 	//   6. Derive what was signed from the members of THIS object: the typed data for
-	//      `eip712-secp256k1`, the preimage for the other schemes.
+	//      `eip712-secp256k1` and `tip712-secp256k1`, the preimage for `ed25519-raw`.
 	//   7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
 	//      fulfillment verifier endpoint the payment names.
 	//   8. Verify per `signature_scheme`, and treat an unrecognised scheme as a rejection
@@ -2792,9 +2687,3 @@ type VerifyFulfillmentJSONRequestBody = VerifyFulfillmentRequest
 
 // GenerateRefundSignatureJSONRequestBody defines body for GenerateRefundSignature for application/json ContentType.
 type GenerateRefundSignatureJSONRequestBody = RefundSignatureRequest
-
-// CheckReserveSignatureValidityJSONRequestBody defines body for CheckReserveSignatureValidity for application/json ContentType.
-type CheckReserveSignatureValidityJSONRequestBody = ReserveSignatureValidityRequest
-
-// CheckSignatureValidityJSONRequestBody defines body for CheckSignatureValidity for application/json ContentType.
-type CheckSignatureValidityJSONRequestBody = SignatureValidityRequest

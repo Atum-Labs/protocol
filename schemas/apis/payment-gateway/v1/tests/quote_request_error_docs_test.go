@@ -10,7 +10,7 @@ import (
 )
 
 // A quote request that reached no settler says why on the same object a failed payment uses, so
-// integrators read one shape. The 202 reply is always `collecting` and never carries it.
+// integrators read one shape. The 202 reply carries no quotes and never carries it.
 func TestQuoteRequestErrorDocs(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "openapi.yaml"))
 	if err != nil {
@@ -96,7 +96,7 @@ func TestQuoteRequestErrorDocs(t *testing.T) {
 		t.Fatal("no QuoteRequestAccepted schema")
 	}
 	if _, ok := accepted.Properties["error"]; ok {
-		t.Error("QuoteRequestAccepted is always collecting and must not carry error")
+		t.Error("QuoteRequestAccepted carries no quotes and must not carry error")
 	}
 
 	paymentFailure, ok := schemas["PaymentFailure"]

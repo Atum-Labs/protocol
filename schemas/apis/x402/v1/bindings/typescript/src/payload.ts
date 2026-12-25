@@ -6,7 +6,7 @@
  */
 
 /**
- * The PAYMENT-SIGNATURE credential body for the atum-escrow x402 scheme — a v2 PaymentPayload whose `accepted` echoes the selected requirement and whose `payload.paymentRequest` is the signed payment request. The inner paymentRequest conforms to the canonical PaymentRequest declaration (declarations/PaymentRequest/v1); only the scheme-critical fields the facilitator checks are constrained here and the rest is permitted, so a full PaymentRequest validates without being restated. The identity-binding `presentation` (PaymentRequestEnvelope) is REQUIRED for atum-escrow conformance but is optional at the schema level so a request may be validated before the envelope is attached; the facilitator enforces its presence and re-verifies it. Addresses are chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded address (Solana/Tron), or a Stellar strkey (a `G...` account or `C...` contract), per the field's CAIP-2 chain.
+ * The PAYMENT-SIGNATURE credential body for the atum-escrow x402 scheme — a v2 PaymentPayload whose `accepted` echoes the selected requirement and whose `payload.paymentRequest` is the signed payment request. The inner paymentRequest conforms to the canonical PaymentRequest declaration (declarations/PaymentRequest/v1); only the scheme-critical fields the facilitator checks are constrained here and the rest is permitted, so a full PaymentRequest validates without being restated. The optional `presentation` carries the payer's credentials as a PaymentRequestEnvelope. Addresses are chain-general: an EVM `0x`-hex address (20 bytes) a base58-encoded address (Solana/Tron), or a Stellar strkey (a `G...` account or `C...` contract), per the field's CAIP-2 chain.
  */
 export interface AtumEscrowPayload {
   /**
@@ -119,15 +119,15 @@ export interface AtumEscrowPayload {
         [k: string]: unknown;
       };
       /**
-       * Identity binding — a holder-signed W3C VerifiablePresentation (PaymentRequestEnvelope; conforms to declarations/PaymentRequestEnvelope/v1) that binds this request to the payer. REQUIRED for atum-escrow conformance; optional at the schema level so a request may be validated before the envelope is attached. Only the binding-critical fields are constrained here; the full envelope validates against the canonical declaration. The facilitator re-verifies it: proofPurpose 'authentication', proof.challenge equals the request's request_hash (content hash of the request), proof.domain the network-wide verifier id, and holder equal to source.account.
+       * Optional. The payer's credentials: a holder-signed W3C Verifiable Presentation in the PaymentRequestEnvelope form (declarations/PaymentRequestEnvelope/v1), bound to this request by proof.challenge (its request_hash) and to the environment by proof.domain. Its holder must be the account that signed the payment request's own `proof`. `/verify` checks only its shape; `/settle` submits it with the payment, which verifies it as `POST /v1/payments` does. Only its core fields are constrained here; the full envelope validates against the declaration.
        */
       presentation?: {
         /**
-         * MUST contain 'VerifiablePresentation' per W3C VC Data Model v1.1.
+         * MUST contain 'VerifiablePresentation' and 'PaymentRequestEnvelope'. The second names the declaration the holder signed: a presentation without it does not verify.
          */
         type: string[];
         /**
-         * did:pkh of the payer; MUST equal source.account.
+         * did:pkh of the account presenting the credentials and signing this presentation. It must be the account that signed the payment request's own `proof`: a presentation on an unsigned request does not verify.
          */
         holder: string;
         /**
@@ -151,7 +151,7 @@ export interface AtumEscrowPayload {
            */
           challenge: string;
           /**
-           * Network-wide verifier identifier, did:web:<env>.atum.network.
+           * Names the environment the presentation is for: did:web:atum.network on Mainnet, did:web:testnet.atum.network on Testnet.
            */
           domain: string;
           [k: string]: unknown;

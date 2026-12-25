@@ -10,6 +10,13 @@ import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol"
 contract Signatures is Test {
     bytes32 internal constant DEFAULT_QUOTE_HASH = keccak256("quoteHash");
 
+    /// @dev A distinct quote hash per deposit. The escrow consumes each (reserver, quoteHash) key
+    ///      once, so deposits under one reserver cannot share `DEFAULT_QUOTE_HASH`; every helper and
+    ///      fixture derives the hash from the deposit id.
+    function _quoteHashFor(bytes32 depositId) internal pure returns (bytes32) {
+        return keccak256(abi.encode(DEFAULT_QUOTE_HASH, depositId));
+    }
+
     /// @dev Default commitment fields for fixtures that don't exercise destination-commitment
     /// behavior directly (that's covered by Escrow.destinationCommitment.t.sol). They live here
     /// rather than in a single test contract so the release/refund helpers below can rebuild the

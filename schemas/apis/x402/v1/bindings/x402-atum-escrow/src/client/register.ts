@@ -41,6 +41,9 @@ export interface AtumEscrowClientRegistration extends AtumEscrowClientConfig {
  * One shared, corridor-agnostic scheme instance is registered under each network —
  * the `eip155:*` wildcard by default, or the explicit `networks` if given.
  *
+ * From `@x402/core` 2.23 the client also refuses every token its spend controls do not allow, so
+ * name the tokens you pay with through `client.setSpendControls({ allowedAssets: [...] })`.
+ *
  * @param client - the client to register onto (returned for chaining)
  * @param registration - the signer/clock config plus optional `networks`
  * @returns the same `client`, for chaining
@@ -53,6 +56,10 @@ export interface AtumEscrowClientRegistration extends AtumEscrowClientConfig {
  *
  * const client = new x402Client();
  * registerAtumEscrowScheme(client, { signer: new ethers.Wallet(PRIVATE_KEY) });
+ * // @x402/core 2.23 and later: the tokens you pay with.
+ * client.setSpendControls({
+ *   allowedAssets: [{ network: "eip155:8453", asset: "0x…baseUSDC", maxAmountPerPayment: "25000000" }],
+ * });
  * ```
  *
  * @public

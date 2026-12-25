@@ -99,3 +99,22 @@ POST /v1/refund added the new `RELEASE_ALREADY_SIGNED` enum value to the `error`
 # against, and `time_to_final_ms` sizes the wait; the label decided nothing beside them.
 # A reader that required it must stop requiring it.
 GET /v1/finality-config removed the required property `chains/items/finality_model` from the response with the `200` status
+#
+# Tron and Solana verdicts (2026-12-02) — tron verdicts are signed as TIP-712 typed
+# data under the `tip712-secp256k1` scheme, the EIP-712 encoding under the cluster's TVM
+# chainId with Tron addresses as their 20 account bytes, because the signing policy admits
+# verdicts by primary type and domain. `tip191-secp256k1` is removed from the enum. No
+# producer has ever emitted a tron verdict, so no consumer holds one under the old scheme.
+POST /v1/fulfillment added the new `tip712-secp256k1` enum value to the `verdict/signature_scheme` response property for the response status `200`
+POST /v1/refund added the new `tip712-secp256k1` enum value to the `deposit_verdict/signature_scheme` response property for the response status `200`
+POST /v1/refund added the new `tip712-secp256k1` enum value to the `fulfillment_verdict/signature_scheme` response property for the response status `200`
+#
+# Routes for Atum's own services removed (2026-12-23) — POST /v1/signature-validity,
+# POST /v1/reserve-signature-validity and POST /v1/deposit-validity are no longer part of
+# this API, nor are their schemas, the paymentGatewayIdToken security scheme or the
+# Signatures and Deposits tags. They accepted only credentials issued to Atum's own
+# services, so no integration could call them. The Go and TypeScript bindings drop the
+# matching types, constants and client methods.
+POST /v1/signature-validity api path removed without deprecation
+POST /v1/reserve-signature-validity api path removed without deprecation
+POST /v1/deposit-validity api path removed without deprecation

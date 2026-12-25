@@ -9,7 +9,12 @@
 
 import { TypedDataEncoder, toUtf8Bytes } from 'ethers';
 import { PERMIT_WITNESS_TYPES_WITH_DESTINATION } from './permit-types';
-import { chainIdToHex, normalizeAddressField, normalizeBytes32, normalizeUint256 } from './witness-values';
+import {
+  chainIdToHex,
+  normalizeAddressField,
+  normalizeBytes32,
+  normalizeUint256,
+} from './witness-values';
 
 /**
  * The Permit2 contract, deployed at the same address on all supported EVM chains; the EIP-712
@@ -17,13 +22,55 @@ import { chainIdToHex, normalizeAddressField, normalizeBytes32, normalizeUint256
  */
 export const PERMIT2_CONTRACT_ADDRESS = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
-/** Hash a PermitWitnessTransferFrom prehash (or one parsed from JSON) into its EIP-712 digest. */
+/** Typed data in the form ethers hashes and signs it: no `EIP712Domain` entry in `types`. */
+export interface PermitTypedDataForSigning {
+  domain: Record<string, any>;
+  types: Record<string, Array<{ name: string; type: string }>>;
+  message: Record<string, any>;
+}
+
+/**
+ * A PermitWitnessTransferFrom prehash (or one parsed from JSON) in the form ethers hashes and
+ * signs: ethers derives the domain type from the domain's members and refuses an `EIP712Domain`
+ * entry in `types`, which go-ethereum writes.
+ *
+ * When the typed data declares `types.EIP712Domain`, the domain keeps exactly the members it
+ * declares, as go-ethereum hashes it. A member it does not declare is left out only when it is the
+ * empty string, which go-ethereum writes for an unset member and leaves out of the hash; any other
+ * undeclared member is refused rather than dropped from what is signed. Typed data without an
+ * `EIP712Domain` entry is returned as it is.
+ */
+export function permitTypedDataForSigning(prehash: {
+  domain: any;
+  types: any;
+  message: any;
+}): PermitTypedDataForSigning {
+  const { EIP712Domain: declared, ...types } = prehash.types ?? {};
+  if (declared === undefined) {
+    return { domain: prehash.domain, types: prehash.types, message: prehash.message };
+  }
+  const names = new Set((declared as Array<{ name: string }>).map((field) => field.name));
+  const domain: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(prehash.domain ?? {})) {
+    if (names.has(name)) domain[name] = value;
+    else if (value !== '') {
+      throw new Error(`domain.${name} is not declared in types.EIP712Domain`);
+    }
+  }
+  return { domain, types, message: prehash.message };
+}
+
+/**
+ * Hash a PermitWitnessTransferFrom prehash (or one parsed from JSON) into its EIP-712 digest, in
+ * the form {@link permitTypedDataForSigning} gives it.
+ */
 export function hashPermitWitnessTransferFrom(prehash: {
   domain: any;
   types: any;
   message: any;
 }): string {
-  return TypedDataEncoder.hash(prehash.domain, prehash.types, prehash.message);
+  const { domain, types, message } = permitTypedDataForSigning(prehash);
+  return TypedDataEncoder.hash(domain, types, message);
 }
 
 /**

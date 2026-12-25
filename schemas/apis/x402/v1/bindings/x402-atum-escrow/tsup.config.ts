@@ -9,8 +9,8 @@ import { defineConfig } from 'tsup';
 // `peerDependencies` (or listed in `external` below). Everything else — including the
 // transitive third-party deps of the bundled @atum-labs/* siblings — is STATICALLY
 // INLINED into dist and thus redistributed in the tarball. So the externals are exactly
-// the `dependencies` (@x402/core, @x402/fetch, ajv, ajv-formats, bs58, ethers,
-// tweetnacl, zod, zod-validation-error). Anything inlined must be covered by
+// the `dependencies` (ajv, ajv-formats, bs58, ethers, tweetnacl, zod,
+// zod-validation-error) and the `peerDependencies` (@x402/core, @x402/fetch). Anything inlined must be covered by
 // THIRD-PARTY-NOTICES.txt; keep the dependency list and that file in sync
 // (regenerate with `pnpm gen:notices`).
 //

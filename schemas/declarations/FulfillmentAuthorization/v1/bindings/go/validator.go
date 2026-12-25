@@ -10,6 +10,7 @@ import (
 	"github.com/xeipuuv/gojsonschema"
 
 	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
+	"github.com/atum-labs/protocol/schemas/declarations/PaymentRequest/v1/bindings/go/schemaguard"
 )
 
 //go:embed schema.json
@@ -37,11 +38,20 @@ func getValidator() (*gojsonschema.Schema, error) {
 // It accepts the declaration on its own or as the settler identity-signs it, with
 // `@context`, `type` and `proof` alongside the declaration fields. Validate does not
 // verify that identity proof.
+//
+// A document holding a number outside the form schemaguard.RefuseUnreadableNumbers accepts is
+// refused before the schema runs, and a failure inside the schema library is returned as
+// schemaguard.ErrValidationAborted rather than escaping as a panic.
 func Validate(jsonData []byte, opts ...Option) error {
 	return validateWith(jsonData, newOptions(opts))
 }
 
+// validateWith is the one path every entry point takes into the schema, so the number check sits
+// here.
 func validateWith(jsonData []byte, resolved options) error {
+	if err := schemaguard.RefuseUnreadableNumbers(jsonData); err != nil {
+		return fmt.Errorf("fulfillment authorization: %w", err)
+	}
 	validator, err := getValidator()
 	if err != nil {
 		return err
@@ -59,8 +69,11 @@ func validateWith(jsonData []byte, resolved options) error {
 	if err != nil {
 		return err
 	}
-	documentLoader := gojsonschema.NewBytesLoader(jsonData)
-	result, err := validator.Validate(documentLoader)
+	var result *gojsonschema.Result
+	err = schemaguard.Contain(func() (err error) {
+		result, err = validator.Validate(gojsonschema.NewBytesLoader(jsonData))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("schema validation failed: %w", err)
 	}

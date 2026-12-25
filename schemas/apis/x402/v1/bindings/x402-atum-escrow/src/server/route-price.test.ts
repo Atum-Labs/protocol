@@ -14,12 +14,24 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
-import { x402Client } from '@x402/core/client';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type { Network, PaymentPayload, PaymentRequirements, Price } from '@x402/core/types';
-import { AtumEscrowServerScheme, atumEscrowPrice, type AtumEscrowServerConfig } from './index';
-import { buildRequirement, expectConfigError, httpRequest, rejectionOf } from './test-support';
+import {
+  AtumEscrowServerScheme,
+  atumEscrowPrice,
+  type AtumEscrowServerConfig,
+  type AtumEscrowSourceAsset,
+  type AtumEscrowSourceEscrow,
+} from './index';
+import {
+  buildRequirement,
+  expectConfigError,
+  httpRequest,
+  payerClient,
+  pricedBase,
+  rejectionOf,
+} from './test-support';
 import { AtumEscrowClientScheme, type TrustResolver, type TrustedRoles } from '../client';
 import { AtumEscrowFacilitatorScheme, type PaymentSubmitter } from '../facilitator';
 import { PAYMENT_IDENTIFIER } from '../payment-identifier';
@@ -31,7 +43,16 @@ const DEST_ASSET = '0x52e52f345139e57b87d288c9ea794bb3fbe591c3';
 /** An 18-decimal USDC on the destination chain, for a corridor whose two sides differ in decimals. */
 const DEST_ASSET_18 = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d';
 
-const config: AtumEscrowServerConfig = {
+/**
+ * A config whose every source names a single token, so a test reads that token's fields straight
+ * off the fixture; still assignable to the config type, which also admits a source listing several.
+ */
+type SingleTokenConfig = Omit<AtumEscrowServerConfig, 'sources'> & {
+  sources: Record<string, AtumEscrowSourceEscrow & AtumEscrowSourceAsset>;
+};
+
+// Narrowed to always carry the default fulfillment, so tests can read it as the corridor's amount.
+const config: SingleTokenConfig & { fulfillmentAmount: string } = {
   destination: {
     network: DEST_NETWORK,
     asset: DEST_ASSET,
@@ -44,7 +65,7 @@ const config: AtumEscrowServerConfig = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -61,7 +82,7 @@ const config: AtumEscrowServerConfig = {
  * The same corridor paying out in an 18-decimal destination token: ten whole tokens, so the
  * source cap is the same 10.3 tokens as the 6-decimal corridor, stated in the source's 6 decimals.
  */
-const config18: AtumEscrowServerConfig = {
+const config18: SingleTokenConfig & { fulfillmentAmount: string } = {
   ...config,
   destination: { ...config.destination, asset: DEST_ASSET_18, decimals: 18 },
   fulfillmentAmount: '10000000000000000000',
@@ -171,9 +192,9 @@ async function carryPayment(serverConfig: AtumEscrowServerConfig) {
     HTTP_GET,
   );
 
-  const client = new x402Client().register(
-    SOURCE_NETWORK,
+  const client = payerClient(
     new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
+    SOURCE_NETWORK,
   );
   // Through a JSON round trip, because that is what the wire does to the payment.
   const payload = JSON.parse(
@@ -215,17 +236,10 @@ describe('a route priced through the real x402 resource server', () => {
     );
 
     // The scheme's own build, which a route priced with atumEscrowPrice must reproduce.
+    const scheme = new AtumEscrowServerScheme(config);
     const { requirement: direct } = await buildRequirement(
-      new AtumEscrowServerScheme(config),
-      {
-        scheme: 'atum-escrow',
-        network: SOURCE_NETWORK,
-        asset: SOURCE_ASSET,
-        amount: '10300000',
-        payTo: '',
-        maxTimeoutSeconds: 60,
-        extra: {},
-      },
+      scheme,
+      await pricedBase(scheme, atumEscrowPrice(config), SOURCE_NETWORK),
       RESOURCE_URL,
     );
     expect(response.accepts).toEqual([direct]);

@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FulfillmentProxy} from "../src/FulfillmentProxy.sol";
 import {IFulfillmentProxy} from "../src/interfaces/IFulfillmentProxy.sol";
 import {MockToken} from "./mock/MockToken.sol";
+import {RECEIVE_POLICY_GUARD} from "./mock/ReceivePolicyToken.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import {IAccessControl, AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
@@ -290,7 +291,8 @@ contract FulfillmentProxyTest is Test {
                 params[i].amount = 1;
             }
             totalAmount += params[i].amount;
-            if (params[i].to == address(0)) {
+            // A payout to the receive-policy guard address always reverts (pinned in the receive-policy suite).
+            if (params[i].to == address(0) || params[i].to == RECEIVE_POLICY_GUARD) {
                 params[i].to = makeAddr("to");
             }
             fulfillmentParams[i] = IFulfillmentProxy.Fulfillment({
@@ -1077,9 +1079,9 @@ contract FulfillmentProxyTest is Test {
     }
 
     function test_authorizeFulfillment_emits_settler_and_moves_nothing() public {
-        bytes32 quoteHash = keccak256("visa-quote");
-        bytes32 authorizationHash = keccak256("visa-authorization");
-        address settler = makeAddr("visa-settler");
+        bytes32 quoteHash = keccak256("partner-quote");
+        bytes32 authorizationHash = keccak256("partner-authorization");
+        address settler = makeAddr("partner-settler");
         uint256 settlerBal = token.balanceOf(settler);
         uint256 recipientBal = token.balanceOf(RECIPIENT);
         uint256 proxyBal = token.balanceOf(address(s_fp));
@@ -1102,14 +1104,14 @@ contract FulfillmentProxyTest is Test {
         s_fp.pause();
 
         vm.expectRevert(abi.encodeWithSignature("EnforcedPause()"));
-        vm.prank(makeAddr("visa-settler"));
-        s_fp.authorizeFulfillment(keccak256("visa-quote"), keccak256("visa-authorization"));
+        vm.prank(makeAddr("partner-settler"));
+        s_fp.authorizeFulfillment(keccak256("partner-quote"), keccak256("partner-authorization"));
     }
 
     function test_authorizeFulfillment_works_after_unpause() public {
-        bytes32 quoteHash = keccak256("visa-quote");
-        bytes32 authorizationHash = keccak256("visa-authorization");
-        address settler = makeAddr("visa-settler");
+        bytes32 quoteHash = keccak256("partner-quote");
+        bytes32 authorizationHash = keccak256("partner-authorization");
+        address settler = makeAddr("partner-settler");
 
         vm.startPrank(s_pauser);
         s_fp.pause();

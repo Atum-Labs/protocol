@@ -14,8 +14,11 @@ import {EscrowInvariantsHandler} from "./Escrow.handler.t.sol";
 ///         deposit, reserve, release, refund and fee path. Real Permit2 is etched at its canonical
 ///         address (LocalPermit2), so no RPC is needed.
 ///
-///         Runs and depth come from foundry.toml: `[invariant]` for every PR, `[profile.nightly.invariant]`
-///         for the scheduled deep run (.github/workflows/invariants-nightly.yml).
+///         Runs and depth come from `[invariant]` in foundry.toml; CI raises the runs on every pull
+///         request that touches these contracts (the evm-contracts job in .github/workflows/ci.yml).
+///
+///         Every action is honest apart from `replaySettled`. Witness binding, caller checks, the fee
+///         formula and which settler or depositor a batch pays are covered by the unit suites, not here.
 contract EscrowInvariantsTest is Test {
     /// @dev `[invariant] depth` in foundry.toml: the vacuity asserts in `afterInvariant` run only
     /// after a sequence of at least this many calls.
@@ -89,7 +92,7 @@ contract EscrowInvariantsTest is Test {
         if (s_handler.s_calls() < INVARIANT_DEPTH) return;
         // Asserted only on what any full-depth run reaches with overwhelming probability: three of
         // the twelve selectors deposit and four settle. A single action (12 selectors, depth 100)
-        // is missed by about 1 run in 6,000, which a nightly run of thousands would hit, so the
+        // is missed by about 1 run in 6,000, which CI reaches within a few pull requests, so the
         // per-action counts are logged above instead of asserted.
         assertGt(
             s_handler.s_permit2Deposits() + s_handler.s_batchedDeposits() + s_handler.s_directDeposits(),
@@ -104,7 +107,7 @@ contract EscrowInvariantsTest is Test {
         );
     }
 
-    /// @notice CORE-3244: for every token, the escrow holds at least what it owes, the active
+    /// @notice For every token, the escrow holds at least what it owes, the active
     ///         deposits plus the fee revenue not yet withdrawn.
     function invariant_balanceCoversActiveDepositsPlusFeeRevenue() public view {
         for (uint256 t; t < NUM_TOKENS; t++) {
@@ -144,9 +147,9 @@ contract EscrowInvariantsTest is Test {
         }
     }
 
-    /// @notice What settlement actually paid, measured from balances: settlers receive exactly the
-    ///         released amounts less their fees, and depositors exactly the refunded amounts plus
-    ///         the overpayment a direct deposit's reserve returns.
+    /// @notice Measured payout totals per token: settlers together receive exactly the released
+    ///         amounts less the fees the escrow quotes, and depositors together exactly the refunded
+    ///         amounts plus the overpayment a direct deposit's reserve returns.
     function invariant_settlementPaysExactlyTheWitnessedAmounts() public view {
         for (uint256 t; t < NUM_TOKENS; t++) {
             address token = address(s_tokens[t]);
@@ -178,7 +181,7 @@ contract EscrowInvariantsTest is Test {
         }
     }
 
-    /// @notice No deposit is released twice or refunded twice, by any path, even with a correctly
+    /// @notice No deposit is released twice or refunded twice, including by a replay of the same
     ///         signed witness (`replaySettled`).
     function invariant_noDepositReleasedOrRefundedTwice() public view {
         assertEq(s_handler.ghostReleasedTwice(), 0, "a deposit was released twice");

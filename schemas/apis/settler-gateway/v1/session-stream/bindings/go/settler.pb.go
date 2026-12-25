@@ -295,6 +295,16 @@ const (
 	// transfers, or would be created frozen. The requester sends to an account that can receive the
 	// asset, or has the restriction lifted first.
 	DeclineReason_DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED DeclineReason = 22
+	// The escrow fee charged on the quoted source amount would be at least that amount, so nothing
+	// would remain to fund the payout. The BidDecline declaration may carry min_source_amount, the
+	// lowest source amount the settler's fee terms would accept. The requester raises the payment
+	// amount, or max_source_amount when it caps the quote.
+	DeclineReason_DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM DeclineReason = 23
+	// The settler bids only for a fixed set of payers, and the request's payer (its source account
+	// on its source chain) is not one of them. The same request gets the same answer from this
+	// settler, and other settlers are unaffected. Use it rather than HOOK_DECLINED, whose public
+	// projection tells the payer to contact support.
+	DeclineReason_DECLINE_REASON_PAYER_NOT_SERVED DeclineReason = 24
 )
 
 // Enum value maps for DeclineReason.
@@ -321,29 +331,33 @@ var (
 		20: "DECLINE_REASON_QUOTE_WINDOW_TOO_SHORT",
 		21: "DECLINE_REASON_ASSET_PAUSED",
 		22: "DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED",
+		23: "DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM",
+		24: "DECLINE_REASON_PAYER_NOT_SERVED",
 	}
 	DeclineReason_value = map[string]int32{
-		"DECLINE_REASON_UNSPECIFIED":                    0,
-		"DECLINE_REASON_DEADLINE_TOO_SHORT":             1,
-		"DECLINE_REASON_NO_SETTLEMENT_HORIZON":          2,
-		"DECLINE_REASON_AUCTION_CLOSED":                 3,
-		"DECLINE_REASON_QUOTE_INVALID":                  4,
-		"DECLINE_REASON_DRAINING":                       5,
-		"DECLINE_REASON_HOOK_DECLINED":                  7,
-		"DECLINE_REASON_INTERNAL":                       8,
-		"DECLINE_REASON_INSUFFICIENT_LIQUIDITY":         9,
-		"DECLINE_REASON_UNTRUSTED_VERIFIER":             10,
-		"DECLINE_REASON_AGENT_NOT_READY":                11,
-		"DECLINE_REASON_UNSUPPORTED_DESTINATION_ASSET":  12,
-		"DECLINE_REASON_QUOTE_GENERATION_FAILED":        13,
-		"DECLINE_REASON_AWARD_WINDOW_TOO_SHORT":         14,
-		"DECLINE_REASON_QUOTE_WINDOW_TOO_LONG":          15,
-		"DECLINE_REASON_SETTLER_UNSUPPORTED_ESCROW":     17,
-		"DECLINE_REASON_VERIFIER_UNSUPPORTED_ESCROW":    18,
-		"DECLINE_REASON_MAX_SOURCE_AMOUNT_TOO_LOW":      19,
-		"DECLINE_REASON_QUOTE_WINDOW_TOO_SHORT":         20,
-		"DECLINE_REASON_ASSET_PAUSED":                   21,
-		"DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED": 22,
+		"DECLINE_REASON_UNSPECIFIED":                     0,
+		"DECLINE_REASON_DEADLINE_TOO_SHORT":              1,
+		"DECLINE_REASON_NO_SETTLEMENT_HORIZON":           2,
+		"DECLINE_REASON_AUCTION_CLOSED":                  3,
+		"DECLINE_REASON_QUOTE_INVALID":                   4,
+		"DECLINE_REASON_DRAINING":                        5,
+		"DECLINE_REASON_HOOK_DECLINED":                   7,
+		"DECLINE_REASON_INTERNAL":                        8,
+		"DECLINE_REASON_INSUFFICIENT_LIQUIDITY":          9,
+		"DECLINE_REASON_UNTRUSTED_VERIFIER":              10,
+		"DECLINE_REASON_AGENT_NOT_READY":                 11,
+		"DECLINE_REASON_UNSUPPORTED_DESTINATION_ASSET":   12,
+		"DECLINE_REASON_QUOTE_GENERATION_FAILED":         13,
+		"DECLINE_REASON_AWARD_WINDOW_TOO_SHORT":          14,
+		"DECLINE_REASON_QUOTE_WINDOW_TOO_LONG":           15,
+		"DECLINE_REASON_SETTLER_UNSUPPORTED_ESCROW":      17,
+		"DECLINE_REASON_VERIFIER_UNSUPPORTED_ESCROW":     18,
+		"DECLINE_REASON_MAX_SOURCE_AMOUNT_TOO_LOW":       19,
+		"DECLINE_REASON_QUOTE_WINDOW_TOO_SHORT":          20,
+		"DECLINE_REASON_ASSET_PAUSED":                    21,
+		"DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED":  22,
+		"DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM": 23,
+		"DECLINE_REASON_PAYER_NOT_SERVED":                24,
 	}
 )
 
@@ -766,7 +780,7 @@ type SessionInit struct {
 	//	-1: Skip replay entirely (start fresh, receive only new events)
 	//	 0: Replay ALL events from the very beginning (sequence 1)
 	//	>0: Replay events starting from this sequence ID (inclusive)
-	//	<-1: Invalid (will be rejected by the gateway)
+	//	<-1: Invalid. The gateway treats it as -1; don't send it.
 	//
 	// Note: Agent-scoped sequences are 1-indexed. The first event an agent receives has sequence 1.
 	FromSequenceId int64 `protobuf:"varint,4,opt,name=from_sequence_id,json=fromSequenceId,proto3" json:"from_sequence_id,omitempty"`
@@ -1660,7 +1674,7 @@ type SignedMessage struct {
 	// Pre-image of message_hash, when message_hash is the hash of structured data.
 	// For EIP-712, this is the JSON-encoded TypedData (domain, primaryType, types,
 	// message). Optional but typically populated so the receiver can extract the
-	// witness fields (paymentId, settler, reserver/releaser, amounts, etc.)
+	// witness fields (depositId, quoteHash, settler, reserver/releaser, amounts, etc.)
 	// without needing to re-derive them from elsewhere.
 	MessagePrehash *string `protobuf:"bytes,3,opt,name=message_prehash,json=messagePrehash,proto3,oneof" json:"message_prehash,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -1732,8 +1746,8 @@ type BidAwarded struct {
 	// Contains the full bid award JSON schema as a raw json string (see schemas/declarations/BidAward/v1/schema.json)
 	Metadata string `protobuf:"bytes,2,opt,name=metadata,proto3" json:"metadata,omitempty"`
 	// Reserve authorization. Apply it when you deposit - whether it rides inside the deposit call
-	// or is a separate instruction depends on the source chain's escrow. It always names the
-	// awarded settler as the reserver.
+	// or is a separate instruction depends on the source chain's escrow. It names the awarded
+	// settler, and is signed by the reserver the deposit authorization names.
 	ReserveMsg *SignedMessage `protobuf:"bytes,3,opt,name=reserve_msg,json=reserveMsg,proto3" json:"reserve_msg,omitempty"`
 	// Reserved for a pre-signed refund authorization; currently always empty. Request the refund
 	// authorization from the verification service once the fulfillment deadline has passed.
@@ -1752,7 +1766,8 @@ type BidAwarded struct {
 	// award_hash(payment_id, quote_hash, settler_id) from this + settler_id (below) +
 	// payment_id and asserts it equals presentation's proof.challenge — so it binds
 	// the identical value the gateway signed WITHOUT re-deriving quote_hash from the
-	// lossy re-marshaled metadata quote. Empty when no authority signature accompanies the award.
+	// lossy re-marshaled metadata quote. Set on every award, whether or not an authority
+	// signature accompanies it.
 	//
 	// WIRE CONTRACT: award_hash proves an authorized awarder
 	// signed THIS (payment_id, quote_hash, settler_id) tuple; it does NOT prove the
@@ -1975,8 +1990,16 @@ type SettlementResult struct {
 	// SettlementResult/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers
 	// MUST read acted-on fields from it and every declared scalar above MUST equal its declared value.
 	SettlementResultJson string `protobuf:"bytes,10,opt,name=settlement_result_json,json=settlementResultJson,proto3" json:"settlement_result_json,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// FULFILLMENT SUCCESS only: the `verdict` veri-fill returned on POST /v1/fulfillment for this
+	// payment (the veri-fill FulfillmentVerdict object, as JSON). Empty on every other report and
+	// when veri-fill returned none. It is not part of settlement_result_json and `presentation` does
+	// not cover it: the verdict carries veri-fill's own signature, which the gateway verifies against
+	// the payer's named verifier before it treats the payout as delivered. Absence is not a negative.
+	// At most 8 KiB of UTF-8: a gateway treats a larger verdict as missing. The object is
+	// FulfillmentVerdict in schemas/apis/veri-fill/v1/openapi.yaml.
+	FulfillmentVerdictJson string `protobuf:"bytes,11,opt,name=fulfillment_verdict_json,json=fulfillmentVerdictJson,proto3" json:"fulfillment_verdict_json,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *SettlementResult) Reset() {
@@ -2079,6 +2102,13 @@ func (x *SettlementResult) GetSettlementResultJson() string {
 	return ""
 }
 
+func (x *SettlementResult) GetFulfillmentVerdictJson() string {
+	if x != nil {
+		return x.FulfillmentVerdictJson
+	}
+	return ""
+}
+
 // Settler authorized the originator to fulfill. Settlement has not occurred.
 // Fire-and-forget, same posture as SubmitBid. Carry the signed
 // FulfillmentAuthorization JSON verbatim.
@@ -2164,8 +2194,10 @@ type BidDeclined struct {
 	// source of truth for the reason set. Readers prefer this: a reason the reader has not
 	// heard of arrives as a legible string rather than an unmapped enum number.
 	ReasonCode string `protobuf:"bytes,6,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
-	// BidDecline/v1 declaration JSON that `presentation` attests; empty when unsigned. When set, consumers MUST
-	// read acted-on fields from it and every declared scalar above except the reason enum MUST equal it; reason_code carries the declared reason.
+	// BidDecline/v1 declaration JSON that `presentation` attests. A settler may send it with an empty
+	// `presentation` when it cannot sign, so its fields are the settler's unverified claim; empty when no
+	// declaration is sent. When set, consumers MUST read acted-on fields from it and every declared scalar
+	// above except the reason enum MUST equal it; reason_code carries the declared reason.
 	BidDeclineJson string `protobuf:"bytes,7,opt,name=bid_decline_json,json=bidDeclineJson,proto3" json:"bid_decline_json,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -2379,7 +2411,7 @@ const file_settler_proto_rawDesc = "" +
 	"created_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"g\n" +
 	"\x13SubscriptionUpdated\x12P\n" +
-	"\rconfiguration\x18\x01 \x01(\v2*.atum.settler.v1.SubscriptionConfigurationR\rconfiguration\"\xcd\x03\n" +
+	"\rconfiguration\x18\x01 \x01(\v2*.atum.settler.v1.SubscriptionConfigurationR\rconfiguration\"\x87\x04\n" +
 	"\x10SettlementResult\x12\x1d\n" +
 	"\n" +
 	"payment_id\x18\x01 \x01(\tR\tpaymentId\x12(\n" +
@@ -2393,7 +2425,8 @@ const file_settler_proto_rawDesc = "" +
 	"\fpresentation\x18\b \x01(\tR\fpresentation\x12&\n" +
 	"\fblock_number\x18\t \x01(\x04H\x00R\vblockNumber\x88\x01\x01\x124\n" +
 	"\x16settlement_result_json\x18\n" +
-	" \x01(\tR\x14settlementResultJsonB\x0f\n" +
+	" \x01(\tR\x14settlementResultJson\x128\n" +
+	"\x18fulfillment_verdict_json\x18\v \x01(\tR\x16fulfillmentVerdictJsonB\x0f\n" +
 	"\r_block_number\"\xb6\x01\n" +
 	"\x15FulfillmentAuthorized\x12\x1d\n" +
 	"\n" +
@@ -2425,7 +2458,7 @@ const file_settler_proto_rawDesc = "" +
 	"\x1fSETTLEMENT_STEP_OUTCOME_SUCCESS\x10\x01\x12!\n" +
 	"\x1dSETTLEMENT_STEP_OUTCOME_ERROR\x10\x02\x12)\n" +
 	"%SETTLEMENT_STEP_OUTCOME_INDETERMINATE\x10\x03\x12&\n" +
-	"\"SETTLEMENT_STEP_OUTCOME_FINALIZING\x10\x04*\xa4\a\n" +
+	"\"SETTLEMENT_STEP_OUTCOME_FINALIZING\x10\x04*\xfd\a\n" +
 	"\rDeclineReason\x12\x1e\n" +
 	"\x1aDECLINE_REASON_UNSPECIFIED\x10\x00\x12%\n" +
 	"!DECLINE_REASON_DEADLINE_TOO_SHORT\x10\x01\x12(\n" +
@@ -2448,7 +2481,9 @@ const file_settler_proto_rawDesc = "" +
 	"(DECLINE_REASON_MAX_SOURCE_AMOUNT_TOO_LOW\x10\x13\x12)\n" +
 	"%DECLINE_REASON_QUOTE_WINDOW_TOO_SHORT\x10\x14\x12\x1f\n" +
 	"\x1bDECLINE_REASON_ASSET_PAUSED\x10\x15\x121\n" +
-	"-DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED\x10\x16\"\x04\b\x06\x10\x06\"\x04\b\x10\x10\x10*\x1dDECLINE_REASON_NOT_CONFIGURED*!DECLINE_REASON_UNSUPPORTED_ESCROW2o\n" +
+	"-DECLINE_REASON_DESTINATION_ACCOUNT_RESTRICTED\x10\x16\x122\n" +
+	".DECLINE_REASON_SOURCE_AMOUNT_BELOW_FEE_MINIMUM\x10\x17\x12#\n" +
+	"\x1fDECLINE_REASON_PAYER_NOT_SERVED\x10\x18\"\x04\b\x06\x10\x06\"\x04\b\x10\x10\x10*\x1dDECLINE_REASON_NOT_CONFIGURED*!DECLINE_REASON_UNSUPPORTED_ESCROW2o\n" +
 	"\x15SettlerGatewayService\x12V\n" +
 	"\rSessionStream\x12\x1f.atum.settler.v1.SessionRequest\x1a .atum.settler.v1.SessionResponse(\x010\x01BdZbgithub.com/atum-labs/protocol/schemas/apis/settler-gateway/v1/session-stream/bindings/go;settlerv1b\x06proto3"
 

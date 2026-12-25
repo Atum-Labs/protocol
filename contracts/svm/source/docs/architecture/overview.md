@@ -5,7 +5,7 @@
 | Program               | Purpose                                                                      |
 | --------------------- | ---------------------------------------------------------------------------- |
 | **Escrow**            | Manages `deposit -> reserve -> release/refund` flow with delegated authority |
-| **Fulfillment Proxy** | Direct token transfers with slot-based replay protection                     |
+| **Fulfillment Proxy** | Direct token transfers, once per quote and settler                               |
 
 ## Key Roles
 
@@ -23,10 +23,14 @@
 
 ```
 Authority -> create_delegate(delegate_signer, remaining_capacity, max_transfer_size, expiration)  # mint is an account
-Delegate Signer -> deposit(deposit_request_hash, destination, amount, reserver, releaser, nonce, issued_at, deadline, deposit_hash)  # last arg is checked (DepositHashMismatch)
+Delegate Signer -> deposit(deposit_request_hash, destination_hash, amount, reserver, releaser, nonce, issued_at, deadline, deposit_hash)  # last arg is checked (DepositHashMismatch)
 Reserver -> reserve(recipient, quote_hash, source_amount)
 Releaser -> release() OR refund()
 ```
+
+`reserve()` permanently consumes `(reserver, quote_hash)` by creating a `quote_lock` PDA.
+A later reserve under the same key fails with `QuoteHashAlreadyActive`. Release and refund leave
+the marker in place.
 
 `release()` settles exactly `deposit.amount`: recipient and treasury are paid from the intended
 deposit amount, while any surplus tokens sitting in the escrow ATA are returned to the depositor, or
@@ -40,7 +44,7 @@ to the treasury when the depositor's token account cannot take a plain credit.
 | Delegate    | `create_delegate`, `revoke_delegate`, `renounce_delegate`                     |
 | Escrow      | `deposit`, `reserve`, `release`, `refund`                                     |
 | Protocol    | `initialize_protocol`, `pause`, `unpause`, role setters (`set_*`)             |
-| Mint Config | `allow_mint`, `disallow_mint`, `set_mint_fee_config`, `clear_mint_fee_config` |
+| Mint Config | `allow_mint`, `disallow_mint`, `set_mint_fee_config`, `clear_mint_fee_config`, `pin_mint_permanent_delegate` |
 
 ## State Transitions
 
@@ -66,10 +70,10 @@ Reserved --> Refunded: refund()
 
 ### Fulfillment Proxy
 
-| Account          | Seeds                               |
-| ---------------- | ----------------------------------- |
-| `ProtocolConfig` | `[b"protocol_config"]`              |
-| `ReplayBucket`   | `[b"replay", settler, nonce[4..8]]` |
+| Account              | Seeds                                         |
+| -------------------- | --------------------------------------------- |
+| `ProtocolConfig`     | `[b"protocol_config"]`                        |
+| `StrictFulfillment`  | `[b"strict_fulfilled", quote_hash, settler]`  |
 
 ## Account Structures
 
@@ -113,6 +117,7 @@ Per-mint fee configuration and allowlist entry. Existence = mint is allowlisted.
 | fee_percentage_6 | u64    | Fee % × 1e6 (1_000_000 = 1%) |
 | min_fee_6        | u64    | Min fee × 1e6                |
 | max_fee_6        | u64    | Max fee × 1e6                |
+| permanent_delegate | Pubkey | Pinned permanent delegate, default when none |
 
 ### DepositInfo
 
@@ -132,8 +137,10 @@ means Reserved. Account closure indicates Released/Refunded.
 
 ## Message Formats
 
-All escrow messages are Keccak-256 hashes verified via an Ed25519 pre-instruction and bound to the
-on-chain signing domain stored in `ProtocolConfig`:
+All escrow messages are Keccak-256 hashes bound to the on-chain signing domain stored in
+`ProtocolConfig`, and signed as the text `<label> <base64url-nopad(hash)>` verified via an Ed25519
+pre-instruction (labels and the accepted `v1`/`v0` envelopes are in `programs/escrow.md`, "Signed
+text"):
 
 `keccak(b"escrow", [signature_domain_version], cluster_id, program_id, action, payload...)`
 
@@ -160,11 +167,8 @@ Note: `_le` suffix indicates little-endian byte encoding for u64 values.
 
 ### Fulfillment Proxy
 
-- Uses same shared `replay` crate algorithm as escrow
-- Uses `nonce` lower 8 bits as slot index (max 235 slots)
-- Uses `issued_at` to derive epoch and parity
-- Horizon: 128 seconds (validity), 256-second slices
-- Dual bitmap design (2x 256 bits) with parity-based epoch tracking
+- `strict_fulfill_v2` keeps no replay bucket: a permanent per-(quote, settler) marker refuses a repeat
+- Uses the shared `replay` crate's `check_time_window` for the time checks (128 second horizon)
 
 ## Related Documentation
 

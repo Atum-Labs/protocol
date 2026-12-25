@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use soroban_sdk::{contracttype, Address, BytesN, String};
 
 /// Operational roles. The default admin is deliberately not a member: it has its own delayed
@@ -132,7 +133,8 @@ pub struct RefundWitness {
     pub settler: Address,
 }
 
-/// The tuple whose hash is stored per live deposit; mirrors `IEscrow.ActiveDeposit`.
+/// The record stored per live deposit; mirrors `IEscrow.ActiveDeposit`.
+#[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActiveDeposit {
     pub depositor: Address,

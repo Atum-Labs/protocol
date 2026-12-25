@@ -412,7 +412,8 @@ contract EscrowInvariantsHandler is TestHelpers {
     }
 
     /// @notice The fee presets, in the escrow's 6-decimal units: (percentage, min, max). Each keeps
-    ///         the fee below one whole token, the handler's floor on an amount.
+    ///         the fee below the amount for every amount of at least one whole token, the
+    ///         handler's floor.
     function feePreset(uint256 seed) public pure returns (uint88 feePercentage, uint80 minFee, uint80 maxFee) {
         uint256 preset = seed % 4;
         if (preset == 0) return (0, 0, 0); // no fee

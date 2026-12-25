@@ -136,7 +136,7 @@ contract EscrowCanonicalDepositDigestTest is Test, TestHelpers {
         bytes memory depositSignature = _signPermit2(permit, witnessHash);
         bytes32 depositId = expectedDepositId(permit, depositor, witness, depositSignature);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositId, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
         return IEscrow.DepositInput({
             permit: permit,
             depositor: depositor,

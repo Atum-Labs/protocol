@@ -9,9 +9,9 @@ import { assertKeyMatchesSender } from './types';
  * that delegate signer's, a 32-byte ed25519 seed as 64 hex digits. Stellar's own `S...` secret
  * strkey is not accepted, so a secret never passes through a string this package parses.
  *
- * `turnkeyAddressFormat` is deliberately absent (SEAM(turnkey-stellar), see signers/stellar-turnkey.ts): Turnkey's Stellar address format is unconfirmed,
- * and a guessed value here would make `resolveTurnkeyAddresses` claim accounts it
- * has not verified.
+ * `turnkeyAddressFormat` is deliberately absent (SEAM(turnkey-stellar), see signers/stellar-turnkey.ts):
+ * this package has no Stellar signing path through Turnkey, so `resolveTurnkeyAddresses` must not
+ * claim Stellar accounts it cannot sign for.
  */
 export const stellarAdapter: ChainAdapter = {
   formatPrivateKey(key: string): string {

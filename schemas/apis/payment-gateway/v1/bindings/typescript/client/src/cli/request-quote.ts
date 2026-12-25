@@ -14,6 +14,7 @@ import { batchQuoteRequest, offerQuotes } from './pay-quote';
 import { tokenInfos } from './token-amount';
 import { describeDelivery } from './quote-table';
 import { printCliError, processTerminal } from './terminal';
+import { gatewayLine } from './gateway-line';
 import { runCli } from './run-cli';
 import { PACKAGE_VERSION } from '../version';
 import { loadCliEnv } from './load-env';
@@ -146,6 +147,7 @@ amounts are also shown as tokens (0.1 USDC) where the gateway lists the token.`,
   )
   .action(async (sender, amount, sourceAsset, receiver, destinationAsset, options) => {
     const terminal = processTerminal();
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     try {
       if (!terminal.interactive) {
         // Typed flags only: --wait-for implies --wait, and --no-wait sets wait to false.
@@ -160,7 +162,6 @@ amounts are also shown as tokens (0.1 USDC) where the gateway lists the token.`,
           );
         }
       }
-      const client = new PaymentGatewayClient({ BASE: options.gateway });
 
       // request_id is required by the library (no silent auto-gen). A CLI invocation is a
       // distinct one-shot request, so generate an id when --request-id isn't given; pass
@@ -228,7 +229,7 @@ amounts are also shown as tokens (0.1 USDC) where the gateway lists the token.`,
         }),
       );
     } catch (error) {
-      printCliError(error, terminal);
+      printCliError(error, terminal, gatewayLine(client));
       process.exit(EXIT_ERROR);
     }
   });

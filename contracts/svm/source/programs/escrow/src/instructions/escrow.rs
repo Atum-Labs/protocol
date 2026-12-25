@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::sysvar::instructions;
 use anchor_lang::AccountDeserialize;
@@ -7,13 +8,18 @@ use anchor_spl::{
     token_interface::{self as token, CloseAccount, Mint, TokenAccount, TokenInterface},
 };
 
-use crate::constants::MAX_DESTINATION_LEN;
+use crate::constants::{
+    DEPOSIT_SIGNING_LABEL, EMPTY_DESTINATION_HASH, REFUND_SIGNING_LABEL, RELEASE_SIGNING_LABEL,
+    RESERVE_SIGNING_LABEL,
+};
 use crate::errors::ErrorCode;
 use crate::events::{Deposited, Refunded, Released, Reserved};
-use crate::state::{DepositInfo, EscrowDelegate, MintFeeConfig, ProtocolConfig, ReplayBucket};
+use crate::state::{
+    DepositInfo, EscrowDelegate, MintFeeConfig, ProtocolConfig, QuoteLock, ReplayBucket,
+};
 use crate::utils::{
     fees::{compute_fee, rescale_reserved_fee},
-    mint::{accepts_plain_credit, check_escrowable_mint},
+    mint::{accepts_plain_credit, check_escrowable_mint, check_pinned_delegate},
     replay::check_replay,
     signatures::*,
     transfer,
@@ -24,16 +30,12 @@ use crate::utils::{
     deposit_request_hash: [u8; 32],
     // MUST stay in lockstep with the handler's parameter order. Anchor deserializes these positionally
     // to evaluate the seeds constraints, so a missing or misordered entry silently reads the wrong bytes
-    // for every later argument. Omitting destination here made replay_bucket's nonce seed resolve from
-    // the destination's bytes and failed 49 integration tests with ConstraintSeeds.
-    destination: String,
+    // for every later argument.
+    destination_hash: [u8; 32],
     amount: u64,
-    reserver: Pubkey,
-    releaser: Pubkey,
     nonce: u64,
     issued_at: u64,
-    deadline: u64,
-    deposit_hash: [u8; 32]
+    deadline: u64
 )]
 pub struct Deposit<'info> {
     #[account(
@@ -66,12 +68,34 @@ pub struct Deposit<'info> {
         associated_token::token_program = token_program,
     )]
     pub authority_ata: InterfaceAccount<'info, TokenAccount>,
+    /// Protocol configuration - required for pause check
+    #[account(
+        seeds = [ProtocolConfig::SEED],
+        bump,
+        constraint = !protocol_config.paused @ ErrorCode::ProtocolPaused
+    )]
+    pub protocol_config: Account<'info, ProtocolConfig>,
+    /// CHECK: Bound to the deposit delegate's signature through the deposit hash.
+    pub reserver: UncheckedAccount<'info>,
+    /// CHECK: Bound to the deposit delegate's signature through the deposit hash.
+    pub releaser: UncheckedAccount<'info>,
     #[account(
         init,
         payer = payer,
         space = DepositInfo::LEN,
-        // Use the deposit_hash as the unique seed for the deposit PDA
-        seeds = [b"deposit", deposit_hash.as_ref()],
+        seeds = [b"deposit".as_ref(), &compute_deposit_hash(
+            &protocol_config,
+            deposit_request_hash,
+            destination_hash,
+            escrow_delegate.authority,
+            escrow_delegate.allowed_mint,
+            amount,
+            reserver.key(),
+            releaser.key(),
+            nonce,
+            issued_at,
+            deadline,
+        )[..]],
         bump
     )]
     // Boxed to keep `try_accounts` inside the 4 KiB SBF stack frame. CORE-2120 grew DepositInfo from
@@ -88,13 +112,6 @@ pub struct Deposit<'info> {
     )]
     pub escrow_ata: InterfaceAccount<'info, TokenAccount>,
     pub mint: InterfaceAccount<'info, Mint>,
-    /// Protocol configuration - required for pause check
-    #[account(
-        seeds = [ProtocolConfig::SEED],
-        bump,
-        constraint = !protocol_config.paused @ ErrorCode::ProtocolPaused
-    )]
-    pub protocol_config: Account<'info, ProtocolConfig>,
     /// Mint fee configuration - must exist for allowlist
     /// CHECK: Validated manually in handler to return MintNotAllowed error
     #[account(
@@ -113,6 +130,9 @@ pub struct Deposit<'info> {
 }
 
 #[derive(Accounts)]
+// MUST stay in lockstep with the handler's parameter order, as on `Deposit`: the `quote_lock` seeds
+// read `quote_hash` from the instruction data.
+#[instruction(recipient: Pubkey, quote_hash: [u8; 32], source_amount: u64)]
 pub struct Reserve<'info> {
     #[account(mut, seeds = [b"deposit", deposit.deposit_hash.as_ref()], bump)]
     pub deposit: Account<'info, DepositInfo>,
@@ -131,6 +151,22 @@ pub struct Reserve<'info> {
     /// CHECK: The instructions sysvar is required for ed25519 signature verification.
     #[account(address = instructions::ID)]
     pub instructions: UncheckedAccount<'info>,
+    /// One permanent marker per (reserver, quote_hash). `init_if_needed` rather than `init` so a
+    /// taken key reports `QuoteHashAlreadyActive` instead of the system program's "already in use", and
+    /// so lamports sent to the address in advance cannot block the reserve. The handler refuses a lock
+    /// that is already consumed.
+    #[account(
+        init_if_needed,
+        payer = payer,
+        space = QuoteLock::LEN,
+        seeds = [QuoteLock::SEED, deposit.reserver.as_ref(), quote_hash.as_ref()],
+        bump
+    )]
+    pub quote_lock: Account<'info, QuoteLock>,
+    /// Pays the permanent marker's rent.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -336,17 +372,16 @@ fn compute_release_settlement(
 pub fn deposit<'a>(
     ctx: Context<'_, '_, 'a, 'a, Deposit<'a>>,
     deposit_request_hash: [u8; 32],
-    destination: String,
+    destination_hash: [u8; 32],
     amount: u64,
-    reserver: Pubkey,
-    releaser: Pubkey,
     nonce: u64,
     issued_at: u64,
     deadline: u64,
-    deposit_hash: [u8; 32],
 ) -> Result<()> {
     let delegate = &mut ctx.accounts.escrow_delegate;
     let now = Clock::get()?.unix_timestamp as u64;
+    let reserver = ctx.accounts.reserver.key();
+    let releaser = ctx.accounts.releaser.key();
 
     // 1. Simple Validations
     require!(amount > 0, ErrorCode::AmountMustBeGreaterThanZero);
@@ -357,13 +392,12 @@ pub fn deposit<'a>(
         deposit_request_hash != [0u8; 32],
         ErrorCode::DepositRequestHashCannotBeEmpty
     );
-    require!(!destination.is_empty(), ErrorCode::DestinationEmpty);
+    // The client hashes the destination off chain (keccak256 of its UTF-8 bytes) and enforces its length.
+    // Refuses the zero hash and keccak256 of an empty destination, as EVM and TVM refuse an empty one.
     require!(
-        destination.len() <= MAX_DESTINATION_LEN,
-        ErrorCode::DestinationTooLong
+        !is_empty_destination_hash(&destination_hash),
+        ErrorCode::DestinationEmpty
     );
-    // Hash first: compute_deposit_hash takes fixed-width bytes, never the string. See its doc comment.
-    let destination_hash = compute_destination_hash(&destination);
     require!(reserver != Pubkey::default(), ErrorCode::RoleAccountNotSet);
     require!(releaser != Pubkey::default(), ErrorCode::RoleAccountNotSet);
     require!(
@@ -382,9 +416,9 @@ pub fn deposit<'a>(
         delegate.allowed_mint,
         ErrorCode::InvalidMint
     );
-    // Catches a fee scheduled for a later epoch, which NonExactTransfer below cannot see yet, and a
-    // mint that carries a permanent delegate
-    check_escrowable_mint(&ctx.accounts.mint.to_account_info())?;
+    // Catches an extension outside the accepted set and a fee scheduled for a later epoch, which
+    // NonExactTransfer below cannot see yet. The live delegate is compared with the pin in step 5.
+    let live_delegate = check_escrowable_mint(&ctx.accounts.mint.to_account_info())?;
 
     // 3. Replay Check (time window, deadline gating, and duplicate)
     check_replay(
@@ -396,7 +430,7 @@ pub fn deposit<'a>(
     )?;
 
     // 4. Signature Verification
-    let message = compute_deposit_hash(
+    let deposit_hash = compute_deposit_hash(
         &ctx.accounts.protocol_config,
         deposit_request_hash,
         destination_hash,
@@ -410,12 +444,11 @@ pub fn deposit<'a>(
         deadline,
     );
 
-    // Ensure the provided deposit_hash matches the computed one
-    require!(deposit_hash == message, ErrorCode::DepositHashMismatch);
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,
         &delegate.delegate_signer,
-        &message,
+        DEPOSIT_SIGNING_LABEL,
+        &deposit_hash,
     )?;
 
     // 5. Fee Calculation - mint_fee_config must exist (allowlist check)
@@ -428,6 +461,8 @@ pub fn deposit<'a>(
     let mint_fee_config_data = mint_fee_config_info.try_borrow_data()?;
     let mint_fee_config = MintFeeConfig::try_deserialize(&mut &mint_fee_config_data[..])
         .map_err(|_| ErrorCode::MintNotAllowed)?;
+    // After the allowlist check, so an unlisted mint still reports MintNotAllowed.
+    check_pinned_delegate(live_delegate, &mint_fee_config.permanent_delegate)?;
     let mint_decimals = ctx.accounts.mint.decimals;
     let fee_amount = compute_fee(
         amount,
@@ -447,7 +482,7 @@ pub fn deposit<'a>(
     deposit.reserver = reserver;
     deposit.releaser = releaser;
     deposit.recipient = None;
-    deposit.deposit_hash = message;
+    deposit.deposit_hash = deposit_hash;
     deposit.quote_hash = [0u8; 32]; // set by the reserver at reserve time
     deposit.deposit_request_hash = deposit_request_hash;
     deposit.destination_hash = destination_hash;
@@ -494,7 +529,7 @@ pub fn deposit<'a>(
     require!(received == amount, ErrorCode::NonExactTransfer);
 
     emit!(Deposited {
-        deposit_hash: message,
+        deposit_hash,
         depositor,
         reserver,
         releaser,
@@ -545,8 +580,13 @@ pub fn reserve(
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,
         &deposit.reserver,
+        RESERVE_SIGNING_LABEL,
         &expected_message,
     )?;
+
+    let quote_lock = &mut ctx.accounts.quote_lock;
+    require!(!quote_lock.consumed, ErrorCode::QuoteHashAlreadyActive);
+    quote_lock.consumed = true;
 
     // 3. Update State
     //
@@ -617,6 +657,7 @@ pub fn release<'a>(ctx: Context<'_, '_, 'a, 'a, Release<'a>>) -> Result<()> {
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,
         &deposit.releaser,
+        RELEASE_SIGNING_LABEL,
         &expected_message,
     )?;
 
@@ -740,6 +781,7 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
     verify_single_ed25519_instruction(
         &ctx.accounts.instructions,
         &deposit.releaser,
+        REFUND_SIGNING_LABEL,
         &expected_message,
     )?;
 
@@ -770,18 +812,22 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
     let signer_seeds = [&deposit_seeds[..]];
     let deposit_authority_info = ctx.accounts.deposit.to_account_info();
 
-    memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
-    transfer::transfer_checked(
-        ctx.accounts.token_program.to_account_info(),
-        ctx.accounts.escrow_ata.to_account_info(),
-        ctx.accounts.mint.to_account_info(),
-        ctx.accounts.depositor_ata.to_account_info(),
-        deposit_authority_info.clone(),
-        ctx.remaining_accounts,
-        deposit_amount,
-        ctx.accounts.mint.decimals,
-        &signer_seeds,
-    )?;
+    // An account a permanent delegate emptied sends nothing: a 0 transfer would still run a
+    // transfer hook, and a hook that refuses it would leave the deposit open.
+    if deposit_amount > 0 {
+        memo_before_credit(&ctx.accounts.memo_program, b"atum escrow refund")?;
+        transfer::transfer_checked(
+            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.escrow_ata.to_account_info(),
+            ctx.accounts.mint.to_account_info(),
+            ctx.accounts.depositor_ata.to_account_info(),
+            deposit_authority_info.clone(),
+            ctx.remaining_accounts,
+            deposit_amount,
+            ctx.accounts.mint.decimals,
+            &signer_seeds,
+        )?;
+    }
 
     // Close Escrow ATA
     token::close_account(CpiContext::new_with_signer(
@@ -801,6 +847,11 @@ pub fn refund<'a>(ctx: Context<'_, '_, 'a, 'a, Refund<'a>>) -> Result<()> {
         amount: deposit_amount,
     });
     Ok(())
+}
+
+/// True for the zero hash and for keccak256 of an empty destination string.
+fn is_empty_destination_hash(destination_hash: &[u8; 32]) -> bool {
+    *destination_hash == [0u8; 32] || *destination_hash == EMPTY_DESTINATION_HASH
 }
 
 #[cfg(test)]
@@ -830,5 +881,15 @@ mod tests {
         assert!(err
             .to_string()
             .contains("Escrow balance insufficient for intended release amount"));
+    }
+
+    #[test]
+    fn empty_destination_hashes_are_refused() {
+        assert_eq!(EMPTY_DESTINATION_HASH, compute_destination_hash(""));
+        assert!(is_empty_destination_hash(&[0u8; 32]));
+        assert!(is_empty_destination_hash(&compute_destination_hash("")));
+        assert!(!is_empty_destination_hash(&compute_destination_hash(
+            "eip155:1/erc20:0x01@0x02"
+        )));
     }
 }

@@ -345,6 +345,24 @@ describe('paying a quote at a terminal', () => {
     );
   });
 
+  it('names the minimum source amount a fee minimum decline carries', async () => {
+    await start();
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, [], {
+      ...collected([]),
+      decline_summary: [
+        { reason: 'SOURCE_AMOUNT_BELOW_FEE_MINIMUM', count: 1, min_source_amount: '10001' },
+        { reason: 'INSUFFICIENT_LIQUIDITY', count: 2 },
+      ],
+    });
+
+    await expect(run).resolves.toBe(0);
+    expect(written(events)).toBe(
+      'No quotes for qr_test. Declined: SOURCE_AMOUNT_BELOW_FEE_MINIMUM (1, needs at least 10001 source units), INSUFFICIENT_LIQUIDITY (2). Try again, or raise --max-source-amount.',
+    );
+  });
+
   it('says why there are no quotes when the quote request names a reason, and does not say to try again', async () => {
     await start();
     const body = await quoteRequest();
@@ -372,7 +390,113 @@ describe('paying a quote at a terminal', () => {
     });
 
     await expect(run).resolves.toBe(0);
-    expect(written(events)).toContain('quote-status qr_test');
+    expect(written(events)).toBe(
+      'Still collecting quotes (qr_test). List them with:\n  quote-status qr_test',
+    );
+  });
+
+  describe('a re-sent request_id answers the earlier batch as it is now', () => {
+    // The 200 answer carries the quotes; the 202 answer carries none.
+    const answers = [
+      ['the 200 answer', () => collected()],
+      ['the 202 answer', () => ({ quote_request_id: 'qr_test' })],
+    ] as const;
+
+    const paid = '0x' + '77'.repeat(32);
+    const awardedBatch = () => ({
+      quote_request_id: 'qr_test',
+      status: 'awarded' as const,
+      quotes: [],
+      payments: [{ quote_id: dear.quote_id, payment_id: paid }],
+    });
+
+    it.each(answers)(
+      'an awarded batch points to its payment, lists no quote and posts no award, %s',
+      async (_case, answer) => {
+        await start({
+          'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({ body: awardedBatch() }),
+        });
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          ...answer(),
+          status: 'awarded',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          `Quote request qr_test is already awarded, to payment ${paid}. See it with:\n` +
+            `  payment-status ${paid}`,
+        );
+        expect(asked(events)).toEqual([]);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
+    it.each([
+      [
+        'the batch cannot be read',
+        () => ({ status: 503, body: { code: 'SERVICE_UNAVAILABLE', message: 'try again' } }),
+        true,
+      ],
+      ['the batch names no payment', () => ({ body: { ...awardedBatch(), payments: [] } }), false],
+    ] as const)(
+      'an awarded batch points to quote-status when %s',
+      async (_case, reply, servesErrors) => {
+        await start({ 'GET /v1/payments/quote-requests/{quoteRequestId}': reply }, servesErrors);
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          quote_request_id: 'qr_test',
+          status: 'awarded',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          'Quote request qr_test is already awarded. See it with:\n  quote-status qr_test',
+        );
+        expect(gateway.received('GET', '/v1/payments/quote-requests/qr_test')).toHaveLength(1);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
+    it.each(answers)(
+      'an expired batch says to open a new quote request, %s',
+      async (_case, answer) => {
+        await start();
+        const body = await quoteRequest();
+
+        const { run, events } = offer(body, [], {
+          ...answer(),
+          status: 'expired',
+          idempotent_replay: true,
+        });
+
+        await expect(run).resolves.toBe(0);
+        expect(written(events)).toBe(
+          'Every quote of qr_test has expired. Open a new quote request with a new --request-id.',
+        );
+        expect(asked(events)).toEqual([]);
+      },
+    );
+
+    it('a ready batch without its quotes (the 202 answer) points to quote-status', async () => {
+      await start();
+      const body = await quoteRequest();
+
+      const { run, events } = offer(body, [], {
+        quote_request_id: 'qr_test',
+        status: 'ready',
+        idempotent_replay: true,
+      });
+
+      await expect(run).resolves.toBe(0);
+      expect(written(events)).toBe(
+        'Collection is over for qr_test. List the quotes with:\n  quote-status qr_test',
+      );
+    });
   });
 
   it("refuses a quote whose signer the quote request's settler_requirements do not admit", async () => {
@@ -466,6 +590,51 @@ describe('paying a quote at a terminal', () => {
     expect(written(events)).toContain(
       `Retry this same award with: award-quote qr_test ${cheap.quote_id}`,
     );
+  });
+
+  it('offers no retry of a quote the gateway refused as expired', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': () => ({
+          status: 422,
+          body: { code: 'QUOTES_EXPIRED', message: 'The quote has expired.' },
+        }),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, ['', 'y']);
+
+    await expect(run).resolves.toBe(EXIT_ERROR);
+    expect(written(events)).toContain('QUOTES_EXPIRED: The quote has expired.');
+    expect(written(events)).not.toContain('Retry');
+  });
+
+  it('sends nothing and offers no retry when the quote expires at the key prompt', async () => {
+    await start();
+    const body = await quoteRequest();
+    const { terminal, events } = scriptedTerminal(['y']);
+    let now = Date.now();
+
+    const code = await payQuote({
+      client,
+      terminal,
+      quoteRequestId: 'qr_test',
+      quoteRequest: body,
+      quote: cheap,
+      confirm: true,
+      now: () => now,
+      readPrivateKey: async () => {
+        now += 120_000;
+        return depositor.privateKey;
+      },
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(written(events)).toMatch(/award_deadline \S+ has passed\. Open a new quote request\./);
+    expect(written(events)).not.toContain('Retry');
+    expect(awards()).toHaveLength(0);
   });
 
   it('prints the payment JSON for a script, and only the summary for a person', async () => {

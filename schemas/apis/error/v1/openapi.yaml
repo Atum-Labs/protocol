@@ -150,8 +150,10 @@ components:
             RECONCILE_THEN_DECIDE: the outcome is not known. Check the payment before
             issuing a new `request_id`, or you may pay twice. Only meaningful alongside
             a `payment_id`, since you cannot reconcile a payment you cannot name.
-            RETRY_WITH_NEW_IDENTIFIER: terminal, and no settlement was ever awarded for
-            it, so a fresh `request_id` is safe to submit.
+            RETRY_WITH_NEW_IDENTIFIER: terminal for this submission, and nothing more is
+            attempted for it under this `request_id`, so trying again needs a fresh one. It is
+            not a statement about funds (the code says what is known about those) nor about
+            another submission that already holds this `request_id`.
             POLL_FOR_COMPLETION: the operation is still running. Poll its status. Do not
             submit a new `request_id` until it is terminal, and do not re-send this one
             expecting a different answer.

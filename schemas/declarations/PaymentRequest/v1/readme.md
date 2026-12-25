@@ -235,7 +235,11 @@ Checked in this order; the first failure is the result.
    below), it may instead equal the request's depositRequestHash v2.
 9. The prehash is exactly the canonical deposit (Permit2 typed data on EVM and Tron, the escrow
    deposit record on Solana) and hashes to `signed_messages[0].message`. On Solana the ed25519
-   signature must also verify against `source.account` as the program's strict check does (a
+   signature must also verify against `source.account` as the escrow's program checks it: a v4
+   escrow over the raw 32-byte message, a v5 escrow over the text
+   `atum deposit v1 <base64url of the message>` signed bare or inside an sRFC 38 off-chain message
+   envelope (v1, or v0 with a zero application domain), chosen per escrow. Both use the program's
+   strict check (a
    canonical `S`, and neither the key nor `R` a point of small order); a `delegate_signer`, when
    present, must equal it, and a separately approved delegate signer is not supported. On EVM and
    Tron, Permit2 checks the signature on chain, for key accounts and for contract accounts
@@ -561,8 +565,16 @@ digest as `message` and the record `{deposit_id, quote_hash, settler, source_amo
 amount as a decimal string. The domain comes from the network (`stellar:testnet`, `stellar:pubnet`)
 and the escrow's `C...` contract id. The reserver is a raw ed25519 key, so the quote selector must be
 a `G...` account. The deposit id is the deposit digest the delegate signer signs, so the reserve can be
-signed before or after the deposit. `verifyReserveAuth` and `VerifyReserveAuth` do not read Stellar
-reserves yet.
+signed before or after the deposit.
+
+To verify a Stellar reserve, supply the network and the escrow's `C...` contract id as the escrow.
+`message` must be the reserve digest rebuilt from the expected values, and the signature must verify
+against the reserver's `G...` key as the escrow's strict check does: a canonical `S`, and neither the
+key nor the signature's `R` a point of small order. `message_prehash` is required: it is the record
+above, and each member must name the expected value. A `C...` reserver is
+`contract_signature_rejected`, because a Stellar reserve is signed by a `G...` key. A reserver that
+is not a non-zero `G...` or `C...` address is `verifier_misconfigured`, and so is a zero-address
+settler: no one holds a key or contract for that address, so a payout there would be lost.
 
 On EVM and Tron, the checker is the one the depositor signature uses, and the results follow the same rules:
 `signature_unverifiable` is a failed read, not a refusal, and the verdict must not be cached.
@@ -603,13 +615,14 @@ before it submits the request, typically from a Tempo account through a scoped a
 Nothing is signed off chain: the deposit on chain is the authorization, so the request carries no
 `sender_auth`. A settler checks the deposit at the finalized block before it bids and submits
 `reserve()` before it fulfills. Every value the deposit committed has to be on the request, so
-payment-gw, the settler and veri-fill can derive the deposit from it alone:
+every reader can derive the deposit from it alone. A quote request is the exception: it is funded
+once a quote is chosen, so the amount comes from that quote.
 
 | Deposit (`directDeposit` and its id) | Request member |
 | --- | --- |
 | owner (`msg.sender`) | `source.account`: the account that calls `directDeposit`, the Tempo root account and never the access key that signs the transaction |
 | `token` | the ERC-20 in `source.asset_identifier` |
-| `amount` | `max_source_amount`, fees included; reserve charges the winning quote and returns the rest |
+| `amount` | `max_source_amount`, fees included; reserve charges the winning quote and returns the rest. For a quote request, exactly the chosen quote's `source_amount` |
 | `nonce` | `deposit_nonce`, single use per owner, chain and escrow, forever |
 | `depositWitness.depositRequestHash` | the request's depositRequestHash, v1 or v2 (see below) |
 | `depositWitness.destination` | `destination[0]`, composed by `BuildEscrowDestination` |
@@ -657,6 +670,14 @@ The derivation is shared, so nobody re-implements the preimage:
 - TypeScript: `deriveDirectDeposit(requestJson, chainId, escrow, version)` from the sender-auth
   package.
 
+For the deposit that pays a quote of a quote request, always at version 2:
+
+- Go: `senderauth.DeriveQuoteDirectDeposit(request, chainID, escrow, sourceAmount)`.
+- TypeScript: `deriveQuoteDirectDeposit(requestJson, chainId, escrow, sourceAmount)`.
+
+There `max_source_amount` is optional, and a `source_amount` above it is refused. Both are pinned to
+[`conformance/direct-deposit-quote-vectors.json`](./conformance/direct-deposit-quote-vectors.json).
+
 Each returns the deposit id, the `DirectDepositInput` to call `directDeposit` with, and the stored
 unreserved tuple with its hash (`getDepositHash(id)` until reserve). The chain id and escrow are
 the caller's, never the request's claim: a request naming another chain or escrow, or a zero
@@ -681,7 +702,9 @@ one of `executor`, `sender_auth`, `deposit_nonce`, `quote_selector`, `fulfillmen
 `ErrInvalidDirectDeposit`. Root members are read by their exact names in both languages. `Validate`
 runs the schema first, and the schema already refuses a `deposit_nonce` that is not a decimal
 string or is longer than 78 characters, and a `sender_auth` that is not a complete object, so those
-reach the caller as schema errors rather than as a `DirectDepositRuleError`. The rules are pinned by
+reach the caller as schema errors rather than as a `DirectDepositRuleError`. For a quote request, run
+`ValidateQuoteRequest` / `validateQuoteRequestJSON`: the same rules, except that `max_source_amount`
+may be left out. The rules are pinned by
 [`conformance/direct-deposit-rule-vectors.json`](./conformance/direct-deposit-rule-vectors.json).
 
 The quote binding (`VerifyQuoteRequestBinding`) also requires the quote's request to carry the

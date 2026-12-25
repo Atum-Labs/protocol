@@ -1,5 +1,8 @@
 # Contributing Guidelines
 
+The CLA and licensing rules for the whole repository are in the root
+[CONTRIBUTING.md](../../../../../CONTRIBUTING.md).
+
 ## Code Style
 
 | Language   | Convention                                                                    |
@@ -60,7 +63,6 @@ One concern per commit: feature, fix, refactor, docs, or test.
 | Escrow            | Replay horizon    | 128s  |
 | Escrow            | Valid nonce slots | < 235 |
 | Fulfillment Proxy | Replay horizon    | 128s  |
-| Fulfillment Proxy | Valid nonce slots | < 235 |
 
 Ed25519 signature instruction must immediately precede target instruction.
 

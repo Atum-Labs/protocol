@@ -23,7 +23,7 @@ Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1
 ### Escrow — Allowed While Paused
 
 - initialize_protocol
-- allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config
+- allow_mint, disallow_mint, set_mint_fee_config, clear_mint_fee_config, pin_mint_permanent_delegate
 - set_token_config_authority, set_treasurer, set_pauser
 - begin/accept_default_admin_transfer, set_default_admin_delay_seconds
 
@@ -47,12 +47,13 @@ Two-step process with configurable delay:
 
 ## Token Security
 
-| Check                      | Description                                                                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Mint allowlist             | Only mints with `MintFeeConfig` PDA can be delegated to and deposited                                                                  |
-| Nonzero transfer fee check | Token-2022 mints with a transfer fee slot that can charge, in force or scheduled, are rejected on allow, fee config update and deposit |
-| Permanent delegate check   | Token-2022 mints that carry the `PermanentDelegate` extension are rejected on allow, fee config update and deposit |
-| Exact transfer enforcement | Deposited amount must match specified amount exactly                                                                                   |
+| Check                      | Description                                                                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mint allowlist             | Only mints with `MintFeeConfig` PDA can be delegated to and deposited                                                                              |
+| Nonzero transfer fee check | Token-2022 mints with a transfer fee slot that can charge, in force or scheduled, are rejected on allow, fee config update, delegate pin and deposit |
+| Mint extension check       | Token-2022 mints are accepted only when every extension is in the accepted set (see "Issuer authorities"), on allow, fee config update, delegate pin and deposit |
+| Pinned delegate check      | A deposit is refused while the mint's live permanent delegate is a key other than the pinned one (see "Permanent delegate mints") |
+| Exact transfer enforcement | Deposited amount must match specified amount exactly                                                                                               |
 
 ### Transfer fee mints
 
@@ -60,7 +61,7 @@ Token-2022 mints that carry `TransferFeeConfig` with fees that cannot charge (fo
 
 A fee change is handled per mint, not with the global pause:
 
-1. Trigger: a Hypernative monitor on the mint's `TransferFeeConfig` fires when a slot can charge (nonzero basis points and nonzero maximum fee), not on any write, since `SetTransferFee(0, 0)` also rewrites the config.
+1. Trigger: the mint's monitor (see "Issuer authorities") reports a slot that can charge (nonzero basis points and nonzero maximum fee) before `newer_transfer_fee.epoch`. The program does not watch the mint. Watching for any write is not enough, since `SetTransferFee(0, 0)` also rewrites the config.
 2. Before `newer_transfer_fee.epoch`: stop Solana destination fulfills for the mint, release reserved deposits and refund unreserved ones, so every open deposit settles at full value.
 3. After the fee is live: a release or refund pays the recipient or depositor short of the event amounts. The choice is then a short payout or leaving the deposit open until the issuer removes the fee.
 4. After any fee went live, escrow ATAs can hold withheld fees. `close_account` refuses them, so release and refund revert until someone runs the permissionless `HarvestWithheldTokensToMint` on the escrow ATA. The settler adds it to the release or refund transaction when the escrow ATA holds a withheld amount. Anyone can repeat a dust transfer while a fee is live, so the harvest belongs in the same transaction.
@@ -69,7 +70,7 @@ The global pause stays for compromise. Pausing on a fee change would also stop U
 
 ### Transfer hooks
 
-Every escrow and proxy transfer goes through Token-2022's hook aware `transfer_checked`, which forwards the hook's validation account and extra accounts from `remaining_accounts`. PYUSD, USDG and AUSD carry a transfer hook authority with no hook program today. If the issuer sets one, clients must pass its accounts on every deposit, release, refund and fulfill for the mint, and a hook that refuses transfers stops settlement for that mint until the issuer changes it. The Hypernative monitor watches the hook program id as well as the fee config.
+Every escrow and proxy transfer goes through Token-2022's hook aware `transfer_checked`, which forwards the hook's validation account and extra accounts from `remaining_accounts`. AUSD, GBPA, OUSD, PYUSD and USDG carry a transfer hook authority with no hook program today. If the issuer sets one, clients must pass its accounts on every deposit, release, refund and fulfill for the mint, and a hook that refuses transfers stops settlement for that mint until the issuer changes it. On escrow transfers a signer among those accounts other than the transfer authority is refused, see "Issuer authorities". The program does not watch the hook program id.
 
 ### Depositor controlled accounts
 
@@ -85,11 +86,39 @@ An extension list the program cannot read counts as refusing plain credits, so a
 
 ### Issuer authorities
 
+`allow_mint`, `set_mint_fee_config`, `pin_mint_permanent_delegate` and `deposit` accept a Token-2022 mint only when every extension on it is in the table below. Any other extension is refused with `MintExtensionNotAllowed`, and an unknown extension type or an extension list the program cannot read fails closed. `release` and `refund` do not run the check, so an issuer change never locks an open deposit through it. Allowlisting a mint accepts these issuer powers:
+
+| Extension                                                   | Accepted risk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TransferFeeConfig`                                         | Only while no slot can charge, see "Transfer fee mints"                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `TransferHook`                                              | A hook set later needs its accounts on every transfer, and a hook that refuses transfers stops settlement for the mint until the issuer changes it. The escrow refuses a signer in `remaining_accounts` other than the transfer authority (`HookAccountSignerNotAllowed`). The fulfillment proxy doesn't check it yet: the check ships with the next proxy deployment. A transaction always marks its fee payer a signer, so without this a hook naming the payer would get its signature. The check reads whether the account signed the transaction, not the flag the hook asks for, so a hook whose list names any such signer, even read only, also stops settlement for the mint                                                                                                                                                                                     |
+| `Pausable`                                                  | While the mint is paused, every deposit, release, refund and fulfill in it reverts, so funds stay locked until the issuer unpauses                                                                                                                                                                                                                                                                                                                                                              |
+| `MintCloseAuthority`                                        | Closing needs zero supply, so the mint cannot be closed while the escrow holds any of it                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `DefaultAccountState`                                       | New token accounts can start frozen. While the default is Frozen every deposit reverts, since each one opens a new escrow account, and a release reverts when it credits a new frozen recipient or treasury account. A new frozen depositor account sends the release surplus to the treasury but makes refund revert until the depositor account exists and is thawed, or the default is no longer Frozen. While the default is Frozen, a fulfill to a recipient with no token account reverts |
+| `ConfidentialTransferMint`, `ConfidentialTransferFeeConfig` | Opt in per token account. The escrow never configures its accounts for it, and depositor accounts are covered above. A recipient whose existing account refuses non-confidential credits makes the release to it revert                                                                                                                                                                                                                                                                         |
+| `PermanentDelegate`                                         | Accepted with its key pinned, see "Permanent delegate mints" |
+| `MetadataPointer`, `TokenMetadata`                          | Descriptive data, no power over balances                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+The base mint freeze authority is not an extension and every mint can carry it, USDC included. It can freeze the escrow's token account and stop `release` and `refund` for that deposit.
+
+The programs do not watch the extension powers above. A Token-2022 mint must not be allowlisted until a monitor watches its transfer fee config, hook program id, pause state, default account state and permanent delegate, and alerts on any change the table above lists as a risk. On mainnet that monitor is Atum's Token-2022 watch. It reads the escrow's Token-2022 mints and open deposits, and alerts on a fee slot that can charge, a hook program other than the one pinned for the mint, a paused mint, a Frozen default account state and a permanent delegate other than the one pinned for the mint, among others. It also alerts when an open deposit's escrow token account holds less than its amount or is frozen, which covers the freeze authority above.
+
+Refused: every other extension, for example `NonTransferable`, `InterestBearingConfig`, `ScaledUiAmount`, `ConfidentialMintBurn` and the token group extensions.
+
 ### Permanent delegate mints
 
-A mint with the `PermanentDelegate` extension is refused. Its delegate can transfer or burn from any token account of the mint, the escrow's included, without the escrow's say-so, and `DepositInfo.amount` does not move with it: `release` then fails on an underfunded account and `refund` pays back only what is left. The check looks for the extension, not for who the delegate is, and it fails closed on a mint or extension list the program cannot read. As of 2026-10-19 the GBPA, OUSD, PYUSD and USDG mints on Solana mainnet all carry the extension, so none of them can be allowlisted until custody and recovery accounting are redesigned so that a unilateral transfer or burn cannot leave a credited deposit unrecoverable.
+A permanent delegate can transfer or burn from any token account of the mint, the escrow's included, without the escrow's say-so, and `DepositInfo.amount` does not move with it: `release` then fails on an underfunded account and `refund` pays back only what is left. An account the delegate emptied refunds with no transfer, so a transfer hook that refuses a 0 transfer cannot keep the deposit open. Allowlisting such a mint accepts that power for the key reviewed at allowlist time. The AUSD, GBPA, OUSD, PYUSD and USDG mainnet mints in `programs/escrow/src/utils/fixtures/` all carry the extension.
 
-Allowlisting a mint also means trusting its issuer's other authorities, which the escrow does not check. Such mints can carry a freeze authority, a pause authority, a close authority and a transfer hook authority that can enable a hook program on every transfer. Using the pause or hook authority can make `release` and `refund` revert for every deposit in the mint, with the funds locked until the issuer relents. The escrow does not check for these extensions, so allowlisting such a mint is an explicit decision to accept that risk. Whether to refuse them on chain is a separate policy decision tracked in a follow-up ticket.
+The program pins the key:
+
+1. `allow_mint` takes the reviewed key as `expected_permanent_delegate` and refuses the mint unless it is the live delegate. It stores the key in `MintFeeConfig.permanent_delegate`, `Pubkey::default()` for a mint with none.
+2. `deposit` refuses a mint whose live delegate is another key with `PermanentDelegateChanged`. A cleared delegate passes: Token-2022 cannot set one again, so no key holds the power.
+3. `release`, `refund` and `reserve` do not check the pin, so deposits already open still settle after a rotation. `set_mint_fee_config` neither checks nor re-pins it.
+4. To accept a rotation, review the new key, then run `pin_mint_permanent_delegate` with it as `expected_permanent_delegate`. Deposits resume and fees are kept. It refuses any key other than the live one, so a second rotation during the review is not pinned.
+
+The pin covers only new deposits. Funds already in escrow stay exposed to whichever key holds the delegate, including a key rotated in but not yet reviewed, and a rotation and a seizure can share a transaction. `reserve` keeps working on open deposits after a rotation, so a settler that pays out before such a seizure loses the whole payout: `release` reverts and `refund` returns the remainder to the payer. A rotation shows up as deposits failing with `PermanentDelegateChanged` until it is re-pinned, so the mint monitor must alert on the delegate too, and a settler should stop reserving a mint whose deposits fail with it.
+
+A cleared delegate cannot be set again on the same mint, but every mint in scope also carries `MintCloseAuthority`. An issuer that burns every balance with the delegate can close the mint at zero supply and re-create it at the same address. A re-created mint with a new delegate is refused by the pin. One with no delegate passes, and `MintFeeConfig` does not record decimals, so the monitor must alert on the mint account being closed or re-created.
 
 ## Ed25519 Authorization
 
@@ -98,6 +127,15 @@ Allowlisting a mint also means trusting its issuer's other authorities, which th
 | Instruction order | Ed25519 verify must **directly precede** program instruction (`index - 1`) |
 | Data embedding    | Signature, pubkey, message embedded in instruction (indices = `u16::MAX`)  |
 | Cross-instruction | References rejected to prevent instruction-index confusion                 |
+| Signed message    | Exactly the escrow text for the instruction's label, bare or in a v1/v0 envelope naming the expected signer |
+
+The signer signs `<label> <base64url-nopad(hash)>` with a per-instruction label (`atum deposit v1`,
+`atum reserve v1`, `atum release v1`, `atum refund v1`), never the raw hash. The label stops a
+signature for one instruction from satisfying another, and printable text cannot be parsed as a
+Solana transaction message, so a signer key that only signs this text cannot be made to sign a
+transaction. The program compares the signed message byte for byte against the bare text and its
+`v1` and `v0` off-chain message envelopes (see `programs/escrow.md`, "Signed text"); anything else,
+including the bare 32-byte hash, is `InvalidMessage`.
 
 ### Message Binding
 

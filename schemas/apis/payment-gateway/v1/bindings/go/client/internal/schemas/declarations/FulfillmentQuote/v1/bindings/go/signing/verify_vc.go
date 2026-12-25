@@ -149,6 +149,13 @@ type VerifyVCProofOptions struct {
 	// cannot vouch for a holder-issued credential). did:web issuers
 	// ignore this field entirely (resolver path unchanged).
 	HolderDID string
+
+	// ExtraCredentialContexts supplies the JSON-LD contexts of a credential
+	// that is not Atum's: context URL → parsed context document. The loader
+	// never fetches a context, so a credential naming a URL that is neither
+	// bundled nor supplied here fails. Checked by CheckCredentialContexts
+	// before the proof is read or the issuer resolved.
+	ExtraCredentialContexts map[string]any
 }
 
 // VerifyVCProof cryptographically verifies a VC's proof block against
@@ -264,6 +271,10 @@ func VerifyVCProof(vc fqe.VerifiableCredential, rawVC json.RawMessage, resolver 
 	if err := refuseAmbiguousMembers("VerifyVCProof: the credential", rawVC); err != nil {
 		return err
 	}
+	if err := CheckCredentialContexts(opts.ExtraCredentialContexts); err != nil {
+		return fmt.Errorf("VerifyVCProof: %w: %w", ErrMalformedQuote, err)
+	}
+	loader := loaderWithExtraEnvelopeContexts(opts.ExtraCredentialContexts)
 
 	// Parse the wire bytes directly — never marshal back from the
 	// typed binding.
@@ -285,7 +296,7 @@ func VerifyVCProof(vc fqe.VerifiableCredential, rawVC json.RawMessage, resolver 
 	// requires issuer == opts.HolderDID and verifies the proof by
 	// secp256k1 recovery against the issuer's did:pkh address.
 	if isDIDPKH(issuerDID) {
-		return verifyVCProofHolderIssued(rawVCMap, proof, issuerDID, opts.HolderDID)
+		return verifyVCProofHolderIssued(rawVCMap, proof, issuerDID, opts.HolderDID, loader)
 	}
 
 	vmSet, err := resolver.Resolve(opts.Context, issuerDID)
@@ -348,9 +359,9 @@ func VerifyVCProof(vc fqe.VerifiableCredential, rawVC json.RawMessage, resolver 
 
 	switch proofType {
 	case ProofTypeSecp256k1Recovery2020:
-		return verifyVCProofSecp256k1(rawVCMap, proof, vm)
+		return verifyVCProofSecp256k1(rawVCMap, proof, vm, loader)
 	case ProofTypeEd25519Signature2020:
-		return verifyVCProofEd25519(rawVCMap, proof, vm)
+		return verifyVCProofEd25519(rawVCMap, proof, vm, loader)
 	default:
 		return fmt.Errorf("VerifyVCProof: proof.type %q not supported: %w",
 			proofType, ErrVPVCUnsupportedProofType)
@@ -372,7 +383,7 @@ func VerifyVCProof(vc fqe.VerifiableCredential, rawVC json.RawMessage, resolver 
 // same primitive verify_vp.go's verifyVPSecp256k1 uses for the OUTER
 // VP signature. Same protocol = no new crypto path on the verifier
 // side; the only delta is the input shape (a VC instead of a VP).
-func verifyVCProofSecp256k1(rawVC map[string]any, proof map[string]any, vm VerificationMethod) error {
+func verifyVCProofSecp256k1(rawVC map[string]any, proof map[string]any, vm VerificationMethod, loader *lddataintegrity.DocumentLoader) error {
 	if vm.Type != "JsonWebKey2020" {
 		return fmt.Errorf("verifyVCProofSecp256k1: verificationMethod.type %q not supported (want JsonWebKey2020): %w",
 			vm.Type, ErrVPVCUnsupportedProofType)
@@ -440,6 +451,7 @@ func verifyVCProofSecp256k1(rawVC map[string]any, proof map[string]any, vm Verif
 		// the safe choice — even if a future VC shape somehow nests
 		// a VC, that's a producer bug, not a verifier asymmetry.
 		KeepVerifiableCredential: false,
+		Loader:                   loader,
 	})
 	if err != nil {
 		return fmt.Errorf("verifyVCProofSecp256k1: HashQuote: %w", err)
@@ -500,7 +512,7 @@ func verifyVCProofSecp256k1(rawVC map[string]any, proof map[string]any, vm Verif
 // HashQuote input via the constant means a future refactor that
 // loosens dispatch-side validation can't silently re-open the
 // cross-purpose-reuse gap.
-func verifyVCProofEd25519(rawVC map[string]any, proof map[string]any, vm VerificationMethod) error {
+func verifyVCProofEd25519(rawVC map[string]any, proof map[string]any, vm VerificationMethod, loader *lddataintegrity.DocumentLoader) error {
 	if vm.Type != "JsonWebKey2020" {
 		return fmt.Errorf("verifyVCProofEd25519: verificationMethod.type %q not supported (want JsonWebKey2020): %w",
 			vm.Type, ErrVPVCUnsupportedProofType)
@@ -553,6 +565,7 @@ func verifyVCProofEd25519(rawVC map[string]any, proof map[string]any, vm Verific
 			Context:            proofContext,
 		},
 		KeepVerifiableCredential: false,
+		Loader:                   loader,
 	})
 	if err != nil {
 		return fmt.Errorf("verifyVCProofEd25519: HashQuote: %w", err)
@@ -732,7 +745,7 @@ func isDIDPKH(did string) bool {
 // owns its own copies). Non-secp256k1 proof types (e.g. an ed25519
 // solana issuer) fail closed with ErrVPVCUnsupportedProofType — the
 // recovery-based holder binding only exists for secp256k1 chains.
-func verifyVCProofHolderIssued(rawVC map[string]any, proof map[string]any, issuerDID, holderDID string) error {
+func verifyVCProofHolderIssued(rawVC map[string]any, proof map[string]any, issuerDID, holderDID string, loader *lddataintegrity.DocumentLoader) error {
 	if holderDID == "" {
 		return fmt.Errorf("verifyVCProofHolderIssued: VC issuer %q is did:pkh but no HolderDID was supplied (holder-issued VC verification requires the envelope's verified holder): %w",
 			issuerDID, ErrVPVCIssuerNotHolder)
@@ -791,6 +804,7 @@ func verifyVCProofHolderIssued(rawVC map[string]any, proof map[string]any, issue
 			Context:            proofContext,
 		},
 		KeepVerifiableCredential: false,
+		Loader:                   loader,
 	})
 	if err != nil {
 		return fmt.Errorf("verifyVCProofHolderIssued: HashQuote: %w", err)

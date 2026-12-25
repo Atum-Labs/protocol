@@ -15,7 +15,7 @@ This package computes the digest; it does not sign.
 | `ComputeReleaseHash`      | the releaser                   | eleven-member release witness                 |
 | `ComputeRefundHash`       | the releaser                   | same witness, tag `refund`                    |
 | `ComputeRenounceHash`     | the delegate signer            | renounce digest (epoch, nonce, deadline)      |
-| `ComputeActiveDepositHash`| nobody (stored)                | what `get_deposit_hash` returns, no prefix    |
+| `ComputeActiveDepositHash`| nobody (a view)                | what `get_deposit_hash` returns, no prefix    |
 
 There is no separate payment id: the deposit digest is the deposit id.
 

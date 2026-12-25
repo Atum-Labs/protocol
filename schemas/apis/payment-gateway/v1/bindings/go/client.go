@@ -120,6 +120,11 @@ type ClientInterface interface {
 
 	CreateQuoteRequest(ctx context.Context, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PrepareUnsignedQuoteRequestWithBody request with any body
+	PrepareUnsignedQuoteRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PrepareUnsignedQuoteRequest(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetQuoteRequestStatus request
 	GetQuoteRequestStatus(ctx context.Context, quoteRequestId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -267,6 +272,30 @@ func (c *Client) CreateQuoteRequestWithBody(ctx context.Context, params *CreateQ
 
 func (c *Client) CreateQuoteRequest(ctx context.Context, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateQuoteRequestRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PrepareUnsignedQuoteRequestWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPrepareUnsignedQuoteRequestRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PrepareUnsignedQuoteRequest(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPrepareUnsignedQuoteRequestRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -693,6 +722,46 @@ func NewCreateQuoteRequestRequestWithBody(server string, params *CreateQuoteRequ
 	return req, nil
 }
 
+// NewPrepareUnsignedQuoteRequestRequest calls the generic PrepareUnsignedQuoteRequest builder with application/json body
+func NewPrepareUnsignedQuoteRequestRequest(server string, body PrepareUnsignedQuoteRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPrepareUnsignedQuoteRequestRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPrepareUnsignedQuoteRequestRequestWithBody generates requests for PrepareUnsignedQuoteRequest with any type of body
+func NewPrepareUnsignedQuoteRequestRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/payments/quote-requests/prepare")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetQuoteRequestStatusRequest generates requests for GetQuoteRequestStatus
 func NewGetQuoteRequestStatusRequest(server string, quoteRequestId string) (*http.Request, error) {
 	var err error
@@ -914,6 +983,11 @@ type ClientWithResponsesInterface interface {
 
 	CreateQuoteRequestWithResponse(ctx context.Context, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateQuoteRequestHTTPResponse, error)
 
+	// PrepareUnsignedQuoteRequestWithBodyWithResponse request with any body
+	PrepareUnsignedQuoteRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error)
+
+	PrepareUnsignedQuoteRequestWithResponse(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error)
+
 	// GetQuoteRequestStatusWithResponse request
 	GetQuoteRequestStatusWithResponse(ctx context.Context, quoteRequestId string, reqEditors ...RequestEditorFn) (*GetQuoteRequestStatusHTTPResponse, error)
 
@@ -1012,13 +1086,11 @@ type AuthorizePaymentHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *AuthorizationResult
 	JSON400      *ErrorResponse
-	JSON401      *AuthorizationResult
+	JSON401      *AuthorizationErrorBody
 	JSON404      *AuthorizationResult
-	JSON500      *struct {
-		union json.RawMessage
-	}
-	JSON502 *AuthorizationResult
-	JSON504 *AuthorizationResult
+	JSON500      *AuthorizationErrorBody
+	JSON502      *AuthorizationResult
+	JSON504      *AuthorizationResult
 }
 
 // Status returns HTTPResponse.Status
@@ -1074,7 +1146,10 @@ type PreparePaymentHTTPResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *PreparePaymentResponse
 	JSON400      *ErrorResponse
+	JSON413      *ErrorResponse
+	JSON500      *ErrorResponse
 	JSON501      *ErrorResponse
+	JSON503      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -1101,6 +1176,7 @@ type CreateQuoteRequestHTTPResponse struct {
 	JSON400      *ErrorResponse
 	JSON409      *ErrorResponse
 	JSON500      *ErrorResponse
+	JSON501      *ErrorResponse
 	JSON503      *ErrorResponse
 }
 
@@ -1114,6 +1190,33 @@ func (r CreateQuoteRequestHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r CreateQuoteRequestHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type PrepareUnsignedQuoteRequestHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *PrepareQuoteRequestResponse
+	JSON400      *ErrorResponse
+	JSON413      *ErrorResponse
+	JSON500      *ErrorResponse
+	JSON501      *ErrorResponse
+	JSON503      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r PrepareUnsignedQuoteRequestHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PrepareUnsignedQuoteRequestHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1318,6 +1421,23 @@ func (c *ClientWithResponses) CreateQuoteRequestWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseCreateQuoteRequestHTTPResponse(rsp)
+}
+
+// PrepareUnsignedQuoteRequestWithBodyWithResponse request with arbitrary body returning *PrepareUnsignedQuoteRequestHTTPResponse
+func (c *ClientWithResponses) PrepareUnsignedQuoteRequestWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
+	rsp, err := c.PrepareUnsignedQuoteRequestWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) PrepareUnsignedQuoteRequestWithResponse(ctx context.Context, body PrepareUnsignedQuoteRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
+	rsp, err := c.PrepareUnsignedQuoteRequest(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp)
 }
 
 // GetQuoteRequestStatusWithResponse request returning *GetQuoteRequestStatusHTTPResponse
@@ -1549,7 +1669,7 @@ func ParseAuthorizePaymentHTTPResponse(rsp *http.Response) (*AuthorizePaymentHTT
 		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest AuthorizationResult
+		var dest AuthorizationErrorBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -1563,9 +1683,7 @@ func ParseAuthorizePaymentHTTPResponse(rsp *http.Response) (*AuthorizePaymentHTT
 		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest struct {
-			union json.RawMessage
-		}
+		var dest AuthorizationErrorBody
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -1714,12 +1832,33 @@ func ParsePreparePaymentHTTPResponse(rsp *http.Response) (*PreparePaymentHTTPRes
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -1774,6 +1913,74 @@ func ParseCreateQuoteRequestHTTPResponse(rsp *http.Response) (*CreateQuoteReques
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON501 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePrepareUnsignedQuoteRequestHTTPResponse parses an HTTP response from a PrepareUnsignedQuoteRequestWithResponse call
+func ParsePrepareUnsignedQuoteRequestHTTPResponse(rsp *http.Response) (*PrepareUnsignedQuoteRequestHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PrepareUnsignedQuoteRequestHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PrepareQuoteRequestResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON501 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ErrorResponse

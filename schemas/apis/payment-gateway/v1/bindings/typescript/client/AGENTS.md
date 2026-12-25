@@ -66,7 +66,8 @@ comment, doc-comment and Markdown file here is read by a customer.
   edit is overwritten on the next run, so no test can defend it either.
 - **Chain adapters, sender-auth schemes and signer internals are private.** They are not exported
   from `src/index.ts` and are free to change between releases. Consumers build a request with
-  `preparePaymentRequest` and sign it with `signPaymentRequest`. If unsure whether a symbol is
+  `preparePaymentRequest` (or have the gateway build it with `preparePaymentOnServer`, which checks
+  it before returning) and sign it with `signPaymentRequest`. If unsure whether a symbol is
   public, check the built `dist/index.d.ts` rather than the source.
 - **Never edit a conformance or parity vector to make a test pass.** The vectors are frozen and
   shared with the Go implementation, so a failure means an encoder changed and the two languages

@@ -6,6 +6,7 @@ import { PACKAGE_VERSION } from '../version';
 import { formatQuoteStatus } from './quote-table';
 import { tokenInfos } from './token-amount';
 import { printCliError, processTerminal } from './terminal';
+import { gatewayLine } from './gateway-line';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 
@@ -42,8 +43,8 @@ Output:
   )
   .action(async (quoteRequestId, options) => {
     const terminal = processTerminal();
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     try {
-      const client = new PaymentGatewayClient({ BASE: options.gateway });
       const response = await client.quoteRequests.getQuoteRequestStatus({ quoteRequestId });
 
       if (!terminal.interactive) {
@@ -62,7 +63,7 @@ Output:
       }
       process.exit(0);
     } catch (error) {
-      printCliError(error, terminal);
+      printCliError(error, terminal, gatewayLine(client));
       process.exit(1);
     }
   });

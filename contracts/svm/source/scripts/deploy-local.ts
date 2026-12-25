@@ -22,6 +22,7 @@ import { Program } from "@coral-xyz/anchor";
 import BN from "bn.js";
 import type { Escrow } from "../target/types/escrow";
 import type { FulfillmentProxy } from "../target/types/fulfillment_proxy";
+import type { MockTransferHook } from "../target/types/mock_transfer_hook";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -545,8 +546,14 @@ async function initializeProtocols(
   payer: Keypair,
   programIds: LocalnetProgramIds
 ): Promise<void> {
-  if (!programIds.escrow || !programIds.fulfillmentProxy) {
-    throw new Error("Missing escrow/fulfillmentProxy program IDs.");
+  if (
+    !programIds.escrow ||
+    !programIds.fulfillmentProxy ||
+    !programIds.mockTransferHook
+  ) {
+    throw new Error(
+      "Missing escrow/fulfillmentProxy/mockTransferHook program IDs."
+    );
   }
   const authority = payer;
 
@@ -628,18 +635,22 @@ async function initializeProtocols(
     `Escrow signature domain verified: ${configuredClusterId} (v${escrowConfigAccount.signatureDomainVersion}).`
   );
 
+  // The mock program stands in for the predecessor proxy.
+  const predecessor = new PublicKey(programIds.mockTransferHook);
+
   // Initialize FulfillmentProxy protocol config
   const fpConfig = getProtocolConfigAddress(fpProgramId);
   const fpConfigInfo = await connection.getAccountInfo(fpConfig);
+  const fpProgram = new Program<FulfillmentProxy>(fpIdl, provider);
   if (fpConfigInfo === null) {
     console.log("Initializing FulfillmentProxy protocol config...");
-    const fpProgram = new Program<FulfillmentProxy>(fpIdl, provider);
     const programData = await getProgramDataAddress(connection, fpProgramId);
     await fpProgram.methods
       .initializeProtocol(
         authority.publicKey, // default_admin
         authority.publicKey, // pauser
-        0 // default_admin_delay_seconds
+        0, // default_admin_delay_seconds
+        predecessor
       )
       .accountsPartial({
         authority: authority.publicKey,
@@ -653,6 +664,62 @@ async function initializeProtocols(
   } else {
     console.log("FulfillmentProxy protocol config already initialized.");
   }
+
+  const fpConfigAccount = await fpProgram.account.protocolConfig.fetch(
+    fpConfig
+  );
+  if (!fpConfigAccount.predecessorProxy.equals(predecessor)) {
+    throw new Error(
+      `FulfillmentProxy predecessor mismatch: expected ${predecessor.toBase58()}, ` +
+        `got ${fpConfigAccount.predecessorProxy.toBase58()}. It is set once, so ` +
+        "restart the local validator with --reset and deploy again."
+    );
+  }
+
+  // strict_fulfill_v2 refuses every call unless the predecessor's config has its settler
+  // allowlist on.
+  const predecessorConfig = getProtocolConfigAddress(predecessor);
+  if ((await connection.getAccountInfo(predecessorConfig)) === null) {
+    await writePredecessorConfig(provider, predecessorConfig);
+    console.log("Mock predecessor config written, settler allowlist on.");
+  } else {
+    console.log("Mock predecessor config already written.");
+  }
+}
+
+/** Writes a v4 predecessor config with the settler allowlist on, encoded with the frozen v4 IDL. */
+async function writePredecessorConfig(
+  provider: anchor.AnchorProvider,
+  predecessorConfig: PublicKey
+): Promise<void> {
+  const readIdl = (...segments: string[]) =>
+    JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ...segments), "utf-8"));
+  const authority = provider.wallet.publicKey;
+  const data = await new anchor.BorshAccountsCoder(
+    readIdl(
+      "../bindings/typescript/escrow-encoding/idl-history/v4/fulfillment_proxy.json"
+    )
+  ).encode("ProtocolConfig", {
+    default_admin: authority,
+    pauser: authority,
+    paused: false,
+    default_admin_delay_seconds: 0,
+    pending_default_admin: null,
+    pending_default_admin_accept_after_ts: null,
+    enforce_settler_allowlist: true,
+    authorized_settlers: [authority],
+  });
+  await new Program<MockTransferHook>(
+    readIdl("target/idl/mock_transfer_hook.json"),
+    provider
+  ).methods
+    .writePredecessorConfig(data)
+    .accountsPartial({
+      protocolConfig: predecessorConfig,
+      payer: authority,
+      systemProgram: SystemProgram.programId,
+    })
+    .rpc();
 }
 
 // Fee parameters matching EVM/TVM deploy-local scripts
@@ -693,7 +760,8 @@ async function allowMints(
     const existing = await connection.getAccountInfo(mintFeeConfig);
     if (existing === null) {
       await escrowProgram.methods
-        .allowMint()
+        // Classic SPL mints, which have no permanent delegate.
+        .allowMint(PublicKey.default)
         .accountsPartial({
           tokenConfigAuthority: authority.publicKey,
           protocolConfig,

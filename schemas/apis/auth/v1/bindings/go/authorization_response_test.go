@@ -33,14 +33,26 @@ func TestAuthorizationResponse_UnsetDeclineReasonLeavesTheBodyAsItWas(t *testing
 
 // The reason round-trips under its wire name and value.
 func TestAuthorizationResponse_DeclineReasonOnTheWire(t *testing.T) {
-	reason := DeclineReasonAmountLimit
-	body, err := json.Marshal(AuthorizationResponse{RequestId: "req-1", Decision: DECLINED, DeclineReason: &reason})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	want := `{"decision":"DECLINED","decline_reason":"AMOUNT_LIMIT","request_id":"req-1"}`
-	if string(body) != want {
-		t.Fatalf("body = %s, want %s", body, want)
+	for _, tc := range []struct {
+		reason AuthorizationResponseDeclineReason
+		wire   string
+	}{
+		{DeclineReasonAmountLimit, "AMOUNT_LIMIT"},
+		{DeclineReasonIdentityMismatch, "IDENTITY_MISMATCH"},
+	} {
+		reason := tc.reason
+		body, err := json.Marshal(AuthorizationResponse{RequestId: "req-1", Decision: DECLINED, DeclineReason: &reason})
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", tc.wire, err)
+		}
+		want := `{"decision":"DECLINED","decline_reason":"` + tc.wire + `","request_id":"req-1"}`
+		if string(body) != want {
+			t.Fatalf("%s: body = %s, want %s", tc.wire, body, want)
+		}
+		var back AuthorizationResponse
+		if err := json.Unmarshal(body, &back); err != nil || back.DeclineReason == nil || *back.DeclineReason != tc.reason {
+			t.Fatalf("%s: read back as %+v (%v)", tc.wire, back.DeclineReason, err)
+		}
 	}
 }
 

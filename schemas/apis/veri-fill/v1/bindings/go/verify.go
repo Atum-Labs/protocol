@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"filippo.io/edwards25519"
@@ -69,29 +68,29 @@ func keccak256(b ...[]byte) []byte {
 	return h.Sum(nil)
 }
 
-// verdictDigest applies a preimage scheme's message convention to the preimage. The Tron
-// prefix is selected from the scheme and never from the chain, so a signature under another
-// prefix does not verify here.
+// verdictDigest applies a preimage scheme's message convention to the preimage. Only ed25519-raw
+// signs a preimage.
 func verdictDigest(scheme VerdictSignatureScheme, preimage string) ([]byte, error) {
 	switch scheme {
-	case VerdictSignatureSchemeTip191Secp256k1:
-		// The length is in BYTES. It coincides with a code-unit length only because every
-		// member's pattern is ASCII, so this must not be reimplemented with a string length.
-		return keccak256([]byte("\x19TRON Signed Message:\n"), []byte(strconv.Itoa(len(preimage))), []byte(preimage)), nil
 	case VerdictSignatureSchemeEd25519Raw:
 		// Verified over the preimage bytes with no hashing step.
 		return []byte(preimage), nil
-	case VerdictSignatureSchemeEip712Secp256k1:
+	case VerdictSignatureSchemeEip712Secp256k1, VerdictSignatureSchemeTip712Secp256k1:
 		return nil, fmt.Errorf("scheme %q signs typed data, not a preimage", scheme)
 	default:
 		return nil, fmt.Errorf("unrecognised signature scheme %q", scheme)
 	}
 }
 
-// verdictSigningInput returns what a fulfillment verdict's scheme signs: the EIP-712 digest on
-// eip712-secp256k1, and the preimage under its scheme's convention otherwise.
+// signsTypedData reports whether a scheme signs the typed-data digest rather than a preimage.
+func signsTypedData(scheme VerdictSignatureScheme) bool {
+	return scheme == VerdictSignatureSchemeEip712Secp256k1 || scheme == VerdictSignatureSchemeTip712Secp256k1
+}
+
+// verdictSigningInput returns what a fulfillment verdict's scheme signs: the typed-data digest on
+// eip712-secp256k1 and tip712-secp256k1, and the preimage under its scheme's convention otherwise.
 func verdictSigningInput(v *FulfillmentVerdict) ([]byte, error) {
-	if v.SignatureScheme == VerdictSignatureSchemeEip712Secp256k1 {
+	if signsTypedData(v.SignatureScheme) {
 		_, digest, err := eip712Encode(v.ChainId, fulfillmentVerdictPrimaryType, fulfillmentTypedMembers(v))
 		return digest, err
 	}
@@ -104,7 +103,7 @@ func verdictSigningInput(v *FulfillmentVerdict) ([]byte, error) {
 
 // depositVerdictSigningInput is the same for a deposit verdict.
 func depositVerdictSigningInput(v *DepositVerdict) ([]byte, error) {
-	if v.SignatureScheme == VerdictSignatureSchemeEip712Secp256k1 {
+	if signsTypedData(v.SignatureScheme) {
 		_, digest, err := eip712Encode(v.ChainId, depositVerdictPrimaryType, depositTypedMembers(v))
 		return digest, err
 	}
@@ -119,9 +118,9 @@ func depositVerdictSigningInput(v *DepositVerdict) ([]byte, error) {
 // so producer and consumer share one implementation of the scheme's rule. The verdict must
 // already carry the one scheme its chain admits.
 //
-// On eip712-secp256k1 it is the EIP-712 digest of VerdictTypedData, and on tip191-secp256k1 the
-// prefixed keccak256 of the preimage. On ed25519-raw it is the preimage bytes themselves, which
-// are signed as they are rather than hashed first.
+// On eip712-secp256k1 and tip712-secp256k1 it is the typed-data digest of VerdictTypedData. On
+// ed25519-raw it is the preimage bytes themselves, which are signed as they are rather than
+// hashed first.
 //
 // It is derived for any verdict, so a producer MUST validate the signed verdict with
 // ValidateVerdictMembers before emitting it.
@@ -136,8 +135,8 @@ func VerdictSigningDigest(v *FulfillmentVerdict) ([]byte, error) {
 	return verdictSigningInput(v)
 }
 
-// DepositVerdictSigningDigest is VerdictSigningDigest for a deposit verdict: the EIP-712 digest
-// of DepositVerdictTypedData on eip155, and the deposit preimage under its scheme otherwise.
+// DepositVerdictSigningDigest is VerdictSigningDigest for a deposit verdict: the typed-data digest
+// of DepositVerdictTypedData on eip155 and tron, and the deposit preimage on solana.
 // A producer MUST validate the signed verdict with ValidateDepositVerdictMembers before emitting it.
 func DepositVerdictSigningDigest(v *DepositVerdict) ([]byte, error) {
 	if v == nil {
@@ -360,7 +359,7 @@ func verifySignedPayload(signingInput func() ([]byte, error), chainID, servedAdd
 		if subtle.ConstantTimeCompare(recovered, served) != 1 {
 			return fmt.Errorf("signature recovers to 0x%x, not to the served address", recovered)
 		}
-	case VerdictSignatureSchemeTip191Secp256k1:
+	case VerdictSignatureSchemeTip712Secp256k1:
 		served, err := decodeServedTronAddress(servedAddress)
 		if err != nil {
 			return err

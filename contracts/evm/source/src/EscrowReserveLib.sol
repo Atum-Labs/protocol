@@ -30,6 +30,64 @@ library EscrowReserveLib {
     bytes32 internal constant RESERVE_WITNESS_TYPE_HASH =
         0x231586e09714868d376f25b00c3a8dc8e307d350b64e22fbeb6578bb7bc6fd87;
 
+    /// @notice Derives the permanent key from the reserver and quote hash.
+    function quoteKey(address reserver, bytes32 quoteHash) internal pure returns (bytes32 key) {
+        // keccak256(abi.encode(reserver, quoteHash)), in scratch space: smaller than the abi encoder
+        // and no memory allocation at each of its call sites
+        assembly ("memory-safe") {
+            mstore(0x00, reserver)
+            mstore(0x20, quoteHash)
+            key := keccak256(0x00, 0x40)
+        }
+    }
+
+    /// @notice Permanently claims the quote key for this deposit.
+    function claimQuote(
+        mapping(bytes32 => bytes32) storage activeQuotes,
+        address reserver,
+        bytes32 quoteHash,
+        bytes32 depositId
+    ) internal {
+        bytes32 key = quoteKey(reserver, quoteHash);
+        bytes32 holder = activeQuotes[key];
+        require(holder == bytes32(0), IEscrow.QuoteHashAlreadyActive(reserver, quoteHash, holder));
+        activeQuotes[key] = depositId;
+    }
+
+    /// @notice The checks `Escrow.setTokenFeeConfig` and `allowTokenAndSetFeeConfig` run on a fee
+    ///         config before storing it: percentage at most 100%, min not above max, a max fee needs
+    ///         a percentage, and each fee representable in the token's decimals. Moved out of the
+    ///         escrow, unchanged, to make room for the quote consumption check under EIP-170. Pure and
+    ///         run by delegatecall, so the revert reasons are the escrow's own.
+    function validateFeeConfig(uint8 tokenDecimals, uint88 feePercentage, uint80 minFee, uint80 maxFee) external pure {
+        // 100% = 100_000_000 in 6-decimal precision (100 * 10^6)
+        if (feePercentage > 100_000_000) {
+            revert ITokenConfig.FeePercentageExceedsMaximum(feePercentage);
+        }
+
+        if (minFee > 0 && maxFee > 0) {
+            require(minFee <= maxFee, ITokenConfig.MinFeeCannotBeGreaterThanMaxFee());
+        }
+        if (maxFee > 0 && feePercentage == 0) {
+            revert ITokenConfig.FeePercentageCannotBeZeroWhenMaxFeeIsSet();
+        }
+
+        // This prevents silent rounding to zero for low-decimal tokens
+        if (minFee > 0) {
+            uint256 minFeeInTokenDecimals = (uint256(minFee) * (10 ** uint256(tokenDecimals))) / 1_000_000;
+            if (minFeeInTokenDecimals == 0) {
+                revert ITokenConfig.MinFeeNotRepresentable(minFee, tokenDecimals);
+            }
+        }
+
+        if (maxFee > 0) {
+            uint256 maxFeeInTokenDecimals = (uint256(maxFee) * (10 ** uint256(tokenDecimals))) / 1_000_000;
+            if (maxFeeInTokenDecimals == 0) {
+                revert ITokenConfig.MaxFeeNotRepresentable(maxFee, tokenDecimals);
+            }
+        }
+    }
+
     /// @notice The protocol fee on `amount` under `tokenConfig`; `Escrow.determineFee` documents the
     ///         algorithm. One copy of the formula for both deposit paths: `Escrow.determineFee`
     ///         returns this, and `reserve` calls it directly because it runs under delegatecall.
@@ -76,6 +134,7 @@ library EscrowReserveLib {
     /// @notice Sets settler and quote on an unreserved direct deposit and charges the winning quote:
     ///         stores the charged amount and its fee and refunds the rest. See `IEscrow.reserve`.
     /// @param hashes The escrow's active-deposit hash mapping
+    /// @param activeQuotes The escrow's (reserver, quoteHash) -> last depositId mapping
     /// @param configs The escrow's current token config mapping, used only for the live allowlist check
     /// @param depositFeeConfigs Fee terms snapshotted at direct deposit, consumed on successful reserve
     /// @param data The ABI encoding of the `ReserveInput` argument, i.e. the escrow's calldata
@@ -83,6 +142,7 @@ library EscrowReserveLib {
     /// @param domainSeparator The escrow's EIP-712 domain separator, for the reserver signature
     function reserve(
         mapping(bytes32 => bytes32) storage hashes,
+        mapping(bytes32 => bytes32) storage activeQuotes,
         mapping(IERC20 => ITokenConfig.TokenConfig) storage configs,
         mapping(bytes32 => ITokenConfig.TokenConfig) storage depositFeeConfigs,
         bytes calldata data,
@@ -143,6 +203,9 @@ library EscrowReserveLib {
         require(configs[IERC20(input.token)].tokenDecimals != 0, ITokenConfig.TokenNotAllowed(IERC20(input.token)));
         ITokenConfig.TokenConfig memory tokenConfig = depositFeeConfigs[depositId];
         activeDeposit.feeAmount = fee(sourceAmount, tokenConfig);
+
+        // A direct deposit consumes its quote key when it is reserved
+        claimQuote(activeQuotes, input.depositWitness.reserver, input.reserveWitness.quoteHash, depositId);
 
         activeDeposit.amount = sourceAmount;
         activeDeposit.quoteHash = input.reserveWitness.quoteHash;

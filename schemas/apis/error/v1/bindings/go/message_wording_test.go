@@ -37,7 +37,7 @@ func TestPublicMessagesFitTheSchemaLimit(t *testing.T) {
 // is no longer the only carrier there, but these messages still restate the answer
 // and are listed below with the producer that puts them on that path. The list
 // shrinks as each message is rewritten to drop the duplicated guidance.
-var retryWording = regexp.MustCompile(`(?i)(\b(retry|retrying|retries|try again|reconcile|resubmit|re-submit|spent)\b|check the payment)`)
+var retryWording = regexp.MustCompile(`(?i)(\b(retry|retrying|retries|try again|pay again|reconcile|resubmit|re-submit|spent)\b|check the payment)`)
 
 func TestOnlyAsyncReachableMessagesCarryRetryGuidance(t *testing.T) {
 	asyncReachable := map[string]string{

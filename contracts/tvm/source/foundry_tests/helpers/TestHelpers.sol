@@ -49,7 +49,7 @@ contract TestHelpers is Test, Signatures {
     ) internal {
         IEscrow.ReleaseWitness memory witness = IEscrow.ReleaseWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,
@@ -93,7 +93,7 @@ contract TestHelpers is Test, Signatures {
     ) internal {
         IEscrow.RefundWitness memory witness = IEscrow.RefundWitness({
             depositId: depositId,
-            quoteHash: DEFAULT_QUOTE_HASH,
+            quoteHash: _quoteHashFor(depositId),
             depositRequestHash: DEFAULT_DEPOSIT_REQUEST_HASH,
             destinationHash: DEFAULT_DESTINATION_HASH,
             depositor: depositor,

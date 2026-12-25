@@ -39,6 +39,7 @@ Source: **protocol `main`**, `contracts/svm/source/`.
 - [Which mint](#which-mint)
 - [RPC endpoints](#rpc-endpoints)
 - [Set the environment](#set-the-environment)
+- [v5 escrow (readable text signing): deploy checklist](#v5-escrow-readable-text-signing-deploy-checklist)
 - [STEP 0 — The gates, with evidence](#step-0--the-gates-with-evidence)
 - [STEP 1 — Source and toolchain](#step-1--source-and-toolchain)
 - [STEP 2 — Keys](#step-2--keys)
@@ -267,7 +268,8 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 
 | Variable | What it is |
 |---|---|
-| `ESCROW_ID` · `FP_ID` | the two v4 program IDs — pubkeys of the Step 2c keypairs, deployed in Step 5 |
+| `ESCROW_ID` · `FP_ID` | program IDs for the Step 2c keypairs, deployed in Step 5 |
+| `FP_PREDECESSOR_ID` | existing v4 proxy on this cluster, required when deploying a v2 proxy. Escrow-only deployment does not use it |
 | `DEPLOYER_KEYPAIR` | what `atum-svm-import-deployer --write` produced (Step 2a) |
 | `ADMIN` | the deployer; all four roles point at it unless you split them |
 | `MINT` | the SPL mint to allowlist, from `config/tokens/*.yaml` under the `solana:<genesis-hash>` key for your cluster — see "Which mint" |
@@ -288,6 +290,79 @@ echo "env ok — escrow $ESCROW_ID"
 
 ---
 
+## v5 escrow (readable text signing): deploy checklist
+
+v5 is the current source: its `deposit` takes `destination_hash` (32 bytes) and its signed
+instructions verify readable text (`escrow-text-v1`) instead of the raw 32 byte hash. It deploys at
+a **new program id beside v4**. The v4 programs stay deployed and keep serving every v4 deposit, so
+nothing is drained, paused or upgraded in place. Clients and services pick raw or text per escrow
+from the registry. v4 stays every chain's default through all of these steps. The only cutover is
+per wallet and mint, in step 11, and only for a wallet that moves to v5. Extending the lookup table
+(step 4) and listing v5 (step 10) change nothing for a v4 payment. Run per cluster, devnet first.
+
+1. **Escrow only deploy.** Run Steps 1 to 6a for the escrow alone: `PROGRAMS=escrow ./deploy.sh`
+   with `ESCROW_ID` set to the v5 escrow id (the preflight refuses one that differs from
+   `declare_id!`) and `FP_ID` to the cluster's v4 fulfillment proxy (`../deployments-v4.json`). It needs no
+   proxy keypair, and it neither deploys, initializes nor revokes the proxy, whose settler allowlist
+   stays as it is. The run is recorded per escrow id, so the cluster's v4 record doesn't block it.
+2. **Fresh program keypair** (Step 2c), custodied outside the repo. At deploy set the escrow's
+   `declare_id!`, its four `Anchor.toml` tables, `PROGRAM_ID_BYTES` (`derive.py --sync-id-bytes`)
+   and the 13 hash anchors (re-derived out of band) to that id. The committed source keeps the
+   legacy id until then.
+3. **`initialize_protocol`** (Step 6a) with the cluster's `ESCROW_CLUSTER_ID`. Confirm the
+   `ProtocolConfig` reads `signature_domain_version` **5**.
+4. **Lookup table.** Add the v5 escrow's addresses to the cluster's **existing** table with
+   `ESCROW_ID=<v5 escrow id> create-address-lookup-table.ts --table <existing> --mint <mint>` per
+   mint ("Later: adding a mint to an existing ALT" in 6b, `FP_ID` still the v4 proxy). `--keypair`
+   must be the table's authority, which `../deployments-v4.json` notes isn't held locally for
+   devnet: get that key first. Never create a second one: the settler carries one table per
+   cluster, and without v5's `protocol_config` and `mint_fee_config` in it a v0 deposit plus reserve
+   overruns 1232 B.
+5. **Allow the mints.** Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
+   (Step 6c, `configure-token.ts`). For a Token-2022 mint with a permanent delegate, review the key
+   and pass it as `--permanent-delegate`. Rerunning with a new reviewed key re-pins it.
+6. **Turnkey program allowlists.** Add the v5 program id beside v4 to `allowedPrograms` in each
+   settler sub-org config for the cluster, and to `solanaEscrowProgramId` (it takes a list) in each
+   sender sub-org config. Then run `apply-policies --dry-run`, `apply-policies --update` and
+   `test-policies` for each (`key-management/providers/turnkey/typescript/scripts/PROVISIONING.md`).
+   Without the settler entry the settler can't sign a v5 transaction. Without the sender entry
+   step 11 is denied.
+7. **Record and register.** Record the escrow id and the reused v4 proxy in a
+   `../deployments-v5.json`, listing **only the clusters where v5 is deployed and initialized**:
+   the registry generator trusts every chain in the file, and `published.txt` keeps a row for
+   good. Add one `v5` entry for that file to `contracts/registry/versions.json`
+   (`svmDomainVersion` 5, `svmMessage` `"escrow-text-v1"`), run `go run ./cmd/gen-chains` in
+   `contracts/registry`, and add the `published.txt` line.
+8. **Repins.** Pin that protocol commit in settler-agent, then protocol and settler-agent in
+   atum-core (with the matching `go.mod` pseudo versions).
+9. **Consumers before the gateway.** Append the v5 id after v4 in each settler's
+   `programs.escrow` for the cluster, and in veri-fill's trusted Solana escrows. Deploy both and
+   confirm each serves v5 (the settler's `Solana plugin initialized` boot log lists every
+   configured escrow id in `escrowProgramIds`, veri-fill's chain check passes) before the next
+   step. Until then every v5 payment is declined.
+10. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
+    (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
+    the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
+    separate change.
+11. **Delegates, a cutover per wallet and mint.** A token account holds one SPL delegate, and
+    `create_delegate` points it at the calling program's `escrow_delegate` PDA. So creating a
+    wallet's v5 `EscrowDelegate` for a mint moves that wallet and mint off v4: every later v4
+    deposit from it fails the settler's pre-flight after the award, and a later v4
+    `revoke_delegate` breaks v5 the same way. Run
+    `key-management/providers/turnkey/typescript/scripts/svm/create-delegate.ts <v5 escrow id> <mint> <capacity>`
+    for a wallet only after the gateway lists v5 (step 10) and the wallet has no open v4 payment
+    for that mint. From then on it names the v5 escrow on every payment for that mint.
+12. **Upgrade authority.** The deploy keeps v5's upgrade authority on the deployer. Move it to the
+    cluster's Squads vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>`).
+    On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e, it
+    is the one chance), run `SOLANA_ESCROW_PROGRAM_ID=<v5 escrow id> CLUSTER=mainnet-beta ./pre-finalize.sh`
+    (it defaults to the v4 ids), and revoke through a vault proposal, since the vault holds the
+    authority. Devnet keeps its authority: it is where upgrades are tested, and `pre-finalize.sh`
+    refuses it. v4 stays frozen
+    by convention: `upgrade-verified.sh` refuses to apply to the v4 programs without
+    `ALLOW_V4_UPGRADE=1`.
+
+---
 
 ## STEP 0 — The gates, with evidence
 
@@ -299,7 +374,7 @@ echo "env ok — escrow $ESCROW_ID"
 | Fresh program IDs | **the route** | Generate keypairs (Step 2c) and custody them outside the repo. Repointing is not one edit: `declare_id!`, all four `Anchor.toml` tables, `scripts/deploy.ts` (Step 2c), then `PROGRAM_ID_BYTES`, the 13 hash anchors and ~50 consumer files (Step 8). A deploy succeeds with the last three stale — signature agreement is what breaks. |
 | Open deposits | **not a gate on this route** | A deposit belongs to the program that created it. A pre-v4 deposit settles only against the pre-v4 program, with a signature over that program's id and its domain version (2). See Step 4. |
 | Settler-allowlist tooling | `configure-settler-allowlist.ts` | Provisioning script for the settler allowlist. See Step 6d for the mandatory ordering — populate before enforcing. |
-| ALT tooling | `create-address-lookup-table.ts` | A per-cluster ALT is **required** once the deposit preimage carries a plaintext destination, i.e. from v4 on: without one the deposit transaction overruns. The settler must carry the table at **both** `compileToV0Message()` sites, send *and* simulation — a mismatch lets a size overrun pass simulation and fail on send. Check whether your settler and service configuration carry the address for your cluster; that config home is easy to miss. |
+| ALT tooling | `create-address-lookup-table.ts` | A per-cluster ALT is **required** to send deposit and reserve in one transaction: without one that transaction overruns. The settler must carry the table at **both** `compileToV0Message()` sites, send *and* simulation — a mismatch lets a size overrun pass simulation and fail on send. Check whether your settler and service configuration carry the address for your cluster; that config home is easy to miss. |
 | Widened-witness gate | **no SVM equivalent** | Solana has no typehash; `atum-assert-typehashes` covers EVM and TVM only. `contracts/svm/verify.sh` checks the IDL and the hash anchors, not a deployed program. |
 | Mainnet authority | **off-curve PDA** | The Squads vault `9YvUZVux…` is not on the ed25519 curve, so **no private key exists**. Every admin TS script (`configure-token`, `read-state`, `escrow-rotate-all-roles`, `fp-*`) loads a keypair, so none can sign for it. The v4 upgrade authorities are the on-curve deploy payers recorded in `../deployments-v4.json`. |
 
@@ -1230,14 +1305,22 @@ from `Anchor.toml` per cluster and tables `getProtocolConfigAddress(escrowProgra
 Step 2c's ID propagation and the table holds the **old** `protocol_config` PDA — a plausible-looking
 table that is silently wrong on every deposit. Run it only after the flip, i.e. now.
 
-`--measure` is fully offline and answers the question this step exists for. Measured on the v4 ids:
-without a table, a 2-signature deposit leaves **61 bytes** of headroom and the largest destination that
-fits is **164 bytes** — under the 256-byte `MAX_DESTINATION_LEN`. With the table: **242 bytes** of
-headroom and the full 256 fits. That is why the ALT is required rather than an optimisation.
+`--measure` is fully offline and reports the size of deposit + reserve in one transaction, with the
+deposit signed in its longest accepted form (`v0` envelope) and the reserve bare. Measured: with one
+signature it is **1377 bytes** without the table (145 over the 1232 limit) and **1134 bytes** with it
+(98 bytes of headroom). If the reserve is signed in the longest form too, a `v0` envelope, it is
+**1187 bytes** with the table (45 bytes of headroom). The settler is the only signer, so the
+two-signature row is a what-if. A deposit alone fits a legacy transaction. That is why the ALT is
+required rather than an optimisation.
+
+The table must also hold the reserver and releaser keys: `deposit` takes them as read-only accounts
+so the lookup table can compress them. Set `SOLANA_ALT_RESERVER` and `SOLANA_ALT_RELEASER` to their
+public keys when you create or extend the table (`--measure` uses placeholders). Each key left out of the
+table costs 31 bytes more.
 
 `staticAddresses()` tables the accounts that are identical on every deposit — the escrow's
-`protocol_config` PDA, the instructions sysvar, and the per-mint accounts — so each 32-byte key
-becomes a 1-byte index and buys back the room the plaintext destination needs. That is why it
+`protocol_config` PDA, the instructions sysvar, the reserver and releaser keys, and the per-mint accounts — so each 32-byte key
+becomes a 1-byte index and buys back the room the combined transaction needs. That is why it
 needs to know which mints you will transact.
 
 Measure first, then rehearse, then create:
@@ -1441,13 +1524,19 @@ npx ts-node scripts/configure-token.ts \
   --rpc "$SOLANA_RPC_URL"
 ```
 
-Verify the fee config landed:
+Add `--permanent-delegate <reviewed key>` for a Token-2022 mint with a permanent delegate.
+
+Verify the fee config landed, read only:
 
 ```bash
-npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" | grep -A6 -i 'mint\|fee'
+npx ts-node scripts/read-state.ts --rpc "$SOLANA_RPC_URL" --mint "$MINT"
+# expect the fees above, and on a v5 escrow permanent_delegate = the reviewed key
+# (or (none)) with deposit_allowed = true
 ```
 
-Safe to re-run: it skips `allowMint` when the mint is already allowlisted and only updates fees —
+Safe to re-run: it skips `allowMint` when the mint is already allowlisted, re-pins the permanent
+delegate when `--permanent-delegate` differs from the pinned key, and updates fees. On a v5 escrow a
+mint with a permanent delegate needs `--permanent-delegate` on every run —
 unlike the EVM/TVM pair, where allow and set-fee are exact inverses and the wrong one always reverts.
 
 > **Only USDC is seedable on devnet.** `config/tokens/testnet.yaml:89-95` lists two mints for
@@ -1492,10 +1581,10 @@ those would satisfy the emptiness check without authorising anything.
 > the script's `assertSafeOrdering` refuses that rather than warning about it — but do not rely on a
 > guard you could have avoided tripping.
 >
-> Note the flip side: dormant `strict_fulfill` is **permissionless**, so any funded caller can strict-fulfill
-> a quote. Since CORE-2515 the idempotency marker is seeded by the settler as well, so such a caller
-> only marks its own slot and cannot block the legitimate settler; it costs the caller its own funds.
-> The allowlist is no longer what protects the marker.
+> A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
+> overlap. v2 refuses every strict fulfillment while the roster is not enforced, and its roster
+> members can write a marker shared by all v2 settlers, so each signer must use the assigned proxy. See
+> [Before assigning v2 traffic](#before-assigning-v2-traffic).
 
 *(Earlier revisions of this step said no allowlist tooling existed. True before `scripts/fp-settler-allowlist.ts` landed.)*
 
@@ -1589,29 +1678,94 @@ size:
 | PDA | Expected size |
 |---|---|
 | escrow `protocol_config` | **216 B** |
-| fulfillment_proxy `protocol_config` | **636 B** |
+| fulfillment_proxy `protocol_config` | **636 B** for the v4 predecessor, **668 B** for the v2 successor |
 
 **Detect layout by byte length, never by assumption.** A mismatched Anchor IDL does not fail — it
 *fabricates* trailing fields from adjacent bytes, so a 119-byte account decoded with the v4 IDL reads
 as plausible-looking wrong state. The size is the load-bearing assertion:
 
 ```bash
-solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # must be 636
+solana account "$FP_CONFIG_PDA" --url "$SOLANA_RPC_URL" | grep Length   # 636 for v4, 668 for v2
 ```
 
-**636** is the v4 proxy layout; the old V1 accounts are **119**. The escrow's own config is 216 B —
-don't confuse the two programs' sizes.
+**636** is the v4 proxy layout. **668** is the v2 proxy layout with its immutable predecessor key.
+The old V1 accounts are **119** and the escrow config is **216**.
 
 A one-liner that asserts rather than prints:
 
 ```bash
-for pair in "$ESCROW_ID:216" "$FP_ID:636"; do
+if [ -n "${FP_PREDECESSOR_ID:-}" ]; then proxy_size=668; else proxy_size=636; fi
+for pair in "$ESCROW_ID:216" "$FP_ID:$proxy_size"; do
   id=${pair%%:*}; want=${pair##*:}
   pda=$(solana find-program-derived-address "$id" string:protocol_config)
   got=$(solana account "$pda" --url "$SOLANA_RPC_URL" 2>/dev/null | awk '/Length:/{print $2}')
   [ "$got" = "$want" ] && echo "  ok   $id  $pda  $got B" \
                        || echo "  FAIL $id  $pda  got ${got:-nothing}, want $want B"
 done
+```
+
+### Before assigning v2 traffic
+
+Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
+cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
+must enforce its settler allowlist before v2 starts taking traffic.
+
+v2 refuses every strict fulfillment with `PredecessorAllowlistNotEnforced` while that allowlist is
+off. Turning it on with the full signer roster is a required step before v2 takes
+traffic. While it is enforced, v2 trusts the predecessor's quote-only marker as far as it trusts the
+predecessor's listed settlers and admin. The exception is a marker written while the allowlist was
+off: any signer could write one, and it still counts once the allowlist is on. Step 3 therefore
+assigns v2 only quotes issued after enforcement is verified.
+
+1. Reconcile the predecessor allowlist against every signer still responsible for old-proxy
+   payments. Enable enforcement, verify the known signers can still fulfill old assignments,
+   and record the finalized verification time. Run the allowlist CLI against the predecessor
+   with `--program "$FP_PREDECESSOR_ID"` (see "Allowlist CLI against the predecessor" below).
+2. Verify that the successor's recorded predecessor matches the intended address and that
+   the predecessor has the approved roster. Use the read-only checks below. Supply one
+   `--settler` argument per approved old-proxy signer.
+3. Assign only newly issued quotes to v2 after that verification. Keep earlier quotes,
+   in-flight payments and retries on their assigned proxy. Verify that the settler and
+   Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
+4. Keep enforcement on while any payment can use v2. Turning it off stops every v2 strict
+   fulfillment at once, including payments already assigned to v2. To roll back, stop new v2
+   assignments and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
+   v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has
+   drained before disabling predecessor enforcement or removing its last settler. Apply the same
+   rule to direct admin instructions. Recheck the approved roster after any change during overlap.
+   Use the `--program` form below for every predecessor change.
+
+#### Allowlist CLI against the predecessor
+
+After STEP 8 the tree's `Anchor.toml` and target IDL name the v2 proxy, so
+`fp-settler-allowlist.ts` without `--program` targets v2 and cannot reach the predecessor. Its
+`--confirm-v2-drained` guard applies only to a 636-byte (v4) config. Pass the predecessor with
+`--program`, which the script accepts only when that program's ProtocolConfig is 636 bytes; it
+reads that config with the v4 snapshot IDL and refuses anything else. Without `--send` it prints
+the instruction and sends nothing.
+
+```bash
+cd contracts/svm/source
+# 1. Reconcile the roster, then enforce. Add settlers first, enforce second.
+npx ts-node scripts/fp-settler-allowlist.ts show --program "$FP_PREDECESSOR_ID" \
+  --rpc "$SOLANA_RPC_URL"
+npx ts-node scripts/fp-settler-allowlist.ts add --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --settler "$APPROVED_PREDECESSOR_SIGNER" --rpc "$SOLANA_RPC_URL" --send
+npx ts-node scripts/fp-settler-allowlist.ts enforce-on --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --send
+# 4. Rollback only, after new v2 assignments stopped and every v2 payment drained on v2.
+npx ts-node scripts/fp-settler-allowlist.ts enforce-off --program "$FP_PREDECESSOR_ID" \
+  --keypair "$DEPLOYER_KEYPAIR" --rpc "$SOLANA_RPC_URL" --confirm-v2-drained --send
+```
+
+Check that the `Program:` line it prints is `$FP_PREDECESSOR_ID`. If it refuses with a byte-size
+message, the id is not the 636-byte v4 proxy; do not retry without `--program`.
+
+```bash
+test "$(python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_ID" \
+  --url "$SOLANA_RPC_URL" --field predecessor_proxy)" = "$FP_PREDECESSOR_ID"
+python3 contracts/svm/deploy/read-protocol-config.py --program "$FP_PREDECESSOR_ID" \
+  --url "$SOLANA_RPC_URL" --check-cutover --settler "$APPROVED_PREDECESSOR_SIGNER"
 ```
 
 ---

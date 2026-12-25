@@ -1,4 +1,5 @@
 import axios, { type AxiosRequestConfig } from 'axios';
+import { getErrorResponse } from './errors';
 import type { ApiRequestOptions } from './generated/core/ApiRequestOptions';
 import { AxiosHttpRequest } from './generated/core/AxiosHttpRequest';
 import { CancelablePromise } from './generated/core/CancelablePromise';
@@ -45,12 +46,26 @@ export function withRequestTimeout(
 }
 
 /**
+ * An `ApiError` whose body is the gateway's `ErrorResponse` reads as that body's
+ * `code: message`. The generated client sets the spec's text for the HTTP status,
+ * which is shared by every code that status can carry. The same object is
+ * returned, so `status`, `body` and `instanceof ApiError` are unchanged.
+ */
+function withGatewayMessage(error: unknown): unknown {
+  const body = getErrorResponse(error);
+  if (!body || body.code.trim() === '' || body.message.trim() === '') return error;
+  (error as Error).message = `${body.code}: ${body.message}`;
+  return error;
+}
+
+/**
  * The generated transport, with a timed-out request restated as a
- * `GatewayTimeoutError`. The budget itself is applied by an interceptor, the only
- * hook the generated request layer offers, and axios then rejects with a bare
- * `ECONNABORTED`. Translating here means every service method reports an
- * unresponsive gateway the same way, and subclassing keeps the generated code
- * untouched so `pnpm run generate` stays idempotent.
+ * `GatewayTimeoutError` and a gateway error carrying the gateway's own code and
+ * message. The budget itself is applied by an interceptor, the only hook the
+ * generated request layer offers, and axios then rejects with a bare
+ * `ECONNABORTED`. Translating here means every service method reports an error
+ * the same way, and subclassing keeps the generated code untouched so
+ * `pnpm run generate` stays idempotent.
  */
 class TimeoutHttpRequest extends AxiosHttpRequest {
   constructor(
@@ -70,7 +85,9 @@ class TimeoutHttpRequest extends AxiosHttpRequest {
         // The query lives beside the path here, not in it, so pass it explicitly.
         const request = { method: options.method, url: options.url, wait: options.query?.wait };
         reject(
-          translateTimeout(error, this.config.BASE, timeoutForRequest(request, this.timeouts)),
+          withGatewayMessage(
+            translateTimeout(error, this.config.BASE, timeoutForRequest(request, this.timeouts)),
+          ),
         );
       });
     });

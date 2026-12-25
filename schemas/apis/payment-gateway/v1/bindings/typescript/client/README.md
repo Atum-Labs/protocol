@@ -132,6 +132,14 @@ the reserve must be signed by that account's key. Pass its signer as `selectorSi
 `quote_selector` is the payer's own account and the payer is its own delegate. A reserve signed by
 any other key is refused before the award is sent. The award is verifiable offline only when the payer is its own delegate (see above).
 
+On Solana each deposit and reserve signature is checked against the escrow's message scheme before
+the award is sent, so a signer that ignores `svmMessageScheme` (and signs the raw hash for an
+`escrow-text-v1` escrow) is refused here, not on chain. On a text escrow it also refuses a deposit
+and a reserve that are both v0 off-chain messages (the form a Ledger signs): together they make the
+settler's transaction about 1245 bytes, over Solana's 1232 byte limit even with the cluster's lookup
+table, so it could never be sent after the award. Sign the reserve bare or as a v1 off-chain
+message instead. Every other pair of forms fits.
+
 When it reads the record, `preparePaymentRequest` also refuses one the escrow would reject at
 `deposit`, so the request does not pass the gateway and the auction only to revert: a record that has
 expired at `issued_at`, one with no capacity left (renounced or spent), and, when you pass
@@ -172,7 +180,9 @@ send-payment --submit <file> [options]
 - `--max-source-amount <amount>` - Required to build a payment: the most the payer authorizes from source, in the source token's smallest units, signed into the Permit2. Never derived for you; the quoted `source_amount` from `request-quote` plus a slippage margin is the usual basis (the SDK's `capFromQuote` computes it). Not accepted with `--submit`
 - `--allow-settler <did>` - Only take quotes from this settler DID; repeat it to allow several. `--whitelistSettler` still works
 - `--prepare-only` - Build and sign the request, print it to stdout, and stop without submitting. For inspecting an authorization, or for review before paying; send it later with `--submit` (see [Preparing a payment for review](#preparing-a-payment-for-review)). Cannot be combined with `--wait`, `--wait-for`, `--wait-seconds` or `--auto-accept`
+- `--server-prepare` - Have the gateway prepare the request instead of building it here, and check it before signing (see [Having the gateway prepare a payment](#having-the-gateway-prepare-a-payment)). EVM sources only. Cannot be combined with `--allow-settler`, `--solana-rpc-url`, `--stellar-rpc-url`, `--stellar-delegate-epoch`, `--delegate-signer` or `--submit`
 - `--submit <file>` - Send a request built earlier by `--prepare-only`, instead of building one. Signs nothing and needs no private key; `-` reads stdin. Takes no corridor arguments
+- `--server-prepared [deposit-request-hash-v2]` - With `--submit`: the file came from `--server-prepare --prepare-only`, which prints the command to send it with: the gateway's `X-Atum-Deposit-Request-Hash-V2`, or `none` when it sent none. Without a value no compatibility headers are sent. Sets the diagnostic headers the submit carries; it never changes how the payment is processed
 - `--auto-accept` - Award the first valid quote at or under `max_source_amount` instead of waiting for `quote_deadline`; faster, but gives up competitive pricing. Not signed and never sent to settlers, so pass it when you submit, with `--submit` for a prepared request
 - `--wait` - After submitting, keep checking until the payout is on chain (`finalizing`) or the payment fails
 - `--wait-for <state>` - What `--wait` waits for: `finalizing` (default) or `completed`. `completed` waits until the payout is final, which takes minutes on some chains, so raise `--wait-seconds`. Implies `--wait`
@@ -460,7 +470,9 @@ them.
 Signing (`PRIVATE_KEY`, the prompt, or `--provider turnkey`), `--wait` and the exit codes are those
 of `send-payment`. Running the same award again resolves to the payment the first run made, and a
 quote request is awarded once. Awarding for another account, when the quote request names a
-different `quote_selector`, needs the SDK. See [docs/awarding.md](docs/awarding.md).
+different `quote_selector`, needs the SDK. `--credential <file> --envelope-domain <did>` adds your
+identity, a presentation of your credentials bound to the award. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Removing the command-line tools
 
@@ -798,13 +810,74 @@ transaction paying your recipient is on chain but not yet final. Acting on it be
 anything. `awardQuote` awards the quote you choose: it checks the quote against your quote request,
 signs the deposit for exactly its `source_amount` and the reserve naming its settler, and sends the
 award. `verifyFulfillmentQuote` in `/signing` checks a quote's settler signature before you choose
-it. See [docs/awarding.md](docs/awarding.md).
+it. A payer that cannot sign the deposit funds it itself: `prepareQuoteDeposit` gives the deposit
+for the quote you chose, and the award then carries only the reserve. Pass that deposit's
+`depositId` to `awardQuote`, so it refuses a quote that names another deposit. See
+[docs/awarding.md](docs/awarding.md).
+
+### Having the gateway prepare a payment
+
+`preparePaymentOnServer` takes the terms `preparePaymentRequest` takes, for an EVM source, and has
+the gateway build the request (`POST /v1/payments/prepare`). Before returning it, it checks the
+request against your terms and the gateway's published defaults: the request id, accounts, assets
+and exact amounts, the corridor addresses, the Permit2 (token, cap, spender, reserver, releaser and
+the nonce derived from the request id and depositor), the deadlines, and the deposit commitment. A request that
+differs throws `PreparedPaymentMismatchError` naming the field, and nothing is signed.
+
+The quote deadline is checked against this machine's clock: it must fall within the auction window
+of when the call was sent and answered, give or take 2 minutes. On a machine whose clock is off by
+more than that, every prepared request is refused at `quote_deadline`; set the clock right, or pass
+a trusted clock as `now`. `send-payment --server-prepare` uses the system clock.
+
+Amounts are in the token's smallest units, as everywhere else; they are sent as whole tokens with
+the decimals the gateway lists for the token (`readTokenDecimals`), and a token it lists none for is
+refused. Not every gateway prepares payments; one that does not answers `501`.
+
+```typescript
+const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
+const prepared = await client.preparePaymentOnServer({
+  depositor,
+  fulfillmentAmount: '100000',
+  maxSourceAmount: '101000',
+  sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+  destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+  destinationAsset: 'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+  requestId: 'order-1234',
+});
+const signer = createSenderSigner('eip155:42161', {
+  provider: 'raw',
+  privateKey: process.env.PRIVATE_KEY ?? '',
+  pinnedAddress: depositor,
+});
+const signed = await signPaymentRequest(prepared.paymentRequest, signer);
+await client.payments.submitPayment({
+  requestBody: signed,
+  ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
+});
+```
+
+`quoteDeadlineSeconds` defaults to 3 seconds here, as in `preparePaymentRequest`, and signing comes
+out of it. When a person approves the signature in a wallet, pass a larger value, for example 30, and
+raise `fulfillmentDeadlineSeconds` by the same amount. Otherwise the submit can come after the
+deadline and be refused with `QUOTE_DEADLINE_NOT_FUTURE`.
+
+`serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
+gateway returned with the prepared request, so the gateway can compare what it prepared with what
+it receives. On a transport that does not run response interceptors the response is not seen, and it
+sends neither header. These headers are diagnostic only.
+
+`send-payment --server-prepare` does the same from the command line.
 
 ### Solana signing
 
 Solana signs with Ed25519, which does not let a verifier recover the signer's key from
 the signature, so the key travels with the message as `payload.delegate_signer`.
 `signPaymentRequest` and the command-line tools set it for you.
+
+What the key signs is chosen per escrow: v4 escrows sign the raw 32-byte hash in `message`,
+v5 escrows sign the readable text `atum deposit v1 <base64url of the deposit hash>`. The client
+picks the form from the escrow the request names and signs the raw hash when it does not know
+the escrow's form. A custom `SenderSigner` for Solana signs the bytes it is given, verbatim.
 
 The key you sign with must be the payment's source account, which is what `pinnedAddress`
 checks — see [Signing provider](#signing-provider).
@@ -817,7 +890,11 @@ The gateway returns a typed, public error body — `ErrorResponse`
 anything that is not a gateway error with that shape. `payment_id` is present only
 when the error is about a specific payment, so it is absent on the validation and
 authentication failures that happen before a payment exists. For transport-level
-detail (HTTP status, URL), the thrown value is still an `ApiError`.
+detail (HTTP status, URL), the thrown value is still an `ApiError`. When the body
+carries both, its `message` is the gateway's `code` and `message`, as in
+`QUOTE_NOT_FOUND: The quote request holds no quote with this quote_id.`, so a log
+line names the cause. Branch on `getErrorResponse(error).code`, not on the `message`
+text.
 
 Input validation happens before any request, so those failures are a plain `Error` carrying the
 message and no `ErrorResponse` — `getErrorResponse` returns `undefined` for them. Read
@@ -1034,7 +1111,9 @@ Permit2 contract addresses, if you would rather approve by hand:
 `prepareDirectDepositRequest` builds one that your wallet funds itself: it approves the escrow
 and calls `directDeposit`, then submits a request with no `sender_auth`. Use it when the paying
 account cannot sign a Permit2 permit, for example an access key allowed only plain token
-approvals. The source must be an ERC-20 on an EVM chain.
+approvals. The source must be an ERC-20 on an EVM chain. You can also choose a quote before
+you fund, with a quote request: see
+[Funding the deposit yourself](docs/awarding.md#funding-the-deposit-yourself) in the awarding guide.
 
 The method signs nothing and sends nothing. It returns the request and the deposit that request
 names, after checking the request against the rules the gateway applies, so a malformed request
@@ -1203,6 +1282,10 @@ const stored: DirectDepositPaymentRequest = JSON.parse(storedRequestJson);
 const restored = deriveDirectDeposit(storedRequestJson, 11142220n, stored.escrow_contract_address, depositRequestHashVersion);
 ```
 
+For a quote request, use `deriveQuoteDirectDeposit` with the `source_amount` of the quote you funded
+instead: `deriveDirectDeposit` derives another deposit from it, one you did not fund. See
+[Direct deposits for a quote](docs/idempotency.md#direct-deposits-for-a-quote).
+
 **Retrying.** Re-submit the stored request, byte for byte. A request built again has new
 deadlines, and under version 2 it names a different deposit, one you did not fund. If the first
 request was stored, the gateway answers the rebuilt one with that stored payment, so check that
@@ -1249,10 +1332,10 @@ await (
 Every write request carries a `request_id`. Pass a stable value and reuse the
 exact same one on every retry (a timeout, a network blip, a restart) and you end
 up with one payment, not two — and you get the same answer each time. One contract
-covers `submitPayment` and `createQuoteRequest` alike.
+covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
 
-- Using this SDK, `request_id` is **required** on both builders
-  (`preparePaymentRequest`, `prepareQuoteRequest`) and neither invents one — an id
+- Using this SDK, `request_id` is **required** on `preparePaymentRequest`,
+  `prepareQuoteRequest` and `awardQuote`, and none invents one — an id
   the library chose is an id you cannot reuse on a retry. On the payment path it is
   the only thing you manage: the SDK derives the on-chain deposit nonce
   deterministically from it, so retries line up on their own.
@@ -1290,6 +1373,11 @@ a custodial provider works without leaving its boundary; `signerFromEthersWallet
 key. See [docs/signing.md](docs/signing.md) for which signature to use when, what the proof does
 and does not cover, and the two details a custodial signer must get right. An award signs the
 deposit and a reserve; see [docs/awarding.md](docs/awarding.md).
+
+An identity envelope can carry a partner's credential about the originator, under the partner's
+own JSON-LD context. `buildEnvelope` attaches it, and a party the envelope is presented to checks
+it with `verifyEnvelope` and `verifyVCProof`; see
+[Partner credentials](docs/signing.md#partner-credentials).
 
 ## What is in the package
 

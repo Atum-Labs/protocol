@@ -1,3 +1,9 @@
+import {
+  escrowEd25519Instruction,
+  escrowMessage,
+  type EscrowLabel,
+  type EscrowMessageForm,
+} from "../../bindings/typescript/escrow-encoding/src/signed-text";
 import * as anchor from "@coral-xyz/anchor";
 import { Program, Wallet } from "@coral-xyz/anchor";
 import {
@@ -16,6 +22,7 @@ import {
   createInitializeTransferFeeConfigInstruction,
   createInitializeTransferHookInstruction,
   createInitializePermanentDelegateInstruction,
+  createInitializeNonTransferableMintInstruction,
   getOrCreateAssociatedTokenAccount as splGetOrCreateAssociatedTokenAccount,
   mintTo as splMintToV2,
 } from "@solana/spl-token";
@@ -28,14 +35,19 @@ import {
   SystemProgram,
   Connection,
   Transaction,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+  AddressLookupTableProgram,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
-import { randomBytes, randomInt } from "crypto";
+import { createHash, randomBytes, randomInt } from "crypto";
 import { Escrow } from "../target/types/escrow";
 import { FulfillmentProxy } from "../target/types/fulfillment_proxy";
 import { MockTransferHook } from "../target/types/mock_transfer_hook";
 import { keccak } from "hash-wasm";
 import mockTransferHookIdl from "../target/idl/mock_transfer_hook.json";
+import predecessorProxyIdl from "../../bindings/typescript/escrow-encoding/idl-history/v4/fulfillment_proxy.json";
 
 // Re-export common utilities
 export {
@@ -62,6 +74,16 @@ export {
 /// Default non-zero offchain quote hash used across reserve/release/refund test flows.
 export const DEFAULT_QUOTE_HASH = Buffer.alloc(32, 1);
 export const ZERO_QUOTE_HASH = Buffer.alloc(32, 0);
+
+/// A quote hash unique to one deposit. The escrow consumes each (reserver, quote_hash) key once on
+/// reserve, and the suites reuse one reserver across many deposits, so each deposit takes its own
+/// quote hash. DEFAULT_QUOTE_HASH is the shared base.
+export function quoteHashFor(depositHash: Buffer | Uint8Array): Buffer {
+  return createHash("sha256")
+    .update(DEFAULT_QUOTE_HASH)
+    .update(depositHash)
+    .digest();
+}
 
 export const pauserKeypair = Keypair.generate();
 
@@ -225,6 +247,48 @@ export async function ensureProtocolInitialized(
  * Idempotent - safe to call multiple times.
  * Uses provider wallet as default_admin and `pauserKeypair` as pauser.
  */
+// The mock program stands in for the predecessor proxy, so a test can write its allowlist flag.
+export const TEST_PREDECESSOR_PROXY = new PublicKey(
+  "HekWAieNQ7T8xa1Wtq3tn3T8a7obiWusq6kXmWHLBmR1"
+);
+
+export const PREDECESSOR_CONFIG = PublicKey.findProgramAddressSync(
+  [Buffer.from("protocol_config")],
+  TEST_PREDECESSOR_PROXY
+)[0];
+
+// The frozen v4 IDL encodes the config, so these tests fail if the proxy reads another layout. The
+// fixed fields before the flag are nonzero, so reading them out of order fails to parse.
+export async function setPredecessorAllowlist(
+  enforced: boolean,
+  pendingAdmin = false
+): Promise<void> {
+  const data = await new anchor.BorshAccountsCoder(
+    predecessorProxyIdl as anchor.Idl
+  ).encode("ProtocolConfig", {
+    default_admin: new PublicKey(Buffer.alloc(32, 1)),
+    pauser: new PublicKey(Buffer.alloc(32, 2)),
+    paused: true,
+    default_admin_delay_seconds: 0x05060708,
+    pending_default_admin: pendingAdmin
+      ? new PublicKey(Buffer.alloc(32, 9))
+      : null,
+    pending_default_admin_accept_after_ts: pendingAdmin
+      ? new anchor.BN("0506070805060708", "hex")
+      : null,
+    enforce_settler_allowlist: enforced,
+    authorized_settlers: [new PublicKey(Buffer.alloc(32, 3))],
+  });
+  await new Program<MockTransferHook>(mockTransferHookIdl, provider).methods
+    .writePredecessorConfig(data)
+    .accountsPartial({
+      protocolConfig: PREDECESSOR_CONFIG,
+      payer: provider.wallet.publicKey,
+      systemProgram: SystemProgram.programId,
+    })
+    .rpc();
+}
+
 export async function ensureFulfillmentProxyInitialized(
   program: Program<FulfillmentProxy>,
   anchorProvider: anchor.AnchorProvider
@@ -250,7 +314,8 @@ export async function ensureFulfillmentProxyInitialized(
     .initializeProtocol(
       anchorProvider.wallet.publicKey, // default_admin
       pauserKeypair.publicKey, // pauser
-      0 // default_admin_delay_seconds
+      0, // default_admin_delay_seconds
+      TEST_PREDECESSOR_PROXY
     )
     .accountsPartial({
       authority: anchorProvider.wallet.publicKey,
@@ -280,7 +345,6 @@ export const ESCROW_DELEGATE_SEED = Buffer.from("escrow_delegate");
 export const DEPOSIT_SEED = Buffer.from("deposit");
 export const CONFIG_SEED = Buffer.from("config");
 export const REPLAY_SEED = Buffer.from("replay");
-export const FULFILLMENT_REPLAY_SEED = Buffer.from("replay");
 export const REPLAY_HORIZON_SECS = 128;
 // One replay time slice. It has to be at least twice the horizon, so a nonce's record outlives every
 // authorization that overlapped it (see REPLAY_SLICE_SHIFT in crates/replay).
@@ -449,39 +513,36 @@ export function createValidNonce(): anchor.BN {
   return new anchor.BN(nonceBuffer, "le");
 }
 
-export interface StrictFulfillReplayArgs {
-  nonce: anchor.BN;
+export interface StrictFulfillTimingArgs {
   issuedAt: anchor.BN;
   deadline: anchor.BN;
 }
 
 /**
- * Create strict_fulfill replay/timing arguments aligned with the instruction ABI.
+ * Create strict_fulfill_v2 timing arguments aligned with the instruction ABI. The instruction
+ * takes no nonce: a repeat is refused by the per-(quote_hash, settler) marker.
  * `issuedAt` defaults to 5 seconds in the past to reduce localnet timing flakiness.
  */
-export function createStrictFulfillReplayArgs(
+export function createStrictFulfillTimingArgs(
   options: {
-    nonce?: anchor.BN;
     issuedAt?: anchor.BN;
     ttlSecs?: number;
   } = {}
-): StrictFulfillReplayArgs {
-  const nonce = options.nonce ?? createValidNonce();
+): StrictFulfillTimingArgs {
   const issuedAt =
     options.issuedAt ?? new anchor.BN(Math.floor(Date.now() / 1000) - 5);
   const ttlSecs = options.ttlSecs ?? REPLAY_HORIZON_SECS;
   const deadline = new anchor.BN(issuedAt.toNumber() + ttlSecs);
 
-  return { nonce, issuedAt, deadline };
+  return { issuedAt, deadline };
 }
 
 /**
- * Build strict_fulfill method arguments in ABI order:
- * (payment_id, nonce, issued_at, amount, deadline)
+ * Build strict_fulfill_v2 method arguments in ABI order:
+ * (payment_id, issued_at, amount, deadline)
  */
 export type StrictFulfillArgs = [
   paymentId: number[],
-  nonce: anchor.BN,
   issuedAt: anchor.BN,
   amount: anchor.BN,
   deadline: anchor.BN
@@ -490,14 +551,13 @@ export type StrictFulfillArgs = [
 export function createStrictFulfillArgs(
   paymentId: Uint8Array | Buffer,
   amount: anchor.BN,
-  replayArgs: StrictFulfillReplayArgs = createStrictFulfillReplayArgs()
+  timingArgs: StrictFulfillTimingArgs = createStrictFulfillTimingArgs()
 ): StrictFulfillArgs {
   return [
     Array.from(paymentId),
-    replayArgs.nonce,
-    replayArgs.issuedAt,
+    timingArgs.issuedAt,
     amount,
-    replayArgs.deadline,
+    timingArgs.deadline,
   ];
 }
 
@@ -589,14 +649,132 @@ export async function createDelegate(
   return delegate;
 }
 
-export function createEd25519Instruction(
+/** Ed25519 verification instruction over `message` exactly as given. */
+export function rawSigIx(
   signer: Keypair,
-  message: Buffer
+  message: Buffer | Uint8Array
 ): anchor.web3.TransactionInstruction {
   return anchor.web3.Ed25519Program.createInstructionWithPrivateKey({
     privateKey: signer.secretKey,
-    message,
+    message: Buffer.from(message),
   });
+}
+
+/** Signs `escrowMessage(form, ...)` and wraps it with the shared builder. */
+export function formSigIx(
+  signer: Keypair,
+  label: EscrowLabel,
+  hash: Buffer,
+  form: EscrowMessageForm
+): anchor.web3.TransactionInstruction {
+  const pk = signer.publicKey.toBytes();
+  const message = escrowMessage(form, label, hash, pk);
+  // web3.js signs; its instruction keeps the signature at offset 48.
+  const signed = rawSigIx(signer, message);
+  const signature = Uint8Array.from(signed.data.subarray(48, 112));
+  return new anchor.web3.TransactionInstruction({
+    programId: anchor.web3.Ed25519Program.programId,
+    keys: [],
+    data: Buffer.from(escrowEd25519Instruction(form, pk, message, signature)),
+  });
+}
+
+export const DEPOSIT_LABEL = "atum deposit v1";
+export const RESERVE_LABEL = "atum reserve v1";
+export const RELEASE_LABEL = "atum release v1";
+export const REFUND_LABEL = "atum refund v1";
+
+/** The escrow signed text `<label> <base64url-nopad(hash)>`. */
+export function escrowSignedText(
+  label: string,
+  hash: Buffer | Uint8Array
+): Buffer {
+  if (hash.length !== 32) throw new Error("escrow hash must be 32 bytes");
+  return Buffer.from(`${label} ${Buffer.from(hash).toString("base64url")}`);
+}
+
+export function depositSigIx(signer: Keypair, hash: Buffer | Uint8Array) {
+  return rawSigIx(signer, escrowSignedText(DEPOSIT_LABEL, hash));
+}
+
+export function reserveSigIx(signer: Keypair, hash: Buffer | Uint8Array) {
+  return rawSigIx(signer, escrowSignedText(RESERVE_LABEL, hash));
+}
+
+export function releaseSigIx(signer: Keypair, hash: Buffer | Uint8Array) {
+  return rawSigIx(signer, escrowSignedText(RELEASE_LABEL, hash));
+}
+
+export function refundSigIx(signer: Keypair, hash: Buffer | Uint8Array) {
+  return rawSigIx(signer, escrowSignedText(REFUND_LABEL, hash));
+}
+
+/**
+ * Sends instructions as a v0 transaction through a fresh address lookup table, the way the
+ * settler ships transactions that outgrow the 1232-byte legacy limit. Every account that is
+ * neither a signer nor an invoked program goes in the table. Throws on failure like .rpc().
+ */
+export async function sendV0WithLookupTable(
+  instructions: TransactionInstruction[],
+  signers: Keypair[]
+): Promise<string> {
+  const connection = provider.connection;
+  const feePayer = provider.wallet.payer as Keypair;
+  const programIds = new Set(instructions.map((ix) => ix.programId.toBase58()));
+  const lookupKeys = new Map<string, PublicKey>();
+  for (const ix of instructions) {
+    for (const meta of ix.keys) {
+      const key = meta.pubkey.toBase58();
+      if (!meta.isSigner && !programIds.has(key))
+        lookupKeys.set(key, meta.pubkey);
+    }
+  }
+
+  const [createIx, lookupTable] = AddressLookupTableProgram.createLookupTable({
+    authority: feePayer.publicKey,
+    payer: feePayer.publicKey,
+    recentSlot: await connection.getSlot("finalized"),
+  });
+  const extendIx = AddressLookupTableProgram.extendLookupTable({
+    payer: feePayer.publicKey,
+    authority: feePayer.publicKey,
+    lookupTable,
+    addresses: [...lookupKeys.values()],
+  });
+  await sendAndConfirmTransaction(
+    connection,
+    new Transaction().add(createIx, extendIx),
+    [feePayer],
+    { commitment: "confirmed" }
+  );
+
+  // Addresses added by extend are usable only from the next slot on.
+  const extendedAt = await connection.getSlot("confirmed");
+  while ((await connection.getSlot("confirmed")) <= extendedAt) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const table = (await connection.getAddressLookupTable(lookupTable)).value;
+  if (!table) throw new Error("address lookup table not found");
+
+  const blockhash = await connection.getLatestBlockhash();
+  const message = new TransactionMessage({
+    payerKey: feePayer.publicKey,
+    recentBlockhash: blockhash.blockhash,
+    instructions,
+  }).compileToV0Message([table]);
+  const tx = new VersionedTransaction(message);
+  tx.sign([feePayer, ...signers]);
+  const signature = await connection.sendTransaction(tx);
+  const result = await connection.confirmTransaction(
+    { signature, ...blockhash },
+    "confirmed"
+  );
+  if (result.value.err) {
+    throw new Error(
+      `transaction ${signature} failed: ${JSON.stringify(result.value.err)}`
+    );
+  }
+  return signature;
 }
 
 export async function generateFundedKeypair(
@@ -663,7 +841,7 @@ export async function setupMintAndFund(
 
     // Allowlist the mint with zero fees
     await escrowProgram.methods
-      .allowMint()
+      .allowMint(PublicKey.default)
       .accountsPartial({
         tokenConfigAuthority: provider.wallet.publicKey,
         protocolConfig,
@@ -718,14 +896,14 @@ export interface EscrowMessageOptions {
  * The destination every deposit test commits to (CORE-2120).
  *
  * The ratified canonical form, `<CAIP-19 asset>@<account>`, lowercase throughout for an eip155
- * namespace. 103 bytes, comfortably inside MAX_DESTINATION_LEN and the ~152-byte legacy-transaction
- * ceiling, so these tests exercise the realistic shape rather than a degenerate short string.
+ * namespace. 103 bytes, comfortably inside the 256-byte limit the bindings enforce.
  */
 export const TEST_DESTINATION =
   "eip155:8453/erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913@0xc0ffee254729296a45a3885639ac7e10f9d54979";
 
 /**
- * keccak256 of a destination string, as the 32 bytes that enter the deposit preimage.
+ * keccak256 of a destination string: the deposit instruction's `destination_hash` argument and the
+ * 32 bytes that enter the deposit preimage.
  *
  * The deposit hash commits to keccak256(destination), NOT the string: keccak concatenates without
  * length prefixes, so injectivity depends on every hashed field being fixed-width. Tests must feed this,
@@ -812,21 +990,6 @@ export async function getOrCreateAssociatedTokenAccount(
     await sendAndConfirmTransaction(provider.connection, tx, [payer]);
   }
   return ata;
-}
-
-/**
- * Derive the replay bucket PDA for a fulfillment settler and nonce.
- * Seed layout mirrors on-chain: ["replay", settler, nonce[4..8]].
- */
-export function deriveFulfillmentReplayBucket(
-  nonce: NonceLike,
-  settler: PublicKey
-): [PublicKey, number] {
-  const bucketSelector = deriveReplayBucketSelectorFromNonce(nonce);
-  return PublicKey.findProgramAddressSync(
-    [FULFILLMENT_REPLAY_SEED, settler.toBuffer(), bucketSelector],
-    fulfillmentProgram.programId
-  );
 }
 
 /**
@@ -1010,6 +1173,7 @@ export async function setupToken2022MintAndFund(
       maxFee: bigint;
     };
     permanentDelegate?: PublicKey;
+    nonTransferable?: boolean;
   } = {}
 ): Promise<{
   mint: PublicKey;
@@ -1026,6 +1190,9 @@ export async function setupToken2022MintAndFund(
   }
   if (options.permanentDelegate) {
     extensions.push(ExtensionType.PermanentDelegate);
+  }
+  if (options.nonTransferable) {
+    extensions.push(ExtensionType.NonTransferable);
   }
 
   const mintLen = getMintLen(extensions);
@@ -1066,6 +1233,15 @@ export async function setupToken2022MintAndFund(
       createInitializePermanentDelegateInstruction(
         mintKeypair.publicKey,
         options.permanentDelegate,
+        TOKEN_2022_PROGRAM_ID
+      )
+    );
+  }
+
+  if (options.nonTransferable) {
+    tx.add(
+      createInitializeNonTransferableMintInstruction(
+        mintKeypair.publicKey,
         TOKEN_2022_PROGRAM_ID
       )
     );
@@ -1121,7 +1297,7 @@ export async function setupToken2022MintAndFund(
     );
 
     await program.methods
-      .allowMint()
+      .allowMint(options.permanentDelegate ?? PublicKey.default)
       .accountsPartial({
         tokenConfigAuthority: anchorProvider.wallet.publicKey,
         protocolConfig,
@@ -1160,6 +1336,10 @@ export async function setupTransferHookMint(
     decimals?: number;
     skipAllowlist?: boolean;
     initialMintAmount?: bigint;
+    /** Names this key in the hook's extra-account list as a signing, writable account. */
+    hookSigner?: PublicKey;
+    /** Adds a PermanentDelegate extension naming this key, pinned when the mint is allowlisted. */
+    permanentDelegate?: PublicKey;
   } = {}
 ): Promise<{
   mint: PublicKey;
@@ -1173,6 +1353,9 @@ export async function setupTransferHookMint(
 
   // Calculate space needed for TransferHook extension
   const extensions: ExtensionType[] = [ExtensionType.TransferHook];
+  if (options.permanentDelegate) {
+    extensions.push(ExtensionType.PermanentDelegate);
+  }
   const mintLen = getMintLen(extensions);
   const lamports =
     await anchorProvider.connection.getMinimumBalanceForRentExemption(mintLen);
@@ -1200,6 +1383,15 @@ export async function setupTransferHookMint(
       TOKEN_2022_PROGRAM_ID
     )
   );
+  if (options.permanentDelegate) {
+    tx.add(
+      createInitializePermanentDelegateInstruction(
+        mintKeypair.publicKey,
+        options.permanentDelegate,
+        TOKEN_2022_PROGRAM_ID
+      )
+    );
+  }
 
   // 3. Initialize mint
   tx.add(
@@ -1252,8 +1444,12 @@ export async function setupTransferHookMint(
     anchorProvider
   );
 
-  await mockTransferHookProgram.methods
-    .initializeExtraAccountMetaList()
+  await (options.hookSigner
+    ? mockTransferHookProgram.methods.initializeExtraAccountMetaListWithSigner(
+        options.hookSigner
+      )
+    : mockTransferHookProgram.methods.initializeExtraAccountMetaList()
+  )
     .accountsPartial({
       extraAccountMetaList,
       mint: mintKeypair.publicKey,
@@ -1275,7 +1471,7 @@ export async function setupTransferHookMint(
     );
 
     await program.methods
-      .allowMint()
+      .allowMint(options.permanentDelegate ?? PublicKey.default)
       .accountsPartial({
         tokenConfigAuthority: anchorProvider.wallet.publicKey,
         protocolConfig,
@@ -1296,7 +1492,8 @@ export async function setupTransferHookMint(
 }
 
 export function buildTransferHookRemainingAccounts(
-  extraAccountMetaList: PublicKey
+  extraAccountMetaList: PublicKey,
+  extraAccounts: PublicKey[] = []
 ): AccountMeta[] {
   return [
     {
@@ -1309,6 +1506,11 @@ export function buildTransferHookRemainingAccounts(
       isSigner: false,
       isWritable: false,
     },
+    ...extraAccounts.map((pubkey) => ({
+      pubkey,
+      isSigner: false,
+      isWritable: true,
+    })),
   ];
 }
 
@@ -1319,8 +1521,8 @@ export function buildTransferHookRemainingAccounts(
  *
  * WHY THIS IS NOT OPTIONAL. Solana's default is 200k compute units per instruction, and a v4
  * deposit no longer fits inside it once the transaction also carries token/ATA setup: that setup
- * consumes ~42k, leaving the escrow ~203k, and it exceeds that. CORE-2120 added a keccak over the
- * destination and grew `DepositInfo` 249 -> 313 bytes, eroding what margin remained.
+ * consumes ~42k, leaving the escrow ~203k, and it exceeds that. Adding `destination_hash` grew
+ * `DepositInfo` 249 -> 313 bytes, eroding what margin remained.
  *
  * WHY IT PRESENTS AS FLAKINESS. Whether a given run tips over depends on incidental work — most of
  * all whether an ATA has to be created — so the same test can pass and fail across runs with no

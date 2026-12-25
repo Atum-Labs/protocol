@@ -1,6 +1,6 @@
 {
   "name": "@atum-labs/payment-gateway-client",
-  "version": "6.0.0",
+  "version": "8.0.0",
   "description": "TypeScript client for Atum Payment Gateway API",
   "author": "Atum Labs, Inc.",
   "homepage": "https://github.com/Atum-Labs/protocol/tree/main/schemas/apis/payment-gateway/v1/bindings/typescript/client#readme",
@@ -77,9 +77,10 @@
     "jsonld": "8.3.3",
     "rdf-canonize": "3.4.0",
     "tweetnacl": "^1.0.3",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@atum-labs/award-hash": "workspace:*",
     "@atum-labs/chain-address": "workspace:*",
     "@atum-labs/evm-escrow-encoding": "workspace:*",
     "@atum-labs/km-core": "workspace:*",

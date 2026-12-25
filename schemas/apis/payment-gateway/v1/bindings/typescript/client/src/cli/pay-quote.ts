@@ -4,6 +4,7 @@
  * runs in-process under test.
  */
 
+import { depositsAsOriginator } from '@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript/eip3009';
 import type { PaymentGatewayClient } from '../index';
 import type {
   AwardedQuote,
@@ -23,15 +24,19 @@ import { promptPrivateKey } from './prompt-private-key';
 import { loadTurnkeyConfigFromEnv } from './turnkey-env';
 import { verifyFulfillmentQuote } from '../quote-verify';
 import {
+  awardDeadlineOf,
   awardOf,
   describeDelivery,
   describePayment,
   formatQuoteTable,
+  isAwarded,
   shortAccount,
   sortQuotes,
 } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
+import { gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
+import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
 import type { TokenInfos } from './token-amount';
 
 /** How the depositor signs and how long to follow the payment: the same options as send-payment. */
@@ -48,6 +53,8 @@ export interface PayOptions {
   /** Where the payment JSON goes for a script. Defaults to stdout. */
   writeOut?: (line: string) => void;
   now?: () => number;
+  /** The originator's credentials the award presents, signed with the raw key. */
+  identity?: CliIdentity;
 }
 
 export interface PayQuoteParams extends PayOptions {
@@ -196,14 +203,21 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     if (provider !== 'raw' && provider !== 'turnkey') {
       throw new Error(`Unknown --provider '${provider}' (expected 'raw' or 'turnkey')`);
     }
-    const { chainId } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
+    const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
     const depositor = quoteRequest.source.account;
     assertSelfSelected(quoteRequest);
+    if (params.identity) assertCliCanSignIdentity(namespace, provider);
     // Every check that needs no key runs before the person is asked for one.
-    const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
-    if (problem !== undefined) {
-      throw new Error(`quote ${quote.quote_id} cannot be awarded: ${problem}`);
-    }
+    const assertAwardable = async () => {
+      const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
+      if (problem === undefined) return;
+      const expired = !isAwarded(quote) && awardDeadlineOf(quote) <= now();
+      throw new Error(
+        `quote ${quote.quote_id} cannot be awarded: ${problem}` +
+          (expired ? `. ${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
+      );
+    };
+    await assertAwardable();
 
     if (params.confirm) {
       const answer = await terminal.ask(
@@ -216,6 +230,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     }
 
     let depositorSigner: SenderSigner;
+    let privateKey: string | undefined;
     if (provider === 'turnkey') {
       depositorSigner = createSenderSigner(chainId, {
         provider: 'turnkey',
@@ -226,12 +241,22 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       // `||` not `??`: an empty PRIVATE_KEY="" should still prompt.
       const readKey =
         params.readPrivateKey ?? (async () => process.env.PRIVATE_KEY || promptPrivateKey());
+      privateKey = await readKey();
       depositorSigner = createSenderSigner(chainId, {
         provider: 'raw',
-        privateKey: await readKey(),
+        privateKey,
         pinnedAddress: depositor,
       });
     }
+    const originator =
+      params.identity && privateKey !== undefined
+        ? cliAwardOriginator(chainId, namespace, depositor, privateKey, params.identity)
+        : undefined;
+    // Here rather than only inside awardQuote, so a credential it cannot present is reported as
+    // nothing sent.
+    await originator?.check();
+    // The quote can expire while the person confirms or types the key.
+    await assertAwardable();
 
     sent = true;
     const result = await client.awardQuote({
@@ -240,6 +265,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       quoteRequest,
       quote,
       depositorSigner,
+      originator,
       solanaRpcUrl: params.solanaRpcUrl || process.env.SOLANA_RPC_URL,
       now: params.now,
     });
@@ -277,11 +303,12 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       writeErr: (line) => terminal.write(line),
     });
   } catch (error) {
-    printCliError(error, terminal);
-    if (getErrorResponse(error)?.code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
+    printCliError(error, terminal, gatewayLine(client));
+    const code = getErrorResponse(error)?.code;
+    if (code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
       // Retrying cannot help: the quote request is spent.
       terminal.write(await alreadyAwardedAdvice(client, quoteRequestId));
-    } else if (sent) {
+    } else if (sent && code !== 'QUOTES_EXPIRED') {
       const flag =
         requestId === defaultAwardRequestId(quote.quote_id) ? '' : ` --request-id ${requestId}`;
       const command = params.retryCommand ?? `award-quote ${quoteRequestId} ${quote.quote_id}`;
@@ -289,6 +316,20 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     }
     return EXIT_ERROR;
   }
+}
+
+/** The next step once a quote has expired. A direct deposit may already be in the escrow. */
+export function expiredAdvice(
+  quoteRequestId: string,
+  quoteRequest: CreateQuoteRequest | undefined,
+): string {
+  if (!depositsAsOriginator(quoteRequest?.executor)) return 'Open a new quote request.';
+  return (
+    `If you funded the deposit, do not fund again. Run \`quote-status ${quoteRequestId}\`: if no ` +
+    'quote was awarded, award another open quote with the source_amount you funded, if the quote ' +
+    "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
+    'refundUnreserved. A new quote request needs a new deposit_nonce.'
+  );
 }
 
 export function alreadyAwardedMessage(
@@ -406,8 +447,34 @@ export async function offerQuotes(
   const quoteRequestId = response.quote_request_id;
   const now = params.now ?? Date.now;
   const quotes = 'quotes' in response ? response.quotes : undefined;
+  // Only a re-sent request_id answers `awarded` or `expired`: the earlier batch's state now.
+  if (response.status === 'awarded') {
+    const award = await params.client.quoteRequests
+      .getQuoteRequestStatus({ quoteRequestId })
+      .then(awardOf, () => undefined);
+    if (award) {
+      terminal.write(
+        `Quote request ${quoteRequestId} is already awarded, to payment ${award.paymentId}. See it with:`,
+      );
+      terminal.write(`  payment-status ${award.paymentId}`);
+    } else {
+      terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
+      terminal.write(`  quote-status ${quoteRequestId}`);
+    }
+    return 0;
+  }
+  if (response.status === 'expired') {
+    terminal.write(
+      `Every quote of ${quoteRequestId} has expired. Open a new quote request with a new --request-id.`,
+    );
+    return 0;
+  }
   if (response.status === 'collecting' || quotes === undefined) {
-    terminal.write(`Still collecting quotes (${quoteRequestId}). List them with:`);
+    terminal.write(
+      response.status === 'collecting'
+        ? `Still collecting quotes (${quoteRequestId}). List them with:`
+        : `Collection is over for ${quoteRequestId}. List the quotes with:`,
+    );
     terminal.write(`  quote-status ${quoteRequestId}`);
     return 0;
   }
@@ -420,7 +487,13 @@ export async function offerQuotes(
     }
     const declined = ('decline_summary' in response ? response.decline_summary : undefined) ?? [];
     const reasons = declined.length
-      ? ` Declined: ${declined.map((d) => `${d.reason} (${d.count})`).join(', ')}.`
+      ? ` Declined: ${declined
+          .map((d) =>
+            d.min_source_amount
+              ? `${d.reason} (${d.count}, needs at least ${d.min_source_amount} source units)`
+              : `${d.reason} (${d.count})`,
+          )
+          .join(', ')}.`
       : '';
     const cap = quoteRequest.max_source_amount ? ', or raise --max-source-amount' : '';
     terminal.write(`No quotes for ${quoteRequestId}.${reasons} Try again${cap}.`);

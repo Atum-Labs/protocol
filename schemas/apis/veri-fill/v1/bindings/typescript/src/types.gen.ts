@@ -333,7 +333,7 @@ export type error = 'INVALID_REQUEST' | 'UNSUPPORTED_CHAIN' | 'INVALID_AMOUNT' |
  * 130-character signature.
  *
  * The mapping is a closed bijection on the `chain_id` namespace - `eip155` to
- * `eip712-secp256k1`, `tron` to `tip191-secp256k1`, `solana` to `ed25519-raw` - and
+ * `eip712-secp256k1`, `tron` to `tip712-secp256k1`, `solana` to `ed25519-raw` - and
  * a consumer MUST reject a verdict whose scheme does not match its namespace.
  *
  * `eip712-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over the EIP-712
@@ -355,10 +355,22 @@ export type error = 'INVALID_REQUEST' | 'UNSUPPORTED_CHAIN' | 'INVALID_AMOUNT' |
  * validate the verdict against every member's pattern and the outcome rule before
  * signing.
  *
- * `tip191-secp256k1`: 65 bytes, `r || s || v`. Recover the signer over
- * `keccak256("\x19TRON Signed Message:\n" || decimal(byteLength(preimage)) ||
- * preimage)`. Note the length is in BYTES; the preimage is all-ASCII so a
- * code-unit length coincides, but only because every member's pattern is ASCII.
+ * `tip712-secp256k1`: 65 bytes, `r || s || v`. TIP-712, which is byte-identical to
+ * `eip712-secp256k1` - same domain type, name, version, primary types and digest - with
+ * two differences. The domain chainId is the Tron cluster's TVM `block.chainid` from this
+ * table, and a cluster not in it MUST be rejected:
+ *
+ * * `tron:mainnet`: 728126428
+ * * `tron:shasta`: 2494104990
+ *
+ * An `address` member (`fulfiller`, `escrowAddress`) is spelled on the wire as a
+ * base58check `T` address and encoded as the 20 account bytes that follow its 0x41
+ * version byte, decoded as described below for the served address. In the typed data
+ * handed to a signer it is spelled as the lowercase 0x-prefixed hex of those 20 bytes.
+ * A consumer MUST reject the Tron zero address `T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb` in
+ * either member, which an empty member already encodes. The `chainId` string member
+ * carries the whole CAIP-2 `chain_id`, so a `tron:*` verdict and an `eip155:*` verdict
+ * under the same numeric chainId never share a digest.
  *
  * `ed25519-raw`: 64 bytes, verified over the preimage BYTES with no hashing step.
  *
@@ -389,7 +401,7 @@ export type error = 'INVALID_REQUEST' | 'UNSUPPORTED_CHAIN' | 'INVALID_AMOUNT' |
  * into a second distinct signature over the same verdict.
  *
  * Domain separation for `ed25519-raw` rests entirely on the preimage's first line,
- * because unlike the two secp256k1 schemes it adds no prefix or typed-data domain of
+ * because unlike the two secp256k1 schemes it adds no typed-data domain of
  * its own. That is sufficient against any payload that cannot begin with those bytes,
  * and a key this service holds for a chain also signs escrow witnesses for that chain
  * when it is the source. A signer MUST therefore never raw-sign a
@@ -397,7 +409,7 @@ export type error = 'INVALID_REQUEST' | 'UNSUPPORTED_CHAIN' | 'INVALID_AMOUNT' |
  * LF for any purpose other than an attestation of that kind.
  *
  */
-export type VerdictSignatureScheme = 'eip712-secp256k1' | 'tip191-secp256k1' | 'ed25519-raw';
+export type VerdictSignatureScheme = 'eip712-secp256k1' | 'tip712-secp256k1' | 'ed25519-raw';
 
 /**
  * A signed attestation of what this service observed about a payment's escrow deposit
@@ -440,11 +452,14 @@ export type VerdictSignatureScheme = 'eip712-secp256k1' | 'tip191-secp256k1' | '
  * CAIP-2 `chain_id` string and `blockNumber` the decimal `block_number`. An empty
  * `transaction_hash` is encoded as the zero bytes32. That is unambiguous because the
  * member is populated exactly when `outcome` is `held`, and a producer never spells
- * the zero value explicitly. A consumer MUST reject an eip155 verdict whose
+ * the zero value explicitly. A consumer MUST reject an eip155 or tron verdict whose
  * `transaction_hash` spells the zero hash, since it signs the same digest as an empty
  * one.
  *
- * On `tron:*` and `solana:*` it is a preimage on the same framing as
+ * On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+ * on `VerdictSignatureScheme`.
+ *
+ * On `solana:*` it is a preimage on the same framing as
  * `FulfillmentVerdict`: UTF-8, one LF (0x0A) terminating every line including the last,
  * no 0x0D, `<n>` the length in bytes of the value that follows in base-10 with no
  * leading zeros, and `<n>:` present even when the value is empty. See that object for
@@ -829,12 +844,15 @@ export type outcome = 'held' | 'not_held' | 'undetermined';
  * `transaction_hash` is encoded as the zero bytes32 and an empty `fulfiller` as the
  * zero address. That is unambiguous because both members are populated exactly when
  * `outcome` is `delivered`, and a producer never spells a zero value explicitly. A
- * consumer MUST reject an eip155 verdict whose `transaction_hash` or `fulfiller`
+ * consumer MUST reject an eip155 or tron verdict whose `transaction_hash` or `fulfiller`
  * spells the zero value, since it signs the same digest as an empty one. The primary
  * type names the attestation kind, so typed data for one kind never hashes to the
  * digest of another.
  *
- * On `tron:*` and `solana:*` it is a preimage. The preimage is UTF-8 and consists of
+ * On `tron:*` (`tip712-secp256k1`) it is the same typed data under the TIP-712 rule given
+ * on `VerdictSignatureScheme`.
+ *
+ * On `solana:*` it is a preimage. The preimage is UTF-8 and consists of
  * exactly TEN lines, each terminated by one LF (0x0A) including the tenth, so it
  * contains exactly ten 0x0A bytes and its final byte is 0x0A. 0x0D is never emitted.
  * The order is fixed and no other line may appear:
@@ -913,7 +931,7 @@ export type outcome = 'held' | 'not_held' | 'undetermined';
  * read. Without this step a verdict issued by one deployment verifies as a verdict
  * from another whenever they derive from a shared signing backend.
  * 6. Derive what was signed from the members of THIS object: the typed data for
- * `eip712-secp256k1`, the preimage for the other schemes.
+ * `eip712-secp256k1` and `tip712-secp256k1`, the preimage for `ed25519-raw`.
  * 7. key = GET /v1/public-keys/{chain_id} -> PublicKeyResponse.address, asked of the
  * fulfillment verifier endpoint the payment names.
  * 8. Verify per `signature_scheme`, and treat an unrecognised scheme as a rejection
@@ -1992,147 +2010,6 @@ export type ChainFinalityConfig = {
  */
 export type commitment = 'confirmed' | 'finalized';
 
-/**
- * One depositor signature to check: the payment's source chain and account, and
- * `signed_messages[0]` of its `sender_auth`, the message Permit2 checks. The Permit2 the
- * contract path calls from is not a member: it comes from this service's configuration,
- * never from the caller.
- *
- */
-export type SignatureValidityRequest = {
-    /**
-     * The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-     * `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-     * answered with `unsupported_chain`.
-     *
-     */
-    chain_id: string;
-    /**
-     * The depositor, the permit owner Permit2 checks the signature for: the payment's
-     * `source.account`. EVM hex on `eip155:*`, and on `tron:*` base58check or hex, with or
-     * without the 0x41 prefix byte.
-     *
-     */
-    account: string;
-    /**
-     * The 32-byte digest the depositor signed, `signed_messages[0].message`.
-     */
-    digest: string;
-    /**
-     * `signed_messages[0].signature`, passed to `isValidSignature` exactly as sent. A
-     * contract account's signature is opaque: a multi-owner Safe's is 65 bytes per owner,
-     * and one approved on chain is empty (`0x`). At most 65536 characters, the `0x`
-     * included, which is 32767 bytes; a longer one is answered `malformed`.
-     *
-     */
-    signature: string;
-};
-
-/**
- * One reserve signature to check: the reserver, the reserve digest it signed, the
- * signature, and the escrow that will verify it at deposit.
- *
- */
-export type ReserveSignatureValidityRequest = {
-    /**
-     * The source chain, using CAIP-2 format: `eip155:<decimal chain id>` or
-     * `tron:<cluster>`. Any other namespace, or a chain this instance does not serve, is
-     * answered with `unsupported_chain`.
-     *
-     */
-    chain_id: string;
-    /**
-     * The reserver the deposit authorization names, whose signature the escrow checks. EVM
-     * hex on `eip155:*`, and on `tron:*` base58check or hex, with or without the 0x41
-     * prefix byte.
-     *
-     */
-    account: string;
-    /**
-     * The 32-byte reserve digest the reserver signed, `reserve_auth.message`.
-     */
-    digest: string;
-    /**
-     * `reserve_auth.signature`, passed to `isValidSignature` exactly as sent. At most
-     * 65536 characters, the `0x` included; a longer one is answered `malformed`.
-     *
-     */
-    signature: string;
-    /**
-     * The escrow the reserve digest is bound to (its EIP-712 or TIP-712
-     * `verifyingContract`), in any address spelling the chain accepts. It selects one of the
-     * escrows this service is configured with for `chain_id`: any other address is answered
-     * with `unsupported_chain`, and a value that is not an address with `malformed`.
-     *
-     */
-    escrow: string;
-};
-
-/**
- * The verdict on one signature: a depositor signature (`POST /v1/signature-validity`) or a
- * reserve signature (`POST /v1/reserve-signature-validity`).
- *
- */
-export type SignatureValidityResponse = {
-    /**
-     * True exactly when `reason` is `verified`.
-     */
-    valid: boolean;
-    path: SignatureValidityPath;
-    reason: SignatureValidityReason;
-    /**
-     * Height of the block of the last chain read the verdict used, as a base-10 string:
-     * the `isValidSignature` call when one was made, otherwise the code read. The two
-     * reads are separate and each is at the latest block, so the code read can be earlier.
-     * Absent when the chain was not read (the signature recovers to the account,
-     * `unsupported_chain`, `malformed`) and when the reader could not report the block. It
-     * records what the answer is about, and is not a promise that the answer still holds.
-     *
-     * A STRING, not a JSON number, for the same reason as `FulfillmentVerdict.block_number`.
-     *
-     */
-    block_number?: string;
-};
-
-/**
- * The branch the verdict was reached on, in the verifying contract's rule: Permit2 for a
- * depositor signature, the escrow for a reserve signature. `eoa`: the signer is recovered
- * from the signature. `contract`: the account has code, and the verifying contract asks
- * its `isValidSignature`. `none`: no branch was reached, because the request could not be
- * evaluated or the account's code could not be read.
- *
- */
-export type SignatureValidityPath = 'eoa' | 'contract' | 'none';
-
-/**
- * Why the signature is, or is not, valid. Only `verified` is valid. The verifying contract
- * is Permit2 for a depositor signature and the escrow for a reserve signature.
- *
- * `verified`: the signature recovers to the account, or the account's `isValidSignature`
- * returned the magic value when called from the verifying contract.
- * `signer_mismatch`: the account has no code, and the signature does not recover to it with
- * the verifying contract's spelling. The verifying contract would refuse it.
- * `contract_signature_rejected`: the account has code, and `isValidSignature` reverted or
- * returned anything but the magic value. The verifying contract would refuse it.
- * `signature_unverifiable`: a chain read the rule needs failed. Nothing is known about the
- * signature.
- * `unsupported_chain`: `chain_id` is not an `eip155` or `tron` chain this instance serves,
- * no Permit2 is configured for it, or a reserve check names an escrow it is not configured
- * with.
- * `malformed`: a member cannot be read as its type, or `signature` is longer than its
- * `maxLength`.
- *
- * A consumer MUST refuse on `signer_mismatch`, `contract_signature_rejected` and
- * `malformed`. The verifying contract refuses the first two. A `malformed` value breaks the
- * spelling the signed message requires or the route's length bound, and is chosen by the
- * submitter alone, so admitting it would let a submitter skip this check by respelling or
- * padding a signature. `signature_unverifiable`, `unsupported_chain`, and any value this
- * enum does not list are not refusals, so a consumer built against this set degrades safely
- * if it grows.
- *
- */
-export type SignatureValidityReason = 'verified' | 'signer_mismatch' | 'contract_signature_rejected' | 'signature_unverifiable' | 'unsupported_chain' | 'malformed';
-
 export type VerifyFulfillmentData = {
     requestBody: VerifyFulfillmentRequest;
 };
@@ -2160,18 +2037,6 @@ export type GetFinalityConfigResponse = FinalityConfigResponse;
 
 export type GetEscrowsResponse = EscrowsResponse;
 
-export type CheckSignatureValidityData = {
-    requestBody: SignatureValidityRequest;
-};
-
-export type CheckSignatureValidityResponse = SignatureValidityResponse;
-
-export type CheckReserveSignatureValidityData = {
-    requestBody: ReserveSignatureValidityRequest;
-};
-
-export type CheckReserveSignatureValidityResponse = SignatureValidityResponse;
-
 export type GetHealthResponse = HealthResponse;
 
 export type $OpenApiTs = {
@@ -2191,6 +2056,20 @@ export type $OpenApiTs = {
                  * `VERDICT_ALREADY_FINAL`: veri-fill already signed this payment's refund, and a signed verdict is final, so no release will be signed for it. Terminal, with `retry_classification: ALREADY_DONE`. It is returned only while the escrow still holds the deposit, so the refund has not landed; it may or may not have been submitted.
                  */
                 409: ErrorResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is never a verdict and never terminal: nothing was signed and nothing was
+                 * refused, so a caller MUST NOT read it as a final answer for the payment.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
                 /**
                  * Internal server error
                  */
@@ -2214,6 +2093,20 @@ export type $OpenApiTs = {
                  * Bad request - invalid parameters
                  */
                 400: ErrorResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * It is never a verdict and never terminal: nothing was signed and nothing was
+                 * refused, so a caller MUST NOT read it as a final answer for the payment.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
                 /**
                  * Internal server error
                  */
@@ -2242,6 +2135,17 @@ export type $OpenApiTs = {
                  */
                 404: ErrorResponse;
                 /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
+                /**
                  * Signing-backend failure while deriving the address
                  */
                 500: ErrorResponse;
@@ -2255,6 +2159,17 @@ export type $OpenApiTs = {
                  * Resolved addresses
                  */
                 200: PublicKeysResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
             };
         };
     };
@@ -2265,6 +2180,17 @@ export type $OpenApiTs = {
                  * Per-chain finality configuration
                  */
                 200: FinalityConfigResponse;
+                /**
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
+                 */
+                429: ErrorResponse;
             };
         };
     };
@@ -2275,60 +2201,17 @@ export type $OpenApiTs = {
                  * Per-chain escrow contracts
                  */
                 200: EscrowsResponse;
-            };
-        };
-    };
-    '/v1/signature-validity': {
-        post: {
-            req: CheckSignatureValidityData;
-            res: {
                 /**
-                 * The verdict, including `signature_unverifiable` when a chain read failed. A member that is present but cannot be read as its type, or a `signature` longer than its `maxLength`, is answered here with `malformed`, so every judgement of the values comes from one rule set.
+                 * `RATE_LIMIT_EXCEEDED`. Too many requests on this route, from this caller or from
+                 * all callers together. The request was not served and no chain was read. Wait for
+                 * `Retry-After`, then ask again.
+                 *
+                 * A 429 can also come from the network edge in front of this service, and that
+                 * response may carry no `ErrorResponse` body and no `Retry-After`. Treat every 429
+                 * the same way, whatever its body.
+                 *
                  */
-                200: SignatureValidityResponse;
-                /**
-                 * Bad request: the body is not a JSON object carrying the four members as strings.
-                 */
-                400: ErrorResponse;
-                /**
-                 * No ID token was presented, or it did not verify.
-                 */
-                401: ErrorResponse;
-                /**
-                 * The ID token verified but does not identify the payment gateway.
-                 */
-                403: ErrorResponse;
-                /**
-                 * Internal server error
-                 */
-                500: ErrorResponse;
-            };
-        };
-    };
-    '/v1/reserve-signature-validity': {
-        post: {
-            req: CheckReserveSignatureValidityData;
-            res: {
-                /**
-                 * The verdict, including `signature_unverifiable` when a chain read failed and `unsupported_chain` when `escrow` is not one this service is configured with. A member that is present but cannot be read as its type, or a `signature` longer than its `maxLength`, is answered here with `malformed`.
-                 */
-                200: SignatureValidityResponse;
-                /**
-                 * Bad request: the body is not a JSON object carrying the five members as strings.
-                 */
-                400: ErrorResponse;
-                /**
-                 * No ID token was presented, or it did not verify.
-                 */
-                401: ErrorResponse;
-                /**
-                 * The ID token verified but does not identify the payment gateway.
-                 */
-                403: ErrorResponse;
-                /**
-                 * Internal server error
-                 */
-                500: ErrorResponse;
+                429: ErrorResponse;
             };
         };
     };

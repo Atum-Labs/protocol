@@ -1,0 +1,337 @@
+{
+  "description": "Session presentations, payment requests and quote requests that payment-gateway-client signs for a Tron holder (secp256k1) and a Solana holder (ed25519). Each presentation must verify as its holder against the nonce and domain below, the Solana one also with its credential's secp256k1 suite context named at the credential's top level rather than on its proof; each request must recover its signer as that account on its source chain.",
+  "regenerate": "REGEN_VECTORS=1 pnpm --filter @atum-labs/payment-gateway-client exec jest src/holder-vectors.test.ts",
+  "created": "2026-04-01T00:00:00.000Z",
+  "nonce": {
+    "nonce": "client-holder-vectors-nonce",
+    "expected_domain": "did:web:auth.example",
+    "expires_in": 300
+  },
+  "session_presentations": [
+    {
+      "name": "tron session presentation",
+      "holder": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+      "presentation": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+          "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+        ],
+        "type": [
+          "VerifiablePresentation"
+        ],
+        "holder": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+        "verifiableCredential": [
+          {
+            "@context": [
+              "https://www.w3.org/2018/credentials/v1",
+              "https://schemas.atum.xyz/credentials/known-to-atum/v2"
+            ],
+            "id": "urn:uuid:00000000-0000-4000-8000-000000007e01",
+            "type": [
+              "VerifiableCredential",
+              "KnownToAtumVerifiableCredential"
+            ],
+            "issuer": "did:web:issuer.example",
+            "issuanceDate": "2026-04-01T00:00:00.000Z",
+            "credentialSubject": {
+              "id": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+              "role": "psp"
+            },
+            "proof": {
+              "type": "EcdsaSecp256k1RecoverySignature2020",
+              "created": "2026-04-01T00:00:00.000Z",
+              "verificationMethod": "did:web:issuer.example#issuer-key-1",
+              "proofPurpose": "assertionMethod"
+            }
+          }
+        ],
+        "proof": {
+          "type": "EcdsaSecp256k1RecoverySignature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn#blockchainAccountId",
+          "proofPurpose": "authentication",
+          "challenge": "client-holder-vectors-nonce",
+          "domain": "did:web:auth.example",
+          "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..oSKk9CXpXQJAHsbeVCgA6CPFQbiyehWNMHRIozBlvu1XIKNjXh4kSrKfavEVynVW6wvQ4SKXz7tgfG44EkDgBBw"
+        }
+      }
+    },
+    {
+      "name": "solana session presentation",
+      "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+      "presentation": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "type": [
+          "VerifiablePresentation"
+        ],
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+        "verifiableCredential": [
+          {
+            "@context": [
+              "https://www.w3.org/2018/credentials/v1",
+              "https://schemas.atum.xyz/credentials/known-to-atum/v2"
+            ],
+            "id": "urn:uuid:00000000-0000-4000-8000-00000000501a",
+            "type": [
+              "VerifiableCredential",
+              "KnownToAtumVerifiableCredential"
+            ],
+            "issuer": "did:web:issuer.example",
+            "issuanceDate": "2026-04-01T00:00:00.000Z",
+            "credentialSubject": {
+              "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+              "role": "psp"
+            },
+            "proof": {
+              "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+              "type": "EcdsaSecp256k1RecoverySignature2020",
+              "created": "2026-04-01T00:00:00.000Z",
+              "verificationMethod": "did:web:issuer.example#issuer-key-1",
+              "proofPurpose": "assertionMethod"
+            }
+          }
+        ],
+        "proof": {
+          "type": "Ed25519Signature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8#blockchainAccountId",
+          "proofPurpose": "authentication",
+          "challenge": "client-holder-vectors-nonce",
+          "domain": "did:web:auth.example",
+          "proofValue": "z4CNkjohDkJbBVbtf8ykTnA8zh5pMiKMBegt1QkCsvjPNEYZiEjZAiRMr1KuAb5kAFB78zCqHBQ9vRGJa3H3u3q35"
+        }
+      }
+    },
+    {
+      "name": "solana session presentation, its credential naming the suite at its top level",
+      "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+      "presentation": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "type": [
+          "VerifiablePresentation"
+        ],
+        "holder": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+        "verifiableCredential": [
+          {
+            "@context": [
+              "https://www.w3.org/2018/credentials/v1",
+              "https://schemas.atum.xyz/credentials/known-to-atum/v2",
+              "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+            ],
+            "id": "urn:uuid:00000000-0000-4000-8000-00000000501a",
+            "type": [
+              "VerifiableCredential",
+              "KnownToAtumVerifiableCredential"
+            ],
+            "issuer": "did:web:issuer.example",
+            "issuanceDate": "2026-04-01T00:00:00.000Z",
+            "credentialSubject": {
+              "id": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+              "role": "psp"
+            },
+            "proof": {
+              "type": "EcdsaSecp256k1RecoverySignature2020",
+              "created": "2026-04-01T00:00:00.000Z",
+              "verificationMethod": "did:web:issuer.example#issuer-key-1",
+              "proofPurpose": "assertionMethod"
+            }
+          }
+        ],
+        "proof": {
+          "type": "Ed25519Signature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8#blockchainAccountId",
+          "proofPurpose": "authentication",
+          "challenge": "client-holder-vectors-nonce",
+          "domain": "did:web:auth.example",
+          "proofValue": "z4CNkjohDkJbBVbtf8ykTnA8zh5pMiKMBegt1QkCsvjPNEYZiEjZAiRMr1KuAb5kAFB78zCqHBQ9vRGJa3H3u3q35"
+        }
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "tron payment request",
+      "source_chain": "tron:shasta",
+      "signer": "TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+      "signed": {
+        "@context": [
+          "https://schemas.atum.network/declarations/PaymentRequest/v1/context.jsonld",
+          "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+        ],
+        "version": "1.0",
+        "request_id": "req-client-holder-tron-payment",
+        "source": {
+          "account": "TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+          "asset_identifier": "tron:shasta/trc20:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
+        },
+        "destination": [
+          {
+            "account": "0x0000000000000000000000000000000000000002",
+            "asset_identifier": "eip155:1/erc20:0xbbb"
+          }
+        ],
+        "fulfillment_amount": "1000000",
+        "quote_deadline": "2030-01-01T00:00:00Z",
+        "fulfillment_deadline": "2030-01-02T00:00:00Z",
+        "escrow_contract_address": "0x0000000000000000000000000000000000000003",
+        "fulfillment_verifier": {
+          "account": "0x0000000000000000000000000000000000000004",
+          "endpoint": "https://veri-fill.example.com"
+        },
+        "sender_auth": {
+          "message_scheme": "TRON",
+          "signed_messages": [
+            {
+              "message": "0xdeadbeef",
+              "message_prehash": "{}",
+              "signature": "0xfeedface"
+            }
+          ]
+        },
+        "proof": {
+          "type": "EcdsaSecp256k1RecoverySignature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn#blockchainAccountId",
+          "proofPurpose": "assertionMethod",
+          "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..JL0QLhRJO4GclO9rbKwxNR1Z2ro6ts5qHm2NIWGrsGVt5Z4VEgxCoktviWkdaQRn-DTUjBUnMkul_ruScvsojRw"
+        }
+      }
+    },
+    {
+      "name": "tron quote request",
+      "source_chain": "tron:shasta",
+      "signer": "TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+      "signed": {
+        "@context": [
+          "https://schemas.atum.network/declarations/PaymentRequest/v1/context.jsonld",
+          "https://w3id.org/security/suites/secp256k1recovery-2020/v2"
+        ],
+        "version": "1.0",
+        "request_id": "req-client-holder-tron-quote",
+        "source": {
+          "account": "TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+          "asset_identifier": "tron:shasta/trc20:TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
+        },
+        "destination": [
+          {
+            "account": "0x0000000000000000000000000000000000000002",
+            "asset_identifier": "eip155:1/erc20:0xbbb"
+          }
+        ],
+        "fulfillment_amount": "1000000",
+        "quote_deadline": "2030-01-01T00:00:00Z",
+        "fulfillment_deadline": "2030-01-02T00:00:00Z",
+        "escrow_contract_address": "0x0000000000000000000000000000000000000003",
+        "fulfillment_verifier": {
+          "account": "0x0000000000000000000000000000000000000004",
+          "endpoint": "https://veri-fill.example.com"
+        },
+        "quote_selector": "TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn",
+        "proof": {
+          "type": "EcdsaSecp256k1RecoverySignature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:tron:shasta:TVeTJqvvJt8Gke6avzJ5EuphnqsKfeVqGn#blockchainAccountId",
+          "proofPurpose": "assertionMethod",
+          "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..xdTgxTJk4Zx4GyN5Jnb9Lr2oqmOO_ZHBAUnW7ACvmqscKJSnSiN8oR5fFjuW4QIJHw2bKo-sbFGYFp9e6R5w8xw"
+        }
+      }
+    },
+    {
+      "name": "solana payment request",
+      "source_chain": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "signer": "5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+      "signed": {
+        "version": "1.0",
+        "request_id": "req-client-holder-solana-payment",
+        "source": {
+          "account": "5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+          "asset_identifier": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1/token:4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+        },
+        "destination": [
+          {
+            "account": "0x0000000000000000000000000000000000000002",
+            "asset_identifier": "eip155:1/erc20:0xbbb"
+          }
+        ],
+        "fulfillment_amount": "1000000",
+        "quote_deadline": "2030-01-01T00:00:00Z",
+        "fulfillment_deadline": "2030-01-02T00:00:00Z",
+        "escrow_contract_address": "0x0000000000000000000000000000000000000003",
+        "fulfillment_verifier": {
+          "account": "0x0000000000000000000000000000000000000004",
+          "endpoint": "https://veri-fill.example.com"
+        },
+        "sender_auth": {
+          "message_scheme": "SOLANA",
+          "signed_messages": [
+            {
+              "message": "0xdeadbeef",
+              "message_prehash": "{}",
+              "signature": "0xfeedface"
+            }
+          ]
+        },
+        "@context": [
+          "https://schemas.atum.network/declarations/PaymentRequest/v1/context.jsonld",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "proof": {
+          "type": "Ed25519Signature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8#blockchainAccountId",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z3CNFuMaUZJXnHSQtTgNCz4267qzt1moaymaLoi8P9w7exM2TQHnXb74EetEPFLi4tYwYCEbMYgbfcjXCTAaLrsQE"
+        }
+      }
+    },
+    {
+      "name": "solana quote request",
+      "source_chain": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "signer": "5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+      "signed": {
+        "version": "1.0",
+        "request_id": "req-client-holder-solana-quote",
+        "source": {
+          "account": "5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+          "asset_identifier": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1/token:4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+        },
+        "destination": [
+          {
+            "account": "0x0000000000000000000000000000000000000002",
+            "asset_identifier": "eip155:1/erc20:0xbbb"
+          }
+        ],
+        "fulfillment_amount": "1000000",
+        "quote_deadline": "2030-01-01T00:00:00Z",
+        "fulfillment_deadline": "2030-01-02T00:00:00Z",
+        "escrow_contract_address": "0x0000000000000000000000000000000000000003",
+        "fulfillment_verifier": {
+          "account": "0x0000000000000000000000000000000000000004",
+          "endpoint": "https://veri-fill.example.com"
+        },
+        "quote_selector": "5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8",
+        "@context": [
+          "https://schemas.atum.network/declarations/PaymentRequest/v1/context.jsonld",
+          "https://w3id.org/security/suites/ed25519-2020/v1"
+        ],
+        "proof": {
+          "type": "Ed25519Signature2020",
+          "created": "2026-04-01T00:00:00.000Z",
+          "verificationMethod": "did:pkh:solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:5w4s5FQfKzkf2yPUKP3C5ekqd6h966aYagAszpoUvpb8#blockchainAccountId",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z4P79kBpGMfDoNkQUtqndY4x3KXWCVc9beBbfRvkaTgKWSrABnngDVkunP1x5CFoFvvt3ypzFP6oNhstKWRtzAp1R"
+        }
+      }
+    }
+  ]
+}

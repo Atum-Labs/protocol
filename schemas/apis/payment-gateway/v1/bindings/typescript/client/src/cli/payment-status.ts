@@ -7,6 +7,7 @@ import { PACKAGE_VERSION } from '../version';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 import { describePaymentOutcome } from './payment-outcome';
+import { gatewayLine, isNotFound } from './gateway-line';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -55,8 +56,8 @@ Exit code reports whether the lookup worked (0) or not (1), not the payment's
 outcome — read \`status\` for that, or use send-payment's exit code.`,
   )
   .action(async (paymentId, options) => {
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     try {
-      const client = new PaymentGatewayClient({ BASE: options.gateway });
       const response = await client.payments.getPaymentStatus({ paymentId });
 
       // Response JSON -> stdout for parsing/automation (mirrors send-payment).
@@ -80,6 +81,7 @@ outcome — read \`status\` for that, or use send-payment's exit code.`,
       } else {
         console.error('\n❌ Error:', error instanceof Error ? error.message : String(error));
       }
+      if (isNotFound(error)) console.error(gatewayLine(client));
       process.exit(1);
     }
   });

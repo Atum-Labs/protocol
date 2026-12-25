@@ -12,6 +12,7 @@
  * Environment Variables:
  * - ESCROW_ID: Escrow program id for the target cluster (REQUIRED, no default)
  * - FP_ID: FulfillmentProxy program id for the target cluster (REQUIRED, no default)
+ * - FP_PREDECESSOR_ID: Initialized v4 predecessor on that cluster (required before deploying a proxy)
  * - ALLOW_RETIRED_PROGRAM_IDS: "true" to permit the v1/v3 ids, which are otherwise refused
  * - SOLANA_RPC_URL: RPC endpoint (required)
  * - DEPLOYER_KEYPAIR: Path to deployer keypair JSON file (optional, defaults to .anchor/deployer.json)
@@ -30,6 +31,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +40,8 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
+
+const PREDECESSOR_CONFIG_SIZE = 636;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -127,6 +131,9 @@ interface DeploymentConfig {
   skipBuild: boolean;
   skipDeploy: boolean;
   revokeAuthority: boolean;
+  // The escrow alone (ESCROW_ONLY=true): a new escrow beside a proxy that is already live, whose
+  // config and upgrade authority this run must not touch.
+  escrowOnly: boolean;
 }
 
 interface DeploymentArtifact {
@@ -148,12 +155,16 @@ interface DeploymentArtifact {
     clusterIdHex: string;
     signatureDomainVersion: number;
   };
-  fulfillmentProxyRbac: {
+  // Absent on an escrow only run: this run did not initialize the proxy, so its roles are not this
+  // run's to report.
+  fulfillmentProxyRbac?: {
     defaultAdmin: string;
     pauser: string;
     defaultAdminDelaySeconds: number;
   };
   upgradeAuthorityRevoked: boolean;
+  // True on an escrow only run: upgradeAuthorityRevoked covers the escrow alone.
+  escrowOnly: boolean;
 }
 
 async function main(): Promise<void> {
@@ -163,6 +174,14 @@ async function main(): Promise<void> {
 
   const config = loadConfig();
   printConfig(config);
+  const wsEndpoint = process.env.SOLANA_WS_URL;
+  const connection = new Connection(config.rpcUrl, {
+    commitment: "confirmed",
+    ...(wsEndpoint ? { wsEndpoint } : {}),
+  });
+  const predecessor = config.escrowOnly
+    ? null
+    : await readPredecessorProxy(connection);
 
   // Ensure keypair file exists for Anchor CLI (write if using base58 key)
   const keypairPath = ensureKeypairFile(config);
@@ -216,28 +235,33 @@ async function main(): Promise<void> {
         ...(extraDeployArgs.length > 0 ? ["--", ...extraDeployArgs] : []),
       ],
       anchorEnv,
-      `anchor deploy${extraDeployArgs.length ? ` -- ${extraDeployArgs.join(" ")}` : ""}`
+      `anchor deploy${
+        extraDeployArgs.length ? ` -- ${extraDeployArgs.join(" ")}` : ""
+      }`
     );
   } else {
     console.log("\n[2/4] Skipping deploy (SKIP_DEPLOY=true)");
   }
 
   // Verify deployment
-  const wsEndpoint = process.env.SOLANA_WS_URL;
-  const connection = new Connection(config.rpcUrl, {
-    commitment: "confirmed",
-    ...(wsEndpoint ? { wsEndpoint } : {}),
-  });
   await verifyDeployment(connection);
 
   // Step 3: Initialize protocol with RBAC roles
   console.log("\n[3/4] Initializing protocols with RBAC configuration...");
   await initializeEscrowProtocol(connection, config);
-  await initializeFulfillmentProxyProtocol(connection, config);
+  if (!predecessor) {
+    console.log(
+      "  Skipping Fulfillment Proxy initialization (ESCROW_ONLY=true, it is already live)"
+    );
+  } else {
+    await initializeFulfillmentProxyProtocol(connection, config, predecessor);
+  }
 
   // Step 4: Revoke upgrade authority — only when explicitly asked for.
   if (config.revokeAuthority) {
-    console.log("\n[4/4] Revoking upgrade authority (REVOKE_UPGRADE_AUTHORITY=true)...");
+    console.log(
+      "\n[4/4] Revoking upgrade authority (REVOKE_UPGRADE_AUTHORITY=true)..."
+    );
     console.log(
       "        This is PERMANENT. The program can never be upgraded again, and it does " +
         "NOT\n        affect default_admin / token_config_authority / treasurer / pauser."
@@ -270,12 +294,17 @@ async function main(): Promise<void> {
       clusterIdHex: Buffer.from(config.escrowClusterId).toString("hex"),
       signatureDomainVersion: config.escrowSignatureDomainVersion,
     },
-    fulfillmentProxyRbac: {
-      defaultAdmin: config.defaultAdmin.toBase58(),
-      pauser: config.pauser.toBase58(),
-      defaultAdminDelaySeconds: config.defaultAdminDelaySeconds,
-    },
+    ...(config.escrowOnly
+      ? {}
+      : {
+          fulfillmentProxyRbac: {
+            defaultAdmin: config.defaultAdmin.toBase58(),
+            pauser: config.pauser.toBase58(),
+            defaultAdminDelaySeconds: config.defaultAdminDelaySeconds,
+          },
+        }),
     upgradeAuthorityRevoked: config.revokeAuthority,
+    escrowOnly: config.escrowOnly,
   };
 
   fs.writeFileSync(ARTIFACT_FILENAME, JSON.stringify(artifact, null, 2));
@@ -388,6 +417,15 @@ function loadConfig(): DeploymentConfig {
   // who set SKIP_REVOKE_AUTHORITY was trying to prevent.
   const revokeAuthority =
     process.env.REVOKE_UPGRADE_AUTHORITY?.toLowerCase() === "true";
+  const escrowOnly = process.env.ESCROW_ONLY?.toLowerCase() === "true";
+  // `anchor deploy` here deploys every program, so an escrow only run must deploy through
+  // deploy.sh (which deploys one program at a time) and reach this script with SKIP_DEPLOY.
+  if (escrowOnly && !skipDeploy) {
+    throw new Error(
+      "ESCROW_ONLY=true needs SKIP_DEPLOY=true: this script's deploy step deploys the proxy too. " +
+        "Deploy with contracts/svm/deploy/deploy.sh and PROGRAMS=escrow."
+    );
+  }
   if (process.env.SKIP_REVOKE_AUTHORITY !== undefined) {
     throw new Error(
       "SKIP_REVOKE_AUTHORITY is obsolete: revocation is now opt-in. Not revoking is the " +
@@ -412,6 +450,7 @@ function loadConfig(): DeploymentConfig {
     skipBuild,
     skipDeploy,
     revokeAuthority,
+    escrowOnly,
   };
 }
 
@@ -792,9 +831,50 @@ async function verifyEscrowRbacConfiguration(
   );
 }
 
+async function readPredecessorProxy(
+  connection: Connection
+): Promise<PublicKey> {
+  const predecessorId = process.env.FP_PREDECESSOR_ID;
+  if (!predecessorId) {
+    throw new Error(
+      "Set FP_PREDECESSOR_ID to the previous FulfillmentProxy on this cluster."
+    );
+  }
+  const predecessor = new PublicKey(predecessorId);
+  const predecessorAccount = await connection.getAccountInfo(predecessor);
+  if (
+    predecessor.equals(FULFILLMENT_PROXY_PROGRAM_ID) ||
+    !predecessorAccount?.executable
+  ) {
+    throw new Error(
+      "FP_PREDECESSOR_ID must name the executable proxy this deployment replaces."
+    );
+  }
+
+  const predecessorConfig = await connection.getAccountInfo(
+    getProtocolConfigAddress(predecessor)
+  );
+  const discriminator = createHash("sha256")
+    .update("account:ProtocolConfig")
+    .digest()
+    .subarray(0, 8);
+  if (
+    !predecessorConfig ||
+    !predecessorConfig.owner.equals(predecessor) ||
+    predecessorConfig.data.length !== PREDECESSOR_CONFIG_SIZE ||
+    !predecessorConfig.data.subarray(0, 8).equals(discriminator)
+  ) {
+    throw new Error(
+      "FP_PREDECESSOR_ID must have an initialized v4 FulfillmentProxy protocol_config."
+    );
+  }
+  return predecessor;
+}
+
 async function initializeFulfillmentProxyProtocol(
   connection: Connection,
-  config: DeploymentConfig
+  config: DeploymentConfig,
+  predecessor: PublicKey
 ): Promise<void> {
   const protocolConfig = getProtocolConfigAddress(FULFILLMENT_PROXY_PROGRAM_ID);
 
@@ -823,7 +903,8 @@ async function initializeFulfillmentProxyProtocol(
     await verifyFulfillmentProxyRbacConfiguration(
       program,
       protocolConfig,
-      config
+      config,
+      predecessor
     );
     return;
   }
@@ -856,7 +937,8 @@ async function initializeFulfillmentProxyProtocol(
     .initializeProtocol(
       config.defaultAdmin,
       config.pauser,
-      config.defaultAdminDelaySeconds
+      config.defaultAdminDelaySeconds,
+      predecessor
     )
     .accountsPartial({
       authority: config.deployer.publicKey,
@@ -872,7 +954,8 @@ async function initializeFulfillmentProxyProtocol(
   await verifyFulfillmentProxyRbacConfiguration(
     program,
     protocolConfig,
-    config
+    config,
+    predecessor
   );
 }
 
@@ -880,7 +963,8 @@ async function verifyFulfillmentProxyRbacConfiguration(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   program: Program<any>,
   protocolConfig: PublicKey,
-  config: DeploymentConfig
+  config: DeploymentConfig,
+  predecessor: PublicKey
 ): Promise<void> {
   console.log("  Verifying Fulfillment Proxy RBAC configuration...");
 
@@ -890,6 +974,12 @@ async function verifyFulfillmentProxyRbacConfiguration(
   );
 
   const errors: string[] = [];
+  if (!configAccount.predecessorProxy.equals(predecessor)) {
+    errors.push(
+      `Predecessor proxy mismatch: expected ${predecessor.toBase58()}, ` +
+        `got ${configAccount.predecessorProxy.toBase58()}`
+    );
+  }
 
   // Assert default admin
   if (!configAccount.defaultAdmin.equals(config.defaultAdmin)) {
@@ -979,6 +1069,10 @@ async function revokeUpgradeAuthority(
     throw error;
   }
 
+  if (config.escrowOnly) {
+    console.log("  Leaving the Fulfillment Proxy upgrade authority as it is (ESCROW_ONLY=true)");
+    return;
+  }
   // Revoke fulfillment proxy program upgrade authority
   console.log("  Revoking Fulfillment Proxy program upgrade authority...");
   try {

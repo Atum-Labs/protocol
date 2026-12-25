@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, CheckSignatureValidityData, CheckSignatureValidityResponse, CheckReserveSignatureValidityData, CheckReserveSignatureValidityResponse, GetHealthResponse } from './types.gen';
+import type { VerifyFulfillmentData, VerifyFulfillmentResponse2, GenerateRefundSignatureData, GenerateRefundSignatureResponse, GetPublicKeyData, GetPublicKeyResponse, GetPublicKeysResponse, GetFinalityConfigResponse, GetEscrowsResponse, GetHealthResponse } from './types.gen';
 
 export class FulfillmentService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -42,6 +42,17 @@ export class FulfillmentService {
             errors: {
                 400: 'Bad request - invalid parameters',
                 409: `\`VERDICT_ALREADY_FINAL\`: veri-fill already signed this payment's refund, and a signed verdict is final, so no release will be signed for it. Terminal, with \`retry_classification: ALREADY_DONE\`. It is returned only while the escrow still holds the deposit, so the refund has not landed; it may or may not have been submitted.`,
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is never a verdict and never terminal: nothing was signed and nothing was
+refused, so a caller MUST NOT read it as a final answer for the payment.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error',
                 503: 'Signing is temporarily paused, a dependency is unavailable, or another request for this payment is being signed right now. No witness was returned, so the request is safe to retry. A signature may have been produced and then withheld because it could not be recorded; if it was in fact recorded, a retry is answered with that same witness, and otherwise nothing of it was kept.'
             }
@@ -75,6 +86,17 @@ export class RefundService {
             mediaType: 'application/json',
             errors: {
                 400: 'Bad request - invalid parameters',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+It is never a verdict and never terminal: nothing was signed and nothing was
+refused, so a caller MUST NOT read it as a final answer for the payment.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Internal server error',
                 503: `Signing is temporarily paused, a dependency is unavailable, another request for this payment is being signed right now, or the answer is not yet knowable. No witness was returned, so the request is safe to retry. A signature may have been produced and then withheld because it could not be recorded; if it was in fact recorded, a retry is answered with that same witness, and otherwise nothing of it was kept.
 
@@ -107,6 +129,14 @@ export class KeysService {
             },
             errors: {
                 404: 'Chain is not configured on this veri-fill instance',
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`,
                 500: 'Signing-backend failure while deriving the address'
             }
         });
@@ -121,7 +151,17 @@ export class KeysService {
     public getPublicKeys(): CancelablePromise<GetPublicKeysResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/public-keys'
+            url: '/v1/public-keys',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
+            }
         });
     }
     
@@ -144,7 +184,17 @@ export class FinalityService {
     public getFinalityConfig(): CancelablePromise<GetFinalityConfigResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/finality-config'
+            url: '/v1/finality-config',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
+
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
+            }
         });
     }
     
@@ -167,130 +217,16 @@ export class EscrowsService {
     public getEscrows(): CancelablePromise<GetEscrowsResponse> {
         return this.httpRequest.request({
             method: 'GET',
-            url: '/v1/escrows'
-        });
-    }
-    
-}
+            url: '/v1/escrows',
+            errors: {
+                429: `\`RATE_LIMIT_EXCEEDED\`. Too many requests on this route, from this caller or from
+all callers together. The request was not served and no chain was read. Wait for
+\`Retry-After\`, then ask again.
 
-export class SignaturesService {
-    constructor(public readonly httpRequest: BaseHttpRequest) { }
-    
-    /**
-     * Check a depositor signature the way Permit2 will
-     * Answers whether Permit2 would accept `signature` as `account`'s signature over `digest`
-     * on `chain_id`. It applies Permit2's own rule (`SignatureVerification.verify`, identical in
-     * the Tron port) to the chain state that rule reads:
-     *
-     * 1. The signature recovers to `account` with Permit2's spelling: 65 bytes `r || s || v`
-     * with `v` 27 or 28, or the 64-byte EIP-2098 form. A high-s signature is accepted,
-     * because Permit2 accepts it; `v` 0 or 1 is not. That is `verified` on the `eoa` path,
-     * and the chain is not read.
-     * 2. Otherwise the account's code is read at the latest block. With no code Permit2 would
-     * refuse, so the answer is `signer_mismatch` on the `eoa` path.
-     * 3. With code, including an EIP-7702 delegation designator, `isValidSignature(digest,
-     * signature)` (ERC-1271) is called with `msg.sender` set to the chain's Permit2, taken
-     * from this service's own configuration, because a contract may answer only the callers
-     * it trusts. The magic value `0x1626ba7e` is `verified` on the `contract` path; any other
-     * return data, or a revert, is `contract_signature_rejected`.
-     *
-     * The rule is the sender-auth library's `VerifyDepositorSignature` (Go) and
-     * `verifyDepositorSignature` (TypeScript), pinned by
-     * `declarations/PaymentRequest/v1/conformance/depositor-signature-vectors.json`. Rule 1
-     * differs from Permit2 for one kind of account: an EIP-7702 account that signs with its own
-     * key is `verified` here, while Permit2 asks its delegate.
-     *
-     * THE ANSWER IS ABOUT THE LATEST BLOCK, AND IS NEVER CACHED. A contract's answer depends on
-     * its state: a module can be paused, a digest invalidated, an owner rotated, an account
-     * deployed or delegated. Every request reads the chain again, and the chain can still
-     * change before the deposit lands, so Permit2 stays the authority. A `verified` answer is a
-     * prediction, not a guarantee.
-     *
-     * `signer_mismatch`, `contract_signature_rejected` and `malformed` are refusals. Permit2
-     * would make the first two. `malformed` is decided by the submitted values alone, which
-     * break the payment request's own spelling (an address of the chain, and a digest and
-     * signature in 0x-prefixed hex on every chain) or this route's length bound, so a caller
-     * that admitted it would let a submitter skip this check by respelling or padding a
-     * signature.
-     * `signature_unverifiable` means a chain read failed and says nothing about the signature.
-     * It is a 200, not a 5xx, so a caller can tell an answer of "unknown" from no answer. The
-     * answer is unsigned: it is advice to one caller over an authenticated channel, not an
-     * attestation.
-     *
-     * RESTRICTED TO THE PAYMENT GATEWAY. This is not a participant endpoint. The payment
-     * gateway calls it at ingress, for a payment whose depositor signature does not recover to
-     * its source account, and no one else may. A request must carry an OpenID Connect ID token
-     * for the gateway's service account: without one it is refused with 401, and with any other
-     * identity with 403. A settler checks the same rule against its own chain access, with the
-     * sender-auth library.
-     *
-     * @param data The data for the request.
-     * @param data.requestBody
-     * @returns SignatureValidityResponse The verdict, including `signature_unverifiable` when a chain read failed. A member that is present but cannot be read as its type, or a `signature` longer than its `maxLength`, is answered here with `malformed`, so every judgement of the values comes from one rule set.
-     * @throws ApiError
-     */
-    public checkSignatureValidity(data: CheckSignatureValidityData): CancelablePromise<CheckSignatureValidityResponse> {
-        return this.httpRequest.request({
-            method: 'POST',
-            url: '/v1/signature-validity',
-            body: data.requestBody,
-            mediaType: 'application/json',
-            errors: {
-                400: 'Bad request: the body is not a JSON object carrying the four members as strings.',
-                401: 'No ID token was presented, or it did not verify.',
-                403: 'The ID token verified but does not identify the payment gateway.',
-                500: 'Internal server error'
-            }
-        });
-    }
-    
-    /**
-     * Check a reserve signature the way the escrow will
-     * Answers whether the escrow `escrow` on `chain_id` would accept `signature` as
-     * `account`'s signature over the reserve digest `digest`. It applies the escrow's own rule
-     * (OpenZeppelin `SignatureChecker.isValidSignatureNow`, the rule `deposit` runs on the
-     * reserve signature) to the chain state that rule reads:
-     *
-     * 1. The account's code is read at the latest block.
-     * 2. With no code, the signature must recover to `account` with OpenZeppelin's ECDSA
-     * spelling: 65 bytes `r || s || v`, `v` 27 or 28, and a low `s`. A high-s signature,
-     * the 64-byte EIP-2098 form and `v` 0 or 1 are refused, because the escrow refuses
-     * them. That is `verified` or `signer_mismatch` on the `eoa` path.
-     * 3. With code, including an EIP-7702 delegation designator, `isValidSignature(digest,
-     * signature)` (ERC-1271) is called with `msg.sender` set to `escrow`, because that is
-     * the contract that calls it at deposit. The magic value `0x1626ba7e` is `verified` on
-     * the `contract` path; any other return data, or a revert, is
-     * `contract_signature_rejected`.
-     *
-     * `escrow` must be an escrow this service is configured with for `chain_id`; any other
-     * value is answered with `unsupported_chain` and the chain is not read. The address the
-     * contract path calls from is therefore always one this service trusts, never one the
-     * caller supplies.
-     *
-     * As on `POST /v1/signature-validity`, the answer is about the latest block and is never
-     * cached, and the reasons mean what they mean there. The escrow checks the signature again
-     * at deposit, so a `verified` answer is a prediction, not a guarantee.
-     *
-     * RESTRICTED TO THE PAYMENT GATEWAY, with the same ID token as
-     * `POST /v1/signature-validity`: without one the request is refused with 401, and with any
-     * other identity with 403.
-     *
-     * @param data The data for the request.
-     * @param data.requestBody
-     * @returns SignatureValidityResponse The verdict, including `signature_unverifiable` when a chain read failed and `unsupported_chain` when `escrow` is not one this service is configured with. A member that is present but cannot be read as its type, or a `signature` longer than its `maxLength`, is answered here with `malformed`.
-     * @throws ApiError
-     */
-    public checkReserveSignatureValidity(data: CheckReserveSignatureValidityData): CancelablePromise<CheckReserveSignatureValidityResponse> {
-        return this.httpRequest.request({
-            method: 'POST',
-            url: '/v1/reserve-signature-validity',
-            body: data.requestBody,
-            mediaType: 'application/json',
-            errors: {
-                400: 'Bad request: the body is not a JSON object carrying the five members as strings.',
-                401: 'No ID token was presented, or it did not verify.',
-                403: 'The ID token verified but does not identify the payment gateway.',
-                500: 'Internal server error'
+A 429 can also come from the network edge in front of this service, and that
+response may carry no \`ErrorResponse\` body and no \`Retry-After\`. Treat every 429
+the same way, whatever its body.
+`
             }
         });
     }

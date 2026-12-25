@@ -7,6 +7,8 @@ import {
   DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
   DEFAULT_FULFILLMENT_DEADLINE_SECONDS,
   assertRequestSignable,
+  serverPreparedPaymentShadow,
+  PreparedPaymentMismatchError,
 } from '../index';
 import { parseSeconds } from './parse-seconds';
 import { runCli } from './run-cli';
@@ -31,6 +33,8 @@ import { loadTurnkeyConfigFromEnv } from './turnkey-env';
 import { promptPrivateKey } from './prompt-private-key';
 import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
+import { gatewayLine, isNotFound } from './gateway-line';
+import { assertServerPreparable } from '../server-prepare';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -151,6 +155,24 @@ program
     '--stellar-delegate-epoch <n>',
     "Stellar: the epoch of the payer's delegate record, from the escrow's get_delegate. When omitted it is read through the Soroban RPC, which needs the @stellar/stellar-sdk package",
   )
+  // The options it conflicts with shape what the local builder does and have no input on prepare,
+  // so they are refused rather than silently dropped. Declared as conflicts so commander refuses
+  // them before the private-key prompt.
+  .addOption(
+    new Option(
+      '--server-prepare',
+      'Have the gateway prepare the request (POST /v1/payments/prepare) instead of building it here, then check it against your arguments and the gateway defaults before signing. EVM sources only; not every gateway prepares payments',
+    ).conflicts(
+      [
+        '--allow-settler',
+        '--whitelistSettler',
+        '--solana-rpc-url',
+        '--stellar-rpc-url',
+        '--stellar-delegate-epoch',
+        '--delegate-signer',
+      ].map(attributeNameOf),
+    ),
+  )
   // Declared as a conflict rather than checked in the action so commander refuses the combination
   // before anything runs — in particular before the private-key prompt. Every submit-only option
   // has nothing to act on when nothing is submitted.
@@ -176,6 +198,12 @@ program
     ).conflicts(
       ['prepareOnly', ...BUILD_ONLY_OPTIONS, ...HIDDEN_BUILD_ONLY_OPTIONS].map(attributeNameOf),
     ),
+  )
+  // Diagnostic only: it sets the X-Atum-Producer and X-Atum-Deposit-Request-Hash-V2 the submit
+  // carries, never how the payment is processed.
+  .option(
+    '--server-prepared [deposit-request-hash-v2]',
+    'With --submit: the file came from --server-prepare --prepare-only. Pass what that run printed after --server-prepared, the deposit-request-hash-v2 or none, so the gateway can compare what it prepared with what it receives. Without it, no compatibility headers are sent',
   )
   .addHelpText(
     'after',
@@ -265,6 +293,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
     // Hoisted for the same reason as requestId: the failure path reads the document's deadline to
     // decide which recovery to advise.
     let submittedRequest: PaymentRequest | undefined;
+    // Which call a --server-prepare failure came from, so the catch can say what to do next.
+    let serverPrepareStage: 'prepare' | 'submit' | undefined;
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -276,6 +307,22 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         throw new Error(
           '--submit sends a request that was already built, so the corridor arguments do not ' +
             'apply. Drop them, or drop --submit to build a new payment.',
+        );
+      }
+      if (options.serverPrepared !== undefined && !options.submit) {
+        throw new Error(
+          '--server-prepared describes a request sent with --submit <file>. Drop it, or add ' +
+            '--submit with the file --server-prepare --prepare-only printed.',
+        );
+      }
+      if (
+        typeof options.serverPrepared === 'string' &&
+        options.serverPrepared !== 'none' &&
+        !/^0x[0-9a-f]{64}$/.test(options.serverPrepared)
+      ) {
+        throw new Error(
+          '--server-prepared takes what --prepare-only printed: the deposit-request-hash-v2, 0x and ' +
+            `64 lowercase hex digits, or none. Got ${JSON.stringify(options.serverPrepared)}.`,
         );
       }
       if (!options.submit && supplied < corridor.length) {
@@ -310,8 +357,23 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           `submitting request_id ${requestId} (quote_deadline ${prepared.quote_deadline})`,
         );
         const submittedCode = await submitAndReport({
-          client: new PaymentGatewayClient({ BASE: options.gateway }),
+          client,
           paymentRequest: prepared,
+          // The gateway built it; the v2 is the header its prepare response carried, `none` when
+          // it carried none. A bare flag does not say which, so it sends no shadow: the producer
+          // alone would report a refusal, and the SDK's own would name the wrong producer.
+          ...(options.serverPrepared !== undefined
+            ? {
+                shadow: serverPreparedPaymentShadow(
+                  options.serverPrepared === true
+                    ? {}
+                    : {
+                        depositRequestHashV2:
+                          options.serverPrepared === 'none' ? null : options.serverPrepared,
+                      },
+                ),
+              }
+            : {}),
           requestId,
           autoAccept: options.autoAccept,
           wait: options.wait,
@@ -328,6 +390,20 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // Detect chain type from the CAIP-19 source asset. Parsing it here names a malformed
       // identifier before any key prompt or network call.
       const sourceChainId = assetChainId(sourceAsset);
+      if (options.serverPrepare) {
+        assertServerPreparable(sourceAsset, {
+          quoteDeadlineSeconds:
+            options.quoteDeadlineSeconds ?? DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
+          fulfillmentDeadlineSeconds:
+            options.fulfillmentDeadlineSeconds ?? DEFAULT_FULFILLMENT_DEADLINE_SECONDS,
+        });
+        // The amounts go to prepare in whole tokens, so a token the gateway lists no decimals for
+        // is refused here, before the key is asked for. Prepare reads them again.
+        await Promise.all([
+          client.readTokenDecimals(sourceAsset),
+          client.readTokenDecimals(destinationAsset),
+        ]);
+      }
 
       // Select the sender signer: private key (default) or Turnkey.
       let privateKey = '';
@@ -374,24 +450,39 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           ? getSenderAuthAdapter(sourceChainId).deriveDelegateSigner?.(privateKey)
           : undefined;
 
-      const client = new PaymentGatewayClient({ BASE: options.gateway });
       const allowed: string[] = [...options.allowSettler, ...options.whitelistSettler];
-      const paymentRequest = await client.preparePaymentRequest({
-        depositor: sender,
-        fulfillmentAmount: amount,
-        maxSourceAmount: options.maxSourceAmount,
-        sourceAsset: sourceAsset,
-        destinationAccount: receiver,
-        destinationAsset: destinationAsset,
-        requestId: resolvedRequestId,
-        quoteDeadlineSeconds: options.quoteDeadlineSeconds,
-        fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
-        solanaRpcUrl: options.solanaRpcUrl || process.env.SOLANA_RPC_URL,
-        stellarRpcUrl: options.stellarRpcUrl || process.env.STELLAR_RPC_URL,
-        stellarDelegateEpoch: options.stellarDelegateEpoch,
-        ...(stellarSigningKey !== undefined ? { stellarSigningKey } : {}),
-        settlerRequirements: allowed.length > 0 ? { whitelist: allowed } : undefined,
-      });
+      if (options.serverPrepare) serverPrepareStage = 'prepare';
+      const serverPrepared = options.serverPrepare
+        ? await client.preparePaymentOnServer({
+            depositor: sender,
+            fulfillmentAmount: amount,
+            maxSourceAmount: options.maxSourceAmount,
+            sourceAsset,
+            destinationAccount: receiver,
+            destinationAsset,
+            requestId: resolvedRequestId,
+            quoteDeadlineSeconds: options.quoteDeadlineSeconds,
+            fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
+          })
+        : undefined;
+      const paymentRequest = serverPrepared
+        ? serverPrepared.paymentRequest
+        : await client.preparePaymentRequest({
+            depositor: sender,
+            fulfillmentAmount: amount,
+            maxSourceAmount: options.maxSourceAmount,
+            sourceAsset: sourceAsset,
+            destinationAccount: receiver,
+            destinationAsset: destinationAsset,
+            requestId: resolvedRequestId,
+            quoteDeadlineSeconds: options.quoteDeadlineSeconds,
+            fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
+            solanaRpcUrl: options.solanaRpcUrl || process.env.SOLANA_RPC_URL,
+            stellarRpcUrl: options.stellarRpcUrl || process.env.STELLAR_RPC_URL,
+            stellarDelegateEpoch: options.stellarDelegateEpoch,
+            ...(stellarSigningKey !== undefined ? { stellarSigningKey } : {}),
+            settlerRequirements: allowed.length > 0 ? { whitelist: allowed } : undefined,
+          });
 
       // Sign via the selected provider (identical wire format either way).
       // delegateSigner is set only for Solana (ed25519 isn't recoverable) and is
@@ -399,7 +490,11 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       const signedMessage = paymentRequest.sender_auth.signed_messages[0];
       // A Stellar key signs 32 bytes as a transaction signature too: sign only a deposit digest.
       assertRequestSignable(paymentRequest, signer);
-      const { signature, delegateSigner } = await signer.sign(signedMessage);
+      // Raw: the CLI names no escrow scheme, and one carried in the request data is never used.
+      const { signature, delegateSigner } = await signer.sign({
+        ...signedMessage,
+        svmMessageScheme: '',
+      });
       signedMessage.signature = signature;
       if (delegateSigner) {
         signedMessage.payload = {
@@ -427,8 +522,15 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         console.error(
           `quote_deadline: ${paymentRequest.quote_deadline}  (the gateway refuses this document after that instant; pass --quote-deadline-seconds to widen it)`,
         );
+        // A request the gateway prepared is sent back as such, with the v2 its response carried.
+        const v2 = serverPrepared?.depositRequestHashV2;
+        const submitCommand = serverPrepared
+          ? `send-payment --submit <file> --server-prepared${
+              v2 === undefined ? '' : ` ${v2 ?? 'none'}`
+            }`
+          : 'send-payment --submit <file>';
         console.error(
-          'prepared: nothing was submitted and no payment exists. Send it with `send-payment --submit <file>`.',
+          `prepared: nothing was submitted and no payment exists. Send it with \`${submitCommand}\`.`,
         );
         // The file is the authorization, not a draft of one. Said at the moment it lands on disk,
         // because that is when it starts being something worth protecting.
@@ -446,9 +548,12 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
       );
 
+      if (options.serverPrepare) serverPrepareStage = 'submit';
       const exitCode = await submitAndReport({
         client,
         paymentRequest,
+        // The gateway built it, whoever signs and sends it.
+        ...(serverPrepared ? { shadow: serverPreparedPaymentShadow(serverPrepared) } : {}),
         requestId,
         autoAccept: options.autoAccept,
         wait: options.wait,
@@ -463,6 +568,17 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       } else {
         // For non-API errors (network, parsing, etc.), use human-readable output
         console.error('\n❌ Error:', error instanceof Error ? error.message : String(error));
+      }
+      if (isNotFound(error)) console.error(gatewayLine(client));
+
+      // Nothing was signed when prepare failed, so the request id has bought nothing and the retry
+      // advice below would point back at the same failure.
+      if (serverPrepareStage === 'prepare') {
+        const hint = serverPrepareFailureHint(error, assetChainId(sourceAsset));
+        if (hint) {
+          console.error(hint);
+          process.exit(EXIT_ERROR);
+        }
       }
 
       // The failure path is exactly when a retry matters — surface the id to reuse. (This is not
@@ -488,13 +604,40 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
                 `--request-id ${requestId}: that targets this same payment, so it cannot pay twice)`
-            : `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
+            : serverPrepareStage === 'submit'
+              ? // The gateway that prepared it is the one that has to prepare it again.
+                `request_id: ${requestId}  (re-run with --request-id ${requestId} --server-prepare ` +
+                `--gateway ${client.request.config.BASE} to retry this same payment)`
+              : `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
         );
       }
 
       process.exit(EXIT_ERROR);
     }
   });
+
+/**
+ * What to do after a failed --server-prepare call, or undefined for a failure with nothing
+ * specific to say (a timeout, a 429), which gets the generic retry advice.
+ *
+ * @param error - what preparePaymentOnServer threw
+ * @param sourceChainId - the CAIP-2 chain of the source asset, for the 501 text
+ */
+function serverPrepareFailureHint(error: unknown, sourceChainId: string): string | undefined {
+  if (error instanceof ApiError && error.status === 501) {
+    return (
+      `this gateway does not prepare payments for ${sourceChainId}; drop --server-prepare to ` +
+      'build the request locally on the same --gateway'
+    );
+  }
+  if (error instanceof PreparedPaymentMismatchError) {
+    return (
+      'the gateway prepared a request that does not match what you asked for; nothing was ' +
+      'signed. Build it locally (drop --server-prepare) or report it with the ids above'
+    );
+  }
+  return undefined;
+}
 
 /**
  * Read and sanity-check a prepared request.

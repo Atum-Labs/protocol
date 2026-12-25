@@ -19,7 +19,7 @@ import {TestHelpers} from "./helpers/TestHelpers.sol";
 
 /// @notice A contract depositor of the shape an integrating smart-contract wallet takes: it holds
 /// the tokens, it is the Permit2 owner, and an off-chain keeper signs on its behalf through
-/// ERC-1271. Mirrors the semantics of Credit Coop's AtumModule -- validate the keeper's authorship
+/// ERC-1271. Mirrors the semantics of a partner's wallet module -- validate the keeper's authorship
 /// of the hash, answer only Permit2 -- and NOTHING about the hash's contents, which ERC-1271 gives
 /// it no preimage to inspect.
 contract KeeperSignedWallet is IERC1271 {
@@ -160,7 +160,7 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
 
         bytes32 depositIdForA = expectedDepositId(permit, address(walletA), witness, depositSignature);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositIdForA, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForA, _quoteHashFor(depositIdForA), settler, DEPOSIT_AMOUNT);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         _expectNoPermit2Transfer();
@@ -191,10 +191,10 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
 
         // Reserver signed for A; the attacker presents B's id behind A's signature.
         IEscrow.ReserveWitness memory witnessForA =
-            _constructReserveWitness(depositIdForA, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForA, _quoteHashFor(depositIdForA), settler, DEPOSIT_AMOUNT);
         bytes memory signatureForA = _constructReserveSignature(s_escrow, witnessForA, reserverPrivateKey);
         IEscrow.ReserveWitness memory witnessForB =
-            _constructReserveWitness(depositIdForB, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForB, _quoteHashFor(depositIdForB), settler, DEPOSIT_AMOUNT);
 
         _expectNoPermit2Transfer();
         vm.expectRevert(IEscrow.InvalidSignature.selector);
@@ -226,7 +226,7 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
 
         bytes32 depositIdForB = expectedDepositId(permit, address(walletB), swapped, depositSignature);
         IEscrow.ReserveWitness memory witnessForB =
-            _constructReserveWitness(depositIdForB, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForB, _quoteHashFor(depositIdForB), settler, DEPOSIT_AMOUNT);
 
         // The call reaches Permit2 (the escrow's own checks all pass) and is refused there.
         vm.expectCall(address(s_permit2), abi.encodePacked(PERMIT2_WITNESS_TRANSFER_FROM), 1);
@@ -252,7 +252,7 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
 
         bytes32 depositIdForA = expectedDepositId(permit, address(walletA), witness, depositSignature);
         IEscrow.ReserveWitness memory reserveWitness =
-            _constructReserveWitness(depositIdForA, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForA, _quoteHashFor(depositIdForA), settler, DEPOSIT_AMOUNT);
         bytes memory reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
 
         uint256 walletBalanceBefore = s_token.balanceOf(address(walletA));
@@ -312,7 +312,7 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
         // B's id behind the reserver's signature for A: refused before Permit2.
         bytes32 depositIdForB = expectedDepositId(permit, address(walletB), witness, depositSignature);
         IEscrow.ReserveWitness memory witnessForB =
-            _constructReserveWitness(depositIdForB, DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT);
+            _constructReserveWitness(depositIdForB, _quoteHashFor(depositIdForB), settler, DEPOSIT_AMOUNT);
         _expectNoPermit2Transfer();
         vm.expectRevert(IEscrow.InvalidSignature.selector);
         vm.prank(settler);
@@ -381,9 +381,8 @@ contract EscrowContractDepositorReplayTest is Test, TestHelpers {
         IEscrow.DepositWitness memory witness,
         bytes memory depositSignature
     ) private view returns (IEscrow.ReserveWitness memory reserveWitness, bytes memory reserveSignature) {
-        reserveWitness = _constructReserveWitness(
-            expectedDepositId(permit, depositor, witness, depositSignature), DEFAULT_QUOTE_HASH, settler, DEPOSIT_AMOUNT
-        );
+        bytes32 depositId = expectedDepositId(permit, depositor, witness, depositSignature);
+        reserveWitness = _constructReserveWitness(depositId, _quoteHashFor(depositId), settler, DEPOSIT_AMOUNT);
         reserveSignature = _constructReserveSignature(s_escrow, reserveWitness, reserverPrivateKey);
     }
 

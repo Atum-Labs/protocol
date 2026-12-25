@@ -76,6 +76,9 @@ contract Escrow is IEscrow, ITokenConfig, TIP712, AccessControlDefaultAdminRules
     /// @dev Hash validation ensures data integrity while reducing storage costs
     mapping(bytes32 depositId => bytes32 activeDepositHash) private s_activeDepositHashes;
 
+    /// @dev The deposit that permanently consumed each (reserver, quoteHash) key.
+    mapping(bytes32 quoteKey => bytes32 depositId) private s_consumedQuoteDeposits;
+
     /**
      * @notice Deploys the Escrow contract with Permit2 integration and role-based access control.
      * @param permit2 The Permit2 contract address (immutable after deployment)
@@ -235,6 +238,18 @@ contract Escrow is IEscrow, ITokenConfig, TIP712, AccessControlDefaultAdminRules
             bytes32 activeDepositHash = keccak256(abi.encode(activeDeposit));
             // Store the active deposit hash
             s_activeDepositHashes[depositId] = activeDepositHash;
+
+            // Consume the quote key after the store, so an active deposit replay
+            // still reports DepositAlreadyExists.
+            bytes32 quoteKey =
+                keccak256(abi.encode(depositInput.depositWitness.reserver, depositInput.reserveWitness.quoteHash));
+            bytes32 holder = s_consumedQuoteDeposits[quoteKey];
+            if (holder != bytes32(0)) {
+                revert QuoteHashAlreadyActive(
+                    depositInput.depositWitness.reserver, depositInput.reserveWitness.quoteHash, holder
+                );
+            }
+            s_consumedQuoteDeposits[quoteKey] = depositId;
         }
 
         // Reserve signature verification block
