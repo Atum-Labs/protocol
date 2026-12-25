@@ -124,7 +124,7 @@ Greater than zero and at most 10^30; for a Solana destination it must also fit i
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.',
+            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.',
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -333,7 +333,7 @@ Greater than zero and at most 10^30; for a Solana destination it must also fit i
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.',
+            description: 'The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.',
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -2115,7 +2115,7 @@ Greater than zero and at most 10^30; for a Solana destination it must also fit i
             type: 'string',
             description: `Optional cap on what the originator is willing to spend from source (smallest unit).
 Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-string is refused. At most 2^256 - 1.
+string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
 `,
             minLength: 1,
             pattern: '^[0-9]+$',

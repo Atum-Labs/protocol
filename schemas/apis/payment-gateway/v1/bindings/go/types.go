@@ -440,7 +440,7 @@ type CreateQuoteRequest struct {
 
 	// MaxSourceAmount Optional cap on what the originator is willing to spend from source (smallest unit).
 	// Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-	// string is refused. At most 2^256 - 1.
+	// string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -966,7 +966,7 @@ type PaymentRequest struct {
 		Endpoint string `json:"endpoint"`
 	} `json:"fulfillment_verifier"`
 
-	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
+	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
@@ -2189,7 +2189,7 @@ type SubmitPaymentRequest struct {
 		Endpoint string `json:"endpoint"`
 	} `json:"fulfillment_verifier"`
 
-	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
+	// MaxSourceAmount The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// OriginatorAuth Optional identity verification using cryptographic credentials.

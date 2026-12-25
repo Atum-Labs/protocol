@@ -202,11 +202,11 @@ export interface PaymentRequest {
         OwnedAsset
       ];
   /**
-   * The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD).
+   * The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD). Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
    */
   fulfillment_amount: string;
   /**
-   * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
+   * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
    */
   max_source_amount?: string;
   /**

@@ -89,7 +89,7 @@ export type PaymentRequest = {
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
+     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -227,7 +227,7 @@ export type SubmitPaymentRequest = {
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.
+     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -1642,7 +1642,7 @@ export type CreateQuoteRequest = {
     /**
      * Optional cap on what the originator is willing to spend from source (smallest unit).
      * Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-     * string is refused. At most 2^256 - 1.
+     * string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
      *
      */
     max_source_amount?: string;
@@ -2896,8 +2896,10 @@ export type $OpenApiTs = {
                  *
                  * `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector` names the gateway's own selector.
                  *
-                 * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema, or
-                 * `destination` names more than one asset.
+                 * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema,
+                 * `destination` names more than one asset, or another field is outside the limits in
+                 * its description. Some limits can answer with a more specific code instead, such as
+                 * `INVALID_FULFILLMENT_AMOUNT`.
                  *
                  */
                 400: ErrorResponse;

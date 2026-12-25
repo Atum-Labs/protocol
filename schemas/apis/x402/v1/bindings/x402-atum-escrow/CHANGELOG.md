@@ -23,9 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The payment request declaration's descriptions of `destination`, `request_id` and
-  `max_source_amount` state the accepted values. Only descriptions changed, so this package's code
-  and payments are unchanged.
+- The payment request declaration's descriptions of `destination`, `request_id`,
+  `fulfillment_amount` and `max_source_amount` state the accepted values. Only descriptions
+  changed, so this package's code and payments are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.
 - **Breaking if you import `@atumlabs/x402-atum-escrow/fetch`: list `@x402/fetch` in your own
   dependencies.** It is now an optional peer dependency, so package managers do not add it, and without

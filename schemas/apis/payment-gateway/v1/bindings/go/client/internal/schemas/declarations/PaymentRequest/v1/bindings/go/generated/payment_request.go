@@ -235,7 +235,8 @@ type SchemaJson struct {
 	Executor interface{} `json:"executor,omitempty" yaml:"executor,omitempty" mapstructure:"executor,omitempty"`
 
 	// The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH,
-	// cents for USD).
+	// cents for USD). Greater than zero and at most 10^30; for a Solana destination
+	// it must also fit in 64 bits.
 	FulfillmentAmount string `json:"fulfillment_amount" yaml:"fulfillment_amount" mapstructure:"fulfillment_amount"`
 
 	// The time by which the payout to the recipient must be mined on the destination
@@ -255,7 +256,7 @@ type SchemaJson struct {
 	FulfillmentVerifier SchemaJsonFulfillmentVerifier `json:"fulfillment_verifier" yaml:"fulfillment_verifier" mapstructure:"fulfillment_verifier"`
 
 	// The maximum amount willing to be spent from the source (in the smallest unit).
-	// At most 2^256 - 1.
+	// At most 2^256 - 1; for a direct deposit, also greater than zero.
 	MaxSourceAmount *string `json:"max_source_amount,omitempty" yaml:"max_source_amount,omitempty" mapstructure:"max_source_amount,omitempty"`
 
 	// DEPRECATED: legacy bare-signature carrier for a single issuer-signed VC about

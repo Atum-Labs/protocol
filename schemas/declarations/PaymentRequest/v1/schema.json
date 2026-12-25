@@ -42,13 +42,13 @@
     },
     "fulfillment_amount": {
       "type": "string",
-      "description": "The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD).",
+      "description": "The exact amount to be fulfilled (in the smallest unit, e.g., wei for ETH, cents for USD). Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.",
       "minLength": 1,
       "pattern": "^[0-9]+$"
     },
     "max_source_amount": {
       "type": "string",
-      "description": "The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1.",
+      "description": "The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.",
       "minLength": 1,
       "pattern": "^[0-9]+$"
     },
