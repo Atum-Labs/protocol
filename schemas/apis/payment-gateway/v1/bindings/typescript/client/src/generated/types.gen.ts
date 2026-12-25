@@ -947,7 +947,8 @@ export type GetPaymentStatusResponse = {
 };
 
 /**
- * Who settled the payment, as the winning settler presented itself on its quote.
+ * The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+ * winning settler.
  *
  * `did` is the holder whose signature over `presentation` the gateway verified when the
  * quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -961,23 +962,26 @@ export type GetPaymentStatusResponse = {
  */
 export type SettlerIdentity = {
     /**
-     * The settler's DID, the presentation's verified holder.
+     * The settler's DID, the presentation's verified holder. An EVM address keeps the letter
+     * case the settler used, so ignore case when comparing it.
+     *
      */
     did: string;
     /**
-     * The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
-     * vouches for none.
+     * The Known to Atum roles the gateway vouches for, such as `settler`, as of when the
+     * quote arrived. A credential that expires or is withdrawn later does not change them.
+     * Absent when it vouches for none.
      *
      */
     roles?: Array<(string)>;
     /**
      * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
-     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * it. Its `proof.challenge` is the `quote_id` of its quote, and its `proof.domain` is the
      * settler domain of the network: `did:web:settler.atum.network` on mainnet and
      * `did:web:settler.testnet.atum.network` on testnet.
      *
-     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
-     * escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>`, `&`,
+     * U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
      * unaffected by either. Never re-serialized through a typed representation.
      *
      */
@@ -1842,6 +1846,12 @@ export type Quote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when it
+     * presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
 };
 
 /**
@@ -1865,6 +1875,12 @@ export type AwardedQuote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when it
+     * presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     /**
      * payment_id if this quote was awarded; null otherwise. Under MVP single-award, at most
      * one quote per batch carries a non-null value.

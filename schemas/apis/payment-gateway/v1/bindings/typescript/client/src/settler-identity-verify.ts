@@ -1,5 +1,5 @@
-// Checking who settled a payment: the winning settler's signed presentation, as a payment's
-// status or completed response carries it in settler_identity.
+// Checking the settler behind a quote: its signed presentation, as a quote request's quotes, a
+// payment's status and a completed response carry it in settler_identity.
 
 import type { GetPaymentStatusResponse } from './generated/types.gen';
 import { verifyFulfillmentQuote } from './quote-verify';
@@ -20,7 +20,7 @@ const KNOWN_TO_ATUM_TYPE = 'KnownToAtumVerifiableCredential';
 
 /** Options for {@link verifySettlerIdentity}. */
 export interface VerifySettlerIdentityOptions {
-  /** The settler domain of the network the payment ran on: see SETTLER_PRESENTATION_DOMAINS. */
+  /** The settler domain of the network you are calling: see SETTLER_PRESENTATION_DOMAINS. */
   expectedDomain: string;
   /**
    * The moment the credentials' dates are checked against. Defaults to when the settler signed
@@ -37,7 +37,7 @@ export interface VerifySettlerIdentityOptions {
 
 /** What {@link verifySettlerIdentity} found. */
 export interface SettlerIdentityVerification {
-  /** The presentation's holder signature verifies, bound to this payment's quote and network. */
+  /** The presentation's holder signature verifies, bound to this quote and network. */
   valid: boolean;
   /** The settler's DID, the presentation's holder. Absent when it does not verify. */
   did?: string;
@@ -60,9 +60,10 @@ export interface SettlerIdentityVerification {
 }
 
 /**
- * Checks the winning settler's presentation from a payment's status or completed response: the
- * holder's signature verifies, it is bound to the payment's `quote_id` and to `expectedDomain`,
- * and its holder is `settler_identity.did`. When the response carries `fulfillment_quote`, it also
+ * Checks a settler's presentation, from a quote of a quote request (pass the quote itself) or from
+ * a payment's status or completed response: the holder's signature verifies, it is bound to the
+ * `quote_id` and to `expectedDomain`, and its holder is `settler_identity.did`. When
+ * `fulfillment_quote` is there, as it always is on a quote of a quote request, it also
  * checks that quote: its signature verifies, `quote_id` is its hash, and its signer is the
  * presentation's holder (`quoteChecked: true`). Without it, that `did` signed this quote is the
  * gateway's statement (`quoteChecked: false`). It does not decide whom to trust, and it does not
@@ -126,7 +127,7 @@ export async function verifySettlerIdentity(
       fulfillment_quote: response.fulfillment_quote,
     } as Parameters<typeof verifyFulfillmentQuote>[0]);
     if (!quote.valid) {
-      return { valid: false, reason: `the payment's quote does not check: ${quote.reason}` };
+      return { valid: false, reason: `the quote does not check: ${quote.reason}` };
     }
     // The quote's DID names the chain its signer chose; the holder names the source chain. The
     // same key signed both when they name the same account.

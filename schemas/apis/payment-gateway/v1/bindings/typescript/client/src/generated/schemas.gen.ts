@@ -1238,7 +1238,8 @@ As on the quote-request endpoints, the free-form decline detail is never relayed
 
 export const $SettlerIdentity = {
     type: 'object',
-    description: `Who settled the payment, as the winning settler presented itself on its quote.
+    description: `The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+winning settler.
 
 \`did\` is the holder whose signature over \`presentation\` the gateway verified when the
 quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -1253,7 +1254,9 @@ does not check those other credentials; verify them, and the presentation, yours
     properties: {
         did: {
             type: 'string',
-            description: "The settler's DID, the presentation's verified holder.",
+            description: `The settler's DID, the presentation's verified holder. An EVM address keeps the letter
+case the settler used, so ignore case when comparing it.
+`,
             example: 'did:pkh:eip155:42161:0x742d35cc6634c0532925a3b8d8c5e48c4e6b4a72'
         },
         roles: {
@@ -1261,19 +1264,20 @@ does not check those other credentials; verify them, and the presentation, yours
             items: {
                 type: 'string'
             },
-            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when it
-vouches for none.
+            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`, as of when the
+quote arrived. A credential that expires or is withdrawn later does not change them.
+Absent when it vouches for none.
 `
         },
         presentation: {
             type: 'object',
             description: `A W3C Verifiable Presentation of type \`FulfillmentQuoteEnvelope\`, as the settler signed
-it. Its \`proof.challenge\` is this payment's \`quote_id\`, and its \`proof.domain\` is the
+it. Its \`proof.challenge\` is the \`quote_id\` of its quote, and its \`proof.domain\` is the
 settler domain of the network: \`did:web:settler.atum.network\` on mainnet and
 \`did:web:settler.testnet.atum.network\` on testnet.
 
-Returned verbatim, except that JSON whitespace may be compacted and \`<\`, \`>\` and \`&\`
-escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+Returned verbatim, except that JSON whitespace may be compacted and \`<\`, \`>\`, \`&\`,
+U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
 unaffected by either. Never re-serialized through a typed representation.
 `,
             'x-go-type': 'json.RawMessage'
@@ -2391,6 +2395,16 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when it
+presented credentials the gateway verified; absent otherwise. See \`SettlerIdentity\`.
+`
         }
     }
 } as const;
@@ -2418,6 +2432,16 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when it
+presented credentials the gateway verified; absent otherwise. See \`SettlerIdentity\`.
+`
         },
         awarded_payment_id: {
             type: 'string',

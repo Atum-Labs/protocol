@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 
+import type { AwardedQuote, Quote } from './generated/types.gen';
 import { SETTLER_PRESENTATION_DOMAINS, verifySettlerIdentity } from './signing';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- the upstream package is loaded the way
@@ -94,9 +95,9 @@ const QUOTE = {
   payment_request_json: '{"request_id":"qr-1"}',
 };
 
-async function signedQuote(signer: ethers.Wallet = settler) {
+async function signedQuote(signer: ethers.Wallet = settler, terms: Partial<typeof QUOTE> = {}) {
   const fulfillmentQuote = (await ldSigning.signQuote(
-    { ...QUOTE, settler_address: signer.address },
+    { ...QUOTE, ...terms, settler_address: signer.address },
     signer.privateKey,
     { created: '2035-01-15T10:00:00Z' },
   )) as Record<string, unknown>;
@@ -104,9 +105,12 @@ async function signedQuote(signer: ethers.Wallet = settler) {
   return { quoteId, fulfillmentQuote };
 }
 
-// A completed response carrying the awarded quote, with the settler's presentation bound to
+// A response carrying its quote, with the settler's presentation bound to
 // quoteId (the quote's hash unless told otherwise).
-async function completedWithQuote(quote: { quoteId: string; fulfillmentQuote: unknown }) {
+async function completedWithQuote(quote: {
+  quoteId: string;
+  fulfillmentQuote: Record<string, unknown>;
+}) {
   return {
     quote_id: quote.quoteId,
     fulfillment_quote: quote.fulfillmentQuote,
@@ -137,6 +141,30 @@ describe('verifySettlerIdentity', () => {
     expect(got.valid).toBe(true);
     expect(got.did).toBe(HOLDER);
     expect(got.quoteChecked).toBe(true);
+  });
+
+  it("refuses one quote's settler_identity on another quote of the same settler", async () => {
+    const first = await completedWithQuote(await signedQuote());
+    const second = await signedQuote(settler, { source_amount: '2000000' });
+    // Literals, so neither type compiles without settler_identity.
+    const quote: Quote = {
+      quote_id: first.quote_id,
+      fulfillment_quote: first.fulfillment_quote,
+      settler_identity: first.settler_identity,
+    };
+    const swapped: AwardedQuote = {
+      quote_id: second.quoteId,
+      fulfillment_quote: second.fulfillmentQuote,
+      settler_identity: first.settler_identity,
+      awarded_payment_id: null,
+    };
+
+    expect((await verifySettlerIdentity(quote, { expectedDomain: DOMAIN })).valid).toBe(true);
+    const got = await verifySettlerIdentity(swapped, { expectedDomain: DOMAIN });
+
+    expect(second.quoteId).not.toBe(first.quote_id);
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/challenge/);
   });
 
   it('refuses a quote signed by a key other than the presentation holder', async () => {
