@@ -176,6 +176,8 @@ jobs:
               - 'contracts/evm/source/**'
               - 'contracts/evm/bindings/**'
               - 'contracts/evm/conformance/**'
+              # The evm-contracts job runs this script and its test.
+              - '.github/scripts/evm-invariant-fuzz*.sh'
               # The SDK-built awards test/Escrow.awardSdkVectors.t.sol submits to the escrow.
               - 'schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json'
             tvm:
@@ -606,11 +608,11 @@ jobs:
       # it. If it is ever added to CI, PIN A BLOCK NUMBER first and cache ~/.foundry/cache/rpc —
       # without a pinned block the cache cannot hit and the flakiness comes straight back.
       #
-      # Verified: `forge test` — the exact command below, whole suite, nothing excluded — passes with
-      # ETH_MAINNET_RPC pointed at an unroutable address (http://127.0.0.1:1): 338 tests, 0 failures
-      # across 35 suites. Re-verified with --no-storage-caching so that a warm ~/.foundry RPC cache
-      # cannot be what makes it pass; CI runs cold, and a claim that only holds on a warm cache is
-      # the false green this change exists to remove.
+      # Verified: `forge test`, whole suite, passes with ETH_MAINNET_RPC pointed at an unroutable
+      # address (http://127.0.0.1:1): 338 tests, 0 failures across 35 suites. Re-verified with
+      # --no-storage-caching so that a warm ~/.foundry RPC cache cannot be what makes it pass; CI
+      # runs cold, and a claim that only holds on a warm cache is the false green this change exists
+      # to remove.
       # --gas-snapshot-check fails the run when a value in a committed snapshots/*.json changes.
       # Without it a plain `forge test` silently rewrites the files.
       - name: Test (Escrow suites)
@@ -618,7 +620,9 @@ jobs:
           ETH_MAINNET_RPC: ${{ secrets.ETH_MAINNET_RPC || 'https://ethereum-rpc.publicnode.com' }}
           PERMIT2_ADDRESS: "0x000000000022D473030F116dDEE9F6B43aC78BA3"
           SALT: "0x0000000000000000000000000000000000000000000000000000000000000000"
-        run: forge test --gas-snapshot-check=true
+        # test/invariants runs once, in the fuzzing step at the end of this job, which keeps a
+        # counterexample out of this public log.
+        run: forge test --gas-snapshot-check=true --no-match-path 'test/invariants/*'
       # The batching bench skips itself without --isolate, so the step above never checks
       # snapshots/BatchingGasBench.json. Run it isolated, against the same gate.
       - name: Test (batching gas bench, isolated)
@@ -669,6 +673,51 @@ jobs:
       - name: Anvil logs
         if: failure() && steps.deploy-local.outcome == 'failure'
         run: docker logs anvil 2>&1 | tail -n 200
+      # Every invariant in test/invariants, 400 random sequences of 100 calls each, with a new seed
+      # on every push. It is a set of steps here rather than a job so that it takes no extra runner
+      # and reuses the build above. Last, so that a failure here does not hide another one.
+      #
+      # This log is public and the deployed escrows are not upgradeable, so only the name of a
+      # failed invariant is printed. The call sequence and seed go to a private issue.
+      - name: Test the invariant fuzzing script
+        run: ../../../.github/scripts/evm-invariant-fuzz-test.sh
+      - name: Fuzz the escrow invariants
+        id: fuzz
+        env:
+          FOUNDRY_INVARIANT_RUNS: "400"
+          FOUNDRY_INVARIANT_DEPTH: "100"
+          PERMIT2_ADDRESS: "0x000000000022D473030F116dDEE9F6B43aC78BA3"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: ../../../.github/scripts/evm-invariant-fuzz.sh run
+      # Secrets are empty on a pull request from a fork, so its failures are named but not recorded.
+      # `always()` lets these steps finish when a newer push cancels the run. A run cancelled while
+      # forge is still going records nothing.
+      - name: Check that the failure can be recorded
+        id: recorder
+        if: always() && steps.fuzz.outputs.record == 'true'
+        env:
+          READY: ${{ secrets.CONTRACT_FUZZ_APP_ID != '' && secrets.CONTRACT_FUZZ_APP_PRIVATE_KEY != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then
+            echo "::warning title=Escrow invariant fuzzing::This failure was not recorded: no credential for the private issue. Run make test-invariants locally with FOUNDRY_INVARIANT_RUNS=400."
+          fi
+      - name: Get a token that can only write issues
+        id: fuzz-token
+        if: always() && steps.recorder.outputs.ready == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CONTRACT_FUZZ_APP_ID }}
+          private-key: ${{ secrets.CONTRACT_FUZZ_APP_PRIVATE_KEY }}
+          owner: Atum-Labs
+          repositories: atum-core
+          permission-issues: write
+      - name: Record the failure privately
+        if: always() && steps.fuzz-token.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.fuzz-token.outputs.token }}
+          REPORT_REPO: Atum-Labs/atum-core
+        run: ../../../.github/scripts/evm-invariant-fuzz.sh record
 
   tvm-contracts:
     name: TVM contracts (build + format + tronbox)
