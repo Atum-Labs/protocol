@@ -2124,8 +2124,8 @@ type SettlerIdentity struct {
 	// settler domain of the network: `did:web:settler.atum.network` on mainnet and
 	// `did:web:settler.testnet.atum.network` on testnet.
 	//
-	// Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
-	// escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+	// Returned verbatim, except that JSON whitespace may be compacted and `<`, `>`, `&`,
+	// U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
 	// unaffected by either. Never re-serialized through a typed representation.
 	Presentation json.RawMessage `json:"presentation"`
 
