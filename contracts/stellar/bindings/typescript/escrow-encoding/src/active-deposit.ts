@@ -3,7 +3,7 @@ import { encodeAmount16, keccak256, requireBytes32 } from './encoding-utils';
 import { Pubkey } from './pubkey';
 
 /**
- * The ten-member tuple the escrow stores a hash of while a deposit is live, in EVM's ActiveDeposit order.
+ * The ten-member record the escrow stores while a deposit is live, in EVM's ActiveDeposit order.
  * Release and refund rebuild it from their witness and compare.
  */
 export interface EscrowActiveDeposit {
@@ -31,8 +31,8 @@ export function checkActiveDepositWidths(d: EscrowActiveDeposit): void {
 }
 
 /**
- * Computes what `get_deposit_hash(deposit_id)` returns. It is stored, not signed: there is no domain
- * prefix and no tag, because it never leaves the contract's storage.
+ * Computes what `get_deposit_hash(deposit_id)` returns. The escrow computes it from the
+ * stored record. It is not signed, so there is no domain prefix and no tag.
  *
  * Hash formula (Rust source: `compute_active_deposit_hash`, 291 bytes):
  *
