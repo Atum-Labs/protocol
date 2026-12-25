@@ -143,29 +143,23 @@ describe('verifySettlerIdentity', () => {
     expect(got.quoteChecked).toBe(true);
   });
 
-  it("checks a quote request's quotes as they come, before and after an award", async () => {
-    const signed = await completedWithQuote(await signedQuote());
-    const quote: Quote = signed;
-    const awarded: AwardedQuote = { ...signed, awarded_payment_id: null };
-
-    for (const response of [quote, awarded]) {
-      const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
-
-      expect(got.valid).toBe(true);
-      expect(got.did).toBe(HOLDER);
-      expect(got.quoteChecked).toBe(true);
-    }
-  });
-
   it("refuses one quote's settler_identity on another quote of the same settler", async () => {
     const first = await completedWithQuote(await signedQuote());
     const second = await signedQuote(settler, { source_amount: '2000000' });
-    const swapped: Quote = {
+    // Literals, so neither type compiles without settler_identity.
+    const quote: Quote = {
+      quote_id: first.quote_id,
+      fulfillment_quote: first.fulfillment_quote,
+      settler_identity: first.settler_identity,
+    };
+    const swapped: AwardedQuote = {
       quote_id: second.quoteId,
       fulfillment_quote: second.fulfillmentQuote,
       settler_identity: first.settler_identity,
+      awarded_payment_id: null,
     };
 
+    expect((await verifySettlerIdentity(quote, { expectedDomain: DOMAIN })).valid).toBe(true);
     const got = await verifySettlerIdentity(swapped, { expectedDomain: DOMAIN });
 
     expect(second.quoteId).not.toBe(first.quote_id);

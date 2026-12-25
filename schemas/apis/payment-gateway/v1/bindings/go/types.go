@@ -2116,7 +2116,8 @@ type SenderAuthMessageScheme string
 // to Atum credential and any other credentials the settler chose to present. The gateway
 // does not check those other credentials; verify them, and the presentation, yourself.
 type SettlerIdentity struct {
-	// Did The settler's DID, the presentation's verified holder.
+	// Did The settler's DID, the presentation's verified holder. An EVM address keeps the letter
+	// case the settler used, so ignore case when comparing it.
 	Did string `json:"did"`
 
 	// Presentation A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
@@ -2129,8 +2130,9 @@ type SettlerIdentity struct {
 	// unaffected by either. Never re-serialized through a typed representation.
 	Presentation json.RawMessage `json:"presentation"`
 
-	// Roles The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
-	// vouches for none.
+	// Roles The Known to Atum roles the gateway vouches for, such as `settler`, as of when the
+	// quote arrived. A credential that expires or is withdrawn later does not change them.
+	// Absent when it vouches for none.
 	Roles *[]string `json:"roles,omitempty"`
 }
 

@@ -1254,7 +1254,9 @@ does not check those other credentials; verify them, and the presentation, yours
     properties: {
         did: {
             type: 'string',
-            description: "The settler's DID, the presentation's verified holder.",
+            description: `The settler's DID, the presentation's verified holder. An EVM address keeps the letter
+case the settler used, so ignore case when comparing it.
+`,
             example: 'did:pkh:eip155:42161:0x742d35cc6634c0532925a3b8d8c5e48c4e6b4a72'
         },
         roles: {
@@ -1262,8 +1264,9 @@ does not check those other credentials; verify them, and the presentation, yours
             items: {
                 type: 'string'
             },
-            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when it
-vouches for none.
+            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`, as of when the
+quote arrived. A credential that expires or is withdrawn later does not change them.
+Absent when it vouches for none.
 `
         },
         presentation: {
