@@ -130,8 +130,9 @@ CAIP-19 Examples:
   Tron TRC20:  tron:shasta/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs
   Solana SPL:  solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
 
-At a terminal: pick a quote with ↑/↓ and Enter, and pay it in one run. Signing as send-payment: PRIVATE_KEY
-(or prompted securely if unset), or --provider turnkey with the TURNKEY_* variables.
+At a terminal: pick a quote with ↑/↓ and Enter, confirm the gateway, what you pay and the escrow,
+and pay it in one run. Signing as send-payment: PRIVATE_KEY (or prompted securely if unset), or
+--provider turnkey with the TURNKEY_* variables.
 
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> --wait
 

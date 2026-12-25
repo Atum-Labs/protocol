@@ -27,7 +27,8 @@ program
       '                                 Scripts use this; with no quote_id, the cheapest quote',
       '                                 (needs request-quote --max-source-amount).',
       '  <quote_request_id> [quote_id]  at a terminal only: with no quote_id, pick one with the',
-      '                                 arrow keys. Shows what you pay and asks first.',
+      '                                 arrow keys. Shows the gateway, what you pay and the',
+      '                                 escrow, and asks first.',
     ].join('\n'),
   )
   .version(PACKAGE_VERSION)
