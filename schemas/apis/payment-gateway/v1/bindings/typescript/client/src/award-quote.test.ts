@@ -399,6 +399,82 @@ describe('awardQuote', () => {
     });
   });
 
+  describe.each(CHAINS.filter((chain) => chain.name !== 'solana'))('$name signers', (chain) => {
+    beforeEach(() => startGateway());
+
+    const pinned = (key: string, pinnedAddress: string) =>
+      createSenderSigner(chain.chainId, { privateKey: key, pinnedAddress });
+    const awards = () => gateway.received('POST', '/v1/payments/awards');
+
+    it.each<[string, () => Partial<AwardQuoteParams>, string]>([
+      [
+        'depositor',
+        () => ({
+          depositorSigner: pinned(chain.selectorKey, chain.depositor),
+          selectorSigner: pinned(chain.selectorKey, chain.selector),
+        }),
+        chain.depositor,
+      ],
+      [
+        'selector',
+        () => ({
+          depositorSigner: pinned(chain.depositorKey, chain.depositor),
+          selectorSigner: pinned(chain.depositorKey, chain.selector),
+        }),
+        chain.selector,
+      ],
+    ])(
+      'sends no award when the pinned %s signer has another key',
+      async (_who, signers, account) => {
+        const quoteRequest = await quoteRequestFor(chain, chain.selector);
+        const award = async () => client.awardQuote(awardParams(chain, quoteRequest, signers()));
+
+        await expect(award()).rejects.toThrow(account);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
+    it('sends one award that verifies when both signers are pinned to their own accounts', async () => {
+      const quoteRequest = await quoteRequestFor(chain, chain.selector);
+      const { paymentId, request } = await client.awardQuote(
+        awardParams(chain, quoteRequest, {
+          depositorSigner: pinned(chain.depositorKey, chain.depositor),
+          selectorSigner: pinned(chain.selectorKey, chain.selector),
+        }),
+      );
+
+      expect(awards()).toHaveLength(1);
+      expect(awards()[0].violation).toBeUndefined();
+      const deposit = verifyDeposit(
+        chain,
+        quoteRequest,
+        request.sender_auth,
+        quoteRequest.quote_selector!,
+      );
+      expect(deposit.results[0].permit.amount).toBe(QUOTE_AMOUNT);
+      const reserve = await verifyReserveAuth(request.reserve_auth!, {
+        ...reserveExpectations(chain, quoteRequest, paymentId),
+        reserver: chain.selector,
+      });
+      expect(reserve.reason).toBe('verified');
+    });
+
+    // A contract account's owner signs with a key that does not derive the account.
+    it('sends an award whose unpinned signers have other keys than the accounts they sign for', async () => {
+      const quoteRequest = await quoteRequestFor(chain, chain.selector);
+      const { request } = await client.awardQuote(
+        awardParams(chain, quoteRequest, {
+          depositorSigner: signer(chain, chain.selectorKey),
+          selectorSigner: signer(chain, chain.depositorKey),
+        }),
+      );
+
+      expect(awards()).toHaveLength(1);
+      expect(awards()[0].violation).toBeUndefined();
+      expect(awards()[0].body).toEqual(request);
+    });
+  });
+
   describe.each(CHAINS.filter((chain) => chain.name !== 'solana'))('$name retry', (chain) => {
     beforeEach(() => startGateway());
 

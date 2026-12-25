@@ -69,8 +69,9 @@ import { verifyFulfillmentQuote } from '@atumlabs/payment-gateway-client/signing
 const client = new PaymentGatewayClient({ BASE: 'https://payment-gw.production-testnet.atum.xyz' });
 
 // 1-2. Build and open the quote request. Keep the body: the award signs it.
+const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
 const quoteRequest = await client.prepareQuoteRequest({
-  depositor: '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
+  depositor,
   fulfillmentAmount: '100000',
   sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
   destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
@@ -101,19 +102,36 @@ for (const quote of batch.quotes ?? []) {
 }
 if (!chosen) throw new Error('no quote to award');
 
-// 4. Award it.
+// 4. Award it. A key that does not derive the depositor's address throws here.
 const { paymentId, response } = await client.awardQuote({
   requestId: 'award-order-1234',
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
-  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  depositorSigner: createSenderSigner('eip155:42161', {
+    privateKey: process.env.PRIVATE_KEY!,
+    pinnedAddress: depositor,
+  }),
 });
 console.log(paymentId, response.status);
 ```
 
 From here the payment is tracked like any other, with `getPaymentStatus` or `waitForStatus`. See
 [Tracking a payment](../README.md#tracking-a-payment).
+
+### Pin each signer to its account
+
+Pass `pinnedAddress` to `createSenderSigner`: the `source.account` for `depositorSigner`, and the
+`quote_selector` for `selectorSigner`. A signer for any other address then throws instead of signing,
+and no award is sent: a private key when you create the signer, a Turnkey wallet when it is asked to
+sign. On EVM and Tron, `awardQuote` does not compare the signer with the account itself, so without
+the pin the wrong key signs an award the gateway refuses.
+
+On Tron, pin the base58 `T...` address. The quote request carries its `quote_selector` in hex, which a
+Turnkey signer does not match.
+
+Leave `pinnedAddress` out when another key signs for the account, since that key derives another
+address: an owner of a contract account such as a Safe, or a delegate signer on Solana or Stellar.
 
 ### What `awardQuote` checks before it signs
 
@@ -372,7 +390,10 @@ const { paymentId, response } = await client.awardQuote({
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
-  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  depositorSigner: createSenderSigner('eip155:42161', {
+    privateKey: process.env.PRIVATE_KEY!,
+    pinnedAddress: depositor,
+  }),
   originator,
 });
 ```
