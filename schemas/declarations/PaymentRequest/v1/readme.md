@@ -128,8 +128,9 @@ signatures and `conformance/request-hash-golden.json` cover those exact bytes.
 
 ### Format Requirements
 - `version` matches `^1\.[0-9]+$`.
-- `fulfillment_amount` is a non-empty, non-negative integer string (`^[0-9]+$`).
-  `max_source_amount`, when present, has the same format and is at most 2^256 - 1.
+- `fulfillment_amount` is an integer string (`^[0-9]+$`), greater than zero and at most 10^30; for a
+  Solana destination it must also fit in 64 bits. `max_source_amount`, when present, is an integer
+  string (`^[0-9]+$`) of at most 2^256 - 1.
 - All timestamps use ISO 8601 (`date-time`) format.
 - `asset_identifier` follows the CAIP-19 pattern; `account` is a non-empty string.
 - Settler DIDs follow the W3C DID format.
