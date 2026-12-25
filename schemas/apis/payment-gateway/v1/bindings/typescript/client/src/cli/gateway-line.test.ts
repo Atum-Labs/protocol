@@ -1,8 +1,8 @@
 import { PaymentGatewayClient } from '../index';
-import { defaultGateway } from '../hosts.generated';
+import { defaultGateway, hosts } from '../hosts.generated';
 import { ApiError } from '../generated/core/ApiError';
 import { GatewayTimeoutError } from '../errors';
-import { gatewayLine, isNotFound } from './gateway-line';
+import { confirmGatewayLine, gatewayLine, isNotFound } from './gateway-line';
 import { printCliError, type Terminal } from './terminal';
 
 function apiError(status: number, body: unknown = { code: 'X', message: 'y' }): ApiError {
@@ -64,6 +64,36 @@ describe('gatewayLine', () => {
     delete process.env.GATEWAY_URL;
     expect(defaultGateway).toMatch(/^https:\/\//);
     expect(gatewayLine(new PaymentGatewayClient())).toBe(`Gateway: ${defaultGateway}`);
+  });
+});
+
+describe('confirmGatewayLine', () => {
+  const { mainnet, testnet, local } = hosts.paymentGateway;
+  const mainnetHost = new URL(mainnet).host;
+  const line = (BASE: string) => confirmGatewayLine(new PaymentGatewayClient({ BASE }));
+
+  it.each([
+    ['mainnet', mainnet, mainnet],
+    ['testnet', testnet, testnet],
+    ['a trailing slash', `${mainnet}/`, mainnet],
+    ['an upper-case host', `https://${mainnetHost.toUpperCase()}`, mainnet],
+    ['the default port', `${mainnet}:443`, mainnet],
+  ])('names an Atum gateway without a warning: %s', (_name, base, shown) => {
+    expect(line(base)).toBe(`Gateway: ${shown}`);
+  });
+
+  it.each([
+    ['another host', 'https://gw.example/v2', 'https://gw.example'],
+    ['localhost', local, local],
+    ['an Atum host over http', `http://${mainnetHost}`, `http://${mainnetHost}`],
+    ['an Atum host on another port', `${mainnet}:8443`, `${mainnet}:8443`],
+    ['an Atum host as a subdomain', `${mainnet}.other.example`, `${mainnet}.other.example`],
+    ['an Atum host as the user name', `${mainnet}@other.example`, 'https://other.example'],
+    ['an empty URL', '', '(same origin)'],
+    ['text that is no URL', 'not a url', 'not a url'],
+    ['a host and port without a scheme', 'gw.example:8080', 'gw.example:8080'],
+  ])('warns about any other gateway: %s', (_name, base, shown) => {
+    expect(line(base)).toBe(`Gateway: ${shown}   ⚠ not an Atum gateway`);
   });
 });
 

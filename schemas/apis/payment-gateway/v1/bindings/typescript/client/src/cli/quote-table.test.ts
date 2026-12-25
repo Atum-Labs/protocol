@@ -149,7 +149,9 @@ describe('quote-status at a terminal', () => {
 
 describe('the payment a person confirms', () => {
   const receiver = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+  const escrow = '0x00000000000000000000000000000000E5c20001';
   const request = {
+    escrow_contract_address: escrow,
     source: {
       asset_identifier: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
       account: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
@@ -164,10 +166,10 @@ describe('the payment a person confirms', () => {
     fulfillment_deadline: '2026-11-09T12:10:00Z',
   } as CreateQuoteRequest;
 
-  it('names both amounts in units, both chains as CAIP-2, the receiver in full, and when it refunds', () => {
+  it('names both amounts in units, both chains as CAIP-2, the escrow and the receiver in full, and when it refunds', () => {
     expect(describePayment(request, quote('e2', '100150', 60), NOW)).toBe(
-      `Pay 100150 units of 0xaf88…5831 on eip155:42161 → 100000 units of 0x8335…2913 on ` +
-        `eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
+      `Pay 100150 units of 0xaf88…5831 on eip155:42161 into escrow ${escrow} → ` +
+        `100000 units of 0x8335…2913 on eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
     );
   });
 
@@ -192,8 +194,16 @@ describe('the payment a person confirms', () => {
     ]);
 
     expect(describePayment(request, quote('e2', '100150', 60), NOW, tokens)).toBe(
-      'Pay 0.10015 USDC (100150 units) on eip155:42161 → 0.1 USDC (100000 units) on ' +
-        `eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
+      `Pay 0.10015 USDC (100150 units) on eip155:42161 into escrow ${escrow} → ` +
+        `0.1 USDC (100000 units) on eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
+    );
+  });
+
+  it('shows control characters in the escrow as ?, line breaks and tabs included', () => {
+    const odd = { ...request, escrow_contract_address: `${escrow}\r\n\t\u001b[2K0x1234` };
+
+    expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
+      ` into escrow ${escrow}????[2K0x1234 → `,
     );
   });
 

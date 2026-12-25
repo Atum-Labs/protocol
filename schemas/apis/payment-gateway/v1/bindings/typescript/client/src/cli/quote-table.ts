@@ -16,8 +16,9 @@ function quoted(quote: ListedQuote): Record<string, unknown> {
   return typeof fq === 'object' && fq !== null ? (fq as Record<string, unknown>) : {};
 }
 
+/** On one line: `printable` keeps tabs and newlines, which would split the line here. */
 function text(value: unknown): string {
-  return typeof value === 'string' ? printable(value) : '?';
+  return typeof value === 'string' ? printable(value).replace(/[\t\n]/g, '?') : '?';
 }
 
 /** `0x90F79bf6EB2c4f870365E785982E1f101E93b906` → `0x90F7…b906`. */
@@ -134,7 +135,8 @@ export function describeDelivery(quoteRequest: CreateQuoteRequest, tokens?: Toke
 
 /**
  * What awarding `quote` pays, for the person to confirm, with the fulfillment_deadline: a deposit
- * that is not delivered is refundable only after it.
+ * that is not delivered is refundable only after it. The escrow that takes the deposit is printed
+ * in full, as the receiver is.
  */
 export function describePayment(
   quoteRequest: CreateQuoteRequest,
@@ -151,7 +153,8 @@ export function describePayment(
       ? ` (in ${duration(seconds)})`
       : ' (passed)';
   return (
-    `Pay ${formatAmount(text(quoted(quote).source_amount), asset, tokens)} on ${chainOf(asset)} → ` +
+    `Pay ${formatAmount(text(quoted(quote).source_amount), asset, tokens)} on ${chainOf(asset)} ` +
+    `into escrow ${text(quoteRequest.escrow_contract_address)} → ` +
     `${describeDelivery(quoteRequest, tokens)}, refundable if not delivered by ${deadline}${within}`
   );
 }
