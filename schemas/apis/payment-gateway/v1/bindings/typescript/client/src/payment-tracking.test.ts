@@ -82,7 +82,7 @@ describe('waitForTerminalStatus', () => {
     'stops at refund_available when waiting for %s, since the refund is waiting on the payer',
     async (waitFor) => {
       const time = fakeTime();
-      const statuses = ['pending', 'refund_available', 'completed'];
+      const statuses = ['pending', 'refund_available', 'refunded'];
       let calls = 0;
       const result = await waitForStatus({
         budgetMs: 60_000,

@@ -558,15 +558,22 @@ func (x *SettlementProgress) GetFulfillment() *SettlementTransaction {
 	return nil
 }
 
-// Where a payment the settler will not deliver stands in its refund.
+// Where a payment the settler will not deliver stands in its refund. refunding and
+// refund_available are not terminal; refunded is.
 //
-// refunding is not terminal. refund_available is not terminal either: the deposit is still in
-// escrow, so the publisher follows it with refunded once the refund lands, or with
-// fulfillment_confirmation_json if a late delivery is released first. refunded is terminal: the
-// publisher sends no further arm after it, and a reader ignores any that arrives. The publisher
-// never sends this arm after fulfillment_confirmation_json or error_json for the same payment,
-// never sends refunding or error_json after refund_available, and never sends both refunded and
-// fulfillment_confirmation_json for one payment.
+// What the publisher sends:
+//   - After refund_available: refunded when it sees the refund land. A fulfillment_confirmation_json
+//     can come before it (a settler reporting a late delivery). Never refunding or error_json.
+//   - After fulfillment_confirmation_json: this arm only if refund_available came first, and then
+//     only refunded.
+//   - After error_json: never this arm.
+//   - After refunded: nothing at all.
+//
+// What a reader does:
+//   - fulfillment_confirmation_json after refund_available: keep the refund status. A signed refund
+//     is final, so a refund_available payment never becomes completed.
+//   - Anything after refunded: ignore it.
+//
 // Unlike settlement_progress, skipping this arm loses the payment's outcome, so every reader
 // must handle it before any publisher emits it.
 type RefundOutcome struct {
@@ -655,8 +662,8 @@ type RefundOutcome_Refunding struct {
 }
 
 type RefundOutcome_RefundAvailable struct {
-	// veri-fill signed a refund the originator can submit to the source escrow itself. A late
-	// delivery can still be released first, so this is not terminal.
+	// veri-fill signed a refund the originator can submit to the source escrow itself. It ends
+	// only as refunded: no release follows a signed refund.
 	RefundAvailable *RefundSignature `protobuf:"bytes,2,opt,name=refund_available,json=refundAvailable,proto3,oneof"`
 }
 

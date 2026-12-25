@@ -282,7 +282,7 @@ function isPegGroups(value: unknown): value is ReadonlyArray<ReadonlyArray<strin
  * `finalizing` means the payout is on chain but not yet final. Whether that counts as settled is
  * {@link AtumEscrowServerConfig.settleAt}. `refunding` and `refund_available` are not terminal: on
  * `refund_available` the funds are still in escrow until someone submits the refund signature, and
- * a late delivery can still complete it. `failed` and `refunded` are terminal, and a payer must
+ * it then becomes `refunded`, never `completed`. `failed` and `refunded` are terminal, and a payer must
  * never start a second payment for one that is still in flight.
  */
 export type PaymentSettlementStatus =

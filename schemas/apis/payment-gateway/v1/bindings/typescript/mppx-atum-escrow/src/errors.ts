@@ -12,7 +12,9 @@
  *
  * - {@link SettlementPendingError} — the payment is still settling. Retrying the SAME purchase
  *   is safe and is how the payer collects the result: the identifier it derives from resolves to
- *   this same payment, so the gateway returns the original rather than charging again.
+ *   this same payment, so the gateway returns the original rather than charging again. The
+ *   exception is `state` `refund_available`: there is no result to collect, and the payer submits
+ *   the refund instead.
  * - {@link SettlementFailedError} — the payment reached a terminal failure. Retrying the same
  *   purchase resolves to the dead payment forever, so recovering means starting a NEW purchase
  *   under a new identifier.
@@ -85,6 +87,10 @@ export function isPaymentRetryable(err: unknown): err is PaymentRetryableError {
  * Not a failure: the payment is in flight. Re-attempting the same purchase is safe — it resolves to
  * this payment and returns its result once settled.
  *
+ * The exception is `state` `refund_available`: the payment was not delivered in time and has no
+ * result to collect. Its deposit stays in escrow until someone submits the refund signature, so
+ * the message says how to submit it instead of asking for a re-attempt.
+ *
  * **What re-attempting means.** Run the purchase again: request a fresh challenge and sign it again,
  * keeping the same intent id. The intent id is what makes the re-attempt resolve onto the payment
  * already in flight rather than taking a second one, so it must not change — while everything
@@ -117,18 +123,21 @@ export class SettlementPendingError
       detail?: string | undefined;
     } = {},
   ) {
+    const payment = options.paymentId ? ` (payment ${options.paymentId})` : '';
+    const detail = options.detail ? `. ${options.detail}` : '';
     super({
+      // Re-attempting a refund_available payment resolves onto it again and never yields a receipt.
       reason:
-        'the payment is still settling' +
-        (options.paymentId ? ` (payment ${options.paymentId})` : '') +
-        (options.detail ? `. ${options.detail}` : '') +
-        '; re-attempt the purchase to collect the result — request a fresh challenge and sign it ' +
-        'again, keeping the SAME intent id, and it resolves onto this payment rather than charging ' +
-        'again. Do not re-present the credential already signed: its deadlines are fixed' +
-        (options.state === 'refund_available'
-          ? '. It was not delivered and its deposit is still in escrow: read refund_signature from ' +
-            "the payment's status and submit it to the source escrow to return the funds"
-          : ''),
+        options.state === 'refund_available'
+          ? `the payment was not delivered in time${payment}${detail}. Its deposit is still in ` +
+            "escrow: read refund_signature from the payment's status and submit it to the source " +
+            'escrow to return the funds. Do not pay again under a new intent id until the refund ' +
+            'has landed: the refund transaction is final on the source chain, or the status is ' +
+            'refunded'
+          : `the payment is still settling${payment}${detail}; re-attempt the purchase to collect ` +
+            'the result — request a fresh challenge and sign it again, keeping the SAME intent ' +
+            'id, and it resolves onto this payment rather than charging again. Do not re-present ' +
+            'the credential already signed: its deadlines are fixed',
     });
     this.paymentId = options.paymentId;
     this.state = options.state;
@@ -157,7 +166,8 @@ export class SettlementPendingError
  * The payment reached a terminal failure state and will not settle.
  *
  * A retry of the same purchase cannot recover it: that purchase's identifier now resolves to
- * this failed payment. Recovering means a new purchase under a new identifier.
+ * this failed payment. Recovering means a new purchase under a new identifier. After `refunded`,
+ * the payer first confirms the recipient was not paid, because a late delivery may have reached them.
  */
 export class SettlementFailedError
   extends Errors.VerificationFailedError
@@ -175,7 +185,10 @@ export class SettlementFailedError
         `the payment ${options.state}` +
         (options.paymentId ? ` (payment ${options.paymentId})` : '') +
         '; retrying this purchase resolves to the same payment, so recovering requires a ' +
-        'new purchase under a new identifier',
+        'new purchase under a new identifier' +
+        (options.state === 'refunded'
+          ? '. Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them'
+          : ''),
     });
     this.paymentId = options.paymentId;
     this.state = options.state;

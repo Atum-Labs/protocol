@@ -836,15 +836,16 @@ x402 models settlement as a boolean, so everything short of settled arrives as `
 a **402**. That single flag covers three situations that call for three different responses, and
 `errorReason` is what separates them:
 
-| `errorReason`                                       | What happened                                                                                | What the payer should do                                                                                                                                                                 |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(none — `success: true`)_                          | Payout on chain: `state` is `finalizing` (not yet final, the default) or `completed` (final) | Nothing; the resource is served                                                                                                                                                          |
-| `settlement_pending`                                | Accepted, still settling                                                                     | **Re-attempt under the SAME identifier**, from the same account with the same option — it resolves to this payment                                                                       |
-| `settlement_pending`, `state` is `refund_available` | Not delivered; the deposit is still in escrow                                                | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier: a late delivery can still complete it |
-| `settlement_failed`                                 | Terminal failure, or `refunded`: not delivered and the funds were returned                   | **Start a new purchase under a NEW identifier** — this one can never settle                                                                                                              |
-| `payment_expired`                                   | Refused before relay; nothing charged                                                        | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                              |
-| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** for this purchase on different terms            | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms) |
-| _another gateway code_                              | Refused as sent                                                                              | Fix the request and pay the same purchase again under the **same** identifier. If an earlier attempt may have gone through, reconcile it before ever using a new identifier                  |
+| `errorReason`                                       | What happened                                                                                                                            | What the payer should do                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(none — `success: true`)_                          | Payout on chain: `state` is `finalizing` (not yet final, the default) or `completed` (final)                                             | Nothing; the resource is served                                                                                                                                                                                                                                 |
+| `settlement_pending`                                | Accepted, still settling                                                                                                                 | **Re-attempt under the SAME identifier**, from the same account with the same option — it resolves to this payment                                                                                                                                              |
+| `settlement_pending`, `state` is `refund_available` | Not delivered in time; the deposit is still in escrow                                                                                    | Read `refund_signature` from the payment's status and submit it to the source escrow to return the funds. Do not pay again under a new identifier until the refund has landed: the refund transaction is final on the source chain, or the status is `refunded` |
+| `settlement_failed` | Terminal failure | **Start a new purchase under a NEW identifier** — this one can never settle |
+| `settlement_failed`, `state` is `refunded` | Not delivered in time and the funds were returned | Before you pay again under a new identifier, confirm the recipient was not paid: a late delivery may have reached them. This purchase can never settle |
+| `payment_expired`                                   | Refused before relay; nothing charged                                                                                                    | Pay the same purchase again: the client signs fresh deadlines, and the same identifier is safe because nothing was accepted                                                                                                                                     |
+| `IDEMPOTENCY_TERMS_MISMATCH`                        | Refused because a payment **already exists** for this purchase on different terms                                                        | **Never pay again under a new identifier.** Re-attempt with the original terms, or reconcile the existing payment; see [Reusing a key for different terms](#reusing-a-key-for-different-terms)                                                                  |
+| _another gateway code_                              | Refused as sent                                                                                                                          | Fix the request and pay the same purchase again under the **same** identifier. If an earlier attempt may have gone through, reconcile it before ever using a new identifier                                                                                     |
 
 Three of the four settlement outcomes carry the payment id, so a merchant can reconcile without
 parsing a message. A refusal carries none, even where a payment already exists, as it does for
@@ -891,6 +892,9 @@ receipt once it has one, so re-attempting costs nothing. `statusUrl` is there fo
 reconciliation (dashboards, support, a ledger job); it is not a step the payment flow has to take,
 and this client does not poll it.
 
+The exception is `state` `refund_available`: the payment was not delivered in time, so
+re-attempting never yields a receipt. Submit its refund instead (see the table above).
+
 Note that a pending attempt is **not** served: the resource is withheld until the payout is on
 chain, because goods must not be released against a payment that has not been made.
 
@@ -898,7 +902,7 @@ chain, because goods must not be released against a payment that has not been ma
 
 `settlement_failed` is the opposite instruction. That purchase's identifier now resolves to a dead
 payment forever, so re-attempting it returns the same failure indefinitely. Recovering means
-treating it as a new purchase, under a new identifier.
+treating it as a new purchase, under a new identifier. After `refunded`, first confirm the recipient was not paid: a late delivery may have reached them.
 
 This is why the two are distinguished rather than collapsed into one failure: reading pending as
 failed abandons a payment that was about to succeed (and invites a second charge under a fresh identifier),

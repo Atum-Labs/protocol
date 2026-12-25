@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `PaymentSettlementStatus` description and the README say that a `refund_available` payment
+  ends `refunded`, never `completed`. The `settlement_pending` error message for a
+  `refund_available` payment no longer asks for a re-attempt to collect the result: it says how to
+  submit the refund and not to pay again until the refund has landed. For a `refunded` payment, the
+  `settlement_failed` error message and the README's new `refunded` row say to confirm the
+  recipient was not paid before paying again under a new identifier, because a late delivery may
+  have reached them. Only descriptions and messages
+  changed, so settlement through this package is unchanged.
 - **Breaking if you import `@atumlabs/x402-atum-escrow/fetch`: list `@x402/fetch` in your own
   dependencies.** It is now an optional peer dependency, so package managers do not add it, and without
   it that import fails.

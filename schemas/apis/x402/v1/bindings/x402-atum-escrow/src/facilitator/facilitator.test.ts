@@ -771,10 +771,16 @@ describe('AtumEscrowFacilitatorScheme', () => {
   ] as const)(
     'reports a %s settlement as pending, never as a terminal failure',
     async (state, submitter, paymentId) => {
-      // Both can still end completed, so the same key must keep resolving to the payment.
+      // Neither is final (refunding can still end completed, refund_available ends refunded),
+      // so the same key must keep resolving to the payment.
       const res = await makeFacilitator(submitter).settle(payload, requirement);
       expect(res.errorReason).toBe(SETTLEMENT_PENDING);
       expect(res.errorMessage?.includes('refund_signature')).toBe(state === 'refund_available');
+      // A refund_available payment has no result to collect: re-attempting resolves onto it again.
+      expect(res.errorMessage?.includes('collect the result')).toBe(state === 'refunding');
+      expect(res.errorMessage?.includes('until the refund has landed')).toBe(
+        state === 'refund_available',
+      );
       expect(atumExtension(res)).toMatchObject({ paymentId, state });
     },
   );
@@ -821,6 +827,9 @@ describe('AtumEscrowFacilitatorScheme', () => {
       expect(res.errorReason).toBe(SETTLEMENT_FAILED);
       expect(res.errorReason).not.toBe(SETTLEMENT_PENDING);
       expect(res.errorMessage).toMatch(/NEW idempotency key/);
+      expect(res.errorMessage?.includes('confirm the recipient was not paid')).toBe(
+        state === 'refunded',
+      );
       expect(atumExtension(res)).toMatchObject({ paymentId, state });
     },
   );

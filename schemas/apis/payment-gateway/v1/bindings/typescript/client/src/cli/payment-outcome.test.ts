@@ -72,22 +72,27 @@ describe('describePaymentOutcome', () => {
     const { summary } = describePaymentOutcome({ ...base, status: 'failed' });
     expect(summary).toMatch(/NEW request id/);
     expect(summary).toContain('order-4711');
+    expect(summary).not.toMatch(/confirm the recipient was not paid/);
   });
 
   it('tells a refunded caller the payment is final and needs a NEW request id', () => {
     const { summary } = describePaymentOutcome({ ...base, status: 'refunded' });
     expect(summary).toMatch(/NEW request id/);
     expect(summary).not.toMatch(/still settling/);
+    expect(summary).toMatch(
+      /confirm the recipient was not paid: a late delivery may have reached them/,
+    );
   });
 
   it('gives refund_available its own exit code and points at the refund signature', () => {
-    // The funds are still in escrow and a late delivery can still complete it, so a script must
-    // not read this as a failure and pay again under a new request id.
+    // The funds stay in escrow until the refund lands, so a script must not read this as a failure
+    // and pay again under a new request id.
     const { exitCode, summary } = describePaymentOutcome({ ...base, status: 'refund_available' });
     expect(exitCode).toBe(EXIT_REFUND_AVAILABLE);
     expect(new Set([EXIT_TERMINAL_FAILURE, EXIT_PENDING]).has(exitCode)).toBe(false);
     expect(summary).toContain('refund_signature');
     expect(summary).toMatch(/Do not pay again/);
+    expect(summary).toMatch(/until the refund has landed/);
   });
 
   it('includes the recorded failure code when there is one', () => {

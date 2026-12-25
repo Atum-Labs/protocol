@@ -617,6 +617,7 @@ describe('verify — settlement did not produce a receipt', () => {
     expect((err as SettlementFailedError).paymentId).toBe('pay_2');
     expect((err as SettlementFailedError).state).toBe('failed');
     expect((err as Error).message).toMatch(/new purchase under a new identifier/);
+    expect((err as Error).message).not.toMatch(/confirm the recipient was not paid/);
   });
 
   const PAYOUT = { transaction_hash: '0xpayout', chain_id: 'eip155:42161', block_number: 7 };
@@ -785,18 +786,25 @@ describe('verify — settlement did not produce a receipt', () => {
     expect(isSettlementFailed(err)).toBe(true);
     expect((err as SettlementFailedError).state).toBe('refunded');
     expect((err as Error).message).toMatch(/new purchase under a new identifier/);
+    expect((err as Error).message).toMatch(/confirm the recipient was not paid/);
   });
 
   it.each(['refunding', 'refund_available'] as const)(
     'treats a %s payment as pending, never as terminal',
     async (state) => {
-      // The deposit is still in escrow and a late delivery can still complete it, so paying again
-      // under a new identifier could pay the recipient twice.
+      // Neither is over: a refunding payment can still be delivered, so paying again under a new
+      // identifier could pay the recipient twice, and a refund_available one keeps the deposit in
+      // escrow until the refund lands.
       const err = await settle({ payment_id: 'pay_6', status: state, transactions: undefined });
 
       expect(isSettlementPending(err)).toBe(true);
       expect((err as SettlementPendingError).toProblemDetails()).toMatchObject({ state });
       expect((err as Error).message.includes('refund_signature')).toBe(
+        state === 'refund_available',
+      );
+      // A refund_available payment has no result to collect: re-attempting resolves onto it again.
+      expect((err as Error).message.includes('collect the result')).toBe(state === 'refunding');
+      expect((err as Error).message.includes('until the refund has landed')).toBe(
         state === 'refund_available',
       );
     },

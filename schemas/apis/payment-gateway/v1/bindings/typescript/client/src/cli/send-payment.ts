@@ -264,7 +264,9 @@ Exit codes:
   2  pending    — accepted, no result yet (also refunding); follow it with
                   payment-status <payment_id>, or use --wait
   3  failed     — failed or refunded, terminal; a fresh attempt needs a NEW --request-id
-  4  refund_available — not delivered, funds still in escrow; submit refund_signature
+                  (after refunded, first confirm the recipient was not paid: a late
+                  delivery may have reached them)
+  4  refund_available — not delivered in time, funds still in escrow; submit refund_signature
                   from payment-status, and do not pay again under a new --request-id
   5  finalizing — paid on chain, not yet final; normally becomes completed
   1  no outcome obtained (rejected, unreachable gateway, bad arguments)
