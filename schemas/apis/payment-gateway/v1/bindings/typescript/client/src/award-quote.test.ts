@@ -434,6 +434,26 @@ describe('awardQuote', () => {
       },
     );
 
+    // A Turnkey signer checks its pin only here, when it is asked to sign.
+    it.each(['depositorSigner', 'selectorSigner'] as const)(
+      'sends no award when the %s refuses to sign',
+      async (role) => {
+        const quoteRequest = await quoteRequestFor(chain, chain.selector);
+        const sign = jest.fn().mockRejectedValue(new Error('address mismatch'));
+        const award = client.awardQuote(
+          awardParams(chain, quoteRequest, {
+            depositorSigner: pinned(chain.depositorKey, chain.depositor),
+            selectorSigner: pinned(chain.selectorKey, chain.selector),
+            [role]: { sign },
+          }),
+        );
+
+        await expect(award).rejects.toThrow('address mismatch');
+        expect(sign).toHaveBeenCalledTimes(1);
+        expect(awards()).toHaveLength(0);
+      },
+    );
+
     it('sends one award that verifies when both signers are pinned to their own accounts', async () => {
       const quoteRequest = await quoteRequestFor(chain, chain.selector);
       const { paymentId, request } = await client.awardQuote(

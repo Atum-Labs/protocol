@@ -124,14 +124,14 @@ From here the payment is tracked like any other, with `getPaymentStatus` or `wai
 Pass `pinnedAddress` to `createSenderSigner`: the `source.account` for `depositorSigner`, and the
 `quote_selector` for `selectorSigner`. A signer for any other address then throws instead of signing,
 and no award is sent: a private key when you create the signer, a Turnkey wallet when it is asked to
-sign. On EVM and Tron, `awardQuote` does not compare the signer with the account itself, so without
-the pin the wrong key signs an award the gateway refuses.
+sign. `awardQuote` does not catch every wrong key itself: without the pin, it can send an award the
+gateway refuses.
 
 On Tron, pin the base58 `T...` address. The quote request carries its `quote_selector` in hex, which a
 Turnkey signer does not match.
 
-Leave `pinnedAddress` out when another key signs for the account, since that key derives another
-address: an owner of a contract account such as a Safe, or a delegate signer on Solana or Stellar.
+Leave `pinnedAddress` out when the key derives another address than the account it signs for, such as
+the owner key of a contract account that accepts the owner's signature under ERC-1271.
 
 ### What `awardQuote` checks before it signs
 
@@ -318,7 +318,8 @@ console.log(response.status);
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
   ERC-1271, name a key account of yours. A depositor that can sign can name itself. Create its
   signer before you fund, with `pinnedAddress` set to the `quoteSelector` address, as above, so a
-  wrong key throws before any money moves.
+  wrong private key throws before any money moves. A Turnkey signer checks the pin only when it
+  signs, so check its wallet's address yourself before you fund.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
   request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
 - **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
@@ -450,11 +451,14 @@ opened. The gateway keeps the deadlines of the first attempt, so the output carr
 
 At a terminal, `award-quote <quote_request_id>` awards without a file: you pick the quote with the
 arrow keys, or name it as a second argument. It signs the quote request as the chosen quote carries
-it in `payment_request_json`, which the gateway checks against the quote request it stored, and it
-prints what you pay, receiver in full, and the `fulfillment_deadline` after which an undelivered
-payment is refundable, and asks before signing. It refuses a quote request whose escrow,
-fulfillment verifier or fulfillment proxy is not the one `/v1/defaults` lists, which is what
-`request-quote` sets. From a script it refuses bare ids.
+it in `payment_request_json`, which the gateway checks against the quote request it stored. It
+refuses a quote request whose escrow, fulfillment verifier or fulfillment proxy is not the one
+`/v1/defaults` lists, which is what `request-quote` sets. From a script it refuses bare ids.
+
+Every award at a terminal asks before it signs. It shows the gateway, what you pay, the escrow and
+the receiver in full, and the `fulfillment_deadline` after which an undelivered payment is
+refundable. The `Gateway:` line ends with `⚠ not an Atum gateway` when it is neither Atum's mainnet
+nor testnet gateway; check that you meant to use it before you answer `y`.
 
 It reads the depositor key as `send-payment` does: `PRIVATE_KEY`, a prompt, or
 `--provider turnkey`. One key signs both the deposit and the reserve, so the CLI awards only quote

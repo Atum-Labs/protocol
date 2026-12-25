@@ -350,15 +350,17 @@ describe('paying a quote at a terminal', () => {
 
   it('names the escrow the deposit lets take the money', async () => {
     await start();
-    const body = await quoteRequest();
+    const escrow = '0x00000000000000000000000000000000e5c20001'; // not the one /v1/defaults lists
+    const body = { ...(await quoteRequest()), escrow_contract_address: escrow };
+    cheap = await signedQuoteFor(body, { sourceAmount: '99000' });
 
-    const { run, events } = offer(body, ['', 'y']);
+    const { run, events } = offer(body, ['', 'y'], collected([cheap]));
     await run;
 
     const shown = / into escrow (\S+) → /.exec(asked(events)[1])?.[1];
     const permit = JSON.parse(awards()[0].body.sender_auth.signed_messages[0].message_prehash);
-    expect(shown).toMatch(/^0x[0-9a-fA-F]{40}$/);
-    expect(permit.message.spender.toLowerCase()).toBe(shown?.toLowerCase());
+    expect(shown).toBe(escrow);
+    expect(permit.message.spender.toLowerCase()).toBe(escrow);
   });
 
   it('says there are no quotes, with the reasons settlers gave', async () => {

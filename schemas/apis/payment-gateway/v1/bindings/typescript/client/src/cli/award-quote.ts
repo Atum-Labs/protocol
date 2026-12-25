@@ -101,7 +101,8 @@ Script:
   PRIVATE_KEY=0x... award-quote --from quotes.json --wait
 
 At a terminal:
-  award-quote <quote_request_id>   pick a quote with ↑/↓ and Enter, then confirm what you pay
+  award-quote <quote_request_id>   pick a quote with ↑/↓ and Enter, then confirm the gateway,
+                                   what you pay and the escrow
 
 With --from the deposit commits the quote request you sent, so a quote of a quote request
 someone else opened cannot be awarded with it. Every quote's settler signature, and its signer

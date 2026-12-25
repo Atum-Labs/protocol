@@ -414,9 +414,8 @@ npm install -g tronweb
 `request-quote` asks settlers for quotes. Opening a quote request signs nothing.
 
 At a terminal, it lists the quotes cheapest first. You pick one with ↑/↓ and Enter while each
-quote's award window counts down, it shows the gateway, what you pay, the escrow
-that takes the deposit and when an undelivered payment becomes refundable, and pays it in the same
-run:
+quote's award window counts down, it shows the gateway, what you pay, the escrow that takes the
+deposit and when an undelivered payment becomes refundable, and pays it in the same run:
 
 ```text
 $ request-quote 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 100000 \
@@ -454,8 +453,8 @@ to use that gateway.
 
 `q` stops without signing anything. `quote-status <quote_request_id>` shows the quotes again, and
 `award-quote <quote_request_id>` lets you pick and pay one later, with the same table and the same
-`Gateway:` and `Pay …? [y/N]` lines. Quotes whose settler signature does not verify, or whose signer the quote
-request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
+`Gateway:` and `Pay …? [y/N]` lines. Quotes whose settler signature does not verify, or whose signer
+the quote request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
 
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
 and the quote request it sent as JSON, and signs nothing. `award-quote --from` pays from that
