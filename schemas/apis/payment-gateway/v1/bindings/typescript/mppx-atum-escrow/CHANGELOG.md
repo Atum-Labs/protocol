@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client writes a high-s secp256k1 signature on a presentation or declaration proof in its low-s form, which the verifiers accept. This package signs no presentations or declarations, so its payments are unchanged.
 - The bundled payment gateway client's `awardQuote` says what to do with a direct deposit when the quote's `award_deadline` has passed. This package awards no quotes and makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client signs and verifies a payment or quote request that carries a `presentation` or another credential member, which its proof does not cover. This package signs and verifies no such requests, so its payments are unchanged.
+- The bundled payment gateway client knows the `NO_SETTLER_FOR_VERIFIER` code, which a failed payment or a quote request with no quotes carries when the settlers that could serve it do not accept its `fulfillment_verifier`. This package makes no quote requests and reports a failed payment by its status, not by this code, so its payments are unchanged.
 
 ## [0.9.0] - 2026-12-15
 
