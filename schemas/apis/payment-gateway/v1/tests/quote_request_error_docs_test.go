@@ -48,7 +48,7 @@ func TestQuoteRequestErrorDocs(t *testing.T) {
 		if len(field.AllOf) != 1 || field.AllOf[0].Ref != "#/components/schemas/PaymentFailure" {
 			t.Errorf("%s.error is not allOf [PaymentFailure]: %+v", name, field)
 		}
-		for _, code := range []string{"NO_SETTLER_FOR_CORRIDOR", "SERVICE_BUSY"} {
+		for _, code := range []string{"NO_SETTLER_FOR_CORRIDOR", "NO_SETTLER_FOR_VERIFIER", "SERVICE_BUSY"} {
 			if !strings.Contains(field.Description, "`"+code+"`") {
 				t.Errorf("%s.error does not name %s", name, code)
 			}
@@ -73,19 +73,24 @@ func TestQuoteRequestErrorDocs(t *testing.T) {
 		}
 	}
 
-	// A request refused for capacity never had an auction, so only NO_SETTLER_FOR_CORRIDOR pairs
-	// with a requested_count.
+	// A request refused for capacity never had an auction, so only the two NO_SETTLER codes
+	// pair with a requested_count.
 	bullets := map[string]string{}
 	for line := range strings.SplitSeq(schemas["QuoteRequestStatusResponse"].Properties["error"].Description, "\n- ") {
-		for _, code := range []string{"NO_SETTLER_FOR_CORRIDOR", "SERVICE_BUSY"} {
+		for _, code := range []string{"NO_SETTLER_FOR_CORRIDOR", "NO_SETTLER_FOR_VERIFIER", "SERVICE_BUSY"} {
 			if strings.HasPrefix(line, "`"+code+"`") {
 				bullet, _, _ := strings.Cut(line, "\n\n")
 				bullets[code] = strings.Join(strings.Fields(bullet), " ")
 			}
 		}
 	}
-	if !strings.Contains(bullets["NO_SETTLER_FOR_CORRIDOR"], "`requested_count` is 0") {
-		t.Errorf("the NO_SETTLER_FOR_CORRIDOR bullet does not say requested_count is 0: %q", bullets["NO_SETTLER_FOR_CORRIDOR"])
+	for _, code := range []string{"NO_SETTLER_FOR_CORRIDOR", "NO_SETTLER_FOR_VERIFIER"} {
+		if !strings.Contains(bullets[code], "`requested_count` is 0") {
+			t.Errorf("the %s bullet does not say requested_count is 0: %q", code, bullets[code])
+		}
+	}
+	if !strings.Contains(bullets["NO_SETTLER_FOR_VERIFIER"], "Change the verifier, not the source and destination pair") {
+		t.Errorf("the NO_SETTLER_FOR_VERIFIER bullet does not say what to change: %q", bullets["NO_SETTLER_FOR_VERIFIER"])
 	}
 	if bullet, ok := bullets["SERVICE_BUSY"]; !ok || strings.Contains(bullet, "requested_count") {
 		t.Errorf("the SERVICE_BUSY bullet is missing or mentions requested_count, which it never has: %q", bullet)

@@ -887,6 +887,7 @@ type PaymentFailure struct {
 	// - `NO_QUOTES_RECEIVED`: no quotes arrived within the auction window
 	// - `QUOTES_EXPIRED`: quotes arrived but none could be selected
 	// - `NO_SETTLER_FOR_CORRIDOR`: no settler serves this source and destination pair
+	// - `NO_SETTLER_FOR_VERIFIER`: the settlers that could serve the request do not accept the `fulfillment_verifier` it names, so change the verifier, not the source and destination pair
 	// - `SERVICE_BUSY`: no capacity was available to start an auction
 	// - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
 	// - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
@@ -1838,8 +1839,8 @@ type QuoteRequestResponse struct {
 	Destination    *[]OwnedAsset          `json:"destination,omitempty"`
 
 	// Error Why the request has no quotes, when no settler was asked and the gateway can tell why:
-	// `NO_SETTLER_FOR_CORRIDOR` or `SERVICE_BUSY`. Same meaning and same absence rules as on
-	// the status endpoint.
+	// `NO_SETTLER_FOR_CORRIDOR`, `NO_SETTLER_FOR_VERIFIER` or `SERVICE_BUSY`. Same meaning
+	// and same absence rules as on the status endpoint.
 	Error               *PaymentFailure `json:"error,omitempty"`
 	FulfillmentAmount   *string         `json:"fulfillment_amount,omitempty"`
 	FulfillmentDeadline *time.Time      `json:"fulfillment_deadline,omitempty"`
@@ -1933,6 +1934,9 @@ type QuoteRequestStatusResponse struct {
 	//
 	// - `NO_SETTLER_FOR_CORRIDOR`: no settler serves this source and destination pair, and
 	//   `requested_count` is 0.
+	// - `NO_SETTLER_FOR_VERIFIER`: the settlers that could serve the request do not accept the
+	//   `fulfillment_verifier` it names, and `requested_count` is 0. Change the verifier, not
+	//   the source and destination pair.
 	// - `SERVICE_BUSY`: no capacity was available to start the auction.
 	//
 	// Absent in every other case: while `status` is `collecting`; whenever a settler was

@@ -91,6 +91,14 @@ const catalogJSON = `{
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
       "request_id_reusable": false
     },
+    "NO_SETTLER_FOR_VERIFIER": {
+      "public_code": "NO_SETTLER_FOR_VERIFIER",
+      "public_message": "The settlement providers that could serve this request do not accept the fulfillment_verifier it names. Change the verifier, not the source and destination pair: use the value served by /v1/defaults. This request_id is spent, so a new attempt needs a new one.",
+      "http_status": 422,
+      "docs_slug": "no-settler-for-verifier",
+      "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",
+      "request_id_reusable": false
+    },
     "QUOTE_SELECTION_FAILED": {
       "public_code": "QUOTES_EXPIRED",
       "public_message": "No settlement quote could be selected for this payment. Either the quotes received had expired by the award moment, or none was acceptable. This request_id is spent, so a new attempt needs a new one.",
