@@ -47,7 +47,7 @@ describe('payment identifier — format rule', () => {
   it('rejects characters the extension does not permit', () => {
     // Real-world order ids routinely contain these, which is why a caller's own value may need
     // mapping onto a permitted one rather than being passed through.
-    expect(isValidPaymentId('visa/order:88213xxxx')).toBe(false);
+    expect(isValidPaymentId('partner/order:88213xxxx')).toBe(false);
     expect(isValidPaymentId('order 4711 with sp')).toBe(false);
     expect(isValidPaymentId('order.4711.aaaaaaa')).toBe(false);
   });
@@ -156,7 +156,7 @@ describe('payment identifier — conformance with the reference implementation',
       'a'.repeat(PAYMENT_ID_MAX_LENGTH),
       'a'.repeat(PAYMENT_ID_MIN_LENGTH - 1),
       'a'.repeat(PAYMENT_ID_MAX_LENGTH + 1),
-      'visa/order:88213xxxx',
+      'partner/order:88213xxxx',
       'order 4711 with sp',
       'Ab9-_Ab9-_Ab9-_Ab9',
     ];

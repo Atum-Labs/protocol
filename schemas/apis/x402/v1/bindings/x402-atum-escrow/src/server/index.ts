@@ -129,6 +129,15 @@ export interface AtumEscrowSourceAsset {
 export interface AtumEscrowSourceEscrow {
   /** Source-chain escrow contract; funds lock here, and it is the x402 `payTo` for this option. */
   escrow: string;
+  /** This chain's reserver role address. Defaults to the config's {@link AtumEscrowServerConfig.reserver}. */
+  reserver?: string;
+  /** This chain's releaser role address. Defaults to the config's {@link AtumEscrowServerConfig.releaser}. */
+  releaser?: string;
+  /**
+   * This chain's fulfillment-verifier endpoint. Defaults to the config's
+   * {@link AtumEscrowServerConfig.fulfillmentVerifierEndpoint}.
+   */
+  fulfillmentVerifierEndpoint?: string;
   /**
    * Solana source only: cluster name for the V3 escrow signature domain. Lives on the
    * source (not the merchant top level) because it is a property of the source chain's
@@ -200,11 +209,15 @@ export interface AtumEscrowServerConfig {
   markupBps: number;
   /** Destination-chain fulfillment proxy contract. */
   fulfillmentProxy: string;
-  /** Atum reserver role address (an escrow-deposit witness; equals the source `quote_selector`). */
+  /**
+   * Atum reserver role address (an escrow-deposit witness; equals the source `quote_selector`). Like
+   * the releaser and the verifier endpoint below, it belongs to the source chain: a source whose
+   * chain has another value sets its own.
+   */
   reserver: string;
   /** Atum releaser role address (an escrow-deposit witness; equals the source `fulfillment_verifier` account). */
   releaser: string;
-  /** Source-chain fulfillment-verifier (veri-fill) endpoint the client carries into the request. */
+  /** Source-chain fulfillment-verifier endpoint the client carries into the request. */
   fulfillmentVerifierEndpoint: string;
   /**
    * Recommended quote-deadline budget in seconds, counted from when the payer builds the payment.
@@ -295,6 +308,9 @@ const ConfigSchema = z
         decimals: DECIMALS.optional(),
         assets: z.array(SOURCE_ASSET).readonly().optional(),
         escrow: z.string().regex(CHAIN_ADDRESS),
+        reserver: z.string().regex(CHAIN_ADDRESS).optional(),
+        releaser: z.string().regex(CHAIN_ADDRESS).optional(),
+        fulfillmentVerifierEndpoint: z.url().optional(),
         // Solana sources only: the escrow signature-domain (V3). Absent for EVM/Tron.
         svmSignatureClusterId: z.string().optional(),
         svmSignatureDomainVersion: z.number().int().min(1).max(255).optional(),
@@ -674,6 +690,7 @@ function coveringCap(
  *   fulfillmentProxy: "0x…proxy",
  *   reserver: "0x…reserver",
  *   releaser: "0x…releaser",
+ *   fulfillmentVerifierEndpoint: "https://…verifier",
  *   quoteDeadlineSeconds: 3,
  *   fulfillmentDeadlineSeconds: 300,
  *   sources: {
@@ -689,6 +706,12 @@ function coveringCap(
  */
 export class AtumEscrowServerScheme implements SchemeNetworkServer {
   readonly scheme = ATUM_ESCROW_SCHEME;
+  /** The payment flow entry a route uses; `atum-escrow` has a single way to transfer the asset. */
+  readonly defaultAssetTransferMethod = 'default';
+  /** Verify the payment, run the route handler, then settle once. No other x402 flow is offered. */
+  readonly paymentFlows = {
+    default: { supported: ['authorization'], default: 'authorization' },
+  } as const;
 
   private readonly config: ParsedConfig;
   private readonly now: () => number;
@@ -982,9 +1005,10 @@ export class AtumEscrowServerScheme implements SchemeNetworkServer {
       fulfillmentAmount,
       escrow: source.escrow,
       fulfillmentProxy: this.config.fulfillmentProxy,
-      reserver: this.config.reserver,
-      releaser: this.config.releaser,
-      fulfillmentVerifierEndpoint: this.config.fulfillmentVerifierEndpoint,
+      reserver: source.reserver ?? this.config.reserver,
+      releaser: source.releaser ?? this.config.releaser,
+      fulfillmentVerifierEndpoint:
+        source.fulfillmentVerifierEndpoint ?? this.config.fulfillmentVerifierEndpoint,
       quoteDeadlineSeconds: this.config.quoteDeadlineSeconds,
       fulfillmentDeadlineSeconds: this.config.fulfillmentDeadlineSeconds,
     };

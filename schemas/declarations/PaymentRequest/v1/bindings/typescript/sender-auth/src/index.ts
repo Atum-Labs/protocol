@@ -30,7 +30,11 @@ export type {
   DepositRequestHashShadow,
   DepositRequestHashVersionNumber,
 } from './deposit-request-hash-producer.js';
-export { deriveDirectDeposit, DirectDepositError } from './direct-deposit.js';
+export {
+  deriveDirectDeposit,
+  deriveQuoteDirectDeposit,
+  DirectDepositError,
+} from './direct-deposit.js';
 export type {
   DerivedDirectDepositInput,
   DirectDeposit,

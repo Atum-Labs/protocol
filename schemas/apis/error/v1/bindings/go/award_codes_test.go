@@ -1,6 +1,7 @@
 package atumerror
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -13,21 +14,22 @@ func TestCatalog_AwardCodes(t *testing.T) {
 		publicCode string
 		status     int
 	}{
-		CodeQuoteRequestNotFound:       {"QUOTE_REQUEST_NOT_FOUND", 404},
-		CodeQuoteNotFound:              {"QUOTE_NOT_FOUND", 404},
-		CodeQuoteRequestAlreadyAwarded: {"QUOTE_REQUEST_ALREADY_AWARDED", 409},
-		CodeAwardQuoteExpired:          {"QUOTES_EXPIRED", 422},
-		CodeAwardSenderAuthNotAllowed:  {"SENDER_AUTH_NOT_ALLOWED", 400},
-		CodeMissingReserveAuth:         {"MISSING_RESERVE_AUTH", 400},
-		CodeReserveAuthNotAllowed:      {"RESERVE_AUTH_NOT_ALLOWED", 400},
-		CodeReserveAuthInvalid:         {"RESERVE_AUTH_INVALID", 400},
-		CodeAwardSignerMismatch:        {"AWARD_SIGNER_MISMATCH", 401},
-		CodeReserverMismatch:           {"RESERVER_MISMATCH", 400},
-		CodePermitAmountMismatch:       {"PERMIT_AMOUNT_MISMATCH", 400},
-		CodePermitTokenMismatch:        {"PERMIT_TOKEN_MISMATCH", 400},
-		CodeQuoteSelectorNotAllowed:    {"QUOTE_SELECTOR_NOT_ALLOWED", 400},
-		CodeAwardPresentationInvalid:   {"UNAUTHENTICATED", 401},
-		CodeAwardPresentationRequired:  {"UNAUTHENTICATED", 401},
+		CodeQuoteRequestNotFound:           {"QUOTE_REQUEST_NOT_FOUND", 404},
+		CodeQuoteNotFound:                  {"QUOTE_NOT_FOUND", 404},
+		CodeQuoteRequestAlreadyAwarded:     {"QUOTE_REQUEST_ALREADY_AWARDED", 409},
+		CodeAwardQuoteExpired:              {"QUOTES_EXPIRED", 422},
+		CodeAwardDirectDepositQuoteExpired: {"QUOTES_EXPIRED", 422},
+		CodeAwardSenderAuthNotAllowed:      {"SENDER_AUTH_NOT_ALLOWED", 400},
+		CodeMissingReserveAuth:             {"MISSING_RESERVE_AUTH", 400},
+		CodeReserveAuthNotAllowed:          {"RESERVE_AUTH_NOT_ALLOWED", 400},
+		CodeReserveAuthInvalid:             {"RESERVE_AUTH_INVALID", 400},
+		CodeAwardSignerMismatch:            {"AWARD_SIGNER_MISMATCH", 401},
+		CodeReserverMismatch:               {"RESERVER_MISMATCH", 400},
+		CodePermitAmountMismatch:           {"PERMIT_AMOUNT_MISMATCH", 400},
+		CodePermitTokenMismatch:            {"PERMIT_TOKEN_MISMATCH", 400},
+		CodeQuoteSelectorNotAllowed:        {"QUOTE_SELECTOR_NOT_ALLOWED", 400},
+		CodeAwardPresentationInvalid:       {"UNAUTHENTICATED", 401},
+		CodeAwardPresentationRequired:      {"UNAUTHENTICATED", 401},
 	}
 	for code, w := range want {
 		e, ok := catalog.Entries[string(code)]
@@ -44,6 +46,41 @@ func TestCatalog_AwardCodes(t *testing.T) {
 		// A refused award writes nothing, so the award's request_id is still free.
 		if e.RequestIdReusable == nil || !*e.RequestIdReusable {
 			t.Errorf("%s: a refused award creates no payment, so request_id_reusable must be true", code)
+		}
+	}
+}
+
+// An expired quote answers the same for every award except for the message: only the payer of a
+// direct deposit has a deposit to take back.
+func TestCatalog_DirectDepositQuoteExpiredMatchesAwardQuoteExpired(t *testing.T) {
+	direct, ok := catalog.Entries[string(CodeAwardDirectDepositQuoteExpired)]
+	if !ok {
+		t.Fatalf("%s: no catalog entry", CodeAwardDirectDepositQuoteExpired)
+	}
+	const want = "The quote has expired. If you funded a deposit, do not fund again. Check the quote request's " +
+		"status: if no quote was awarded, award another open quote whose source_amount is what you " +
+		"funded, if the request's fulfillment_deadline has not passed, or take the deposit back with the " +
+		"escrow's refundUnreserved. A new quote request needs a new deposit_nonce."
+	if direct.PublicMessage != want {
+		t.Errorf("public_message = %q, want %q", direct.PublicMessage, want)
+	}
+
+	award := catalog.Entries[string(CodeAwardQuoteExpired)]
+	direct.PublicMessage = award.PublicMessage
+	if !reflect.DeepEqual(direct, award) {
+		t.Errorf("got %+v, want every field but the message to be %+v", direct, award)
+	}
+
+	// The other two entries behind QUOTES_EXPIRED reach payers with no deposit to take back.
+	for code, want := range map[Code]string{
+		CodeAwardQuoteExpired: "The chosen quote's award_deadline has passed, or is too close to award the quote " +
+			"before it does. Award a quote that is still open, or open a new quote request.",
+		CodeQuoteSelectionFailed: "No settlement quote could be selected for this payment. Either the quotes " +
+			"received had expired by the award moment, or none was acceptable. This request_id is spent, so a " +
+			"new attempt needs a new one.",
+	} {
+		if got := catalog.Entries[string(code)].PublicMessage; got != want {
+			t.Errorf("%s: public_message = %q, want %q", code, got, want)
 		}
 	}
 }

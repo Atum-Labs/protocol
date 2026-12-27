@@ -49,6 +49,24 @@ func getValidator() (*gojsonschema.Schema, error) {
 // This function is thread-safe and uses lazy loading - the schema is loaded once
 // on first call and cached for the lifetime of the process.
 func Validate(jsonData []byte) error {
+	if err := validateSchema(jsonData); err != nil {
+		return err
+	}
+	return validateRules(jsonData, false)
+}
+
+// ValidateQuoteRequest is Validate for a quote request: the same checks, except that a direct
+// deposit may leave out max_source_amount, because the payer deposits the chosen quote's
+// source_amount. When present, it must still be a positive uint256.
+func ValidateQuoteRequest(jsonData []byte) error {
+	if err := validateSchema(jsonData); err != nil {
+		return err
+	}
+	return validateRules(jsonData, true)
+}
+
+// validateSchema checks the document against the PaymentRequest JSON Schema.
+func validateSchema(jsonData []byte) error {
 	if err := schemaguard.RefuseUnreadableNumbers(jsonData); err != nil {
 		return fmt.Errorf("validation error: %w", err)
 	}
@@ -70,8 +88,7 @@ func Validate(jsonData []byte) error {
 	if !result.Valid() {
 		return formatValidationErrors(result.Errors())
 	}
-
-	return ValidateRules(jsonData)
+	return nil
 }
 
 // formatValidationErrors converts gojsonschema validation errors into a user-friendly error message.

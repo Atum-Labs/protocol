@@ -13,6 +13,8 @@
  * ```ts
  * // built once; every payment goes through this same client
  * const client = new x402Client().register(network, new AtumEscrowClientScheme({ signer }));
+ * // @x402/core 2.23 and later: the tokens you pay with. Earlier, set limits with registerPolicy.
+ * client.setSpendControls({ allowedAssets: [{ network, asset, maxAmountPerPayment }] });
  * const pay = wrapFetchWithAtumPayment(fetch, client);
  *
  * await pay("/report", {}, { paymentIdentifier: "order-4711" });   // one purchase
@@ -64,12 +66,21 @@ export type FetchWithAtumPayment = (
  *   registered for every network to be paid from. Build it once and reuse it; the purchase
  *   identifier is supplied per call, not held on the client.
  * @returns a `fetch` taking {@link AtumPaymentOptions} as a third argument
+ * @throws `TypeError` if `client` is an `x402HTTPClient` from another copy of `@x402/core` than the
+ *   one `@x402/fetch` uses. Install both at the same version
  * @public
  */
 export function wrapFetchWithAtumPayment(
   fetch: typeof globalThis.fetch,
   client: x402Client | x402HTTPClient,
 ): FetchWithAtumPayment {
+  // @x402/fetch would take it for a plain client and wrap it again, which can fail only after the
+  // payment has been sent.
+  if (!(client instanceof x402HTTPClient) && 'encodePaymentSignatureHeader' in client) {
+    throw new TypeError(
+      'wrapFetchWithAtumPayment: this x402HTTPClient comes from another copy of @x402/core than the one @x402/fetch uses; install @x402/core and @x402/fetch at the same version',
+    );
+  }
   return (input, init, options) =>
     wrapFetchWithPayment(fetch, scopeToPurchase(client, options?.paymentIdentifier))(input, init);
 }

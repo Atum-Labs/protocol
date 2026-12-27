@@ -42,7 +42,7 @@ export type {
 
 export { computeContentHash } from "./content-hash.js";
 
-export { buildSecp256k1JWS, parseSecp256k1JWS } from "./jws.js";
+export { buildSecp256k1JWS, parseSecp256k1JWS, secp256k1ProofJWS } from "./jws.js";
 export type { JWSHeader } from "./jws.js";
 
 export { recoverSecp256k1Signer, secp256k1ESRecoveryFromDER } from "./recovery.js";
@@ -67,13 +67,26 @@ export {
   paymentRequestProofTypedDigest,
   paymentRequestEnvelopeProofTypedDigest,
   recoverSecp256k1ProofSignerFrom,
+  recoverSecp256k1ProofSignerForm,
   signTypedProof,
 } from "./payment-request-proof.js";
 export type {
+  TypedDataRequest,
   TypedDataSigner,
   TypedProofDigest,
   TypedProofRequest,
 } from "./payment-request-proof.js";
+
+export {
+  SESSION_PRESENTATION_DOMAIN,
+  SESSION_PRESENTATION_PRIMARY_TYPE,
+  SESSION_PRESENTATION_TYPES,
+  sessionPresentationDomainSeparator,
+  sessionPresentationTypedData,
+  sessionPresentationTypedDigest,
+  sessionPresentationTypedProofDigest,
+} from "./session-presentation-proof.js";
+export type { SessionPresentationTypedData } from "./session-presentation-proof.js";
 
 export {
   encodeEd25519ProofValue,

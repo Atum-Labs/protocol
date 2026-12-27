@@ -8,6 +8,8 @@
  * Each EVM and Tron chain signs with its own configured releaser, since the verifier's keys are per
  * chain (one EVM chain can use a different key from the rest).
  */
+import * as fs from 'node:fs';
+
 import { ethers } from 'ethers';
 import {
   PublicKey,
@@ -19,6 +21,21 @@ import { TronWeb } from 'tronweb';
 
 import { evmNumericChainId, toTronEvmHex, tronTip712ChainId } from '../src/admin';
 import type { TurnkeyClient } from '../src/client';
+
+const VERDICT_PREIMAGE_VECTORS = new URL(
+  '../../../../../schemas/apis/veri-fill/v1/conformance/verdict-preimage-vectors.json',
+  import.meta.url,
+);
+
+/** The solana/delivered preimage from the frozen veri-fill conformance vectors. */
+function solanaVerdictPreimage(): Buffer {
+  const file = JSON.parse(fs.readFileSync(VERDICT_PREIMAGE_VECTORS, 'utf8')) as {
+    accept: { name: string; preimageHex: string }[];
+  };
+  const vector = file.accept.find((v) => v.name === 'solana/delivered');
+  if (!vector) throw new Error('verdict-preimage-vectors.json has no solana/delivered vector');
+  return Buffer.from(vector.preimageHex, 'hex');
+}
 
 export interface VerifierCase {
   name: string;
@@ -342,9 +359,8 @@ export function verifierCases(input: VerifierCaseInput): VerifierCase[] {
   const sol = input.solanaAddress;
   if (sol) {
     // A verdict preimage is signed raw as it is, so the ed25519 allow must take a long payload.
-    const preimage = Buffer.from(
-      'atum-verdict/fulfillment/1\n' + 'domain=25:did:web:veri-fill.example\n'.repeat(8),
-    );
+    // The frozen solana/delivered vector is the preimage the Go signer sends.
+    const preimage = solanaVerdictPreimage();
     cases.push({
       name: `verifier Solana ${preimage.length}-byte verdict preimage HEXADECIMAL + NOT_APPLICABLE (positive control)`,
       expect: 'ALLOW',

@@ -77,6 +77,11 @@ func TestVerifyVP_Secp256k1_AcceptsSettlerProofTypedSignature(t *testing.T) {
 	if strings.ToLower(res.SignerAddress.Hex()) != addr {
 		t.Fatalf("SignerAddress = %s, want %s", res.SignerAddress.Hex(), addr)
 	}
+	// The value, not the constant: ProofForm is what a caller counts sign-ins by, and the
+	// TypeScript verifier reports the same string.
+	if res.ProofForm != "settler_typed" {
+		t.Fatalf("ProofForm = %q, want settler_typed", res.ProofForm)
+	}
 }
 
 func TestVerifyVP_Secp256k1_RejectsSettlerProofTypedSignatureByWrongKey(t *testing.T) {

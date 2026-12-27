@@ -9,8 +9,6 @@ import {
 } from './test-support/server-prepare-fixtures';
 import {
   ApiError,
-  DEFAULT_FULFILLMENT_DEADLINE_SECONDS,
-  DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
   GatewayTimeoutError,
   serverPreparedPaymentShadow,
   signPaymentRequest,
@@ -187,8 +185,8 @@ describe('PaymentGatewayClient.preparePaymentOnServer', () => {
     const [prepare] = calls.filter((c) => c.url === '/v1/payments/prepare');
     expect(prepare!.body).toEqual(
       expect.objectContaining({
-        quote_deadline_seconds: DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
-        fulfillment_deadline_seconds: DEFAULT_FULFILLMENT_DEADLINE_SECONDS,
+        quote_deadline_seconds: 3,
+        fulfillment_deadline_seconds: 300,
       }),
     );
   });

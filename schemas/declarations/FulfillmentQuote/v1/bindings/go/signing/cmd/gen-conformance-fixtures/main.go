@@ -172,6 +172,12 @@ func main() {
 	if err := genSecp256k1TypedPREVP(outDir); err != nil {
 		die("secp256k1 typed PRE VP: %v", err)
 	}
+	if err := genSecp256k1TypedSessionVP(outDir, "", "secp256k1-typed-go-session-vp.json"); err != nil {
+		die("secp256k1 typed session VP: %v", err)
+	}
+	if err := genSecp256k1TypedSessionVP(outDir, sessionContractHolder, "secp256k1-typed-go-session-vp-contract-holder.json"); err != nil {
+		die("secp256k1 typed session VP, contract holder: %v", err)
+	}
 	if err := genVCProofSecp256k1(outDir, buildPinnedVCBody(), "secp256k1-go-vc-proof.json"); err != nil {
 		die("secp256k1 VC proof: %v", err)
 	}
@@ -487,6 +493,50 @@ func genSecp256k1TypedPREVP(outDir string) error {
 		return fmt.Errorf("SignVPTyped (PRE): %w", err)
 	}
 	return writeFile(outDir, "secp256k1-typed-go-pre-vp.json", append(signed, '\n'))
+}
+
+// sessionContractHolder is the contract wallet the contract-holder session fixture names as its
+// holder. No key derives to it: the conformance tests stand in for it with a verifier that accepts
+// a signature by Hardhat #0, as an EIP-1271 wallet whose authorised key that is would.
+const sessionContractHolder = "did:pkh:eip155:1:0x000000000000000000000000000000000000c0de"
+
+// genSecp256k1TypedSessionVP signs an undeclared session presentation in the typed form a key
+// behind a typed-data policy signs: an EIP-712 signature by Hardhat #0 over
+// AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. The holder is Hardhat #0's
+// own account, or contractHolder when set. The TS verifier MUST accept it where it accepts that form
+// (and, for the contract holder, where its contract verifier accepts Hardhat #0's signature), and
+// refuse it otherwise.
+func genSecp256k1TypedSessionVP(outDir, contractHolder, fileName string) error {
+	keyBytes, err := hex.DecodeString(hardhatPrivKeyHex)
+	if err != nil {
+		return fmt.Errorf("decode privkey: %w", err)
+	}
+	priv, err := crypto.ToECDSA(keyBytes)
+	if err != nil {
+		return fmt.Errorf("ToECDSA: %w", err)
+	}
+	signer, err := lddataintegrity.NewECDSASigner(priv)
+	if err != nil {
+		return err
+	}
+	holder := "did:pkh:eip155:1:" + strings.ToLower(crypto.PubkeyToAddress(priv.PublicKey).Hex())
+	if contractHolder != "" {
+		holder = contractHolder
+	}
+	vcs, err := pinnedVCsFor(holder, ldverification.ProofTypeSecp256k1Recovery2020, pinnedVCIssuanceDate)
+	if err != nil {
+		return err
+	}
+	signed, err := ldverification.SignSessionPresentationTypedWithCreatedString(vcs, signer, ldverification.SignVPOptions{
+		Holder:             holder,
+		VerificationMethod: holder + "#blockchainAccountId",
+		Challenge:          pinnedVPChallenge,
+		Domain:             pinnedVPDomain,
+	}, pinnedCreated)
+	if err != nil {
+		return fmt.Errorf("SignSessionPresentationTyped: %w", err)
+	}
+	return writeFile(outDir, fileName, append(signed, '\n'))
 }
 
 // genEd25519PREVP signs a PaymentRequestEnvelope under Ed25519Signature2020.

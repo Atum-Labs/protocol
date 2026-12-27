@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/piprate/json-gold/ld"
 	"github.com/xeipuuv/gojsonschema"
@@ -569,11 +571,39 @@ func isJSONSchemaFile(path string) bool {
 	return false
 }
 
+// The published draft 2020-12 metaschema and the vocabularies it refers to. They are embedded so that
+// lint does not depend on json-schema.org answering.
+//
+//go:embed metaschema/draft2020-12/*.json metaschema/draft2020-12/meta/*.json
+var metaschemaFiles embed.FS
+
+const metaschemaURL = "https://json-schema.org/draft/2020-12/schema"
+
+var loadMetaschema = sync.OnceValues(func() (*gojsonschema.Schema, error) {
+	loader := gojsonschema.NewSchemaLoader()
+	err := fs.WalkDir(metaschemaFiles, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := metaschemaFiles.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// Each file is registered under the $id it declares, which is how the others refer to it.
+		return loader.AddSchemas(gojsonschema.NewBytesLoader(data))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return loader.Compile(gojsonschema.NewReferenceLoader(metaschemaURL))
+})
+
 func validateJSONSchema(data []byte) error {
-	schemaLoader := gojsonschema.NewBytesLoader(data)
-	metaSchemaURL := "https://json-schema.org/draft/2020-12/schema"
-	metaSchemaLoader := gojsonschema.NewReferenceLoader(metaSchemaURL)
-	result, err := gojsonschema.Validate(metaSchemaLoader, schemaLoader)
+	metaschema, err := loadMetaschema()
+	if err != nil {
+		return fmt.Errorf("failed to load the JSON Schema metaschema: %w", err)
+	}
+	result, err := metaschema.Validate(gojsonschema.NewBytesLoader(data))
 	if err != nil {
 		return fmt.Errorf("failed to validate JSON Schema: %w", err)
 	}

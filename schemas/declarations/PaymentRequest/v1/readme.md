@@ -615,13 +615,14 @@ before it submits the request, typically from a Tempo account through a scoped a
 Nothing is signed off chain: the deposit on chain is the authorization, so the request carries no
 `sender_auth`. A settler checks the deposit at the finalized block before it bids and submits
 `reserve()` before it fulfills. Every value the deposit committed has to be on the request, so
-payment-gw, the settler and veri-fill can derive the deposit from it alone:
+every reader can derive the deposit from it alone. A quote request is the exception: it is funded
+once a quote is chosen, so the amount comes from that quote.
 
 | Deposit (`directDeposit` and its id) | Request member |
 | --- | --- |
 | owner (`msg.sender`) | `source.account`: the account that calls `directDeposit`, the Tempo root account and never the access key that signs the transaction |
 | `token` | the ERC-20 in `source.asset_identifier` |
-| `amount` | `max_source_amount`, fees included; reserve charges the winning quote and returns the rest |
+| `amount` | `max_source_amount`, fees included; reserve charges the winning quote and returns the rest. For a quote request, exactly the chosen quote's `source_amount` |
 | `nonce` | `deposit_nonce`, single use per owner, chain and escrow, forever |
 | `depositWitness.depositRequestHash` | the request's depositRequestHash, v1 or v2 (see below) |
 | `depositWitness.destination` | `destination[0]`, composed by `BuildEscrowDestination` |
@@ -669,6 +670,14 @@ The derivation is shared, so nobody re-implements the preimage:
 - TypeScript: `deriveDirectDeposit(requestJson, chainId, escrow, version)` from the sender-auth
   package.
 
+For the deposit that pays a quote of a quote request, always at version 2:
+
+- Go: `senderauth.DeriveQuoteDirectDeposit(request, chainID, escrow, sourceAmount)`.
+- TypeScript: `deriveQuoteDirectDeposit(requestJson, chainId, escrow, sourceAmount)`.
+
+There `max_source_amount` is optional, and a `source_amount` above it is refused. Both are pinned to
+[`conformance/direct-deposit-quote-vectors.json`](./conformance/direct-deposit-quote-vectors.json).
+
 Each returns the deposit id, the `DirectDepositInput` to call `directDeposit` with, and the stored
 unreserved tuple with its hash (`getDepositHash(id)` until reserve). The chain id and escrow are
 the caller's, never the request's claim: a request naming another chain or escrow, or a zero
@@ -693,7 +702,9 @@ one of `executor`, `sender_auth`, `deposit_nonce`, `quote_selector`, `fulfillmen
 `ErrInvalidDirectDeposit`. Root members are read by their exact names in both languages. `Validate`
 runs the schema first, and the schema already refuses a `deposit_nonce` that is not a decimal
 string or is longer than 78 characters, and a `sender_auth` that is not a complete object, so those
-reach the caller as schema errors rather than as a `DirectDepositRuleError`. The rules are pinned by
+reach the caller as schema errors rather than as a `DirectDepositRuleError`. For a quote request, run
+`ValidateQuoteRequest` / `validateQuoteRequestJSON`: the same rules, except that `max_source_amount`
+may be left out. The rules are pinned by
 [`conformance/direct-deposit-rule-vectors.json`](./conformance/direct-deposit-rule-vectors.json).
 
 The quote binding (`VerifyQuoteRequestBinding`) also requires the quote's request to carry the

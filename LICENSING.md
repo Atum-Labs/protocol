@@ -34,6 +34,7 @@ These keep their upstream licenses. Do not restamp them.
 | `contracts/tvm/source/lib/forge-std` | MIT OR Apache-2.0 |
 | `contracts/evm/source/lib/permit2` | MIT |
 | `contracts/evm/source/lib/permit2/lib/openzeppelin-contracts` | MIT |
+| `schemas/metaschema/draft2020-12` | BSD-3-Clause |
 
 Other files under `contracts/*/source/lib` keep the license on the file or in
 that tree's own `LICENSE`.

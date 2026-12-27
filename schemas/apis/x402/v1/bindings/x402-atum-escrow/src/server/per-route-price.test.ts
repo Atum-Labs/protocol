@@ -20,7 +20,6 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ethers } from 'ethers';
-import { x402Client } from '@x402/core/client';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import type {
@@ -40,6 +39,7 @@ import {
 import {
   expectConfigError,
   httpRequest,
+  payerClient,
   pricedBase,
   pricedRequirement,
   rejectionOf,
@@ -79,7 +79,7 @@ const config: SingleTokenConfig & { fulfillmentAmount: string } = {
   fulfillmentProxy: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
   reserver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
   releaser: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-  fulfillmentVerifierEndpoint: 'http://veri-fill:8088',
+  fulfillmentVerifierEndpoint: 'https://verifier.example',
   quoteDeadlineSeconds: 20,
   fulfillmentDeadlineSeconds: 300,
   sources: {
@@ -637,11 +637,18 @@ describe('a per-route price whose cap equals the default cap', () => {
 
   /** A scheme that delegates to `inner` but hands core a copy of each parse result. */
   function copyingWrapper(inner: AtumEscrowServerScheme): SchemeNetworkServer {
-    return {
+    // Not a returned literal: the 2.17 type has no payment flow fields, and would refuse them there.
+    const wrapper = {
       scheme: inner.scheme,
-      parsePrice: async (price, network) => ({ ...(await inner.parsePrice(price, network)) }),
-      enhancePaymentRequirements: (requirements) => inner.enhancePaymentRequirements(requirements),
+      defaultAssetTransferMethod: inner.defaultAssetTransferMethod,
+      paymentFlows: inner.paymentFlows,
+      parsePrice: async (price: Price, network: Network) => ({
+        ...(await inner.parsePrice(price, network)),
+      }),
+      enhancePaymentRequirements: (requirements: PaymentRequirements) =>
+        inner.enhancePaymentRequirements(requirements),
     };
+    return wrapper;
   }
 
   async function serverFor(scheme: SchemeNetworkServer): Promise<x402ResourceServer> {
@@ -697,9 +704,9 @@ describe('a per-route 402 is reproducible', () => {
     const advertised = await advertise(server, price);
     expect(advertised.accepts[0]!.amount).toBe(capOf(X2));
 
-    const client = new x402Client().register(
-      SOURCE_NETWORK,
+    const client = payerClient(
       new AtumEscrowClientScheme({ signer: wallet, now: () => SIGNED_AT, trust }),
+      SOURCE_NETWORK,
     );
     const payload = JSON.parse(
       JSON.stringify(await client.createPaymentPayload(advertised)),

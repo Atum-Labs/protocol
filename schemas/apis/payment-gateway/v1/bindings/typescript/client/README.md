@@ -816,7 +816,10 @@ transaction paying your recipient is on chain but not yet final. Acting on it be
 anything. `awardQuote` awards the quote you choose: it checks the quote against your quote request,
 signs the deposit for exactly its `source_amount` and the reserve naming its settler, and sends the
 award. `verifyFulfillmentQuote` in `/signing` checks a quote's settler signature before you choose
-it. See [docs/awarding.md](docs/awarding.md).
+it. A payer that cannot sign the deposit funds it itself: `prepareQuoteDeposit` gives the deposit
+for the quote you chose, and the award then carries only the reserve. Pass that deposit's
+`depositId` to `awardQuote`, so it refuses a quote that names another deposit. See
+[docs/awarding.md](docs/awarding.md).
 
 ### Having the gateway prepare a payment
 
@@ -858,6 +861,11 @@ await client.payments.submitPayment({
   ...submitPaymentShadow(serverPreparedPaymentShadow(prepared)),
 });
 ```
+
+`quoteDeadlineSeconds` defaults to 3 seconds here, as in `preparePaymentRequest`, and signing comes
+out of it. When a person approves the signature in a wallet, pass a larger value, for example 30, and
+raise `fulfillmentDeadlineSeconds` by the same amount. Otherwise the submit can come after the
+deadline and be refused with `QUOTE_DEADLINE_NOT_FUTURE`.
 
 `serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
 gateway returned with the prepared request, so the gateway can compare what it prepared with what
@@ -1109,7 +1117,9 @@ Permit2 contract addresses, if you would rather approve by hand:
 `prepareDirectDepositRequest` builds one that your wallet funds itself: it approves the escrow
 and calls `directDeposit`, then submits a request with no `sender_auth`. Use it when the paying
 account cannot sign a Permit2 permit, for example an access key allowed only plain token
-approvals. The source must be an ERC-20 on an EVM chain.
+approvals. The source must be an ERC-20 on an EVM chain. You can also choose a quote before
+you fund, with a quote request: see
+[Funding the deposit yourself](docs/awarding.md#funding-the-deposit-yourself) in the awarding guide.
 
 The method signs nothing and sends nothing. It returns the request and the deposit that request
 names, after checking the request against the rules the gateway applies, so a malformed request
@@ -1278,6 +1288,10 @@ const stored: DirectDepositPaymentRequest = JSON.parse(storedRequestJson);
 const restored = deriveDirectDeposit(storedRequestJson, 11142220n, stored.escrow_contract_address, depositRequestHashVersion);
 ```
 
+For a quote request, use `deriveQuoteDirectDeposit` with the `source_amount` of the quote you funded
+instead: `deriveDirectDeposit` derives another deposit from it, one you did not fund. See
+[Direct deposits for a quote](docs/idempotency.md#direct-deposits-for-a-quote).
+
 **Retrying.** Re-submit the stored request, byte for byte. A request built again has new
 deadlines, and under version 2 it names a different deposit, one you did not fund. If the first
 request was stored, the gateway answers the rebuilt one with that stored payment, so check that
@@ -1324,10 +1338,10 @@ await (
 Every write request carries a `request_id`. Pass a stable value and reuse the
 exact same one on every retry (a timeout, a network blip, a restart) and you end
 up with one payment, not two — and you get the same answer each time. One contract
-covers `submitPayment` and `createQuoteRequest` alike.
+covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
 
-- Using this SDK, `request_id` is **required** on both builders
-  (`preparePaymentRequest`, `prepareQuoteRequest`) and neither invents one — an id
+- Using this SDK, `request_id` is **required** on `preparePaymentRequest`,
+  `prepareQuoteRequest` and `awardQuote`, and none invents one — an id
   the library chose is an id you cannot reuse on a retry. On the payment path it is
   the only thing you manage: the SDK derives the on-chain deposit nonce
   deterministically from it, so retries line up on their own.

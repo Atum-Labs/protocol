@@ -220,7 +220,7 @@ func TestValidateAppliesTheOriginatorFulfillRule(t *testing.T) {
 }
 
 // A shape failure and a rule failure have to stay distinguishable, because a consumer is meant
-// to answer the rule failure with UNSUPPORTED_DESTINATION_ASSET and everything else with a
+// to answer the rule failure with UNSUPPORTED_ORIGINATOR_FULFILL_DESTINATION and everything else with a
 // malformed-body error.
 func TestValidateKeepsSchemaFailuresDistinctFromRuleFailures(t *testing.T) {
 	err := Validate([]byte(`{}`))

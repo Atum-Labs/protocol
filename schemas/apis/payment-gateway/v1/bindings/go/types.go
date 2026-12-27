@@ -31,6 +31,30 @@ const (
 	Timeout    AuthorizationResultStatus = "timeout"
 )
 
+// Defines values for CreateQuoteRequestExecutor0.
+const (
+	CreateQuoteRequestExecutor0Originator CreateQuoteRequestExecutor0 = "originator"
+	CreateQuoteRequestExecutor0Settler    CreateQuoteRequestExecutor0 = "settler"
+)
+
+// Defines values for CreateQuoteRequestExecutor1Deposit.
+const (
+	CreateQuoteRequestExecutor1DepositOriginator CreateQuoteRequestExecutor1Deposit = "originator"
+	CreateQuoteRequestExecutor1DepositSettler    CreateQuoteRequestExecutor1Deposit = "settler"
+)
+
+// Defines values for CreateQuoteRequestExecutor1Fulfill.
+const (
+	CreateQuoteRequestExecutor1FulfillOriginator CreateQuoteRequestExecutor1Fulfill = "originator"
+	CreateQuoteRequestExecutor1FulfillSettler    CreateQuoteRequestExecutor1Fulfill = "settler"
+)
+
+// Defines values for CreateQuoteRequestExecutor1Reserve.
+const (
+	CreateQuoteRequestExecutor1ReserveOriginator CreateQuoteRequestExecutor1Reserve = "originator"
+	CreateQuoteRequestExecutor1ReserveSettler    CreateQuoteRequestExecutor1Reserve = "settler"
+)
+
 // Defines values for PaymentFailureDomain.
 const (
 	BLOCKCHAIN          PaymentFailureDomain = "BLOCKCHAIN"
@@ -200,7 +224,7 @@ type AuthorizationResultErrorCode string
 type AuthorizationResultStatus string
 
 // AwardRequest Request body for POST /v1/payments/awards: the quote request, the chosen quote and the
-// two signatures that authorize the payment.
+// signatures that authorize the payment.
 type AwardRequest struct {
 	// OriginatorAuth Optional identity verification using cryptographic credentials.
 	//
@@ -216,9 +240,9 @@ type AwardRequest struct {
 	// AwardRequestEnvelope form (https://schemas.atum.network/declarations/AwardRequestEnvelope/v1/schema.json).
 	// `proof.challenge` binds it to this award: `0x` and the hex keccak256 of the UTF-8
 	// string `atum:award_hash:v1\n<payment_id>\n<quote_id>\n<settler_address>`, where
-	// `payment_id` is the id of the deposit this request's `sender_auth` signs, as `0x` and
-	// 64 lowercase hex digits, and `quote_id` (this body's) and `settler_address` (the
-	// quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
+	// `payment_id` is the id of the deposit this request's `sender_auth` signs, or of the
+	// direct deposit the payer funded, as `0x` and 64 lowercase hex digits, and `quote_id`
+	// (this body's) and `settler_address` (the quote's) are exactly as sent. A re-sent award that signs a new deposit, as a Solana or
 	// Stellar retry does, binds the new deposit's id, which differs from the `payment_id` of
 	// the payment it replays.
 	// `proof.domain` names the environment, e.g. `did:web:devnet.atum.network`. Send it as
@@ -244,9 +268,12 @@ type AwardRequest struct {
 	// request's `quote_selector`.
 	ReserveAuth *ReserveAuth `json:"reserve_auth,omitempty"`
 
-	// SenderAuth Required. Signed by the owner of the quote request's `source.account`, as on
-	// POST /v1/payments, for exactly the chosen quote's `source_amount`. It names the
-	// quote request's `quote_selector` as the `reserver`.
+	// SenderAuth Required, except for a direct deposit (the quote request's `executor.deposit` is
+	// `originator`), where it must be omitted: the payment is then the deposit the payer
+	// funded, of exactly the chosen quote's `source_amount`, with a witness that commits the
+	// quote request at depositRequestHash version 2. Signed by the owner of the quote request's
+	// `source.account`, as on POST /v1/payments, for exactly the chosen quote's
+	// `source_amount`. It names the quote request's `quote_selector` as the `reserver`.
 	SenderAuth *SenderAuth `json:"sender_auth,omitempty"`
 }
 
@@ -348,12 +375,18 @@ type ChainEscrow struct {
 }
 
 // CreateQuoteRequest Request body for opening a quote-request batch. Structurally the existing PaymentRequest
-// with `sender_auth` omitted (the spend authorization is deferred to the award call); see
-// schemas/declarations/PaymentRequest/v1/schema.json.
+// with `sender_auth` omitted (the spend authorization is deferred to the award call, or is
+// the payer's own direct deposit); see schemas/declarations/PaymentRequest/v1/schema.json.
 type CreateQuoteRequest struct {
 	// Context Optional JSON-LD context URLs — present when the originator wraps the request in a W3C
 	// Data Integrity envelope so a downstream verifier can recover the signer identity.
 	Context *[]string `json:"@context,omitempty"`
+
+	// DepositNonce The nonce the payer will pass to the escrow's `directDeposit`, as a decimal uint256.
+	// Only for a direct deposit (`executor.deposit` is `originator`), where it is required:
+	// with the source account, chain and escrow it names the deposit the payer funds. Each
+	// nonce funds one deposit per account, forever, so use a new one for each quote request.
+	DepositNonce *string `json:"deposit_nonce,omitempty"`
 
 	// Destination Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
 	// The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
@@ -361,8 +394,19 @@ type CreateQuoteRequest struct {
 
 	// EscrowContractAddress Escrow contract on the source chain that holds the source funds until proof of
 	// fulfillment has been verified. Required on every chain: the gateway's `/v1/defaults`
-	// response supplies it for each chain (`escrow_contract`).
+	// response supplies it for each chain (`escrow_contract`). For a direct deposit, name the
+	// escrow the payer will fund, which must support `directDeposit`.
 	EscrowContractAddress string `json:"escrow_contract_address"`
+
+	// Executor Who performs each leg of the payment. Omitted means settler for every leg. For a direct
+	// deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
+	// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+	// required. For an originator fulfill, send `fulfill` `originator` with `deposit` and
+	// `reserve` `settler`: every destination token must implement EIP-3009
+	// `transferWithAuthorization`. The settler's signed transfer is returned as
+	// `fulfillment_authorization` on the payment status; submit it on the destination chain
+	// before `fulfillment_deadline`, or the deposit is refunded.
+	Executor *CreateQuoteRequest_Executor `json:"executor,omitempty"`
 
 	// FulfillmentAmount The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
 	FulfillmentAmount string `json:"fulfillment_amount"`
@@ -373,7 +417,8 @@ type CreateQuoteRequest struct {
 	// follows once the destination chain judges it final. The gateway injects no default and
 	// never mutates the originator-supplied body, so the value is carried through verbatim to
 	// the award call. It must be supplied and must be in the future. Must be strictly later
-	// than quote_deadline.
+	// than quote_deadline. For a direct deposit, leave room to fund it and for the source
+	// chain to judge it final, since the payout comes after that.
 	FulfillmentDeadline time.Time `json:"fulfillment_deadline"`
 
 	// FulfillmentProxy Optional fulfillment-proxy contract address on the destination chain. Leave empty to use the default.
@@ -442,19 +487,23 @@ type CreateQuoteRequest struct {
 	// whose retry_classification is not NOT_RETRYABLE_FIX_REQUEST, the cause is on the
 	// settler's side, not in your request. Both bounds are counted from when a settler
 	// receives the request.
+	//
+	// A direct deposit is funded after you have chosen a quote, so this window does not need
+	// to leave time for it.
 	QuoteDeadline time.Time `json:"quote_deadline"`
 
 	// QuoteSelector The account that picks the settler at award: the award's `sender_auth` names it as
 	// the `reserver`, and it signs the award's `reserve_auth`. Name it on every quote
 	// request: `source.account` to have its owner pick, the usual case. A payment service
 	// provider paying for a customer names its own address, so the customer signs only
-	// `sender_auth`.
+	// `sender_auth`. For a direct deposit, the deposit itself names it as the `reserver`.
 	//
 	// It must be able to sign `reserve_auth`: on Solana a key account, not a program-owned
 	// address such as a multisig vault; on EVM and Tron a key account or a contract that
 	// supports ERC-1271. Any such address may be named except the gateway's own selector
 	// (`quote_selector` in GET /v1/defaults), which signs no award and is refused with
-	// `400` `QUOTE_SELECTOR_NOT_ALLOWED`.
+	// `400` `QUOTE_SELECTOR_NOT_ALLOWED`. That holds for a direct deposit too, unlike on
+	// POST /v1/payments, where a direct deposit names the gateway's own selector.
 	QuoteSelector *string `json:"quote_selector,omitempty"`
 
 	// RequestId Client-supplied idempotency key for this quote-request. The same request_id from the
@@ -484,6 +533,37 @@ type CreateQuoteRequest struct {
 	// Version Semver-shaped declaration version (MAJOR.MINOR), locked to major 1 for v1. Producers emit
 	// the canonical value exported by the bindings' Version constant.
 	Version string `json:"version"`
+}
+
+// CreateQuoteRequestExecutor0 defines model for CreateQuoteRequest.Executor.0.
+type CreateQuoteRequestExecutor0 string
+
+// CreateQuoteRequestExecutor1 defines model for .
+type CreateQuoteRequestExecutor1 struct {
+	Deposit CreateQuoteRequestExecutor1Deposit `json:"deposit"`
+	Fulfill CreateQuoteRequestExecutor1Fulfill `json:"fulfill"`
+	Reserve CreateQuoteRequestExecutor1Reserve `json:"reserve"`
+}
+
+// CreateQuoteRequestExecutor1Deposit defines model for CreateQuoteRequest.Executor.1.Deposit.
+type CreateQuoteRequestExecutor1Deposit string
+
+// CreateQuoteRequestExecutor1Fulfill defines model for CreateQuoteRequest.Executor.1.Fulfill.
+type CreateQuoteRequestExecutor1Fulfill string
+
+// CreateQuoteRequestExecutor1Reserve defines model for CreateQuoteRequest.Executor.1.Reserve.
+type CreateQuoteRequestExecutor1Reserve string
+
+// CreateQuoteRequest_Executor Who performs each leg of the payment. Omitted means settler for every leg. For a direct
+// deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
+// object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
+// required. For an originator fulfill, send `fulfill` `originator` with `deposit` and
+// `reserve` `settler`: every destination token must implement EIP-3009
+// `transferWithAuthorization`. The settler's signed transfer is returned as
+// `fulfillment_authorization` on the payment status; submit it on the destination chain
+// before `fulfillment_deadline`, or the deposit is refunded.
+type CreateQuoteRequest_Executor struct {
+	union json.RawMessage
 }
 
 // DataIntegrityProof W3C Data Integrity proof conforming to the Data Integrity 1.0 specification. Which of jws or proofValue is required depends on the cryptosuite named in type, and that pairing is checked where the proof is verified rather than by this schema, so a document can satisfy the schema and still be refused at verification.
@@ -810,7 +890,8 @@ type PaymentFailure struct {
 	// - `SERVICE_BUSY`: no capacity was available to start an auction
 	// - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
 	// - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
-	// - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
+	// - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes back the deposit it made
+	// - `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
 	// - `INTERNAL_ERROR`: an unexpected error occurred
 	//
 	// On a payment, an auction that closes without a usable quote fails it here, under
@@ -1427,6 +1508,14 @@ type PreparePaymentRequest struct {
 	// payment sizes. For a large payment a settler may wait until the source chain finalizes
 	// the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 	// value, for example 3600.
+	//
+	// The quote window comes out of this time. If settlers decline with QUOTE_WINDOW_TOO_LONG,
+	// the quote window is longer than they hold quotes for, or too little time is left after
+	// it: send a smaller `quote_deadline_seconds`. If signing needs that window, a larger
+	// value here helps only when too little time is left after the quote deadline.
+	//
+	// Must be a whole number from 1 to 2592000 (30 days), and greater than
+	// quote_deadline_seconds, or than its default when you leave it out.
 	FulfillmentDeadlineSeconds *int `json:"fulfillment_deadline_seconds,omitempty"`
 
 	// MaxSourceAmount Maximum amount willing to spend from source (in decimal format).
@@ -1435,17 +1524,30 @@ type PreparePaymentRequest struct {
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// QuoteDeadlineSeconds Seconds until quote deadline (from now).
-	// How long to wait for settlement provider quotes. A settler that must source the
-	// payout first, such as through a swap, may need longer than the default and declines
-	// a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
-	// failed, reissue it with a larger value. See quote_deadline.
+	// How long the request can be submitted and settlement providers can quote. The default
+	// leaves time for a person to approve the signature in a wallet. When you send only
+	// `fulfillment_deadline_seconds` and it is below 300, this defaults to 3, so that most of
+	// that time is left for the payout. The default can change: if signing needs a certain
+	// time, send this field.
 	//
 	// The deadline is stamped when the request is prepared, and settlers get only what is
-	// left of the window when the request is submitted. That window still has to respect
-	// both of quote_deadline's bounds, so add only the time you expect to spend signing,
-	// and submit promptly. A request
-	// submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
-	// needs a fresh prepare and a new signature.
+	// left of the window when the request is submitted, so allow for them to quote as well as
+	// for signing, and submit promptly. A request submitted after its quote_deadline is
+	// refused with QUOTE_DEADLINE_NOT_FUTURE. Prepare it again with a larger value and sign
+	// the new request.
+	//
+	// A settler is picked at the quote deadline, even when the request is submitted at once.
+	// With a window this long, `POST /v1/payments` can answer `pending` before the payout, so
+	// follow the payment with `GET /v1/payments/{paymentId}/status`.
+	// If you sign without waiting for a person, submit with `auto_accept=true` to award the
+	// first valid quote at or under `max_source_amount`, or send a smaller value here.
+	//
+	// A settler that must source the payout first, such as through a swap, may need longer
+	// than what is left and declines a window too short for that work with
+	// QUOTE_WINDOW_TOO_SHORT. Once the payment has failed, reissue it with a larger value.
+	// Settlers also decline a window longer than they hold quotes for. See quote_deadline.
+	//
+	// Must be a whole number from 1 to 2592000 (30 days).
 	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
 
 	// RequestId Unique identifier for tracking this payment request.
@@ -1464,13 +1566,66 @@ type PreparePaymentRequest struct {
 
 // PreparePaymentResponse An unsigned PaymentRequest, its content hash, and the steps left to submit it.
 // Preparing a request submits nothing and moves no funds.
+//
+// `payment_request` is the complete PaymentRequest, with every `signature` in
+// `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+// signs each entry.
+//
+// When `sender_auth.message_scheme` is `EVM_PERMIT2`, `message_prehash` is EIP-712 typed
+// data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Before
+// you sign, check the typed data against your own request and `GET /v1/defaults` for the
+// source chain, not against the copies in `payment_request`, which come from this same
+// response. Compare addresses, and `message.witness.destination`, in any letter case:
+//
+//   - `domain.name` is `Permit2`, and `domain.chainId` is the source chain's numeric id.
+//   - `domain.verifyingContract` is `permit2_contract`, or the canonical Permit2 when that
+//     is absent.
+//   - `message.permitted` is your source token and `max_source_amount` in its base units.
+//   - `message.spender` is `escrow_contract`.
+//   - `message.deadline` is `fulfillment_deadline` in whole Unix seconds, or up to 60
+//     seconds after it.
+//   - `message.witness.reserver` is `quote_selector`, and `message.witness.releaser` is
+//     `fulfillment_verifier.account`.
+//   - `message.witness.destination` is your destination asset and account, as
+//     `<asset_identifier>@<account>`.
+//   - `message.witness.depositRequestHash` is the depositRequestHash of the request you
+//     post, at a version `deposit_request_hash_versions` lists: version 1 is keccak256 of
+//     `request_id`.
+//
+// The TypeScript client's `verifyPreparedPayment` makes all of these checks.
+//
+// Also check that `message` is the typed data's EIP-712 hash. That check proves only that
+// `message` is the hash of this typed data, not that the typed data is the transfer you
+// asked for, so it does not replace the checks above. To compute that hash, use a copy of
+// the typed data that keeps only the `domain` members `types.EIP712Domain` lists: every
+// other member of `domain` is an empty string, and if one is not, do not sign. A library
+// that refuses `EIP712Domain` in `types`, such as ethers, also needs that copy with
+// `EIP712Domain` left out of `types`; a library that accepts it takes the copy as it is.
+// Then sign `message`. A signer that signs only typed data must be given a form it hashes
+// to `message`: a wallet's `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept
+// in `types`. Submit each entry's `message_prehash` and `message` exactly as returned,
+// with only its `signature` filled in, since `request_hash` covers them.
+//
+// An account that signs with its own key signs the digest without a message prefix,
+// since a signature over it as a personal message is refused, and writes it as `0x` and
+// 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+// compact signature. Signing the typed data gives a signature over the same digest. An
+// account with no code on the source chain can check before submitting that the address
+// recovered from `message` and its signature is `source.account`; recover from `message`,
+// not from the typed data it signed. A smart contract account that is already deployed on
+// the source chain puts the signature its `isValidSignature` (ERC-1271) accepts for the
+// digest. An account with an EIP-7702 delegation on the source chain has code there too,
+// so it puts what its delegate's `isValidSignature` accepts for the digest, and recovering
+// the signer from `message` does not show that its delegate accepts the signature. A smart
+// contract account that is not yet deployed there cannot sign this permit. Put each
+// signature in its `signature`, then submit the request to `submit_endpoint`.
 type PreparePaymentResponse struct {
 	// FundsMoved Always `false`: preparing a request moves no funds. Funds move only after the signed
 	// request is submitted.
 	FundsMoved bool `json:"funds_moved"`
 
 	// NextSteps The steps left, in order. `sign_sender_auth`: the sender signs the entries of
-	// `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+	// `payment_request.sender_auth.signed_messages`, as this response's description says.
 	// `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
 	// (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
 	// does not know must not submit the request.
@@ -1572,8 +1727,8 @@ type PrepareQuoteRequestResponse struct {
 	NextSteps []PrepareNextStep `json:"next_steps"`
 
 	// QuoteRequest Request body for opening a quote-request batch. Structurally the existing PaymentRequest
-	// with `sender_auth` omitted (the spend authorization is deferred to the award call); see
-	// schemas/declarations/PaymentRequest/v1/schema.json.
+	// with `sender_auth` omitted (the spend authorization is deferred to the award call, or is
+	// the payer's own direct deposit); see schemas/declarations/PaymentRequest/v1/schema.json.
 	QuoteRequest CreateQuoteRequest `json:"quote_request"`
 
 	// RequestHash The content hash of `quote_request`, as `0x` and 64 lowercase hex digits. It is the
@@ -1664,9 +1819,9 @@ type QuoteRequestAccepted struct {
 type QuoteRequestAcceptedStatus string
 
 // QuoteRequestResponse Synchronous response to POST /v1/payments/quote-requests. The corridor fields are echoed
-// at the response root. Keep the request body you sent: the award's `sender_auth` signs
-// values from it that are not echoed here, such as its `request_id`, `quote_selector`,
-// `escrow_contract_address` and `fulfillment_verifier`.
+// at the response root. Keep the request body you sent: the award's `sender_auth`, or a
+// direct deposit, commits values from it that are not echoed here, such as its `request_id`,
+// `quote_selector`, `escrow_contract_address` and `fulfillment_verifier`.
 //
 // The corridor echoed here describes the batch you actually receive. On an idempotent
 // replay that is the ORIGINAL batch's corridor and window, which may differ from what you
@@ -1861,13 +2016,14 @@ type RefundSignature struct {
 
 // ReserveAuth The reserve message naming the chosen quote's settler, signed by the quote request's
 // `quote_selector`. The escrow verifies it on chain against the `reserver` that
-// `sender_auth` names. It binds the deposit, the chosen quote's `quote_id`, the quote's
-// `settler_address` and its `source_amount`.
+// `sender_auth` names, or that a direct deposit names. It binds the deposit, the chosen
+// quote's `quote_id`, the quote's `settler_address` and its `source_amount`.
 //
 //   - EVM and Tron: the message is the escrow's reserve witness, `{depositId, quoteHash,
 //     settler, sourceAmount}`. The deposit id is derived from the signed `sender_auth`,
 //     `keccak256(abi.encode(depositor, signature, nonce))` over the Permit2 signature and
-//     nonce, so sign `reserve_auth` after `sender_auth`. `message_prehash` is the witness as
+//     nonce, so sign `reserve_auth` after `sender_auth`. For a direct deposit it is the id
+//     that `directDeposit` returned. `message_prehash` is the witness as
 //     typed data (EIP-712, TIP-712 on Tron), a JSON string `{domain, types, primaryType,
 //     message}` with `primaryType` `ReserveWitness`. The domain is `name` `Escrow`, `version`
 //     `3`, `chainId` as 0x-prefixed hex without leading zeros (its lower 32 bits on Tron) and
@@ -2362,6 +2518,68 @@ func (t AuthorizationErrorBody) MarshalJSON() ([]byte, error) {
 }
 
 func (t *AuthorizationErrorBody) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsCreateQuoteRequestExecutor0 returns the union data inside the CreateQuoteRequest_Executor as a CreateQuoteRequestExecutor0
+func (t CreateQuoteRequest_Executor) AsCreateQuoteRequestExecutor0() (CreateQuoteRequestExecutor0, error) {
+	var body CreateQuoteRequestExecutor0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreateQuoteRequestExecutor0 overwrites any union data inside the CreateQuoteRequest_Executor as the provided CreateQuoteRequestExecutor0
+func (t *CreateQuoteRequest_Executor) FromCreateQuoteRequestExecutor0(v CreateQuoteRequestExecutor0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreateQuoteRequestExecutor0 performs a merge with any union data inside the CreateQuoteRequest_Executor, using the provided CreateQuoteRequestExecutor0
+func (t *CreateQuoteRequest_Executor) MergeCreateQuoteRequestExecutor0(v CreateQuoteRequestExecutor0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreateQuoteRequestExecutor1 returns the union data inside the CreateQuoteRequest_Executor as a CreateQuoteRequestExecutor1
+func (t CreateQuoteRequest_Executor) AsCreateQuoteRequestExecutor1() (CreateQuoteRequestExecutor1, error) {
+	var body CreateQuoteRequestExecutor1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreateQuoteRequestExecutor1 overwrites any union data inside the CreateQuoteRequest_Executor as the provided CreateQuoteRequestExecutor1
+func (t *CreateQuoteRequest_Executor) FromCreateQuoteRequestExecutor1(v CreateQuoteRequestExecutor1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreateQuoteRequestExecutor1 performs a merge with any union data inside the CreateQuoteRequest_Executor, using the provided CreateQuoteRequestExecutor1
+func (t *CreateQuoteRequest_Executor) MergeCreateQuoteRequestExecutor1(v CreateQuoteRequestExecutor1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CreateQuoteRequest_Executor) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CreateQuoteRequest_Executor) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }

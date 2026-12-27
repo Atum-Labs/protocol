@@ -12,7 +12,10 @@
 // a lenient peer accepts and ignores the unknown extension while a
 // stricter peer rejects.
 
+import { getBytes, hexlify, toBeHex } from "ethers";
+
 import { MalformedProofError } from "./errors.js";
+import { SECP256K1_HALF_N, SECP256K1_N } from "./recovery.js";
 
 export interface JWSHeader {
   alg: string;
@@ -43,6 +46,35 @@ export function buildSecp256k1JWS(signature: Uint8Array): string {
     );
   }
   return `${ES256KR_HEADER_B64}..${Buffer.from(signature).toString("base64url")}`;
+}
+
+// secp256k1ProofJWS is buildSecp256k1JWS for a signature made outside this library. Signers write
+// the recovery id as 0 or 1, or as 27 or 28; a proof carries 27 or 28, so either is accepted and
+// that form is written. Cloud KMS backends and some HSMs also return a high s, which the verifiers
+// refuse, so it is written as the low-s signature that is equally valid for the same key and
+// digest. Anything else throws MalformedProofError. Mirror of the Go Secp256k1ProofJWS.
+export function secp256k1ProofJWS(signature: Uint8Array): string {
+  if (!(signature instanceof Uint8Array) || signature.length !== 65) {
+    throw new MalformedProofError(
+      `signature must be 65 bytes (r || s || v), got ${signature instanceof Uint8Array ? signature.length : typeof signature}`
+    );
+  }
+  const v = signature[64];
+  if (v !== 0 && v !== 1 && v !== 27 && v !== 28) {
+    throw new MalformedProofError(`signature recovery id must be 0, 1, 27 or 28, got ${v}`);
+  }
+  const aligned = Uint8Array.from(signature);
+  if (v < 27) aligned[64] = v + 27;
+  const r = BigInt(hexlify(aligned.subarray(0, 32)));
+  const s = BigInt(hexlify(aligned.subarray(32, 64)));
+  if (r === 0n || r >= SECP256K1_N || s === 0n || s >= SECP256K1_N) {
+    throw new MalformedProofError("signature r and s must be from 1 to N-1");
+  }
+  if (s > SECP256K1_HALF_N) {
+    aligned.set(getBytes(toBeHex(SECP256K1_N - s, 32)), 32);
+    aligned[64] = 27 + 28 - aligned[64];
+  }
+  return buildSecp256k1JWS(aligned);
 }
 
 // parseSecp256k1JWS parses a detached ES256K-R JWS and returns the

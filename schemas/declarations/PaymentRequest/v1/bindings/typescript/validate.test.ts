@@ -11,6 +11,7 @@ import {
   UnsupportedDestinationAssetError,
   validatePaymentRequest,
   validatePaymentRequestJSON,
+  validateQuoteRequestJSON,
 } from './validate.js';
 
 /**
@@ -224,6 +225,48 @@ describe('validatePaymentRequestJSON: originator-executed deposit rules', () => 
         break;
     }
     expect((thrown as Error).message).toBe(vector.wantMessage);
+  });
+});
+
+// The one difference is a direct deposit that names no max_source_amount. Present, the member is
+// held to the same rule.
+describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
+  const thrownBy = (validate: (json: string) => void, document: string): unknown => {
+    try {
+      validate(document);
+    } catch (err) {
+      return err;
+    }
+    return undefined;
+  };
+
+  it('admits a direct deposit with no max_source_amount, which a payment needs', () => {
+    const vector = directDepositVectors.find((v) => v.name === 'no max_source_amount')!;
+    expect(thrownBy(validatePaymentRequestJSON, vector.document)).toBeInstanceOf(
+      DirectDepositRuleError,
+    );
+    expect(thrownBy(validateQuoteRequestJSON, vector.document)).toBeUndefined();
+  });
+
+  it.each(
+    directDepositVectors
+      .filter((v) => v.name !== 'no max_source_amount')
+      .map((v) => [v.name, v.document] as const),
+  )('answers as validatePaymentRequestJSON does: %s', (_name, document) => {
+    expect(thrownBy(validateQuoteRequestJSON, document)).toEqual(
+      thrownBy(validatePaymentRequestJSON, document),
+    );
+  });
+
+  it.each(['null', '101000', '""'])('refuses a max_source_amount of %s', (value) => {
+    const vector = directDepositVectors.find((v) => v.wantErrKind === '')!;
+    const document = JSON.stringify({
+      ...(JSON.parse(vector.document) as object),
+      max_source_amount: JSON.parse(value) as unknown,
+    });
+    expect(thrownBy(validateQuoteRequestJSON, document)).toMatchObject({
+      rule: 'max_source_amount',
+    });
   });
 });
 

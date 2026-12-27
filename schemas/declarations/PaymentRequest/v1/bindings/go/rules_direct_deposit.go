@@ -67,8 +67,9 @@ var directDepositMembers = []string{"deposit_nonce", "quote_selector", "fulfillm
 // request carries no deposit_nonce.
 //
 // root holds the request's root members by their exact names (see ValidateRules), and executor is
-// the value of the one named exactly "executor".
-func validateDirectDeposit(executor any, root map[string]json.RawMessage) error {
+// the value of the one named exactly "executor". capOptional lets the request leave out
+// max_source_amount (see ValidateQuoteRequest).
+func validateDirectDeposit(executor any, root map[string]json.RawMessage, capOptional bool) error {
 	_, hasNonce := root["deposit_nonce"]
 	if !DepositsAsOriginator(executor) {
 		if hasNonce {
@@ -106,7 +107,8 @@ func validateDirectDeposit(executor any, root map[string]json.RawMessage) error 
 	if isZeroAddress(verifierAccount) {
 		return directDepositRefusal(DirectDepositRuleFulfillmentVerifier, "fulfillment_verifier.account must not be the zero address")
 	}
-	if !isUint256(stringMember(root, "max_source_amount"), true) {
+	_, hasCap := root["max_source_amount"]
+	if (hasCap || !capOptional) && !isUint256(stringMember(root, "max_source_amount"), true) {
 		return directDepositRefusal(DirectDepositRuleMaxSourceAmount, "max_source_amount must be a positive uint256")
 	}
 	if !directDepositRequestID.MatchString(stringMember(root, "request_id")) {

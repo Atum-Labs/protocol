@@ -85,6 +85,9 @@ func TestTypedPRE_VerifiesWhereAccepted(t *testing.T) {
 	if !strings.EqualFold(res.SignerAddress.Hex(), address) {
 		t.Fatalf("recovered %s, want %s", res.SignerAddress.Hex(), address)
 	}
+	if res.ProofForm != "payment_request_typed" {
+		t.Fatalf("ProofForm = %q, want payment_request_typed", res.ProofForm)
+	}
 }
 
 func TestTypedPRE_RefusedWhereNotAccepted(t *testing.T) {

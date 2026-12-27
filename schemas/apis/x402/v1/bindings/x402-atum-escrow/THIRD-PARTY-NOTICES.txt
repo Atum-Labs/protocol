@@ -13,7 +13,7 @@ bundles the third-party open-source components listed below; their source is
 redistributed within this package, so their license and copyright notices are
 reproduced here. Components and versions were taken from the exact modules the
 build inlined. This file does NOT cover packages the consumer installs separately
-as dependencies of this package (for example @x402/core, @x402/fetch, ethers,
+as (peer)dependencies of this package (for example @x402/core, @x402/fetch, ethers,
 ajv, bs58, tweetnacl, and zod) — those ship under their own licenses and are not
 redistributed here.
 

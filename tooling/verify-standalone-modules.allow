@@ -10,6 +10,7 @@ test contracts/registry
 test contracts/stellar/bindings/go/escrow-encoding
 test contracts/svm/bindings/go/escrow-encoding
 test contracts/tvm/bindings/go/escrow-encoding
+test key-management/providers/turnkey/go
 test schemas/apis/error/v1/bindings/go
 test schemas/apis/payment-gateway/v1/bindings/go/client
 test schemas/apis/veri-fill/v1/bindings/go

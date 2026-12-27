@@ -11,6 +11,7 @@ Releases the SDKs below. Version bumps and changelog stamps only, no source chan
 
 <!-- One or two lines on what stands out, e.g. breaking changes. Details are in each CHANGELOG.md. -->
 
-- [ ] Approved, then published from this branch with `dist_tag: latest`
+- [ ] Dry run passed on the commit to publish: <run links>
+- [ ] Approved, then published from this branch with `dist_tag: latest`, dry run unticked
 - [ ] `main` merged in; each `CHANGELOG.md` differs from its release tag only under `## [Unreleased]`
 - [ ] Merged after the publish

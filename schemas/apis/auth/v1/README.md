@@ -12,6 +12,9 @@ The auth service has two surfaces, both in [`openapi.yaml`](./openapi.yaml):
 Payment authorization answers with the decision. When the per-payment amount limit is the
 one check that declined the payment, the answer also carries `decline_reason`
 `AMOUNT_LIMIT`, which the payment gateway returns to its caller as `AMOUNT_LIMIT_EXCEEDED`.
+Where the payer's session decides its dollar limits, a payment whose session belongs to a
+different key than the one that signed it carries `IDENTITY_MISMATCH`, which the payment
+gateway returns as `SESSION_SIGNER_MISMATCH`.
 Every other decline carries no reason, including a compliance decline alongside the limit,
 so a compliance decline is never reported as a limit.
 

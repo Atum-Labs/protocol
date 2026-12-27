@@ -34,12 +34,6 @@ type ServerInterface interface {
 	// Generate a refund signature
 	// (POST /v1/refund)
 	GenerateRefundSignature(c *gin.Context)
-	// Check a reserve signature the way the escrow will
-	// (POST /v1/reserve-signature-validity)
-	CheckReserveSignatureValidity(c *gin.Context)
-	// Check a depositor signature the way Permit2 will
-	// (POST /v1/signature-validity)
-	CheckSignatureValidity(c *gin.Context)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -153,36 +147,6 @@ func (siw *ServerInterfaceWrapper) GenerateRefundSignature(c *gin.Context) {
 	siw.Handler.GenerateRefundSignature(c)
 }
 
-// CheckReserveSignatureValidity operation middleware
-func (siw *ServerInterfaceWrapper) CheckReserveSignatureValidity(c *gin.Context) {
-
-	c.Set(PaymentGatewayIdTokenScopes, []string{})
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.CheckReserveSignatureValidity(c)
-}
-
-// CheckSignatureValidity operation middleware
-func (siw *ServerInterfaceWrapper) CheckSignatureValidity(c *gin.Context) {
-
-	c.Set(PaymentGatewayIdTokenScopes, []string{})
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.CheckSignatureValidity(c)
-}
-
 // GinServerOptions provides options for the Gin server.
 type GinServerOptions struct {
 	BaseURL      string
@@ -217,6 +181,4 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/public-keys", wrapper.GetPublicKeys)
 	router.GET(options.BaseURL+"/v1/public-keys/:chain_id", wrapper.GetPublicKey)
 	router.POST(options.BaseURL+"/v1/refund", wrapper.GenerateRefundSignature)
-	router.POST(options.BaseURL+"/v1/reserve-signature-validity", wrapper.CheckReserveSignatureValidity)
-	router.POST(options.BaseURL+"/v1/signature-validity", wrapper.CheckSignatureValidity)
 }

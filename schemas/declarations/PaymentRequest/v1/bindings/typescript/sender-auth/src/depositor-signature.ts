@@ -121,8 +121,7 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const S_MASK = (1n << 255n) - 1n;
 // The longest signature accepted, in characters with the 0x: 32767 bytes, room for about 500 Safe
-// owners. It equals the veri-fill signature-validity route's maxLength, so the library and the route
-// refuse the same values. Mirrors the Go maxDepositorSignatureLength.
+// owners. Mirrors the Go maxDepositorSignatureLength.
 export const MAX_SIGNATURE_LENGTH = 65536;
 // The only return data Permit2 accepts: isValidSignature's own selector, 0x1626ba7e, as an
 // ABI-encoded bytes4. Anything shorter, or with a non-zero pad, fails the decode.

@@ -188,6 +188,19 @@ describe('gatewayRefusalOf', () => {
     },
   );
 
+  it('keeps SESSION_SIGNER_MISMATCH a rejection with its own code, so fetch does not re-send the same signed request', () => {
+    // The caller fixes it on its side (sign with the session's key, or drop the session);
+    // the same request sent again is refused again.
+    const answer = gatewayAnswer('SESSION_SIGNER_MISMATCH');
+    expect(answer.status).toBe(403);
+
+    const refusal = gatewayRefusalOf(answer);
+    expect(isPaymentRejected(refusal)).toBe(true);
+    expect(isPaymentRetryable(refusal)).toBe(false);
+    expect(refusal?.code).toBe('SESSION_SIGNER_MISMATCH');
+    expect(refusal?.message).toContain(catalog.entries.SESSION_SIGNER_MISMATCH.public_message);
+  });
+
   it('leaves a 503 whose identifier is spent as an unknown outcome, so status alone is not enough', () => {
     // SERVICE_BUSY with RETRY_WITH_NEW_IDENTIFIER: re-attempting the same purchase would only
     // replay this answer.

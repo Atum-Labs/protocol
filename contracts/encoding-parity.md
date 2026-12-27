@@ -35,6 +35,7 @@ commented-out declaration instead of skipping.
 | Event topic0s vs the source ABI | `event_topic0_test.go` with `testdata/event_topic0_golden.json` | n/a |
 | Reserve signature verification: the escrow's signature rule, one signed reserve per chain and a refusal per witness member | sender-auth `reserve_auth_test.go` | sender-auth `reserve-auth.test.ts` |
 | SDK-built awards: the deposit (`sender_auth`) verifies with the reserve's signer as reserver and the fulfillment verifier as releaser, the reserve verifies, a reserve for another settler or amount is refused, the payment id is the deposit id | sender-auth `award_sdk_vectors_test.go` | sender-auth `award-sdk-vectors.test.ts` |
+| SDK-built awards of a direct deposit: the deposit to fund is the derived one, exactly the quote's `source_amount`, the award carries no `sender_auth`, the reserve verifies | sender-auth `direct_deposit_award_vectors_test.go` | payment-gateway-client `direct-deposit-award-vectors.test.ts` |
 
 The reserve signature vectors are `schemas/declarations/PaymentRequest/v1/conformance/reserve-auth-vectors.json`.
 Their EVM anchor is the reserve signature in `evm/conformance/direct-deposit-vectors.json`, which
@@ -45,6 +46,10 @@ written by payment-gateway-client `award-sdk-vectors.test.ts`, which fails when 
 anything else. `evm/source/test/Escrow.awardSdkVectors.t.sol` submits their EVM awards, signatures
 unchanged, to the real escrow and Permit2: each deposit clears with the SDK's payment id, and a
 witness with another settler or a lower source amount reverts.
+
+The SDK's direct-deposit awards are in `direct-deposit-award-vectors.json` beside it, written by
+payment-gateway-client `direct-deposit-award-vectors.test.ts`. The derivation they follow is pinned
+for both languages by `direct-deposit-quote-vectors.json` beside them.
 
 On Tron, `tvm/source/test/EscrowReserveSdk.test.js` builds the award at run time, because the
 escrow's address changes with every deployment. It builds the deposit and its payment id with the

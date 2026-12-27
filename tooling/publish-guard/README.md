@@ -51,7 +51,7 @@ export default {
 There is also a CLI, if you prefer it over the shims:
 
 ```
-publish-guard check    [--cwd <packageRoot>]
+publish-guard check    [--skip-consumer | --tarball <tgz>] [--cwd <packageRoot>]
 publish-guard notices  [--cwd <packageRoot>]
 publish-guard stamp    [--cwd <packageRoot>]
 publish-guard changelog lint [--cwd <packageRoot>]
@@ -162,10 +162,30 @@ successful publish, from the repository. It pushes the git tag
    `license` field correct.
 6. A real consumer type-check against the packed tarball.
 7. A real runtime import/require of every published entrypoint.
+8. Every published command-line entry point runs from a real install and reports
+   the package version.
 
 Checks 1–5 are pure functions returning their failure messages, so each is
 unit-testable without an npm round-trip. `checkPublishable` composes them and adds
-6–7, which need a real pack and install.
+6–8, which need a real pack and install.
+
+## Checking a tarball in separate steps
+
+By default `check` runs every check in one step: it packs the tarball, then
+installs it into a throwaway project. The publish workflows split it in two, so
+the step that builds and packs installs nothing from the registry:
+
+- `check --skip-consumer` runs checks 1–4 on the workspace build. It runs no
+  child process: it neither packs nor installs.
+- `check --tarball <tgz>` runs checks 5–8 on a tarball that is already packed, as
+  it will be published: name and version come from the tarball's own
+  `package.json`. It needs no build and no workspace install (the guard imports
+  only Node.js built-ins), but it reads the package's config and documentation
+  snippets from `--cwd`, so it runs in a checkout. It leaves the tarball in place.
+
+A tarball is ready to publish only when both have passed. The two flags cannot be
+combined. The package shims accept `--skip-consumer` and share `runCheckShim`,
+which parses it.
 
 ## Entry derivation
 

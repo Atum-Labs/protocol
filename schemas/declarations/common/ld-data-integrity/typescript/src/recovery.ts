@@ -88,10 +88,10 @@ interface ParsedDER {
 
 // secp256k1 group order N and N/2 (precomputed bigints, no
 // runtime ECDSA dependency required to enforce low-s).
-const SECP256K1_N = BigInt(
+export const SECP256K1_N = BigInt(
   "0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
 );
-const SECP256K1_HALF_N = SECP256K1_N >> 1n;
+export const SECP256K1_HALF_N = SECP256K1_N >> 1n;
 
 // parseDER decodes the ASN.1 DER encoding cloud KMS backends return
 // for ECDSA secp256k1 signatures into (r, s) bigints. Short-form

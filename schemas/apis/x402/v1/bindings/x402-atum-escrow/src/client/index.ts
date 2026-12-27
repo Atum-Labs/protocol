@@ -180,6 +180,10 @@ export const SOLANA_ISSUED_AT_FALLBACK_SKEW_SECS = 45n;
  * const scheme = new AtumEscrowClientScheme({ signer: new ethers.Wallet(PRIVATE_KEY) });
  * const client = new x402Client();
  * client.register("eip155:8453", scheme);
+ * // @x402/core 2.23 and later: the tokens you pay with.
+ * client.setSpendControls({
+ *   allowedAssets: [{ network: "eip155:8453", asset: "0x…baseUSDC", maxAmountPerPayment: "25000000" }],
+ * });
  * ```
  *
  * @public

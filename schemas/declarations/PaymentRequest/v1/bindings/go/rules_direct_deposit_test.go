@@ -109,6 +109,30 @@ func TestValidate_DirectDeposit(t *testing.T) {
 	}
 }
 
+// ValidateQuoteRequest differs from Validate in one case only: a direct deposit that names no
+// max_source_amount. Present, the member is held to the same rule.
+func TestValidateQuoteRequest_DirectDeposit(t *testing.T) {
+	admitted := 0
+	for _, vector := range loadDirectDepositRuleVectors(t).Vectors {
+		t.Run(vector.Name, func(t *testing.T) {
+			quoteErr, paymentErr := ValidateQuoteRequest([]byte(vector.Document)), Validate([]byte(vector.Document))
+			if vector.Name == "no max_source_amount" {
+				admitted++
+				if paymentErr == nil || quoteErr != nil {
+					t.Fatalf("Validate = %v, want a refusal; ValidateQuoteRequest = %v, want nil", paymentErr, quoteErr)
+				}
+				return
+			}
+			if fmt.Sprint(quoteErr) != fmt.Sprint(paymentErr) {
+				t.Fatalf("ValidateQuoteRequest = %v, Validate = %v", quoteErr, paymentErr)
+			}
+		})
+	}
+	if admitted != 1 {
+		t.Fatalf("the vector without max_source_amount ran %d times, want 1", admitted)
+	}
+}
+
 // The destination cap the rules apply is the escrow's, which the shared destination fixture pins
 // for every implementation of the destination grammar.
 func TestDirectDepositMaxDestinationBytesMatchesSharedFixture(t *testing.T) {

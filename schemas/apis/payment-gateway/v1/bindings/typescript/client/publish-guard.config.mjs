@@ -82,6 +82,9 @@ commander, dotenv, jsonld, tweetnacl, and zod)`,
         'submitPaymentShadow',
         'serverPreparedPaymentShadow',
         'PreparedPaymentMismatchError',
+        // Re-exported from an inlined workspace sibling, like InvalidAccountError above.
+        'deriveDirectDeposit',
+        'deriveQuoteDirectDeposit',
       ],
       // The signing surface moved to its own subpath so the JSON-LD stack is opt-in. Checking it
       // HERE is what proves the subpath actually resolves from the packed tarball -- an exports
