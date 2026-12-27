@@ -13,6 +13,8 @@ export {
 export type { TypedDataSigner } from "@atum-labs/ld-data-integrity";
 export type { VPDigestSigner } from "./sign-vp.js";
 export type { SignedFulfillmentQuoteEnvelope, SignVPOptions } from "./sign-vp.js";
+export { prepareVP } from "./prepare-vp.js";
+export type { PreparedVP } from "./prepare-vp.js";
 // Re-export signVP's input credential type so envelope producers (e.g. the PRE
 // builder in tests/e2e) can type their VC arrays without reaching into the
 // FulfillmentQuoteEnvelope binding directly.

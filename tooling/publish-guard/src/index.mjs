@@ -7,6 +7,7 @@ export {
   checkTarballManifest,
   DEFAULT_REQUIRED_FILES,
 } from './check.mjs';
+export { runCheckShim, SHIM_USAGE } from './shim.mjs';
 export { generateNotices } from './notices.mjs';
 export { stampEntryHeaders } from './stamp.mjs';
 export { deriveEntries, entriesForPackage, HEADER, MARKER } from './entries.mjs';

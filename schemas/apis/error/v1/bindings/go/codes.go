@@ -9,6 +9,7 @@ const (
 	CodeAuthorizationDeclined                   Code = "AUTHORIZATION_DECLINED"
 	CodeAuthorizationUnavailable                Code = "AUTHORIZATION_UNAVAILABLE"
 	CodeAuthServiceUnavailable                  Code = "AUTH_SERVICE_UNAVAILABLE"
+	CodeAwardDirectDepositQuoteExpired          Code = "AWARD_DIRECT_DEPOSIT_QUOTE_EXPIRED"
 	CodeAwardIdempotencyTermsMismatch           Code = "AWARD_IDEMPOTENCY_TERMS_MISMATCH"
 	CodeAwardPresentationInvalid                Code = "AWARD_PRESENTATION_INVALID"
 	CodeAwardPresentationRequired               Code = "AWARD_PRESENTATION_REQUIRED"

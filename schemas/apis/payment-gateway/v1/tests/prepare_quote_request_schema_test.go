@@ -64,12 +64,23 @@ func TestPrepareQuoteRequestRequest_MembersMatchPreparePaymentRequest(t *testing
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("members apart from %v: got %v, want PreparePaymentRequest's %v", keys(boolKeys(onlyQuote)), got, want)
 	}
-	// Both routes take their defaults from the same place, so a shared member that drifted here
-	// would document a type or default the route does not use.
+	// The quote window is the one default that differs: a payment is signed inside it, and a quote
+	// request is not signed at all.
+	quoteWindowDefaults := map[string]string{"PreparePaymentRequest": "30", "PrepareQuoteRequestRequest": "3"}
+	for name, wantDefault := range quoteWindowDefaults {
+		window, _ := doc.Components.Schemas[name].Properties["quote_deadline_seconds"].(map[string]interface{})
+		if got := fmt.Sprint(window["default"]); got != wantDefault {
+			t.Errorf("%s.quote_deadline_seconds.default: got %s, want %s", name, got, wantDefault)
+		}
+	}
+	// Every other shared member has the same type and default on both routes.
 	for _, k := range want {
 		p, _ := payment.Properties[k].(map[string]interface{})
 		q, _ := quote.Properties[k].(map[string]interface{})
 		for _, attr := range []string{"type", "default", "nullable"} {
+			if k == "quote_deadline_seconds" && attr == "default" {
+				continue
+			}
 			if fmt.Sprint(p[attr]) != fmt.Sprint(q[attr]) {
 				t.Errorf("%s.%s: got %v, want PreparePaymentRequest's %v", k, attr, q[attr], p[attr])
 			}

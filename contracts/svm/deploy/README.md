@@ -1582,8 +1582,9 @@ those would satisfy the emptiness check without authorising anything.
 > guard you could have avoided tripping.
 >
 > A predecessor with a quote-only marker must enforce its approved settler roster throughout v2
-> overlap. Its roster members can write a marker shared by all v2 settlers, so each signer must use
-> the assigned proxy. See [Before assigning v2 traffic](#before-assigning-v2-traffic).
+> overlap. v2 refuses every strict fulfillment while the roster is not enforced, and its roster
+> members can write a marker shared by all v2 settlers, so each signer must use the assigned proxy. See
+> [Before assigning v2 traffic](#before-assigning-v2-traffic).
 
 *(Earlier revisions of this step said no allowlist tooling existed. True before `scripts/fp-settler-allowlist.ts` landed.)*
 
@@ -1707,8 +1708,14 @@ done
 
 Deploy and initialize v2 at a separate address with `FP_PREDECESSOR_ID` set to the
 cluster's approved v4 predecessor. Deployment does not change traffic. The predecessor
-must enforce its settler allowlist before v2 starts taking traffic because v2 honors
-the predecessor's quote-only marker.
+must enforce its settler allowlist before v2 starts taking traffic.
+
+v2 refuses every strict fulfillment with `PredecessorAllowlistNotEnforced` while that allowlist is
+off. Turning it on with the full signer roster is a required step before v2 takes
+traffic. While it is enforced, v2 trusts the predecessor's quote-only marker as far as it trusts the
+predecessor's listed settlers and admin. The exception is a marker written while the allowlist was
+off: any signer could write one, and it still counts once the allowlist is on. Step 3 therefore
+assigns v2 only quotes issued after enforcement is verified.
 
 1. Reconcile the predecessor allowlist against every signer still responsible for old-proxy
    payments. Enable enforcement, verify the known signers can still fulfill old assignments,
@@ -1720,8 +1727,9 @@ the predecessor's quote-only marker.
 3. Assign only newly issued quotes to v2 after that verification. Keep earlier quotes,
    in-flight payments and retries on their assigned proxy. Verify that the settler and
    Veri-Fill read both proxies before routing any v2 traffic (CORE-4289 and CORE-4290).
-4. Keep enforcement on while any payment can use v2. To roll back, stop new v2 assignments
-   and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
+4. Keep enforcement on while any payment can use v2. Turning it off stops every v2 strict
+   fulfillment at once, including payments already assigned to v2. To roll back, stop new v2
+   assignments and drain existing ones on v2 while keeping the predecessor restricted. Never replay a
    v2 assignment on the predecessor. The allowlist CLI requires explicit confirmation that v2 has
    drained before disabling predecessor enforcement or removing its last settler. Apply the same
    rule to direct admin instructions. Recheck the approved roster after any change during overlap.

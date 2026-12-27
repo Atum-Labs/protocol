@@ -10,12 +10,12 @@ Token transfers with deadline enforcement and a per-quote marker.
 
 Creates the global `ProtocolConfig` PDA. Only callable by program upgrade authority.
 
-| Parameter                     | Type     | Description          |
-| ----------------------------- | -------- | -------------------- |
-| `default_admin`               | `Pubkey` | Admin role key       |
-| `pauser`                      | `Pubkey` | Pause authority      |
-| `default_admin_delay_seconds` | `u32`    | Admin transfer delay |
-| `predecessor_proxy` | `Pubkey` | Previous proxy on this cluster. Must be nonzero and different from the new proxy. Set once at initialization |
+| Parameter                     | Type     | Description                                                                                                  |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `default_admin`               | `Pubkey` | Admin role key                                                                                               |
+| `pauser`                      | `Pubkey` | Pause authority                                                                                              |
+| `default_admin_delay_seconds` | `u32`    | Admin transfer delay                                                                                         |
+| `predecessor_proxy`           | `Pubkey` | Previous proxy on this cluster. Must be nonzero and different from the new proxy. Set once at initialization |
 
 | Account           | Type    | Mut | Description                                         |
 | ----------------- | ------- | --- | --------------------------------------------------- |
@@ -147,21 +147,22 @@ one: the argument bytes and the account list both differ.
 
 **Accounts:**
 
-| Account                    | Type                      | Description                                     |
-| -------------------------- | ------------------------- | ----------------------------------------------- |
-| `protocol_config`          | `Account<ProtocolConfig>` | Pause gating (must be unpaused)                 |
-| `settler`                  | `Signer`                  | Transfer authority (can be PDA)                 |
-| `payer`                    | `Signer`, mut             | Pays for fees and account init                  |
-| `strict_fulfillment`       | `Account<StrictFulfillment>` | Per-(quote, settler) idempotency marker, seeds `["strict_fulfilled", quote_hash, settler]` (init_if_needed) |
-| `from_ata`                 | `InterfaceAccount<Token>` | Settler's token account, mut                    |
-| `to_ata`                   | `InterfaceAccount<Token>` | Recipient's token account, mut (init_if_needed) |
-| `to`                       | `UncheckedAccount`        | Recipient address                               |
-| `mint`                     | `InterfaceAccount<Mint>`  | Token mint                                      |
-| `token_program`            | `Interface<Token>`        | SPL Token or Token-2022                         |
-| `associated_token_program` | `Program`                 | Associated Token program                        |
-| `system_program`           | `Program`                 | System program                                  |
-| `legacy_strict_fulfillment` | `UncheckedAccount` | Read-only quote-only marker derived under `protocol_config.predecessor_proxy` |
-| `predecessor_strict_fulfillment` | `UncheckedAccount` | Read-only quote-and-settler marker derived under `protocol_config.predecessor_proxy` |
+| Account                          | Type                         | Description                                                                                                             |
+| -------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `protocol_config`                | `Account<ProtocolConfig>`    | Pause gating (must be unpaused)                                                                                         |
+| `settler`                        | `Signer`                     | Transfer authority (can be PDA)                                                                                         |
+| `payer`                          | `Signer`, mut                | Pays for fees and account init                                                                                          |
+| `strict_fulfillment`             | `Account<StrictFulfillment>` | Per-(quote, settler) idempotency marker, seeds `["strict_fulfilled", quote_hash, settler]` (init_if_needed)             |
+| `from_ata`                       | `InterfaceAccount<Token>`    | Settler's token account, mut                                                                                            |
+| `to_ata`                         | `InterfaceAccount<Token>`    | Recipient's token account, mut (init_if_needed)                                                                         |
+| `to`                             | `UncheckedAccount`           | Recipient address                                                                                                       |
+| `mint`                           | `InterfaceAccount<Mint>`     | Token mint                                                                                                              |
+| `token_program`                  | `Interface<Token>`           | SPL Token or Token-2022                                                                                                 |
+| `associated_token_program`       | `Program`                    | Associated Token program                                                                                                |
+| `system_program`                 | `Program`                    | System program                                                                                                          |
+| `legacy_strict_fulfillment`      | `UncheckedAccount`           | Read-only quote-only marker derived under `protocol_config.predecessor_proxy`                                           |
+| `predecessor_strict_fulfillment` | `UncheckedAccount`           | Read-only quote-and-settler marker derived under `protocol_config.predecessor_proxy`                                    |
+| `predecessor_config`             | `UncheckedAccount`           | Read-only `ProtocolConfig` of the predecessor, seeds `["protocol_config"]`, read before either marker                   |
 
 ## Idempotency & Time Window
 
@@ -172,9 +173,10 @@ reverts with `AlreadyFulfilled`. The marker is never closed.
 
 The marker is per settler on purpose. The `quote_hash` is public before the destination fulfill,
 so a marker seeded by `quote_hash` alone could be set first by any account, which would permanently
-block the assigned settler. On v2 itself, another signer can only write its own slot. The
-predecessor's quote-only layout still permits a signer on its roster to write a marker shared by
-all v2 settlers. The rollout restricts that roster and keeps each signer on the assigned proxy.
+block the assigned settler. On v2 itself, another signer can only write its own slot. A
+listed predecessor settler can still set the predecessor's quote-only marker, which blocks the quote
+on v2 (see
+[Quotes paid by the predecessor deployment](#quotes-paid-by-the-predecessor-deployment)).
 Strict fulfillment on v2 is **not unique per quote**: the escrow still releases a deposit once.
 Do not rely on the marker as global evidence that a quote was fulfilled; match the fulfillment
 event on the quote's terms. EVM and TVM still key their marker on `quote_hash` alone until their
@@ -190,11 +192,21 @@ Veri-Fill does not depend on global uniqueness is still open.
 ### Quotes paid by the predecessor deployment
 
 Deploy v2 at a fresh program address and initialize its config with the preceding proxy for the
-cluster. The upgrade authority sets that address once. Builders derive two read-only accounts under
-that predecessor program ID using `["strict_fulfilled", quote_hash]` and
-`["strict_fulfilled", quote_hash, settler]`. The program constrains both addresses to those seeds.
-A predecessor-owned marker with data in either layout makes v2 return `AlreadyFulfilled` before
-transferring any tokens. Only predecessor-owned accounts with data count as markers.
+cluster. The upgrade authority sets that address once. Builders derive three read-only accounts under
+that predecessor program ID using `["strict_fulfilled", quote_hash]`,
+`["strict_fulfilled", quote_hash, settler]` and `["protocol_config"]`. The program constrains all
+three addresses to those seeds.
+
+Before it reads either predecessor marker, v2 requires the predecessor's `ProtocolConfig` to be at
+least the v4 size (636 bytes) and to have `enforce_settler_allowlist` on. Otherwise the instruction
+returns `PredecessorAllowlistNotEnforced`. A config in any other layout, including the pre-v4 size on
+chain today, therefore fails closed instead of skipping the quote-only marker.
+
+When the allowlist reads on, a marker counts whenever the predecessor owns it and it holds data, for
+both layouts. That includes markers any signer, listed or not, wrote while the allowlist was off.
+**Turning the allowlist on with the full signer roster is therefore enforced on chain,
+not only in the runbook, before v2 can strict-fulfill.** The reverse also holds: if the predecessor's
+admin turns that allowlist off, every v2 strict fulfillment is refused until it is on again.
 
 The predecessor still serves its assigned payments during the cutover. Its deployed instruction
 does not read the successor's marker, so assign each payment to exactly one proxy and preserve
@@ -223,19 +235,20 @@ decoders that read the event need no second layout.
 
 ## strict_fulfill_v2 Guard Order
 
-| Step | Check                                               | Error on failure                   |
-| ---- | --------------------------------------------------- | ---------------------------------- |
-| 1    | Settler on the allowlist, when enforcement is on    | `UnauthorizedSettler`              |
-| 2    | `amount > 0`                                        | `AmountCannotBeZero`               |
-| 3    | `quote_hash != 0`                                   | `QuoteHashCannotBeEmpty`           |
-| 4    | Neither predecessor marker is owned and initialized | `AlreadyFulfilled`                 |
-| 5    | This settler's marker is not set; set it            | `AlreadyFulfilled`                 |
-| 6    | `now <= deadline`                                   | `DeadlineExpired`                  |
-| 7    | `deadline >= issued_at`                             | `InconsistentTimestamps`           |
-| 8    | `now >= issued_at`                                  | `FutureTransaction`                |
-| 9    | `now <= issued_at + 128`                            | `ExpiredTransaction`               |
-| 10   | `deadline <= issued_at + 128`                       | `DeadlineTooFarInFuture`           |
-| 11   | Transfer tokens, check the exact credit             | `NonExactTransfer`; emits `StrictFulfilled` on success |
+| Step | Check                                                | Error on failure                                       |
+| ---- | ---------------------------------------------------- | ------------------------------------------------------ |
+| 1    | Settler on the allowlist, when enforcement is on     | `UnauthorizedSettler`                                  |
+| 2    | `amount > 0`                                         | `AmountCannotBeZero`                                   |
+| 3    | `quote_hash != 0`                                    | `QuoteHashCannotBeEmpty`                               |
+| 4    | Predecessor config is v4-sized with its allowlist on | `PredecessorAllowlistNotEnforced`                      |
+| 5    | Neither predecessor marker is set                    | `AlreadyFulfilled`                                     |
+| 6    | This settler's marker is not set; set it             | `AlreadyFulfilled`                                     |
+| 7    | `now <= deadline`                                    | `DeadlineExpired`                                      |
+| 8    | `deadline >= issued_at`                              | `InconsistentTimestamps`                               |
+| 9    | `now >= issued_at`                                   | `FutureTransaction`                                    |
+| 10   | `now <= issued_at + 128`                             | `ExpiredTransaction`                                   |
+| 11   | `deadline <= issued_at + 128`                        | `DeadlineTooFarInFuture`                               |
+| 12   | Transfer tokens, check the exact credit              | `NonExactTransfer`; emits `StrictFulfilled` on success |
 
 ## Error Codes
 
@@ -266,6 +279,7 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 | `6017` | `TimestampOverflow` | A timestamp calculation overflowed |
 | `6018` | `NonExactTransfer` | Recipient did not receive the exact fulfillment amount |
 | `6019` | `InvalidPredecessorProxy` | The predecessor proxy must be a different, nonzero program address |
+| `6020` | `PredecessorAllowlistNotEnforced` | The predecessor settler allowlist must be enforced before v2 strict fulfill |
 
 <!-- END GENERATED ERROR TABLE -->
 
@@ -273,7 +287,8 @@ Written from the committed IDL by `pnpm run gen:error-tables` in
 
 `AlreadyFulfilled` is raised two ways, and both mean the quote is paid by this settler or under the
 predecessor: check the current settler-scoped marker and the two read-only markers under
-`predecessor_proxy`. Check the quote-only and settler-scoped predecessor addresses.
+`predecessor_proxy`. While the predecessor's allowlist is off, `strict_fulfill_v2` returns
+`PredecessorAllowlistNotEnforced` before it reads either one.
 
 `strict_fulfill_v2` has no replay bucket, so no nonce can raise it. `InvalidSlot` is declared and
 raised by nothing. Both stay declared, and `DuplicateTransaction` still maps onto `AlreadyFulfilled`

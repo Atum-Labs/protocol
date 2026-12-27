@@ -467,9 +467,10 @@ describe('awardQuote', () => {
       [
         'a quote past its award_deadline',
         (q) => ({
-          quote: quoteFor(chain, q, { award_deadline: new Date(Date.now() - 1000).toISOString() }),
+          quote: quoteFor(chain, q, { award_deadline: '2020-01-01T00:00:00Z' }),
         }),
-        'has passed',
+        // The whole message: the payer of a signed deposit has funded nothing.
+        /^payment-gateway-client: the quote's award_deadline 2020-01-01T00:00:00Z has passed$/,
       ],
       [
         'a quote above the cap',

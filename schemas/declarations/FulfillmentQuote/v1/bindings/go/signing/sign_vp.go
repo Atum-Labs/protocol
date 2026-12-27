@@ -184,58 +184,18 @@ func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer
 	})
 }
 
-// signVP is the core both forms share; digestOf picks the 32-byte digest the signer signs from
-// the envelope's hashes.
+// signVP is the core every form shares: it prepares the envelope and signs the 32-byte digest
+// digestOf picks from its hashes.
 func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string, digestOf func(HashResult) ([]byte, error)) ([]byte, error) {
 	if signer == nil {
 		return nil, errors.New("SignVP: nil signer")
 	}
-	if err := validateSignVPOptions(opts); err != nil {
-		return nil, err
-	}
-
-	// The declaration context URL defaults to FQE; PRE producers
-	// override it via EnvelopeContextURL + ExtraEnvelopeContexts so the
-	// originator envelope carries its own declaration context.
-	envCtxURL := opts.EnvelopeContextURL
-	if envCtxURL == "" {
-		envCtxURL = fulfillmentQuoteEnvelopeContextURL
-	}
-
-	vpBody, vcsAny, err := buildVPBody(vcs, opts, []any{
-		w3cVCV1ContextURL,
-		envCtxURL,
-		secp256k1Recovery2020V2CtxURL,
-	})
+	prepared, err := prepareVP(vcs, opts, createdStr)
 	if err != nil {
 		return nil, err
 	}
 
-	hash, err := HashQuote(vpBody, HashQuoteOptions{
-		Cryptosuite:              ProofTypeSecp256k1Recovery2020,
-		KeepVerifiableCredential: true,
-		ProofOptions: HashableProofOptions{
-			Type:               ProofTypeSecp256k1Recovery2020,
-			Created:            createdStr,
-			VerificationMethod: opts.VerificationMethod,
-			ProofPurpose:       expectedVPProofPurpose,
-			Challenge:          opts.Challenge,
-			Domain:             opts.Domain,
-			// Multi-context proof block — this is load-bearing
-			// (cryptosuite alone doesn't bind challenge /
-			// domain; envelope context provides those terms).
-			Context: []any{envCtxURL, secp256k1Recovery2020V2CtxURL},
-		},
-		// Overlay the declaration context (PRE) for the sign-time
-		// canonicalization. Nil/empty extras → process-global
-		// fqLoader (FQE-only default).
-		Loader: loaderWithExtraEnvelopeContexts(opts.ExtraEnvelopeContexts),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: hash: %w", err)
-	}
-
-	digest, err := digestOf(hash)
+	digest, err := digestOf(prepared.hash)
 	if err != nil {
 		return nil, fmt.Errorf("SignVP: digest: %w", err)
 	}
@@ -247,34 +207,11 @@ func signVP(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts 
 		return nil, fmt.Errorf("SignVP: signer returned %d-byte signature, want 65 (r||s||v)", len(sig))
 	}
 	if sig[64] > 1 {
-		// Contract: Secp256k1Signer returns v ∈ {0,1}. A larger v means the
-		// signer already applied +27; double-adding would corrupt the
-		// recovery id, so fail closed rather than emit an unverifiable proof.
+		// Contract: Secp256k1Signer returns v ∈ {0,1}. A signer that applies the +27 itself is
+		// broken, so fail closed on it here; assemble takes either form.
 		return nil, fmt.Errorf("SignVP: signer returned v=%d, want 0 or 1 (must not pre-apply +27)", sig[64])
 	}
-	// Align v with ethers.js / W3C secp256k1recovery: v ∈ {27,28}.
-	sig[64] += 27
-
-	jws, err := lddataintegrity.BuildSecp256k1JWS(sig)
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: build JWS: %w", err)
-	}
-
-	signed := assembleSignedVP(vpBody, vcsAny, map[string]any{
-		"type":               ProofTypeSecp256k1Recovery2020,
-		"created":            createdStr,
-		"verificationMethod": opts.VerificationMethod,
-		"proofPurpose":       expectedVPProofPurpose,
-		"challenge":          opts.Challenge,
-		"domain":             opts.Domain,
-		"jws":                jws,
-	})
-
-	out, err := json.Marshal(signed)
-	if err != nil {
-		return nil, fmt.Errorf("SignVP: marshal: %w", err)
-	}
-	return out, nil
+	return prepared.assemble(sig)
 }
 
 // buildVPBody composes the canonical VP doc (sans proof) the signer feeds

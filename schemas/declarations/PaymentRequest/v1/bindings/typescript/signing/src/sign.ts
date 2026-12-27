@@ -6,21 +6,10 @@ import {
 } from "@atum-labs/ld-data-integrity";
 
 import { signerFromEthersWallet, type DeclarationSigner } from "./signer.js";
-import {
-  PAYMENT_REQUEST_CONTEXT_URL,
-  SECP256K1_RECOVERY_CONTEXT_URL,
-} from "./canonicalize.js";
-import { hashPaymentRequest, type HashResult } from "./hash.js";
-import { createDetachedJws } from "./jws.js";
+import type { HashResult } from "./hash.js";
+import { prepareProofHashes, type ProofOptions } from "./prepare-payment-request.js";
 import { verificationMethodNamesSecp256k1Signer } from "./tron.js";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
-
-interface ProofOptions {
-  type: "EcdsaSecp256k1RecoverySignature2020";
-  created: string;
-  verificationMethod: string;
-  proofPurpose: string;
-}
 
 interface DataIntegrityProofWithJws extends ProofOptions {
   jws: string;
@@ -150,44 +139,11 @@ async function signWith(
     verificationMethod = options.verificationMethod;
   }
 
-  const proofOptions: ProofOptions = {
-    type: "EcdsaSecp256k1RecoverySignature2020",
-    created: options.created ?? new Date().toISOString(),
+  const { hashes, assemble } = await prepareProofHashes(request, {
     verificationMethod,
-    proofPurpose: "assertionMethod",
-  };
-
-  const hashes = await hashPaymentRequest(
-    // Strip the signing artifacts BEFORE hashing so the canonical @context always applies.
-    // hashPaymentRequest treats its context as a DEFAULT, injected only when the document has
-    // none — so without this strip a caller-supplied @context would participate in the hash,
-    // while the emitted document declares the canonical one, and the proof would not verify.
-    // The Go half replaces @context deterministically for exactly this reason, so the two
-    // halves disagreed on any input whose @context changed how the document's own terms
-    // expand. The conformance fixtures did not catch it because they sign bare documents.
-    stripSigningArtifacts(request as Record<string, unknown>),
-    {
-      cryptosuite: "EcdsaSecp256k1RecoverySignature2020",
-      proofOptions,
-    }
-  );
-
-  const jws = createDetachedJws(await signature(hashes));
-
-  // Strip any pre-existing @context / proof from the input so a re-sign of
-  // an already-signed request produces a fresh proof rather than a
-  // doubly-wrapped envelope (hashPaymentRequest strips defensively too,
-  // but the OUTPUT shape must drop them as well).
-  const { proof: _staleProof, "@context": _staleCtx, ...bareRequest } =
-    request as PaymentRequest & { "@context"?: unknown };
-  void _staleProof;
-  void _staleCtx;
-
-  return {
-    "@context": [PAYMENT_REQUEST_CONTEXT_URL, SECP256K1_RECOVERY_CONTEXT_URL],
-    ...(bareRequest as Omit<PaymentRequest, "proof">),
-    proof: { ...proofOptions, jws },
-  };
+    created: options.created,
+  });
+  return assemble(await signature(hashes));
 }
 
 // normalizeRecoveryByte enforces the DeclarationSigner contract and applies the W3C
@@ -212,18 +168,5 @@ function normalizeRecoveryByte(raw: Uint8Array): Uint8Array {
   }
   const out = Uint8Array.from(raw);
   out[64] = v + 27;
-  return out;
-}
-
-// stripSigningArtifacts removes the fields that are products of signing rather than inputs to
-// it, so re-signing an already-signed document hashes the same bytes as signing the bare one.
-// Mirrors the Go half's stripDocForHash for these two keys; the credential carriers it also
-// drops are handled inside hashPaymentRequest.
-function stripSigningArtifacts(doc: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(doc)) {
-    if (k === "@context" || k === "proof") continue;
-    out[k] = v;
-  }
   return out;
 }

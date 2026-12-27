@@ -128,9 +128,7 @@ type DepositorSignatureChecker interface {
 }
 
 // maxDepositorSignatureLength is the longest signature accepted, in characters with the 0x: 32767
-// bytes, room for about 500 Safe owners. It equals the veri-fill signature-validity route's
-// maxLength, so the library and the route refuse the same values. Mirrors the TS
-// MAX_SIGNATURE_LENGTH.
+// bytes, room for about 500 Safe owners. Mirrors the TS MAX_SIGNATURE_LENGTH.
 const maxDepositorSignatureLength = 65536
 
 var (

@@ -844,7 +844,7 @@ describe('buildSenderPolicies originator-deposit block', () => {
       }
     });
 
-    it('allows the zero reset approve and 1..maxAmount, and denies maxAmount+1 (the Visa signer batch)', () => {
+    it('allows the zero reset approve and 1..maxAmount, and denies maxAmount+1 (the partner signer batch)', () => {
       // The batch is approve(escrow, 0), approve(escrow, amount), directDeposit. The zero approve
       // clears a standing allowance first, so it must pass; the second is capped.
       const max = 10_000_000n; // 10 whole tokens at 6 decimals

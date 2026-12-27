@@ -890,7 +890,7 @@ type PaymentFailure struct {
 	// - `SERVICE_BUSY`: no capacity was available to start an auction
 	// - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
 	// - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
-	// - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes that deposit back
+	// - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes back the deposit it made
 	// - `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
 	// - `INTERNAL_ERROR`: an unexpected error occurred
 	//
@@ -1509,8 +1509,13 @@ type PreparePaymentRequest struct {
 	// the deposit and does not bid on a deadline that wait does not fit, so pass a longer
 	// value, for example 3600.
 	//
+	// The quote window comes out of this time. If settlers decline with QUOTE_WINDOW_TOO_LONG,
+	// the quote window is longer than they hold quotes for, or too little time is left after
+	// it: send a smaller `quote_deadline_seconds`. If signing needs that window, a larger
+	// value here helps only when too little time is left after the quote deadline.
+	//
 	// Must be a whole number from 1 to 2592000 (30 days), and greater than
-	// quote_deadline_seconds.
+	// quote_deadline_seconds, or than its default when you leave it out.
 	FulfillmentDeadlineSeconds *int `json:"fulfillment_deadline_seconds,omitempty"`
 
 	// MaxSourceAmount Maximum amount willing to spend from source (in decimal format).
@@ -1519,17 +1524,28 @@ type PreparePaymentRequest struct {
 	MaxSourceAmount *string `json:"max_source_amount,omitempty"`
 
 	// QuoteDeadlineSeconds Seconds until quote deadline (from now).
-	// How long to wait for settlement provider quotes. A settler that must source the
-	// payout first, such as through a swap, may need longer than the default and declines
-	// a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
-	// failed, reissue it with a larger value. See quote_deadline.
+	// How long the request can be submitted and settlement providers can quote. The default
+	// leaves time for a person to approve the signature in a wallet. When you send only
+	// `fulfillment_deadline_seconds` and it is below 300, this defaults to 3, so that most of
+	// that time is left for the payout. The default can change: if signing needs a certain
+	// time, send this field.
 	//
 	// The deadline is stamped when the request is prepared, and settlers get only what is
-	// left of the window when the request is submitted. That window still has to respect
-	// both of quote_deadline's bounds, so add only the time you expect to spend signing,
-	// and submit promptly. A request
-	// submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
-	// needs a fresh prepare and a new signature.
+	// left of the window when the request is submitted, so allow for them to quote as well as
+	// for signing, and submit promptly. A request submitted after its quote_deadline is
+	// refused with QUOTE_DEADLINE_NOT_FUTURE. Prepare it again with a larger value and sign
+	// the new request.
+	//
+	// A settler is picked at the quote deadline, even when the request is submitted at once.
+	// With a window this long, `POST /v1/payments` can answer `pending` before the payout, so
+	// follow the payment with `GET /v1/payments/{paymentId}/status`.
+	// If you sign without waiting for a person, submit with `auto_accept=true` to award the
+	// first valid quote at or under `max_source_amount`, or send a smaller value here.
+	//
+	// A settler that must source the payout first, such as through a swap, may need longer
+	// than what is left and declines a window too short for that work with
+	// QUOTE_WINDOW_TOO_SHORT. Once the payment has failed, reissue it with a larger value.
+	// Settlers also decline a window longer than they hold quotes for. See quote_deadline.
 	//
 	// Must be a whole number from 1 to 2592000 (30 days).
 	QuoteDeadlineSeconds *int `json:"quote_deadline_seconds,omitempty"`
@@ -1550,13 +1566,66 @@ type PreparePaymentRequest struct {
 
 // PreparePaymentResponse An unsigned PaymentRequest, its content hash, and the steps left to submit it.
 // Preparing a request submits nothing and moves no funds.
+//
+// `payment_request` is the complete PaymentRequest, with every `signature` in
+// `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+// signs each entry.
+//
+// When `sender_auth.message_scheme` is `EVM_PERMIT2`, `message_prehash` is EIP-712 typed
+// data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Before
+// you sign, check the typed data against your own request and `GET /v1/defaults` for the
+// source chain, not against the copies in `payment_request`, which come from this same
+// response. Compare addresses, and `message.witness.destination`, in any letter case:
+//
+//   - `domain.name` is `Permit2`, and `domain.chainId` is the source chain's numeric id.
+//   - `domain.verifyingContract` is `permit2_contract`, or the canonical Permit2 when that
+//     is absent.
+//   - `message.permitted` is your source token and `max_source_amount` in its base units.
+//   - `message.spender` is `escrow_contract`.
+//   - `message.deadline` is `fulfillment_deadline` in whole Unix seconds, or up to 60
+//     seconds after it.
+//   - `message.witness.reserver` is `quote_selector`, and `message.witness.releaser` is
+//     `fulfillment_verifier.account`.
+//   - `message.witness.destination` is your destination asset and account, as
+//     `<asset_identifier>@<account>`.
+//   - `message.witness.depositRequestHash` is the depositRequestHash of the request you
+//     post, at a version `deposit_request_hash_versions` lists: version 1 is keccak256 of
+//     `request_id`.
+//
+// The TypeScript client's `verifyPreparedPayment` makes all of these checks.
+//
+// Also check that `message` is the typed data's EIP-712 hash. That check proves only that
+// `message` is the hash of this typed data, not that the typed data is the transfer you
+// asked for, so it does not replace the checks above. To compute that hash, use a copy of
+// the typed data that keeps only the `domain` members `types.EIP712Domain` lists: every
+// other member of `domain` is an empty string, and if one is not, do not sign. A library
+// that refuses `EIP712Domain` in `types`, such as ethers, also needs that copy with
+// `EIP712Domain` left out of `types`; a library that accepts it takes the copy as it is.
+// Then sign `message`. A signer that signs only typed data must be given a form it hashes
+// to `message`: a wallet's `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept
+// in `types`. Submit each entry's `message_prehash` and `message` exactly as returned,
+// with only its `signature` filled in, since `request_hash` covers them.
+//
+// An account that signs with its own key signs the digest without a message prefix,
+// since a signature over it as a personal message is refused, and writes it as `0x` and
+// 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+// compact signature. Signing the typed data gives a signature over the same digest. An
+// account with no code on the source chain can check before submitting that the address
+// recovered from `message` and its signature is `source.account`; recover from `message`,
+// not from the typed data it signed. A smart contract account that is already deployed on
+// the source chain puts the signature its `isValidSignature` (ERC-1271) accepts for the
+// digest. An account with an EIP-7702 delegation on the source chain has code there too,
+// so it puts what its delegate's `isValidSignature` accepts for the digest, and recovering
+// the signer from `message` does not show that its delegate accepts the signature. A smart
+// contract account that is not yet deployed there cannot sign this permit. Put each
+// signature in its `signature`, then submit the request to `submit_endpoint`.
 type PreparePaymentResponse struct {
 	// FundsMoved Always `false`: preparing a request moves no funds. Funds move only after the signed
 	// request is submitted.
 	FundsMoved bool `json:"funds_moved"`
 
 	// NextSteps The steps left, in order. `sign_sender_auth`: the sender signs the entries of
-	// `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+	// `payment_request.sender_auth.signed_messages`, as this response's description says.
 	// `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
 	// (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
 	// does not know must not submit the request.

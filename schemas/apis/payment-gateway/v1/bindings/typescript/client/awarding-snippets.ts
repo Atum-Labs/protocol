@@ -38,7 +38,7 @@ declare const erc20: Interface;
 declare const provider: JsonRpcProvider;
 declare const sourceToken: string;
 declare const directDepositEscrow: string;
-declare function sendFromContractAccount(call: { to: string; data: string }): Promise<void>;
+declare function sendFromContractAccount(calls: { to: string; data: string }[]): Promise<void>;
 
 // --- Awarding from the SDK -------------------------------------------------------
 export async function awardCheapestQuote() {
@@ -109,20 +109,28 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     wait: true,
   });
 
-  const { deposit } = await client.prepareQuoteDeposit({
+  const depositParams = {
     quoteRequestId: opened.quote_request_id,
     quoteRequest,
     quote: chosen,
     now: () => Date.now() + 30_000,
-  });
+  };
+  const { deposit } = await client.prepareQuoteDeposit(depositParams);
   const storedQuote = JSON.stringify(chosen);
-
-  const escrow = quoteRequest.escrow_contract_address;
-  await sendFromContractAccount({
-    to: deposit.input.token,
-    data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+  const selectorSigner = createSenderSigner('eip155:4217', {
+    privateKey: process.env.SELECTOR_KEY!,
+    pinnedAddress: selectorAddress,
   });
-  await sendFromContractAccount({ to: escrow, data: encodeDirectDepositCalldata(deposit.input) });
+
+  await client.prepareQuoteDeposit(depositParams);
+  const escrow = quoteRequest.escrow_contract_address;
+  await sendFromContractAccount([
+    {
+      to: deposit.input.token,
+      data: erc20.encodeFunctionData('approve', [escrow, deposit.input.amount]),
+    },
+    { to: escrow, data: encodeDirectDepositCalldata(deposit.input) },
+  ]);
   const escrowContract = new Contract(
     escrow,
     ['function getDepositHash(bytes32 depositId) view returns (bytes32)'],
@@ -145,7 +153,7 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
     quoteRequest,
     quote: chosen,
     depositId: deposit.depositId, // refuses a quote that names another deposit
-    selectorSigner: createSenderSigner('eip155:4217', { privateKey: process.env.SELECTOR_KEY! }),
+    selectorSigner,
   });
   if (response.payment_id !== deposit.depositId) {
     throw new Error(

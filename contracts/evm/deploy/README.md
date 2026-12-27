@@ -1240,7 +1240,7 @@ Other validation that will reject a bad config rather than store it: `feePercent
 | Optimism Sepolia `11155420` | USDC `0x5fd84259…30D7`, USDT `0x7e09Dd0b…C8a2` |
 | Avalanche Fuji `43113` | USDC `0x54258902…Bc65`, USDT `0x134Dc38A…6682` |
 
-> **Do not miss `rUSD` on Base Sepolia.** It is Rain USD, the token for the **credit-coop corridor**.
+> **Do not miss `rUSD` on Base Sepolia.** It is the token for one partner corridor.
 > My first pass at parsing the registry dropped it, because the symbol has a lowercase letter and
 > the regex only matched `[A-Z0-9]+`. If you configure tokens by
 > hand rather than with the driver, enumerate the YAML directly and do not assume symbols are

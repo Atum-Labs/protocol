@@ -63,4 +63,7 @@ pub enum ErrorCode {
 
     #[msg("The predecessor proxy must be a different, nonzero program address")]
     InvalidPredecessorProxy,
+
+    #[msg("The predecessor settler allowlist must be enforced before v2 strict fulfill")]
+    PredecessorAllowlistNotEnforced,
 }
