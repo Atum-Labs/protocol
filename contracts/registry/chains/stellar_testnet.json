@@ -5,10 +5,21 @@
   "versions": [
     {
       "id": "v4",
-      "source": "contracts/stellar/deploy/deployments-testnet.json",
+      "source": "contracts/stellar/deploy/deployments-testnet-v4.json",
       "escrow": "CBF3JFX2BZREI5T53SSLEV3LHU2Y5YQKLX64CGSEIIXNZTJE3VCV622U",
       "fulfillmentProxies": [
         "CC6IPIDCVQIK7NUVAOJLLQWFYLAWWNMEAURJGC46TZ3TPTHTTGIMTJV4"
+      ],
+      "signature": {
+        "stellarDomainVersion": 2
+      }
+    },
+    {
+      "id": "v5",
+      "source": "contracts/stellar/deploy/deployments-testnet.json",
+      "escrow": "CDJQCXSPWCSLXNPH5VQRXF4CNWHBNDIXSHQ547DXCW6UFVD6VHMTDHRV",
+      "fulfillmentProxies": [
+        "CD4BDIP2DSC4OSNVZU7ZML6LFOLZNWS3LA4ABQBDGANDJYHVWB5SE4FA"
       ],
       "signature": {
         "stellarDomainVersion": 2
