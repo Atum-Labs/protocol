@@ -33,6 +33,8 @@ This script:
 
 - Builds and deploys programs to localnet
 - Initializes escrow with `cluster_id = "localnet"` and verifies the signature-domain fields
+- Initializes the fulfillment proxy with the mock program as its predecessor and turns that
+  predecessor's settler allowlist on, which `strict_fulfill_v2` requires
 - Creates USDC and USDT mock token mints
 - Writes addresses to `deployment-addresses.json`
 
@@ -209,7 +211,9 @@ Use a fresh proxy address for `FP_ID` and set `FP_PREDECESSOR_ID` to the executa
 serving the target cluster. The deploy script checks the predecessor and verifies that the new
 668-byte config stores that address. Provision the allowlist and verify both proxy addresses in
 the settler and verifier configurations before routing payments to v2. Keep existing payments
-on their original proxy through retries and rollback. See
+on their original proxy through retries and rollback. Turn on the predecessor's settler allowlist
+with every old-proxy signer before v2 takes traffic: v2 refuses every strict fulfillment with
+`PredecessorAllowlistNotEnforced` while that allowlist is off. See
 [the predecessor marker check](../programs/fulfillment-proxy.md#quotes-paid-by-the-predecessor-deployment).
 
 ## Deployment Checklist

@@ -856,6 +856,11 @@ await client.payments.submitPayment({
 });
 ```
 
+`quoteDeadlineSeconds` defaults to 3 seconds here, as in `preparePaymentRequest`, and signing comes
+out of it. When a person approves the signature in a wallet, pass a larger value, for example 30, and
+raise `fulfillmentDeadlineSeconds` by the same amount. Otherwise the submit can come after the
+deadline and be refused with `QUOTE_DEADLINE_NOT_FUTURE`.
+
 `serverPreparedPaymentShadow(prepared)` sends back the `X-Atum-Deposit-Request-Hash-V2` the
 gateway returned with the prepared request, so the gateway can compare what it prepared with what
 it receives. On a transport that does not run response interceptors the response is not seen, and it
@@ -1327,10 +1332,10 @@ await (
 Every write request carries a `request_id`. Pass a stable value and reuse the
 exact same one on every retry (a timeout, a network blip, a restart) and you end
 up with one payment, not two — and you get the same answer each time. One contract
-covers `submitPayment` and `createQuoteRequest` alike.
+covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
 
-- Using this SDK, `request_id` is **required** on both builders
-  (`preparePaymentRequest`, `prepareQuoteRequest`) and neither invents one — an id
+- Using this SDK, `request_id` is **required** on `preparePaymentRequest`,
+  `prepareQuoteRequest` and `awardQuote`, and none invents one — an id
   the library chose is an id you cannot reuse on a retry. On the payment path it is
   the only thing you manage: the SDK derives the on-chain deposit nonce
   deterministically from it, so retries line up on their own.

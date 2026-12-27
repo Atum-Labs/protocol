@@ -78,8 +78,8 @@ Prefixes also group by the subsystem that failed:
 Suffixes group by outcome, so read them as `*_SUFFIX` rather than `SUFFIX_*`:
 
 - **`*_UNAVAILABLE`** (5) - a dependency is down (e.g. `SERVICE_UNAVAILABLE`)
-- **`*_EXPIRED`** (6) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
-- **`*_NOT_FOUND`** (6) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
+- **`*_EXPIRED`** (7) - e.g. `PAYMENT_EXPIRED`, `QUOTE_DEADLINE_EXPIRED`, `CHALLENGE_EXPIRED`, `TOKEN_EXPIRED`
+- **`*_NOT_FOUND`** (7) - e.g. `NOT_FOUND`, `COUNTERPARTY_NOT_FOUND`, `QUOTE_NOT_FOUND`
 - **`*_TIMEOUT`** (2) - `COUNTERPARTY_TIMEOUT`, `VERIFICATION_TIMEOUT`
 - **`*_MISMATCH`** (8) - e.g. `IDEMPOTENCY_TERMS_MISMATCH`, `AMOUNT_MISMATCH`, `PERMIT_AMOUNT_MISMATCH`, `SESSION_SIGNER_MISMATCH`
 - **`*_LIMIT_EXCEEDED`** (3) - a limit refused the request: `RATE_LIMIT_EXCEEDED`, `AMOUNT_LIMIT_EXCEEDED`, `VOLUME_LIMIT_EXCEEDED`
@@ -128,9 +128,44 @@ the one mistake this code exists to prevent.
 
 `QUOTE_NOT_HONORED` means the settlement provider chosen for the payment reported
 that it declined the payment before making any deposit, because it could no longer
-pay it out. The payment is spent: a quote award starts again from a new quote
-request, and a payment from a new `request_id`. If a deposit for the payment ever
-appears, contact support with the `payment_id`.
+pay it out. If the payer funded the escrow itself (a direct deposit), it first
+takes back the deposit it made, as for `DIRECT_DEPOSIT_NOT_PROVEN` below. The
+payment is spent: a quote award starts again from a new quote request, and a
+payment from a new `request_id`. If the payer made no deposit and one for the
+payment ever appears, contact support with the `payment_id`.
+
+### A direct deposit the settlement provider could not find
+
+`DIRECT_DEPOSIT_NOT_PROVEN` means the settlement provider chosen for a payment the
+payer funded itself reported that it could not find that deposit in the escrow
+with the amount and terms the payment names, and that it moved no funds. The
+payment is spent: the payer takes the deposit back with the escrow's
+`refundUnreserved`, then pays again from a new quote request, or for a payment a
+new `request_id`, in both cases with a new `deposit_nonce`, because a refund does
+not free the nonce. If `refundUnreserved` reverts because a settlement provider
+reserved the deposit, do not fund again: contact support with the `payment_id`.
+
+### An award whose direct deposit is not in the escrow yet
+
+`DIRECT_DEPOSIT_NOT_FOUND` answers an award of a quote request that declares a
+direct deposit when the escrow holds no deposit at the award's `payment_id` yet.
+Nothing was awarded or charged, and the `request_id` can be used again. What to do
+depends on whether the payer funded under this quote request:
+
+- **Not funded yet, or funded a moment ago:** fund the deposit of exactly the chosen
+  quote's `source_amount` (if not done yet), wait until it is mined, and send the
+  same award again.
+- **Already funded a different amount, or took the deposit back:** do not fund
+  again. The escrow takes one deposit per payer and `deposit_nonce`, so a second
+  one reverts with `NonceAlreadyUsed`. Check the quote request's status first: if a
+  quote was awarded, that award may hold the deposit. If none was and another open
+  quote of this quote request has exactly the `source_amount` you funded, award that
+  quote. Otherwise take the deposit back with `refundUnreserved` (if you have not
+  yet) and open a new quote request with a new `deposit_nonce`.
+- **Mined, but the answer stays the same:** the deposit does not match the award, for
+  example because it was made with another `deposit_nonce`. Do not fund again. Check
+  the quote request's status, and if no quote was awarded, take the deposit back with
+  `refundUnreserved` and open a new quote request with a new `deposit_nonce`.
 
 ### Limit refusals
 

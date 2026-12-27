@@ -103,6 +103,7 @@ describe("PaymentRequestEnvelope typed holder proof", () => {
     const res = await verifyVP(JSON.stringify(envelope), verifyOptions(true));
     expect(res.signerAddress.toLowerCase()).toBe(wallet.address.toLowerCase());
     expect(res.holder).toBe(holder);
+    expect(res.proofForm).toBe("payment_request_typed");
   });
 
   it("is refused where the typed form is not accepted", async () => {

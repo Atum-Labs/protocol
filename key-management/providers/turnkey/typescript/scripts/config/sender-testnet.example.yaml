@@ -158,6 +158,16 @@ senderExtras:
   #     refundUnreserved: true # optional: lets the wallet take back a deposit that was never reserved
   #     # Keep an escrow listed while it holds unreserved deposits: removing it removes the refund allow.
 
+  # OPTIONAL: let this wallet's key sign in to the authorization service with the typed session
+  # presentation, as the listed holders in one environment. A holder is the wallet's own DID or a
+  # contract wallet (EIP-1271) this key signs for; write it exactly as the credentials' subject
+  # names it. Run the session rows of turnkey:test-policies before handing the key over.
+  #
+  # sessionPresentation:
+  #   expectedDomain: 'did:web:auth.example'
+  #   holders:
+  #     - 'did:pkh:eip155:8453:0x000000000000000000000000000000000000c0de'
+
   # Optional gas/fee DoS caps.
   evmCaps:
     Ethereum: { maxGasLimit: 200000, maxFeePerGasWei: '100000000000' }

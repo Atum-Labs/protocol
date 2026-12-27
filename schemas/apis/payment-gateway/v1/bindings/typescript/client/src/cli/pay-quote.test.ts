@@ -592,6 +592,51 @@ describe('paying a quote at a terminal', () => {
     );
   });
 
+  it('offers no retry of a quote the gateway refused as expired', async () => {
+    await start(
+      {
+        'POST /v1/payments/awards': () => ({
+          status: 422,
+          body: { code: 'QUOTES_EXPIRED', message: 'The quote has expired.' },
+        }),
+      },
+      true,
+    );
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, ['', 'y']);
+
+    await expect(run).resolves.toBe(EXIT_ERROR);
+    expect(written(events)).toContain('QUOTES_EXPIRED: The quote has expired.');
+    expect(written(events)).not.toContain('Retry');
+  });
+
+  it('sends nothing and offers no retry when the quote expires at the key prompt', async () => {
+    await start();
+    const body = await quoteRequest();
+    const { terminal, events } = scriptedTerminal(['y']);
+    let now = Date.now();
+
+    const code = await payQuote({
+      client,
+      terminal,
+      quoteRequestId: 'qr_test',
+      quoteRequest: body,
+      quote: cheap,
+      confirm: true,
+      now: () => now,
+      readPrivateKey: async () => {
+        now += 120_000;
+        return depositor.privateKey;
+      },
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(written(events)).toMatch(/award_deadline \S+ has passed\. Open a new quote request\./);
+    expect(written(events)).not.toContain('Retry');
+    expect(awards()).toHaveLength(0);
+  });
+
   it('prints the payment JSON for a script, and only the summary for a person', async () => {
     await start();
     const body = await quoteRequest();

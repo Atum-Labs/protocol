@@ -168,6 +168,31 @@ describe('presentation on a payment request', () => {
     expect(await computeRequestHash(signedQuote)).toBe(await computeRequestHash(request));
   });
 
+  it('verifies a signed request once its presentation is attached', async () => {
+    const signed = await signDeclaration(request, signerFromEthersWallet(wallet), {
+      chainId: 8453,
+      created: CREATED,
+    });
+    const presentation = await envelope();
+
+    const { signer } = await verifyDeclaration({ ...signed, presentation });
+    expect(signer.did.toLowerCase()).toBe(holder);
+  });
+
+  it('signs a request that already carries its presentation, and keeps it', async () => {
+    const presentation = await envelope();
+    const options = { chainId: 8453, created: CREATED };
+    const signed = await signDeclaration(
+      { ...request, presentation },
+      signerFromEthersWallet(wallet),
+      options,
+    );
+
+    const bare = await signDeclaration(request, signerFromEthersWallet(wallet), options);
+    expect(signed).toEqual({ ...bare, presentation });
+    expect((await verifyDeclaration(signed)).signer.did.toLowerCase()).toBe(holder);
+  });
+
   it('stays optional', () => {
     expect(violation('SubmitPaymentRequest', request)).toBe('');
   });

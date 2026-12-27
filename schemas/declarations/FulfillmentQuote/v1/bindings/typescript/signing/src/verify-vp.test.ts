@@ -189,6 +189,7 @@ describe("verifyVP: SettlerProof typed signature", () => {
     const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
     const res = await verifyVP(await signTypedVP(wallet, holder), happyOpts(holder));
     expect(res.signerAddress).toBe(wallet.address.toLowerCase());
+    expect(res.proofForm).toBe("settler_typed");
   });
 
   it("rejects a typed signature by another key", async () => {

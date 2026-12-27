@@ -113,9 +113,18 @@ re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
 \`idempotent_replay\` \`true\`.
 
 With \`code\` \`QUOTE_NOT_HONORED\`, the settler reported that it declined the payment
-before making any deposit because it could no longer pay it out. Submit with a new
-\`request_id\`; re-submitting the same \`request_id\` answers \`200\` with \`status\` \`failed\`
-and \`idempotent_replay\` \`true\`.
+before making any deposit because it could no longer pay it out. If you funded the
+escrow yourself (a direct deposit), first take back the deposit you made, as for
+\`DIRECT_DEPOSIT_NOT_PROVEN\` below. Then submit with a new \`request_id\`; re-submitting
+the same \`request_id\` answers \`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+
+With \`code\` \`DIRECT_DEPOSIT_NOT_PROVEN\`, the settler reported that it could not find
+your direct deposit in the escrow with the request's \`max_source_amount\` and terms, and
+that it moved no funds. Take the deposit back with \`refundUnreserved\`, then pay again
+with a new \`request_id\` and a new \`deposit_nonce\`: a refund does not free the nonce. If
+\`refundUnreserved\` reverts because a settler reserved the deposit, do not fund again:
+contact support with the \`payment_id\`. Re-submitting the same \`request_id\` answers
+\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists and
 may still settle (with \`code\` \`SETTLEMENT_OUTCOME_UNKNOWN\`, settlement may already have
@@ -215,12 +224,14 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
      * This endpoint allows clients to:
      * 1. Use friendly asset identifiers (e.g., "ethereum/usdc" instead of full CAIP-19)
      * 2. Specify amounts in decimal format
-     * 3. Get back a complete PaymentRequest with typed data (eg EIP-712 for EVM-compatible chains) ready for signing
+     * 3. Get back a complete PaymentRequest, with the message to sign and, for an EVM source, the EIP-712 typed data it is the hash of
      *
      * The response includes everything needed to sign and submit a payment, except the signature itself.
      *
      * Not available on every gateway or every source chain; where it is not, this
-     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`.
+     * returns `501`. Sign the returned request and submit it to `POST /v1/payments`. How to
+     * check what you sign, sign it and submit it is described on the response,
+     * `PreparePaymentResponse`.
      *
      * @param data The data for the request.
      * @param data.requestBody
@@ -552,14 +563,17 @@ delay.
      *
      * **Direct deposit.** When the quote request declares one (`executor.deposit` is
      * `originator`), the payer funds the escrow before this call, so send `reserve_auth` and no
-     * `sender_auth`. Call it once the deposit is mined: a settler refuses an award whose deposit
-     * it cannot find, and the payment fails. You do not wait for finality; the settler decides how
-     * long it waits before it pays out. The `payment_id` is the id of that deposit. The deposit is
-     * exactly the chosen quote's `source_amount`, so award only a quote with that `source_amount`.
+     * `sender_auth`. Call it once the deposit is mined: while the escrow does not hold it yet, the
+     * award is refused with `409` `DIRECT_DEPOSIT_NOT_FOUND` and nothing is created, and a settler
+     * that later cannot find the deposit refuses the award, so the payment fails. You do not wait
+     * for finality; the settler decides how long it waits before it pays out. The `payment_id` is
+     * the id of that deposit. The deposit is exactly the chosen quote's `source_amount`, so award
+     * only a quote with that `source_amount`.
      * If the chosen quote expires and no other open quote of the same quote request has it, or the
      * payment fails before the deposit is reserved, the payer takes the deposit back with the
      * escrow's `refundUnreserved`. Once an award is accepted, do that only after its payment has
-     * failed. A new quote request needs a new `deposit_nonce` and a new deposit.
+     * failed, or once the quote request's `fulfillment_deadline` has passed and no settler has
+     * reserved the deposit. A new quote request needs a new `deposit_nonce` and a new deposit.
      *
      * **Award deadline.** Each quote carries an `award_deadline`, the time until which its
      * settler holds the quoted price. Every settler sets its own, counted from its bid, so time
@@ -629,10 +643,18 @@ the body is fixed. The award-specific codes:
   request's source asset.
 - \`RESERVE_AUTH_INVALID\`: \`reserve_auth\` is malformed, or does not name this deposit
   and the chosen quote's hash, settler and \`source_amount\`.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 401: `A signature could not be verified. \`UNAUTHENTICATED\` when \`sender_auth\` does not
 verify, as on POST /v1/payments. \`AWARD_SIGNER_MISMATCH\` when \`reserve_auth\` is not
 signed by the quote request's \`quote_selector\`.
+
+If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+award again before the quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 403: `Refused before the payment was created.
 - \`AUTHORIZATION_DECLINED\`: declined during authorization. The reason is not included.
@@ -641,21 +663,43 @@ signed by the quote request's \`quote_selector\`.
   00:00 UTC.
 
 Neither limit code states the limit's amount.
+
+If you funded a direct deposit, it is still in the escrow, and sending the same award
+again does not help. Take the deposit back with \`refundUnreserved\`, then open a new
+quote request: after \`AMOUNT_LIMIT_EXCEEDED\` with a lower \`max_source_amount\`, after
+\`VOLUME_LIMIT_EXCEEDED\` once the daily limit allows the amount. Do not fund again until
+the refund lands.
 `,
                 404: `\`QUOTE_REQUEST_NOT_FOUND\`: no quote request with this \`quote_request_id\` exists for
 this originator. \`QUOTE_NOT_FOUND\`: the quote request holds no quote with this
 \`quote_id\`.
+
+If you funded a direct deposit, it is still in the escrow. Correct the ids and send the
+award again before the chosen quote's \`award_deadline\`, or take the deposit back with
+\`refundUnreserved\`. Do not fund again.
 `,
                 409: `\`QUOTE_REQUEST_ALREADY_AWARDED\`: a quote of this quote request has already been
 awarded, and its payment is listed on the quote request's status.
 \`IDEMPOTENCY_TERMS_MISMATCH\`: this \`request_id\` was already used for a different
 award or payment.
+\`DIRECT_DEPOSIT_NOT_FOUND\`: the quote request declares a direct deposit, and the escrow
+holds no deposit at the award's \`payment_id\` yet. Nothing was created. If you have not
+funded it yet, fund the deposit of exactly the chosen quote's \`source_amount\`, wait until
+it is mined, and send the same award again. If you already funded a different amount
+under this quote request, or took the deposit back, do not fund again: the escrow takes
+one deposit per payer and \`deposit_nonce\`. The same holds if your deposit is mined and
+this answer persists: the deposit does not match the award. Check the quote request's
+status first. If no quote was awarded, take the deposit back with \`refundUnreserved\` and
+open a new quote request with a new \`deposit_nonce\`, or, if you funded a different
+amount, award another open quote whose \`source_amount\` is what you funded.
 `,
                 422: `\`QUOTES_EXPIRED\`: the chosen quote's \`award_deadline\` has passed, or is too close to
 award the quote before it does. Award a quote that is still open, or open a new quote
-request. A direct deposit you already funded stays in the escrow until you award another
-quote of this quote request with the same \`source_amount\`, or the payer takes it back
-with \`refundUnreserved\`.
+request. A direct deposit you already funded stays in the escrow, so do not fund again.
+Check the quote request's status first. If no quote was awarded, award another open quote
+whose \`source_amount\` is what you funded, if the quote request's \`fulfillment_deadline\`
+has not passed, or take the deposit back with \`refundUnreserved\`. A new quote request
+needs a new \`deposit_nonce\`.
 
 With \`wait=true\`, \`INSUFFICIENT_FUNDS\` or \`MISSING_TOKEN_APPROVAL\`: the paying account
 could not fund the deposit: its source token balance, or its Permit2 approval, is below
@@ -664,9 +708,20 @@ account, then open a new quote request; re-sending the same award answers \`200\
 \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 
 With \`wait=true\`, \`QUOTE_NOT_HONORED\`: the settler reported that it declined the award
-before making any deposit because it could no longer pay the chosen quote out. The quote
-request stays awarded, so open a new quote request; re-sending the same award answers
-\`200\` with \`status\` \`failed\` and \`idempotent_replay\` \`true\`.
+before making any deposit because it could no longer pay the chosen quote out. If the
+payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+made, as for \`DIRECT_DEPOSIT_NOT_PROVEN\` below. The quote request stays awarded, so open
+a new quote request; re-sending the same award answers \`200\` with \`status\` \`failed\` and
+\`idempotent_replay\` \`true\`.
+
+With \`wait=true\`, \`DIRECT_DEPOSIT_NOT_PROVEN\`: the settler reported that it could not
+find the direct deposit in the escrow with the chosen quote's \`source_amount\` and terms,
+and that it moved no funds. The quote request stays awarded, so the payer takes the
+deposit back with \`refundUnreserved\` and you open a new quote request with a new
+\`deposit_nonce\`: a refund does not free the nonce. If \`refundUnreserved\` reverts because
+a settler reserved the deposit, do not fund again: contact support with the award's
+\`request_id\` and the \`payment_id\`. Re-sending the same award answers \`200\` with
+\`status\` \`failed\` and \`idempotent_replay\` \`true\`.
 `,
                 500: `Internal server error. A body that carries a \`payment_id\` names a payment that exists
 and may still settle, so read GET /v1/payments/{paymentId}/status before acting.
@@ -685,7 +740,7 @@ quote request: the payer takes it back with \`refundUnreserved\`. If that revert
 a settler reserved the deposit, do not fund again: contact support with the
 \`payment_id\`.
 `,
-                503: 'The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.'
+                503: "The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry. If you funded a direct deposit, it is still in the escrow. Fix the cause and send the award again before the quote's `award_deadline`, or take the deposit back with `refundUnreserved`. Do not fund again."
             }
         });
     }

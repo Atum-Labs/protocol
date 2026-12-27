@@ -40,6 +40,7 @@ import { createHash } from 'node:crypto';
 
 import {
   EIP712_RAW_PAYLOAD_CONDITION,
+  buildAllowSessionPresentationTypedDataPolicy,
   buildAllowSignRawPayloadPolicy,
   buildAllowStellarRawPayloadPolicy,
   type PolicyDefinition,
@@ -308,6 +309,16 @@ export interface SenderExtras {
   >;
   /** Per-Tron-chain fee_limit cap (SUN). */
   readonly tronCaps?: Readonly<Record<string, { readonly maxFeeLimitSun?: string }>>;
+  /**
+   * OPTIONAL: let the wallet's key sign in to the authorization service, with the typed session
+   * presentation, as the listed holders in the environment whose expected domain is given. A holder
+   * is the wallet's own `did:pkh:eip155` DID or a contract wallet (EIP-1271) the key signs for. See
+   * `buildAllowSessionPresentationTypedDataPolicy`. Absent, nothing new is emitted.
+   */
+  readonly sessionPresentation?: {
+    readonly expectedDomain: string;
+    readonly holders: readonly string[];
+  };
 }
 
 export interface ChainEntry {
@@ -529,6 +540,10 @@ export function buildSenderPolicies(
         notes: 'Denies all top-level SPL transfers; the sender moves tokens only via escrow CPI.',
       });
     }
+  }
+
+  if (extras.sessionPresentation !== undefined) {
+    policies.push(buildAllowSessionPresentationTypedDataPolicy(extras.sessionPresentation));
   }
 
   // Every raw-signing mode the sender does not use. Denies are evaluated ahead of allows, so

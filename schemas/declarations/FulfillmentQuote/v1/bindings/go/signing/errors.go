@@ -60,6 +60,12 @@ var (
 // not a malformed document, so it does not wrap ErrMalformedProof.
 var ErrSignerChainMismatch = errors.New("signer chain mismatch")
 
+// ErrVPContractSignatureUnavailable: the presentation's holder is a contract wallet, and the
+// ContractSignatureVerifier the caller supplied could not answer whether the contract accepts the
+// signature (a node or service error, a timeout). The presentation was neither accepted nor
+// refused, so this does not wrap ErrMalformedProof: a caller treats it as unavailable, not invalid.
+var ErrVPContractSignatureUnavailable = errors.New("VP contract holder signature unavailable")
+
 // VP-specific sentinels. Callers use errors.Is for metric
 // dimensions / structured log fields without grepping error strings.
 // All wrap ErrMalformedProof so the umbrella `errors.Is(err,

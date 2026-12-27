@@ -513,6 +513,76 @@ export function buildAllowSettlerIdentityTypedDataPolicy(): PolicyDefinition {
 }
 
 /**
+ * Session presentation EIP-712 domain sentinel (lowercase): the last 20 bytes of
+ * keccak256("atum.session.v1"). No code exists there. The domain carries no chainId.
+ */
+export const SESSION_PRESENTATION_VERIFYING_CONTRACT = '0x98cb538818a5cc04c5a14b66d3deb9d768221eda';
+
+const SESSION_HOLDER = /^did:pkh:eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$/;
+
+/**
+ * Allow a key to sign in to the authorization service for the listed holders in one environment:
+ * the typed form of the session presentation (`AtumSessionPresentation` under the chainless
+ * "Atum Session" domain). It pins the struct, the domain, the environment the presentation is for
+ * (`message.domain`, the authorization service's expected domain) and the holder it presents as
+ * (`message.holder`, a `did:pkh:eip155` DID). The holder is compared exactly as written, so list it
+ * exactly as the credentials' subject names it.
+ *
+ * The challenge and the two proof hashes are not bound: a credential holder of this key can sign
+ * in for a listed holder in the pinned environment at any time, which is the session's purpose,
+ * and nothing else. Every field condition sits in this ALLOW, so a selector that does not evaluate
+ * as written denies sign-in rather than admitting more. `domain.version` and the message selectors
+ * are not live-verified: run the PROVISIONING.md session rows of `turnkey:test-policies` first.
+ */
+export function buildAllowSessionPresentationTypedDataPolicy(args: {
+  /** The authorization service's expected domain for the environment, e.g. `did:web:auth.example`. */
+  readonly expectedDomain: string;
+  /** The holder DIDs the key may sign in as: an EOA's own DID, or a contract wallet it signs for. */
+  readonly holders: readonly string[];
+}): PolicyDefinition {
+  const { expectedDomain } = args;
+  if (
+    typeof expectedDomain !== 'string' ||
+    !/^[!-~]+$/.test(expectedDomain) ||
+    /['\\]/.test(expectedDomain)
+  ) {
+    throw new Error(
+      `sessionPresentation.expectedDomain ${JSON.stringify(expectedDomain)} must be the ` +
+        `authorization service's expected domain: printable, no spaces, quotes or backslashes.`,
+    );
+  }
+  if (!Array.isArray(args.holders) || args.holders.length === 0) {
+    throw new Error(
+      'sessionPresentation.holders is empty: list the holder DIDs the key signs in as.',
+    );
+  }
+  for (const h of args.holders) {
+    if (typeof h !== 'string' || !SESSION_HOLDER.test(h)) {
+      throw new Error(
+        `sessionPresentation.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
+      );
+    }
+  }
+  const holders = [...new Set(args.holders)].sort();
+  return {
+    policyName: 'allowSessionPresentationTypedData',
+    effect: 'EFFECT_ALLOW',
+    condition: [
+      EIP712_RAW_PAYLOAD_CONDITION,
+      `eth.eip_712.domain.verifying_contract == '${SESSION_PRESENTATION_VERIFYING_CONTRACT}'`,
+      `eth.eip_712.domain.name == 'Atum Session'`,
+      `eth.eip_712.domain.version == '1'`,
+      `eth.eip_712.primary_type == 'AtumSessionPresentation'`,
+      `eth.eip_712.message['domain'] == '${expectedDomain}'`,
+      `eth.eip_712.message['holder'] in [${holders.map((h) => `'${h}'`).join(', ')}]`,
+    ].join(' && '),
+    notes:
+      `Session sign-in at ${expectedDomain} as ${holders.length === 1 ? 'one holder' : `${holders.length} holders`}: ` +
+      'the typed session presentation only. The challenge and proof hashes are not bound.',
+  };
+}
+
+/**
  * Deny the ERC-20 allowance grants in `ALLOWANCE_GRANT_SELECTORS` (approve, increaseAllowance,
  * increaseApproval, approveAndCall) to any spender outside the allowlist. Closes the USDC-drain vector where a leaked Turnkey credential
  * could grant `attacker` an allowance and the attacker would then `transferFrom` the agent's

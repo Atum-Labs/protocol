@@ -115,6 +115,8 @@ jobs:
               # catalog reaches Go through the generated catalog_data.go, which is.
               - 'schemas/apis/error/v1/README.md'
               - 'schemas/apis/error/v1/openapi.yaml'
+              # The schema validator embeds these files and its tests check them; none is a .go file.
+              - 'schemas/metaschema/**'
               # The contract registry's chain files, and the deployments files its tests check them
               # against, are JSON, so a registry-only or deployments-only PR would skip its tests.
               - 'contracts/registry/**'
@@ -154,6 +156,9 @@ jobs:
               - 'schemas/apis/x402/v1/bindings/x402-atum-escrow/**'
               - 'tooling/publish-guard/**'
               - 'tooling/verify-standalone-declarations.sh'
+              # A test in tooling/publish-guard pins the publish workflows' jobs and
+              # rights, so a PR that edits only a publish workflow runs it too.
+              - '.github/workflows/publish-*.yml'
               # The lint/format gate reads these. eslint.config.mjs and
               # prettier.config.mjs already match '**/*.mjs' above, but
               # .prettierignore matches nothing else here -- so without this line a

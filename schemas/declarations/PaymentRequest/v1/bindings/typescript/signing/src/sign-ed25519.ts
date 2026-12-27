@@ -15,6 +15,7 @@ import {
   PAYMENT_REQUEST_CONTEXT_URL,
 } from "./canonicalize.js";
 import { hashPaymentRequest } from "./hash.js";
+import { stripCredentials } from "./strip-credentials.js";
 import type { PaymentRequest } from "@atum-labs/schema-declarations/PaymentRequest/v1/bindings/typescript";
 
 interface Ed25519ProofOptions {
@@ -130,8 +131,9 @@ export async function signPaymentRequestEd25519WithSigner(
     proofPurpose: "assertionMethod",
   };
 
+  // The proof doesn't cover the credentials the request may carry; the signed request keeps them.
   const { signingInput } = await hashPaymentRequest(
-    bareRequest as Record<string, unknown>,
+    stripCredentials(bareRequest as Record<string, unknown>),
     {
       cryptosuite: "Ed25519Signature2020",
       proofOptions,

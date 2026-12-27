@@ -401,7 +401,7 @@ add("renounce/zero-nonce", "renounce", {**BASE_RENOUNCE, "nonce": "0"})
 add("renounce/zero-deadline", "renounce", {**BASE_RENOUNCE, "deadline": "0"})
 add("renounce/u64-max-deadline", "renounce", {**BASE_RENOUNCE, "deadline": str(MAX_U64)})
 
-# active-deposit hash (stored, not signed, no domain)
+# active-deposit hash (a view, not signed, no domain)
 add("activeDeposit/base", "activeDeposit", BASE_ACTIVE)
 mutations("activeDeposit", "activeDeposit", BASE_ACTIVE, [f for f in SETTLE_FIELDS if f != "depositId"])
 add("activeDeposit/max-amount-and-fee-i128", "activeDeposit",

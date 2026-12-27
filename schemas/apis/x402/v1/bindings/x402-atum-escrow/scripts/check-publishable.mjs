@@ -5,9 +5,6 @@
 // The file stays at this path because CI invokes it directly
 // (`node schemas/apis/x402/v1/bindings/x402-atum-escrow/scripts/check-publishable.mjs`).
 import { fileURLToPath, URL } from 'node:url';
-import { checkPublishable, loadConfig } from '@atum-labs/publish-guard';
+import { runCheckShim } from '@atum-labs/publish-guard';
 
-const pkgRoot = fileURLToPath(new URL('..', import.meta.url));
-const cfg = await loadConfig(pkgRoot);
-const ok = checkPublishable({ pkgRoot, consumer: cfg.consumer, requiredFiles: cfg.requiredFiles });
-process.exit(ok ? 0 : 1);
+process.exit(await runCheckShim({ pkgRoot: fileURLToPath(new URL('..', import.meta.url)) }));

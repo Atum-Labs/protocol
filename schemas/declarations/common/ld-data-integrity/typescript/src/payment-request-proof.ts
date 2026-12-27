@@ -65,6 +65,14 @@ export interface TypedProofRequest {
   message: { proofHash: string; docHash: string };
 }
 
+/** Any typed data request signTypedProof can sign: a proof's, or a session presentation's. */
+export interface TypedDataRequest {
+  domain: TypedDataDomain;
+  types: Record<string, TypedDataField[]>;
+  primaryType: string;
+  message: Record<string, unknown>;
+}
+
 function bytes32(value: Uint8Array, field: string): string {
   if (value.length !== 32) {
     throw new MalformedProofError(`${field} must be 32 bytes, got ${value.length}`);
@@ -98,7 +106,7 @@ export function paymentRequestEnvelopeProofTypedData(
   return typedRequest(PAYMENT_REQUEST_ENVELOPE_PROOF_TYPES, proofHash, docHash);
 }
 
-function digestOf(request: TypedProofRequest): Uint8Array {
+function digestOf(request: TypedDataRequest): Uint8Array {
   return getBytes(TypedDataEncoder.hash(request.domain, request.types, request.message));
 }
 
@@ -123,21 +131,36 @@ export function recoverSecp256k1ProofSignerFrom(
   matches: (address: string) => boolean,
   typed: TypedProofDigest[]
 ): string {
+  return recoverSecp256k1ProofSignerForm(hashes, signature, matches, typed).signer;
+}
+
+/**
+ * recoverSecp256k1ProofSignerForm is recoverSecp256k1ProofSignerFrom that also says which form
+ * recovered the signer: the index into `typed` of the typed form `matches` accepted, or -1 when the
+ * raw form did, or when no form did (the raw signer is then returned, as there). Mirror of the Go
+ * RecoverSecp256k1ProofSignerForm.
+ */
+export function recoverSecp256k1ProofSignerForm(
+  hashes: Secp256k1ProofHashes,
+  signature: Uint8Array,
+  matches: (address: string) => boolean,
+  typed: TypedProofDigest[]
+): { signer: string; form: number } {
   const raw = recoverSecp256k1Signer(hashes.signingInput, signature);
   if (matches(raw)) {
-    return raw;
+    return { signer: raw, form: -1 };
   }
-  for (const typedDigest of typed) {
+  for (let i = 0; i < typed.length; i++) {
     try {
-      const signer = recoverSecp256k1Signer(typedDigest(hashes.proofHash, hashes.docHash), signature);
+      const signer = recoverSecp256k1Signer(typed[i](hashes.proofHash, hashes.docHash), signature);
       if (matches(signer)) {
-        return signer;
+        return { signer, form: i };
       }
     } catch {
       // Try the next form; the raw result stands if none matches.
     }
   }
-  return raw;
+  return { signer: raw, form: -1 };
 }
 
 /**
@@ -164,7 +187,7 @@ export interface TypedDataSigner {
  */
 export async function signTypedProof(
   signer: TypedDataSigner,
-  request: TypedProofRequest
+  request: TypedDataRequest
 ): Promise<{ address: string; signature: Uint8Array }> {
   if (!signer || typeof signer.signTypedData !== "function" || typeof signer.getAddress !== "function") {
     throw new Error("signTypedProof: signer must implement getAddress and signTypedData");

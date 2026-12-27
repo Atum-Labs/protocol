@@ -1007,7 +1007,8 @@ export type PaymentFailure = {
      * - `SERVICE_BUSY`: no capacity was available to start an auction
      * - `INSUFFICIENT_FUNDS`: the paying account held too little of the source token to fund the deposit
      * - `MISSING_TOKEN_APPROVAL`: the paying account had not approved Permit2 for enough of the source token
-     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit
+     * - `QUOTE_NOT_HONORED`: the settler reported declining the payment before making any deposit; a payer that funded the escrow itself takes back the deposit it made
+     * - `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not find the payer's direct deposit in the escrow with the amount and terms the payment names
      * - `INTERNAL_ERROR`: an unexpected error occurred
      *
      * On a payment, an auction that closes without a usable quote fails it here, under
@@ -1144,17 +1145,28 @@ export type PreparePaymentRequest = {
     fulfillment_amount?: string;
     /**
      * Seconds until quote deadline (from now).
-     * How long to wait for settlement provider quotes. A settler that must source the
-     * payout first, such as through a swap, may need longer than the default and declines
-     * a window too short for that work with QUOTE_WINDOW_TOO_SHORT. Once the payment has
-     * failed, reissue it with a larger value. See quote_deadline.
+     * How long the request can be submitted and settlement providers can quote. The default
+     * leaves time for a person to approve the signature in a wallet. When you send only
+     * `fulfillment_deadline_seconds` and it is below 300, this defaults to 3, so that most of
+     * that time is left for the payout. The default can change: if signing needs a certain
+     * time, send this field.
      *
      * The deadline is stamped when the request is prepared, and settlers get only what is
-     * left of the window when the request is submitted. That window still has to respect
-     * both of quote_deadline's bounds, so add only the time you expect to spend signing,
-     * and submit promptly. A request
-     * submitted after its quote_deadline is refused with QUOTE_DEADLINE_NOT_FUTURE and
-     * needs a fresh prepare and a new signature.
+     * left of the window when the request is submitted, so allow for them to quote as well as
+     * for signing, and submit promptly. A request submitted after its quote_deadline is
+     * refused with QUOTE_DEADLINE_NOT_FUTURE. Prepare it again with a larger value and sign
+     * the new request.
+     *
+     * A settler is picked at the quote deadline, even when the request is submitted at once.
+     * With a window this long, `POST /v1/payments` can answer `pending` before the payout, so
+     * follow the payment with `GET /v1/payments/{paymentId}/status`.
+     * If you sign without waiting for a person, submit with `auto_accept=true` to award the
+     * first valid quote at or under `max_source_amount`, or send a smaller value here.
+     *
+     * A settler that must source the payout first, such as through a swap, may need longer
+     * than what is left and declines a window too short for that work with
+     * QUOTE_WINDOW_TOO_SHORT. Once the payment has failed, reissue it with a larger value.
+     * Settlers also decline a window longer than they hold quotes for. See quote_deadline.
      *
      * Must be a whole number from 1 to 2592000 (30 days).
      *
@@ -1169,8 +1181,13 @@ export type PreparePaymentRequest = {
      * the deposit and does not bid on a deadline that wait does not fit, so pass a longer
      * value, for example 3600.
      *
+     * The quote window comes out of this time. If settlers decline with QUOTE_WINDOW_TOO_LONG,
+     * the quote window is longer than they hold quotes for, or too little time is left after
+     * it: send a smaller `quote_deadline_seconds`. If signing needs that window, a larger
+     * value here helps only when too little time is left after the quote deadline.
+     *
      * Must be a whole number from 1 to 2592000 (30 days), and greater than
-     * quote_deadline_seconds.
+     * quote_deadline_seconds, or than its default when you leave it out.
      *
      */
     fulfillment_deadline_seconds?: number;
@@ -1180,29 +1197,61 @@ export type PreparePaymentRequest = {
  * An unsigned PaymentRequest, its content hash, and the steps left to submit it.
  * Preparing a request submits nothing and moves no funds.
  *
+ * `payment_request` is the complete PaymentRequest, with every `signature` in
+ * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
+ * signs each entry.
+ *
+ * When `sender_auth.message_scheme` is `EVM_PERMIT2`, `message_prehash` is EIP-712 typed
+ * data, the transfer the signature authorizes, and `message` is its EIP-712 hash. Before
+ * you sign, check the typed data against your own request and `GET /v1/defaults` for the
+ * source chain, not against the copies in `payment_request`, which come from this same
+ * response. Compare addresses, and `message.witness.destination`, in any letter case:
+ *
+ * - `domain.name` is `Permit2`, and `domain.chainId` is the source chain's numeric id.
+ * - `domain.verifyingContract` is `permit2_contract`, or the canonical Permit2 when that
+ * is absent.
+ * - `message.permitted` is your source token and `max_source_amount` in its base units.
+ * - `message.spender` is `escrow_contract`.
+ * - `message.deadline` is `fulfillment_deadline` in whole Unix seconds, or up to 60
+ * seconds after it.
+ * - `message.witness.reserver` is `quote_selector`, and `message.witness.releaser` is
+ * `fulfillment_verifier.account`.
+ * - `message.witness.destination` is your destination asset and account, as
+ * `<asset_identifier>@<account>`.
+ * - `message.witness.depositRequestHash` is the depositRequestHash of the request you
+ * post, at a version `deposit_request_hash_versions` lists: version 1 is keccak256 of
+ * `request_id`.
+ *
+ * The TypeScript client's `verifyPreparedPayment` makes all of these checks.
+ *
+ * Also check that `message` is the typed data's EIP-712 hash. That check proves only that
+ * `message` is the hash of this typed data, not that the typed data is the transfer you
+ * asked for, so it does not replace the checks above. To compute that hash, use a copy of
+ * the typed data that keeps only the `domain` members `types.EIP712Domain` lists: every
+ * other member of `domain` is an empty string, and if one is not, do not sign. A library
+ * that refuses `EIP712Domain` in `types`, such as ethers, also needs that copy with
+ * `EIP712Domain` left out of `types`; a library that accepts it takes the copy as it is.
+ * Then sign `message`. A signer that signs only typed data must be given a form it hashes
+ * to `message`: a wallet's `eth_signTypedData_v4` needs the copy with `EIP712Domain` kept
+ * in `types`. Submit each entry's `message_prehash` and `message` exactly as returned,
+ * with only its `signature` filled in, since `request_hash` covers them.
+ *
+ * An account that signs with its own key signs the digest without a message prefix,
+ * since a signature over it as a personal message is refused, and writes it as `0x` and
+ * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
+ * compact signature. Signing the typed data gives a signature over the same digest. An
+ * account with no code on the source chain can check before submitting that the address
+ * recovered from `message` and its signature is `source.account`; recover from `message`,
+ * not from the typed data it signed. A smart contract account that is already deployed on
+ * the source chain puts the signature its `isValidSignature` (ERC-1271) accepts for the
+ * digest. An account with an EIP-7702 delegation on the source chain has code there too,
+ * so it puts what its delegate's `isValidSignature` accepts for the digest, and recovering
+ * the signer from `message` does not show that its delegate accepts the signature. A smart
+ * contract account that is not yet deployed there cannot sign this permit. Put each
+ * signature in its `signature`, then submit the request to `submit_endpoint`.
+ *
  */
 export type PreparePaymentResponse = {
-    /**
-     * The complete PaymentRequest, with every `signature` in
-     * `sender_auth.signed_messages` set to an empty string. The sender, `source.account`,
-     * signs each entry.
-     *
-     * The EIP-712 typed data in `message_prehash` is the transfer the signature
-     * authorizes, so check it against your own request and `GET /v1/defaults` for the
-     * source chain before signing. Then sign the typed data, or sign the 32-byte digest in
-     * `message` once you have checked that it is the EIP-712 hash of that typed data.
-     *
-     * An account that signs with its own key signs the digest without a message prefix,
-     * since a signature over it as a personal message is refused, and writes it as `0x` and
-     * 65 bytes, `r`, `s` and `v` with `v` 27 or 28, or as `0x` and a 64-byte EIP-2098
-     * compact signature. A smart contract account that is already deployed on the source
-     * chain puts the signature its `isValidSignature` (ERC-1271) accepts for the digest. An
-     * account with an EIP-7702 delegation on the source chain has code there too, so it puts
-     * what its delegate's `isValidSignature` accepts for the digest. An account with no code
-     * there yet cannot sign this permit. Put each signature in its `signature`, then submit
-     * the request to `submit_endpoint`.
-     *
-     */
     payment_request: PaymentRequest;
     /**
      * The content hash of `payment_request`, as `0x` and 64 lowercase hex digits. It is
@@ -1219,7 +1268,7 @@ export type PreparePaymentResponse = {
     request_hash: string;
     /**
      * The steps left, in order. `sign_sender_auth`: the sender signs the entries of
-     * `payment_request.sender_auth.signed_messages`, as `payment_request` describes.
+     * `payment_request.sender_auth.signed_messages`, as this response's description says.
      * `submit`: send the signed request to `submit_endpoint` before its `quote_deadline`
      * (see `quote_deadline_seconds`). Steps may be added: a client that meets a step it
      * does not know must not submit the request.
@@ -1633,7 +1682,11 @@ export type CreateQuoteRequest = {
      * Who performs each leg of the payment. Omitted means settler for every leg. For a direct
      * deposit, which the payer funds itself with the escrow's `directDeposit`, send the split
      * object with `deposit` `originator` and `reserve` `settler`; `deposit_nonce` is then
-     * required.
+     * required. For an originator fulfill, send `fulfill` `originator` with `deposit` and
+     * `reserve` `settler`: every destination token must implement EIP-3009
+     * `transferWithAuthorization`. The settler's signed transfer is returned as
+     * `fulfillment_authorization` on the payment status; submit it on the destination chain
+     * before `fulfillment_deadline`, or the deposit is refunded.
      *
      */
     executor?: 'settler' | 'originator' | {
@@ -2611,9 +2664,18 @@ export type $OpenApiTs = {
                  * `idempotent_replay` `true`.
                  *
                  * With `code` `QUOTE_NOT_HONORED`, the settler reported that it declined the payment
-                 * before making any deposit because it could no longer pay it out. Submit with a new
-                 * `request_id`; re-submitting the same `request_id` answers `200` with `status` `failed`
-                 * and `idempotent_replay` `true`.
+                 * before making any deposit because it could no longer pay it out. If you funded the
+                 * escrow yourself (a direct deposit), first take back the deposit you made, as for
+                 * `DIRECT_DEPOSIT_NOT_PROVEN` below. Then submit with a new `request_id`; re-submitting
+                 * the same `request_id` answers `200` with `status` `failed` and `idempotent_replay` `true`.
+                 *
+                 * With `code` `DIRECT_DEPOSIT_NOT_PROVEN`, the settler reported that it could not find
+                 * your direct deposit in the escrow with the request's `max_source_amount` and terms, and
+                 * that it moved no funds. Take the deposit back with `refundUnreserved`, then pay again
+                 * with a new `request_id` and a new `deposit_nonce`: a refund does not free the nonce. If
+                 * `refundUnreserved` reverts because a settler reserved the deposit, do not fund again:
+                 * contact support with the `payment_id`. Re-submitting the same `request_id` answers
+                 * `200` with `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;
@@ -2948,12 +3010,20 @@ export type $OpenApiTs = {
                  * - `RESERVE_AUTH_INVALID`: `reserve_auth` is malformed, or does not name this deposit
                  * and the chosen quote's hash, settler and `source_amount`.
                  *
+                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+                 * award again before the quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
+                 *
                  */
                 400: ErrorResponse;
                 /**
                  * A signature could not be verified. `UNAUTHENTICATED` when `sender_auth` does not
                  * verify, as on POST /v1/payments. `AWARD_SIGNER_MISMATCH` when `reserve_auth` is not
                  * signed by the quote request's `quote_selector`.
+                 *
+                 * If you funded a direct deposit, it is still in the escrow. Fix the cause and send the
+                 * award again before the quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
                  *
                  */
                 401: ErrorResponse;
@@ -2966,12 +3036,22 @@ export type $OpenApiTs = {
                  *
                  * Neither limit code states the limit's amount.
                  *
+                 * If you funded a direct deposit, it is still in the escrow, and sending the same award
+                 * again does not help. Take the deposit back with `refundUnreserved`, then open a new
+                 * quote request: after `AMOUNT_LIMIT_EXCEEDED` with a lower `max_source_amount`, after
+                 * `VOLUME_LIMIT_EXCEEDED` once the daily limit allows the amount. Do not fund again until
+                 * the refund lands.
+                 *
                  */
                 403: ErrorResponse;
                 /**
                  * `QUOTE_REQUEST_NOT_FOUND`: no quote request with this `quote_request_id` exists for
                  * this originator. `QUOTE_NOT_FOUND`: the quote request holds no quote with this
                  * `quote_id`.
+                 *
+                 * If you funded a direct deposit, it is still in the escrow. Correct the ids and send the
+                 * award again before the chosen quote's `award_deadline`, or take the deposit back with
+                 * `refundUnreserved`. Do not fund again.
                  *
                  */
                 404: ErrorResponse;
@@ -2980,15 +3060,27 @@ export type $OpenApiTs = {
                  * awarded, and its payment is listed on the quote request's status.
                  * `IDEMPOTENCY_TERMS_MISMATCH`: this `request_id` was already used for a different
                  * award or payment.
+                 * `DIRECT_DEPOSIT_NOT_FOUND`: the quote request declares a direct deposit, and the escrow
+                 * holds no deposit at the award's `payment_id` yet. Nothing was created. If you have not
+                 * funded it yet, fund the deposit of exactly the chosen quote's `source_amount`, wait until
+                 * it is mined, and send the same award again. If you already funded a different amount
+                 * under this quote request, or took the deposit back, do not fund again: the escrow takes
+                 * one deposit per payer and `deposit_nonce`. The same holds if your deposit is mined and
+                 * this answer persists: the deposit does not match the award. Check the quote request's
+                 * status first. If no quote was awarded, take the deposit back with `refundUnreserved` and
+                 * open a new quote request with a new `deposit_nonce`, or, if you funded a different
+                 * amount, award another open quote whose `source_amount` is what you funded.
                  *
                  */
                 409: ErrorResponse;
                 /**
                  * `QUOTES_EXPIRED`: the chosen quote's `award_deadline` has passed, or is too close to
                  * award the quote before it does. Award a quote that is still open, or open a new quote
-                 * request. A direct deposit you already funded stays in the escrow until you award another
-                 * quote of this quote request with the same `source_amount`, or the payer takes it back
-                 * with `refundUnreserved`.
+                 * request. A direct deposit you already funded stays in the escrow, so do not fund again.
+                 * Check the quote request's status first. If no quote was awarded, award another open quote
+                 * whose `source_amount` is what you funded, if the quote request's `fulfillment_deadline`
+                 * has not passed, or take the deposit back with `refundUnreserved`. A new quote request
+                 * needs a new `deposit_nonce`.
                  *
                  * With `wait=true`, `INSUFFICIENT_FUNDS` or `MISSING_TOKEN_APPROVAL`: the paying account
                  * could not fund the deposit: its source token balance, or its Permit2 approval, is below
@@ -2997,9 +3089,20 @@ export type $OpenApiTs = {
                  * `status` `failed` and `idempotent_replay` `true`.
                  *
                  * With `wait=true`, `QUOTE_NOT_HONORED`: the settler reported that it declined the award
-                 * before making any deposit because it could no longer pay the chosen quote out. The quote
-                 * request stays awarded, so open a new quote request; re-sending the same award answers
-                 * `200` with `status` `failed` and `idempotent_replay` `true`.
+                 * before making any deposit because it could no longer pay the chosen quote out. If the
+                 * payer funded the escrow itself (a direct deposit), it first takes back the deposit it
+                 * made, as for `DIRECT_DEPOSIT_NOT_PROVEN` below. The quote request stays awarded, so open
+                 * a new quote request; re-sending the same award answers `200` with `status` `failed` and
+                 * `idempotent_replay` `true`.
+                 *
+                 * With `wait=true`, `DIRECT_DEPOSIT_NOT_PROVEN`: the settler reported that it could not
+                 * find the direct deposit in the escrow with the chosen quote's `source_amount` and terms,
+                 * and that it moved no funds. The quote request stays awarded, so the payer takes the
+                 * deposit back with `refundUnreserved` and you open a new quote request with a new
+                 * `deposit_nonce`: a refund does not free the nonce. If `refundUnreserved` reverts because
+                 * a settler reserved the deposit, do not fund again: contact support with the award's
+                 * `request_id` and the `payment_id`. Re-sending the same award answers `200` with
+                 * `status` `failed` and `idempotent_replay` `true`.
                  *
                  */
                 422: ErrorResponse;
@@ -3027,7 +3130,7 @@ export type $OpenApiTs = {
                  */
                 502: ErrorResponse;
                 /**
-                 * The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry.
+                 * The request was not accepted: a dependency is temporarily unavailable, an authorization check could not be completed (`AUTHORIZATION_UNAVAILABLE`), or this operation is paused (`SERVICE_PAUSED`). Nothing was submitted, so the request is safe to retry. If you funded a direct deposit, it is still in the escrow. Fix the cause and send the award again before the quote's `award_deadline`, or take the deposit back with `refundUnreserved`. Do not fund again.
                  */
                 503: ErrorResponse;
             };

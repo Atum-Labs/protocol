@@ -1007,6 +1007,38 @@ export type FulfillmentProxy = {
               "account": "protocolConfig"
             }
           }
+        },
+        {
+          "name": "predecessorConfig",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  116,
+                  111,
+                  99,
+                  111,
+                  108,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "protocol_config.predecessor_proxy",
+              "account": "protocolConfig"
+            }
+          }
         }
       ],
       "args": [
@@ -1368,6 +1400,11 @@ export type FulfillmentProxy = {
       "code": 6019,
       "name": "invalidPredecessorProxy",
       "msg": "The predecessor proxy must be a different, nonzero program address"
+    },
+    {
+      "code": 6020,
+      "name": "predecessorAllowlistNotEnforced",
+      "msg": "The predecessor settler allowlist must be enforced before v2 strict fulfill"
     }
   ],
   "types": [
@@ -1688,7 +1725,8 @@ export type FulfillmentProxy = {
         "hash alone could be set by any account to block the assigned settler; with the settler in the",
         "seeds, another account only marks its own slot. Never closed. Markers written before the",
         "settler joined the seeds sit at [\"strict_fulfilled\", quote_hash]. `strict_fulfill_v2` checks",
-        "both layouts under the predecessor program ID.",
+        "both layouts under the predecessor program ID, and refuses every call while the predecessor's",
+        "settler allowlist is off.",
         "Seeds: [\"strict_fulfilled\", quote_hash, settler]"
       ],
       "type": {
