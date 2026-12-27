@@ -118,6 +118,7 @@ pub fn initialize_protocol(
         default_admin,
         pauser,
         default_admin_delay_seconds,
+        predecessor_proxy,
     });
 
     Ok(())

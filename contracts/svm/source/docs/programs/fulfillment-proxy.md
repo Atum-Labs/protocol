@@ -247,8 +247,8 @@ What stays is the time window, from the shared `replay` crate's `check_time_wind
 deposit's account is closed on release or refund, so it cannot remember that an authorization was
 used. Buckets the previous build created stay on chain, unused.
 
-`StrictFulfilled` keeps its layout. `nonce` is 0 in it, because the instruction takes none, so
-decoders that read the event need no second layout.
+`nonce` is 0 in `StrictFulfilled`, because the instruction takes none. `settler` comes last, so a
+decoder that ignores trailing bytes reads this event and the v4 proxy's with one layout.
 
 ## strict_fulfill_v2 Guard Order
 
@@ -327,6 +327,15 @@ inner instruction's program id and skip failed transactions. Every instruction t
 takes two more accounts at the end of its declared list, before any transfer hook accounts:
 `event_authority` (PDA `[b"__event_authority"]`) and `program` (this program's id).
 
+### ProtocolInitialized
+
+| Field                         | Type     |
+| ----------------------------- | -------- |
+| `default_admin`               | `Pubkey` |
+| `pauser`                      | `Pubkey` |
+| `default_admin_delay_seconds` | `u32`    |
+| `predecessor_proxy`           | `Pubkey` |
+
 ### Fulfilled (`fulfill` only)
 
 | Field        | Type       |
@@ -335,6 +344,7 @@ takes two more accounts at the end of its declared list, before any transfer hoo
 | `to`         | `Pubkey`   |
 | `token`      | `Pubkey`   |
 | `amount`     | `u64`      |
+| `settler`    | `Pubkey`   |
 
 ### StrictFulfilled (`strict_fulfill_v2` only; `strict_fulfill` emitted it too)
 
@@ -347,6 +357,7 @@ takes two more accounts at the end of its declared list, before any transfer hoo
 | `nonce`      | `u64`      |
 | `issued_at`  | `u64`      |
 | `deadline`   | `u64`      |
+| `settler`    | `Pubkey`   |
 
 `nonce` is always 0 from `strict_fulfill_v2`. It carried the caller's nonce from `strict_fulfill`.
 

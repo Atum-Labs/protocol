@@ -183,4 +183,4 @@ hand, not in CI.
   the deployed build's account list to build mainnet transactions. By default
   `check-deployed-events.mjs` uses the v4 snapshots for both programs. To check a v2 proxy, use
   `check-deployed-events.mjs --program <proxy id> --idl src/generated/fulfillment_proxy.json`
-  from the encoding package. The `StrictFulfilled` layout is the same in both.
+  from the encoding package. The v2 proxy's `StrictFulfilled` adds `settler` after the v4 fields.

@@ -55,6 +55,7 @@ pub fn fulfill<'a>(ctx: Context<'a, Fulfill<'a>>, quote_hash: [u8; 32], amount: 
         to: ctx.accounts.to.key(),
         token: ctx.accounts.mint.key(),
         amount,
+        settler: ctx.accounts.settler.key(),
     });
 
     Ok(())
@@ -143,6 +144,7 @@ pub fn strict_fulfill_v2<'a>(
         nonce: STRICT_FULFILLED_NONCE_UNUSED,
         issued_at,
         deadline,
+        settler: ctx.accounts.settler.key(),
     });
 
     Ok(())

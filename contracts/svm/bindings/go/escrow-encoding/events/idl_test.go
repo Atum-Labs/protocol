@@ -12,10 +12,14 @@ import (
 // against the program's own event definitions.
 const fulfillmentProxyIDLPath = "../../../typescript/escrow-encoding/src/generated/fulfillment_proxy.json"
 
+// fulfillmentProxyV4IDLPath is the proxy IDL of the v4 deployments.
+const fulfillmentProxyV4IDLPath = "../../../typescript/escrow-encoding/idl-history/v4/fulfillment_proxy.json"
+
 // The escrow IDLs committed beside the TypeScript binding: the current program's, which
 // check-idl.sh keeps equal to a local Anchor build, and the pre-v4 one kept for history.
 const (
 	escrowIDLPath      = "../../../typescript/escrow-encoding/src/generated/escrow.json"
+	escrowV4IDLPath    = "../../../typescript/escrow-encoding/idl-history/v4/escrow.json"
 	escrowPreV4IDLPath = "../../../typescript/escrow-encoding/idl-history/pre-v4/escrow.json"
 )
 

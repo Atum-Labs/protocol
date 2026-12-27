@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import bs58 from 'bs58';
 import { decodeEvent, decodeInstruction } from '../scripts/lib/idl-decode.mjs';
 
@@ -44,6 +46,37 @@ describe('decodeEvent', () => {
         amount: 1234n,
         quote_hash: 'ab'.repeat(32),
       },
+    });
+  });
+});
+
+describe('decodeEvent: a v5 event read with the v4 IDL', () => {
+  // A client on the earlier IDL still finds the deposit and the quote, never the appended mint.
+  it('reads the fields it knows and ignores the appended ones', () => {
+    const load = (path: string) => JSON.parse(readFileSync(resolve(__dirname, path), 'utf8'));
+    const v4 = load('../idl-history/v4/escrow.json');
+    const v5 = load('./generated/escrow.json');
+    const { discriminator } = v5.events.find((e: { name: string }) => e.name === 'Refunded');
+    const amount = Buffer.alloc(8);
+    amount.writeBigUInt64LE(500n);
+    const payload = Buffer.concat([
+      Buffer.from(discriminator),
+      Buffer.alloc(32, 0x11), // deposit_hash
+      settler, // depositor
+      amount,
+      Buffer.alloc(32, 0x22), // quote_hash
+      Buffer.alloc(32, 0x33), // mint
+    ]);
+    const known = {
+      deposit_hash: '11'.repeat(32),
+      depositor: bs58.encode(settler),
+      amount: 500n,
+      quote_hash: '22'.repeat(32),
+    };
+    expect(decodeEvent(v4, payload)).toEqual({ name: 'Refunded', fields: known });
+    expect(decodeEvent(v5, payload)).toEqual({
+      name: 'Refunded',
+      fields: { ...known, mint: bs58.encode(Buffer.alloc(32, 0x33)) },
     });
   });
 });

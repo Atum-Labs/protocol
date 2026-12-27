@@ -8,9 +8,12 @@
 // It is the contract-level mapping only: event tags and layouts. Which program wrote a given
 // log line or ran a given instruction, and what a match or a miss authorises, belong to the caller.
 //
-// The layouts are the v4 programs'. The pre-v4 proxy emitted the same tags over a different body
-// (with a `from` field), so its logs must be decoded with idl-history/pre-v4 in the TypeScript
-// binding, never with this package. A pre-v4 escrow settlement lacks quote_hash and decodes as
+// The layouts are the v4 programs'. The v5 escrow and the v2 proxy append fields after them, which
+// these functions do not read, so the length constants are minimums.
+//
+// The pre-v4 proxy emitted the same tags over a different body (with a `from` field, and as long as
+// the v2 proxy's), so its logs must be decoded with idl-history/pre-v4 in the TypeScript binding,
+// never with this package. A pre-v4 escrow settlement lacks quote_hash and decodes as
 // ErrSettlementTruncated.
 package events
 
@@ -57,7 +60,7 @@ var ErrUnknownDiscriminator = errors.New("not a fulfillment event")
 var ErrTruncated = errors.New("fulfillment event too short to read")
 
 // FulfillmentLen is the byte length of the body both fulfillment events share: quote_hash + to +
-// token + amount. StrictFulfilled appends its own fields after these, so it is a minimum.
+// token + amount. Both can carry more after these, so it is a minimum.
 const FulfillmentLen = 32 + 32 + 32 + 8
 
 // IsFulfillment reports whether an eight-byte tag is one a delivery carries.
@@ -99,8 +102,8 @@ func readShared(body []byte) Fulfillment {
 	return ev
 }
 
-// StrictFulfilledLen is the byte length of a StrictFulfilled body: the shared fields plus nonce,
-// issued_at and deadline.
+// StrictFulfilledLen is the byte length of a v4 StrictFulfilled body: the shared fields plus nonce,
+// issued_at and deadline. The v2 proxy appends the settler, so it is a minimum.
 const StrictFulfilledLen = FulfillmentLen + 8 + 8 + 8
 
 // StrictFulfilled is the StrictFulfilled event in full: the shared fields, then the strict

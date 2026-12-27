@@ -20,6 +20,11 @@ The permanent delegate pin: the current source's `allow_mint` takes `expected_pe
 `PermanentDelegateChanged` (6053). A v4 `MintFeeConfig` or `MintAllowed` does not decode with
 `src/generated`.
 
+The events: `src/generated` appends `mint` to `Deposited`, `Reserved`, `Released` and `Refunded`, and
+`surplus_token_account` to `Released`. It adds `DelegateCreated`, which `create_delegate` emits, and
+every instruction that emits an event takes `event_authority` and `program`. The v4 payloads of those
+four events are shorter, so decode them with this IDL.
+
 The served programs were last deployed on 2026-09-16, before the source gained the checks below,
 so they lack them, although this snapshot carries them: `InvalidDepositorAta`
 (6049), `PermanentDelegateMintNotAllowed` (6050) and the `memo_program` account on `release` and
@@ -44,7 +49,7 @@ that main served up to then. It describes `strict_fulfill` with a `nonce` argume
 `../../src/generated/fulfillment_proxy.json` now describes the build that replaces
 `strict_fulfill` with `strict_fulfill_v2`, so it cannot decode a transaction the served program
 produced. The event checker uses this snapshot by default to pair v4 instructions and events. The
-`StrictFulfilled` event has the same 128-byte layout in both. For mainnet transaction building,
+`StrictFulfilled` event is 128 bytes here, and the newer build adds `settler` after them. For mainnet transaction building,
 use the account list from the deployed build.
 
 It is `src/generated/fulfillment_proxy.json` as of the commit before `strict_fulfill_v2`, byte

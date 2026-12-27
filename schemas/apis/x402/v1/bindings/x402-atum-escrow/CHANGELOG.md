@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escrow (signature domain version 6), which also binds the recipient and the amount the escrow
   stored at reserve. `computeReleaseHashV2` now throws `InvalidEscrowDomainError` for version 6 and
   above. This package signs no releases, so its payments are unchanged.
+- The same v5 and v2 IDLs carry more in their events, always after the existing fields: `mint` on `Deposited`, `Reserved`, `Released` and `Refunded`, `surplus_token_account` on `Released`, `settler` on `Fulfilled` and `StrictFulfilled`, and `predecessor_proxy` on the proxy's `ProtocolInitialized`. `create_delegate` emits the new `DelegateCreated` event, so it takes the two event accounts too. A decoder that ignores trailing bytes keeps working.
 
 ### Deprecated
 

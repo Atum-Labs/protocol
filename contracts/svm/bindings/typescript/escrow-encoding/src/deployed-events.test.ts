@@ -184,11 +184,11 @@ describe('coverage', () => {
   });
 });
 
-// The payload lengths each served program generation was observed emitting on mainnet. Pins the
-// committed IDLs to them: a pre-v4 snapshot "refreshed" from a current build, or a v4 IDL synced
+// The payload lengths each served program generation was observed emitting on mainnet, and those the
+// v5 escrow and v2 proxy emit. Pins the committed IDLs to them: a pre-v4 snapshot "refreshed" from a current build, or a v4 IDL synced
 // from a build that was never deployed, fails here. Also proves every committed event stays
 // fixed-size, which the deployed-events check depends on.
-describe('committed IDLs match the layouts observed on mainnet', () => {
+describe('committed IDLs match the pinned event layouts', () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const sizes = (path: string) =>
     Object.fromEntries(
@@ -199,8 +199,8 @@ describe('committed IDLs match the layouts observed on mainnet', () => {
     );
 
   it.each([
-    ['v4', './generated/escrow.json', { Deposited: 168, Released: 136, Reserved: 112 }],
-    ['v4', './generated/fulfillment_proxy.json', { StrictFulfilled: 128 }],
+    ['v5', './generated/escrow.json', { Deposited: 200, Released: 200, Reserved: 144 }],
+    ['v2 proxy', './generated/fulfillment_proxy.json', { Fulfilled: 136, StrictFulfilled: 160 }],
     ['v4', '../idl-history/v4/escrow.json', { Deposited: 168, Released: 136, Reserved: 112 }],
     ['v4 as served', '../idl-history/v4/fulfillment_proxy.json', { StrictFulfilled: 128 }],
     [

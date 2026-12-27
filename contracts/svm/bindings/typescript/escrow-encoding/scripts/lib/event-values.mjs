@@ -8,6 +8,7 @@
 // its own args and accounts (the client serialized those, not the program's emit!). What one
 // transaction cannot show is then pinned across the deposit's other events by crossCheck.
 
+import bs58 from 'bs58';
 import { emittedEvents, eventLayouts } from './deployed-events.mjs';
 import { decodeEvent, decodeInstruction } from './idl-decode.mjs';
 import { findProgramAddress } from './pda.mjs';
@@ -78,17 +79,13 @@ const derivesDeposit = (call, facts) => {
   return test;
 };
 
-/** A value expectation met by either of two values. */
-const either = (a, b) => {
-  const test = (v) => v === a || v === b;
-  test.describe = `${a} or ${b}`;
-  return test;
-};
-
 const moved = (call, from, to) =>
   call.transfers
     .filter((t) => t.source === call.accounts[from] && t.destination === call.accounts[to])
     .reduce((n, t) => n + t.amount, 0n);
+
+/** The value of an account the transfers show unused, as the escrow reports it. */
+const NO_ACCOUNT = bs58.encode(Buffer.alloc(32));
 
 /**
  * Per event: the instruction that emits it, and the value each field must have given that
@@ -96,10 +93,22 @@ const moved = (call, from, to) =>
  * here is not value-checked.
  */
 const RULES = {
+  DelegateCreated: {
+    instruction: 'create_delegate',
+    expect: (call) => ({
+      authority: call.accounts.authority,
+      delegate: call.accounts.escrow_delegate,
+      delegate_signer: call.args.delegate_signer,
+      mint: call.accounts.mint,
+      remaining_capacity: call.args.remaining_capacity,
+      max_transfer_size: call.args.max_transfer_size,
+      expiration: call.args.expiration,
+    }),
+  },
   Deposited: {
     instruction: 'deposit',
-    expect: (call) => ({
-      deposit_hash: call.args.deposit_hash,
+    expect: (call, facts) => ({
+      deposit_hash: derivesDeposit(call, facts),
       depositor: call.accounts.authority,
       reserver: call.args.reserver,
       releaser: call.args.releaser,
@@ -107,6 +116,7 @@ const RULES = {
       nonce: call.args.nonce,
       issued_at: call.args.issued_at,
       deadline: call.args.deadline,
+      mint: call.accounts.mint,
     }),
   },
   Reserved: {
@@ -120,49 +130,27 @@ const RULES = {
   },
   Released: {
     instruction: 'release',
-    expect: (call, facts) => {
-      const net = moved(call, 'escrow_ata', 'recipient_ata');
+    expect: (call, facts, emitted) => {
+      // Told apart by order, not by destination, since one wallet can hold two of the roles: release
+      // pays the recipient, then a nonzero fee, then a nonzero surplus.
+      const [paid, ...rest] = call.transfers.filter((t) => t.source === call.accounts.escrow_ata);
       const gross = facts.balanceBefore(call.accounts.escrow_ata);
-      const common = {
+      let [fee, surplus] = rest;
+      // A lone transfer to the treasury can be either, so the event's own surplus decides which.
+      const { treasury_ata } = call.accounts;
+      if (fee && !surplus && (fee.destination !== treasury_ata || emitted.surplus_amount !== 0n)) {
+        [fee, surplus] = [undefined, fee];
+      }
+      return {
         deposit_hash: derivesDeposit(call, facts),
         recipient: call.accounts.recipient,
         gross_amount: gross,
-        net_amount: net,
-      };
-      const toDepositor = moved(call, 'escrow_ata', 'depositor_ata');
-      // Release pays the fee to the treasury before the surplus, and sends the surplus there too
-      // when the depositor's token account refuses plain credits.
-      const toTreasury = call.transfers
-        .filter(
-          (t) =>
-            t.source === call.accounts.escrow_ata && t.destination === call.accounts.treasury_ata,
-        )
-        .map((t) => t.amount);
-      if (toDepositor === 0n && toTreasury.length === 2) {
-        const [fee, surplus] = toTreasury;
-        return {
-          ...common,
-          intended_amount: gross - surplus,
-          surplus_amount: surplus,
-          fee_amount: fee,
-        };
-      }
-      if (toDepositor === 0n && toTreasury.length === 1) {
-        // The one treasury transfer is the fee, or a surplus sent there by a release with no fee.
-        const [t] = toTreasury;
-        return {
-          ...common,
-          intended_amount: either(gross, gross - t),
-          surplus_amount: either(0n, t),
-          fee_amount: either(t, 0n),
-        };
-      }
-      const fee = toTreasury.reduce((n, a) => n + a, 0n);
-      return {
-        ...common,
-        intended_amount: gross - toDepositor,
-        surplus_amount: toDepositor,
-        fee_amount: fee,
+        intended_amount: gross - (surplus?.amount ?? 0n),
+        surplus_amount: surplus?.amount ?? 0n,
+        fee_amount: fee?.amount ?? 0n,
+        net_amount: paid?.amount ?? 0n,
+        mint: call.accounts.mint,
+        surplus_token_account: surplus?.destination ?? NO_ACCOUNT,
       };
     },
   },
@@ -172,6 +160,7 @@ const RULES = {
       deposit_hash: derivesDeposit(call, facts),
       depositor: call.accounts.depositor,
       amount: moved(call, 'escrow_ata', 'depositor_ata'),
+      mint: call.accounts.mint,
     }),
   },
   Fulfilled: {
@@ -181,6 +170,7 @@ const RULES = {
       to: call.accounts.to,
       token: call.accounts.mint,
       amount: moved(call, 'from_ata', 'to_ata'),
+      settler: call.accounts.settler,
     }),
   },
   StrictFulfilled: {
@@ -199,6 +189,7 @@ const RULES = {
       // Pre-v4 only: payment_id where v4 has quote_hash, and the settler as `from`.
       payment_id: call.args.payment_id,
       from: call.accounts.settler,
+      settler: call.accounts.settler,
     }),
   },
 };
@@ -232,7 +223,7 @@ export function checkValues(idl, programId, tx) {
     }
     const results = {};
     const mismatches = [];
-    for (const [field, want] of Object.entries(rule.expect(call, facts))) {
+    for (const [field, want] of Object.entries(rule.expect(call, facts, event.fields))) {
       // An older IDL may lack the field, or the arg it is checked against: nothing to compare.
       if (!(field in event.fields) || want === undefined) continue;
       const ok =
@@ -255,7 +246,7 @@ const ceilDiv = (a, b) => (a + b - 1n) / b;
  * the fee the treasury received on release is the fee reserve emitted, which is the deposit-time
  * fee rescaled to the charge (rescale_reserved_fee: ceil(fee * source_amount / amount)); before v4,
  * reserve emitted no fee and release paid the deposit-time fee unchanged. And
- * release and refund emit the quote_hash reserve was given. Only a value already checked is used as
+ * release and refund emit the quote_hash reserve was given, and reserve emits the deposit's mint. Only a value already checked is used as
  * the reference. A deposit whose other events fell outside the scan leaves these fields unchecked.
  */
 export function crossCheck(checked) {
@@ -303,6 +294,8 @@ export function crossCheck(checked) {
       }
     }
     const d = deposited.get(hash);
+    const withMint = [d, release, refunded.get(hash)].find((c) => verified(c, 'mint'));
+    if (withMint) compare(r, 'mint', r.fields.mint === withMint.fields.mint, withMint.fields.mint);
     if (verified(d, 'amount') && verified(r, 'fee_amount', 'source_amount')) {
       const rescaled = ceilDiv(d.fields.fee_amount * r.fields.source_amount, d.fields.amount);
       compare(
