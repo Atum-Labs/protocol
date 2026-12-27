@@ -537,7 +537,7 @@ const SESSION_HOLDER = /^did:pkh:eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$/;
 export function buildAllowSessionPresentationTypedDataPolicy(args: {
   /** The authorization service's expected domain for the environment, e.g. `did:web:auth.example`. */
   readonly expectedDomain: string;
-  /** The holder DIDs the key may sign in as: an EOA's own DID, or a contract wallet it signs for. */
+  /** The holder DIDs the key may sign in as: the key's own `did:pkh:eip155` DID. */
   readonly holders: readonly string[];
 }): PolicyDefinition {
   const { expectedDomain } = args;

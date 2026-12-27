@@ -564,9 +564,9 @@ only live copy of that policy, and never run two applies against one sub-org at 
   "1", verifyingContract: 0x98cb538818a5cc04c5a14b66d3deb9d768221eda}`, the last 20 bytes of
   `keccak256("atum.session.v1")`, no code, no chainId). It binds the struct, the domain, the
   environment (`message.domain`, the authorization service's expected domain) and the holder
-  (`message.holder`, one of `holders`). A holder is the wallet's own `did:pkh:eip155` DID or a
-  contract wallet (EIP-1271) whose signing key this is; list it exactly as the credentials'
-  subject names it, since the policy compares the string. The challenge and the proof hashes are
+  (`message.holder`, one of `holders`). A holder is the wallet's own `did:pkh:eip155` DID, since
+  the verifier binds the signer to the holder; list it exactly as the credentials' subject names
+  it, since the policy compares the string. The challenge and the proof hashes are
   not bound. `domain.version` and the message selectors are not live-verified: the session rows of
   Step 4 must pass before the key is handed over.
 
