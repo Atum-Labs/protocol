@@ -93,7 +93,7 @@ const catalogJSON = `{
     },
     "NO_SETTLER_FOR_VERIFIER": {
       "public_code": "NO_SETTLER_FOR_VERIFIER",
-      "public_message": "The settlement providers that could serve this request do not accept the fulfillment_verifier it names. Change the verifier, not the source and destination pair: use the value served by /v1/defaults. This request_id is spent, so a new attempt needs a new one.",
+      "public_message": "The settlement providers that could serve this request do not accept the fulfillment_verifier it names. Change the verifier, not the source and destination pair, for example to the one /v1/defaults serves for the source chain. If the request already names that one, contact support. This request_id is spent, so a new attempt needs a new one.",
       "http_status": 422,
       "docs_slug": "no-settler-for-verifier",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",

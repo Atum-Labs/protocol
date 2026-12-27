@@ -159,7 +159,12 @@ func TestNoSettlerForVerifierSendsTheCallerToTheVerifier(t *testing.T) {
 	if !ok {
 		t.Fatal("NO_SETTLER_FOR_VERIFIER: no such catalog entry")
 	}
-	for _, want := range []string{"fulfillment_verifier", "Change the verifier, not the source and destination pair"} {
+	for _, want := range []string{
+		"fulfillment_verifier",
+		"Change the verifier, not the source and destination pair",
+		"/v1/defaults serves for the source chain",
+		"If the request already names that one, contact support",
+	} {
 		if !strings.Contains(verifier.PublicMessage, want) {
 			t.Errorf("NO_SETTLER_FOR_VERIFIER: public_message lacks %q.\n   %s", want, verifier.PublicMessage)
 		}
