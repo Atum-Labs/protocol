@@ -138,6 +138,24 @@ describe("session presentation, typed form", () => {
     ).rejects.toThrow();
   });
 
+  // The holder is always the key that signed. A presentation correctly signed in the session form,
+  // naming another account as its holder, is refused at the verifier with the form accepted, as it is
+  // with any option a JavaScript caller may still pass for a contract holder.
+  it("refuses a well-formed session presentation that names another holder than its signer", async () => {
+    const own = await signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, signOptions(EOA_HOLDER));
+    await expect(verifyVP(own as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER))).resolves.toBeDefined();
+
+    const OTHER_HOLDER = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa";
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(OTHER_HOLDER), wallet, signOptions(OTHER_HOLDER));
+    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(OTHER_HOLDER))).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
+    const obsolete = { contractHolderSignature: () => true } as unknown as Partial<VerifyVPOptions>;
+    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(OTHER_HOLDER, obsolete))).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
+  });
+
   it("reports the raw form", async () => {
     const res = await verifyVP((await rawSigned(EOA_HOLDER)) as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER));
     expect(res.proofForm).toBe("raw");
