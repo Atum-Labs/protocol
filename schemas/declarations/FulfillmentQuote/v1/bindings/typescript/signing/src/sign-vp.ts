@@ -39,14 +39,22 @@
 
 import { SigningKey, getBytes } from "ethers";
 import {
+  checkCanonicalizable,
+  EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
+  ETHEREUM_EIP712_SIGNATURE_2021,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedData,
-  sessionPresentationTypedData,
+  SESSION_PRESENTATION_EIP712_DOMAIN,
+  SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
+  signEip712Proof,
   signTypedProof,
+  type Eip712Types,
   type TypedDataSigner,
 } from "@atum-labs/ld-data-integrity";
+import { FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL, W3C_VC_V1_CONTEXT_URL } from "./canonicalize.js";
 import type { HashResult } from "./hash.js";
 import { prepareVPHashes, type VPProofOptions } from "./prepare-vp.js";
+import { SESSION_VERIFICATION_METHOD_FRAGMENT } from "./verify-vp.js";
 import type {
   FulfillmentQuoteEnvelope,
   VerifiableCredential,
@@ -68,6 +76,33 @@ export interface SignedFulfillmentQuoteEnvelope
   type: string[];
   verifiableCredential: VerifiableCredential[];
   proof: VPDataIntegrityProofWithJws;
+}
+
+/**
+ * A session presentation signed as an EthereumEip712Signature2021 proof: the presentation itself is
+ * the EIP-712 message, and the proof carries the signature as proofValue and the domain, types and
+ * primary type as eip712.
+ */
+export interface SignedEip712SessionPresentation {
+  "@context": string[];
+  type: string[];
+  holder: string;
+  verifiableCredential: VerifiableCredential[];
+  proof: {
+    type: typeof ETHEREUM_EIP712_SIGNATURE_2021;
+    created: string;
+    verificationMethod: string;
+    proofPurpose: "authentication";
+    challenge: string;
+    domain: string;
+    /** 0x and 130 lowercase hex digits: r || s || v, v 27 or 28. */
+    proofValue: string;
+    eip712: {
+      domain: { name: string; version: string; verifyingContract: string };
+      types: Eip712Types;
+      primaryType: typeof SESSION_PRESENTATION_EIP712_PRIMARY_TYPE;
+    };
+  };
 }
 
 export interface SignVPOptions {
@@ -213,23 +248,33 @@ export async function signVPWithTypedDataSigner(
 
 /**
  * Signs a session presentation, the undeclared VerifiablePresentation an authorization service
- * exchanges for a session token, in the typed form a key behind a typed-data policy signs: the
- * signer is asked for an EIP-712 signature over AtumSessionPresentation{domain, challenge, holder,
- * proofHash, docHash} (`sessionPresentationTypedData`), domain, challenge and holder being
- * options.domain, options.challenge and options.holder. proofHash and docHash are the two hashes
- * whose keccak256(proofHash || docHash) the raw form signs, so it binds exactly what the raw form
- * binds. The proof options and the wire shape are the raw form's. verifyVP accepts it under
- * `acceptSessionPresentationTypedProof`.
+ * exchanges for a session token, in the typed form a key behind a typed-data policy signs: an
+ * EthereumEip712Signature2021 proof. The presentation itself is the EIP-712 message, under the
+ * "Atum Session" domain at version 2 and the VerifiablePresentation primary type, so a wallet or a
+ * policy engine reads the holder, the proof's domain and challenge, and the credentials themselves.
+ * The signer is asked for eth_signTypedData_v4 over the types generated from the presentation; the
+ * proof carries its answer as proofValue and the domain, types and primary type as eip712. The
+ * presentation's @context is exactly the W3C credentials, FulfillmentQuoteEnvelope and suite
+ * contexts, so `options.envelopeContextUrl` must be unset or FulfillmentQuoteEnvelope's. verifyVP
+ * accepts it under `acceptSessionPresentationTypedProof`.
  *
- * The signer must be the holder's key: verifyVP binds the recovered signer to the holder. A session
- * presentation declares no type, so `options.declarationType` must be unset.
- * Mirrors the Go half's SignSessionPresentationTyped.
+ * The signer must be the holder's key: verifyVP binds the recovered signer to the holder, and
+ * `options.verificationMethod` must be `options.holder` followed by `#blockchainAccountId`. Its answer
+ * must recover its own address. Every credential must have the same shape, since an EIP-712 array
+ * holds one struct type: a set mixing shapes is refused before the signer is asked
+ * (`Eip712ProofError`, code `untypable`). In practice the presentation carries the Known to Atum
+ * credential alone. A presentation the canonicalization admission check refuses (an `@id` or other
+ * JSON-LD keyword as a member, a blank-node label, nesting past the depth budget) is refused too,
+ * before the signer is asked (`AdmissionError`), since verifyVP refuses it. A session presentation declares no type, so
+ * `options.declarationType` must be unset, and `options.extraEnvelopeContexts` is not read: no
+ * JSON-LD processing is involved in this signature. Mirrors the Go half's
+ * SignSessionPresentationTyped, byte for byte.
  */
 export async function signSessionPresentationWithTypedDataSigner(
   verifiableCredentials: VerifiableCredential[],
   signer: TypedDataSigner,
   options: SignVPOptions
-): Promise<SignedFulfillmentQuoteEnvelope> {
+): Promise<SignedEip712SessionPresentation> {
   if (!signer || typeof signer.signTypedData !== "function" || typeof signer.getAddress !== "function") {
     throw new Error("signSessionPresentationWithTypedDataSigner: signer must implement getAddress and signTypedData");
   }
@@ -238,13 +283,53 @@ export async function signSessionPresentationWithTypedDataSigner(
       `signSessionPresentationWithTypedDataSigner: a session presentation declares no type; declarationType is ${JSON.stringify(options.declarationType)}`
     );
   }
-  return signVPWith(verifiableCredentials, options, async (hashes) => {
-    const { signature } = await signTypedProof(
-      signer,
-      sessionPresentationTypedData(options.domain, options.challenge, options.holder, hashes.proofHash, hashes.docHash)
+  // A copy, because the signature may take a while: a credential edited before it comes back would
+  // no longer be the one it covers. Copied as JSON, as prepareVP copies it.
+  const credentials = JSON.parse(JSON.stringify(verifiableCredentials)) as VerifiableCredential[];
+  if (credentials.length === 0) {
+    throw new Error("signVP: verifiableCredentials must contain at least one credential");
+  }
+  for (const field of ["holder", "verificationMethod", "challenge", "domain"] as const) {
+    if (!options[field]) throw new Error(`SignVPOptions.${field} is required`);
+  }
+  // verifyVP requires the holder's own verification method, exactly.
+  const wantVerificationMethod = `${options.holder}${SESSION_VERIFICATION_METHOD_FRAGMENT}`;
+  if (options.verificationMethod !== wantVerificationMethod) {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation's verificationMethod is the holder's ${JSON.stringify(wantVerificationMethod)}; verificationMethod is ${JSON.stringify(options.verificationMethod)}`
     );
-    return signature;
-  });
+  }
+  // A session presentation's @context is fixed (verifyVP refuses any other), so the only envelope
+  // context it takes is FulfillmentQuoteEnvelope's.
+  if (options.envelopeContextUrl !== undefined && options.envelopeContextUrl !== FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL) {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation's envelope context is ${FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL}; envelopeContextUrl is ${JSON.stringify(options.envelopeContextUrl)}`
+    );
+  }
+  const body = {
+    "@context": [W3C_VC_V1_CONTEXT_URL, FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL, EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL],
+    type: ["VerifiablePresentation"],
+    holder: options.holder,
+    verifiableCredential: credentials,
+  };
+  // verifyVP runs the canonicalization admission check on the presentation without its proof, which
+  // is exactly body: refuse here what it would refuse, before the signer is asked.
+  checkCanonicalizable(body);
+  const signed = await signEip712Proof(
+    body as unknown as Record<string, unknown>,
+    {
+      type: ETHEREUM_EIP712_SIGNATURE_2021,
+      created: options.created ?? new Date().toISOString(),
+      verificationMethod: options.verificationMethod,
+      proofPurpose: "authentication",
+      challenge: options.challenge,
+      domain: options.domain,
+    },
+    SESSION_PRESENTATION_EIP712_DOMAIN,
+    SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
+    signer
+  );
+  return signed as unknown as SignedEip712SessionPresentation;
 }
 
 // signVPWith is the core every form shares: it prepares the envelope, and `signature` returns the

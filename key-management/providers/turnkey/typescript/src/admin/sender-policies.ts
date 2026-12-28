@@ -40,6 +40,7 @@ import { createHash } from 'node:crypto';
 
 import {
   EIP712_RAW_PAYLOAD_CONDITION,
+  buildAllowSessionPresentationEip712Policy,
   buildAllowSessionPresentationTypedDataPolicy,
   buildAllowSignRawPayloadPolicy,
   buildAllowStellarRawPayloadPolicy,
@@ -310,14 +311,27 @@ export interface SenderExtras {
   /** Per-Tron-chain fee_limit cap (SUN). */
   readonly tronCaps?: Readonly<Record<string, { readonly maxFeeLimitSun?: string }>>;
   /**
-   * OPTIONAL: let the wallet's key sign in to the authorization service, with the typed session
-   * presentation, as the listed holders in the environment whose expected domain is given. A holder
-   * is the wallet's own `did:pkh:eip155` DID. See `buildAllowSessionPresentationTypedDataPolicy`.
-   * Absent, nothing new is emitted.
+   * DEPRECATED, OPTIONAL: the version 1 typed session presentation, which verifiers built from this
+   * repository no longer accept. See `buildAllowSessionPresentationTypedDataPolicy`. Keep it only
+   * while the key's signer moves to the EthereumEip712Signature2021 form
+   * (`sessionPresentationEip712`), then remove it. Absent, nothing is emitted.
    */
   readonly sessionPresentation?: {
     readonly expectedDomain: string;
     readonly holders: readonly string[];
+  };
+  /**
+   * OPTIONAL: let the wallet's key sign in to the authorization service, with the typed session
+   * presentation (an EthereumEip712Signature2021 proof), as the listed holders in the environment
+   * whose expected domain is given. A holder is the wallet's own `did:pkh:eip155` DID, on one chain
+   * or several. `pin` is `full` by default; `fallback` pins the top level only and is for a sub-org
+   * where the nested selectors do not evaluate. See
+   * `buildAllowSessionPresentationEip712Policy`. Absent, nothing is emitted.
+   */
+  readonly sessionPresentationEip712?: {
+    readonly expectedDomain: string;
+    readonly holders: readonly string[];
+    readonly pin?: 'full' | 'fallback';
   };
 }
 
@@ -544,6 +558,9 @@ export function buildSenderPolicies(
 
   if (extras.sessionPresentation !== undefined) {
     policies.push(buildAllowSessionPresentationTypedDataPolicy(extras.sessionPresentation));
+  }
+  if (extras.sessionPresentationEip712 !== undefined) {
+    policies.push(buildAllowSessionPresentationEip712Policy(extras.sessionPresentationEip712));
   }
 
   // Every raw-signing mode the sender does not use. Denies are evaluated ahead of allows, so

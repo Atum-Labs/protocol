@@ -524,26 +524,27 @@ const SESSION_HOLDER = /^did:pkh:eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$/;
  * The one account the session holders name, lowercase. Each holder must be a
  * `did:pkh:eip155:<chain>:0x<address>` DID, and all of them must name the same account, in any case
  * and on any chain: the verifier binds the signer to the holder, so a key signs in only as its own
- * account, and a key has one. Throws otherwise.
+ * account, and a key has one. Throws otherwise. `key` names the config block in the messages.
  */
-export function sessionHolderAccount(holders: readonly string[]): string {
+export function sessionHolderAccount(
+  holders: readonly string[],
+  key = 'sessionPresentation',
+): string {
   if (!Array.isArray(holders) || holders.length === 0) {
-    throw new Error(
-      'sessionPresentation.holders is empty: list the holder DIDs the key signs in as.',
-    );
+    throw new Error(`${key}.holders is empty: list the holder DIDs the key signs in as.`);
   }
   const accounts = new Set<string>();
   for (const h of holders) {
     if (typeof h !== 'string' || !SESSION_HOLDER.test(h)) {
       throw new Error(
-        `sessionPresentation.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
+        `${key}.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
       );
     }
     accounts.add(h.slice(h.lastIndexOf(':') + 1).toLowerCase());
   }
   if (accounts.size !== 1) {
     throw new Error(
-      `sessionPresentation.holders name more than one account (${[...accounts].sort().join(', ')}): ` +
+      `${key}.holders name more than one account (${[...accounts].sort().join(', ')}): ` +
         "a session holder is the signing key's own account, and a key has one.",
     );
   }
@@ -553,25 +554,34 @@ export function sessionHolderAccount(holders: readonly string[]): string {
 /**
  * Throws unless every session holder is `signerAddress`'s own account, compared case-insensitively.
  * The verifier binds the signer to the holder, so a sign-in as any other holder is refused, and a
- * policy probe that signs as it would certify a sign-in that can never succeed.
+ * policy probe that signs as it would certify a sign-in that can never succeed. `key` names the
+ * config block in the messages.
  */
 export function assertSessionHoldersAreSigner(
   holders: readonly string[],
   signerAddress: string,
+  key = 'sessionPresentation',
 ): void {
-  const account = sessionHolderAccount(holders);
+  const account = sessionHolderAccount(holders, key);
   if (typeof signerAddress !== 'string' || account !== signerAddress.toLowerCase()) {
     throw new Error(
-      `sessionPresentation.holders name ${account}, but the key signs with ${String(signerAddress)}: ` +
+      `${key}.holders name ${account}, but the key signs with ${String(signerAddress)}: ` +
         "the verifier binds the signer to the holder, so list the key's own did:pkh:eip155 DID.",
     );
   }
 }
 
 /**
- * Allow a key to sign in to the authorization service for the listed holders in one environment:
- * the typed form of the session presentation (`AtumSessionPresentation` under the chainless
- * "Atum Session" domain). It pins the struct, the domain, the environment the presentation is for
+ * Allow a key to sign in to the authorization service for the listed holders in one environment
+ * with the VERSION 1 typed form of the session presentation (`AtumSessionPresentation` under the
+ * chainless "Atum Session" domain at version 1).
+ *
+ * @deprecated Verifiers built from this repository no longer accept the version 1 typed form: a
+ * session presentation's typed form is an EthereumEip712Signature2021 proof, which
+ * {@link buildAllowSessionPresentationEip712Policy} allows. Kept only so a key can hold both
+ * allows while its signer moves to the new form; remove it once the key signs the new form. It is
+ * removed in the next major version.
+ * It pins the struct, the domain, the environment the presentation is for
  * (`message.domain`, the authorization service's expected domain) and the holder it presents as
  * (`message.holder`, a `did:pkh:eip155` DID). The holder is compared exactly as written, so list it
  * exactly as the credentials' subject names it.
@@ -619,6 +629,102 @@ export function buildAllowSessionPresentationTypedDataPolicy(args: {
     notes:
       `Session sign-in at ${expectedDomain} as ${holders.length === 1 ? 'one holder' : `${holders.length} holders`}: ` +
       'the typed session presentation only. The challenge and proof hashes are not bound.',
+  };
+}
+
+/**
+ * The session presentation's EIP-712 domain version as an EthereumEip712Signature2021 proof. The
+ * version 1 typed form used "1", so a version 1 signature never matches the version 2 domain.
+ */
+export const SESSION_PRESENTATION_EIP712_DOMAIN_VERSION = '2';
+/** The session presentation's primary type as an EthereumEip712Signature2021 proof. */
+export const SESSION_PRESENTATION_EIP712_PRIMARY_TYPE = 'VerifiablePresentation';
+
+/**
+ * Allow a key to sign in to the authorization service for the listed holders in one environment
+ * with the session presentation's typed form: an EthereumEip712Signature2021 proof. The
+ * presentation itself is the typed message, under the chainless "Atum Session" domain at version 2
+ * (the same codeless sentinel verifying contract as version 1), primary type
+ * `VerifiablePresentation`. The profile is
+ * schemas/declarations/common/ld-data-integrity/eip712-signature-2021.md.
+ *
+ * The message is read through `eth.eip_712.typed_message`, which Turnkey documents for nested
+ * structs and arrays (`['outer']['inner']`, `[0]`, `.all()`, `.count()`); the older
+ * `eth.eip_712.message` is not used.
+ *
+ * - `pin: 'full'` (the default) binds the domain (verifying contract, name, version), the primary
+ *   type, the holder (`typed_message['holder']`, one of `holders`) and, from the nested proof
+ *   options, the environment (`['proof']['domain']`, the authorization service's expected domain),
+ *   the proof purpose (`authentication`) and the proof type.
+ * - `pin: 'fallback'` binds the top level only: the domain, the primary type and the holder. The
+ *   environment is then pinned by the authorization service's expected-domain check alone, which
+ *   refuses a presentation whose signed `proof.domain` is another environment's. Choose it
+ *   explicitly, and only where `turnkey:test-policies` shows the nested selectors do not evaluate.
+ *
+ * The challenge is not bound: a credential holder of this key can sign in for a listed holder at
+ * any time, which is the session's purpose, and nothing else. Every condition sits in this ALLOW,
+ * so a selector that does not evaluate, including a field a narrowed type set leaves undeclared,
+ * makes Turnkey skip the policy, which denies the sign-in rather than admitting more. A holder is
+ * compared exactly as written, so list it exactly as the credentials' subject names it. The
+ * message selectors are not live-verified until the `sessionPresentationEip712` rows of
+ * `turnkey:test-policies` pass against the sub-org (PROVISIONING.md, Step 4).
+ */
+export function buildAllowSessionPresentationEip712Policy(args: {
+  /** The authorization service's expected domain for the environment, e.g. `did:web:auth.example`. */
+  readonly expectedDomain: string;
+  /**
+   * The holder DIDs the key may sign in as: the key's own `did:pkh:eip155` DID, on one chain or
+   * several. Holders that name more than one account are refused (`sessionHolderAccount`).
+   */
+  readonly holders: readonly string[];
+  readonly pin?: 'full' | 'fallback';
+}): PolicyDefinition {
+  const key = 'sessionPresentationEip712';
+  const { expectedDomain } = args;
+  const pin = args.pin ?? 'full';
+  if (pin !== 'full' && pin !== 'fallback') {
+    throw new Error(`${key}.pin ${JSON.stringify(pin)} must be 'full' or 'fallback'.`);
+  }
+  if (
+    typeof expectedDomain !== 'string' ||
+    !/^[!-~]+$/.test(expectedDomain) ||
+    /['\\]/.test(expectedDomain)
+  ) {
+    throw new Error(
+      `${key}.expectedDomain ${JSON.stringify(expectedDomain)} must be the ` +
+        `authorization service's expected domain: printable, no spaces, quotes or backslashes.`,
+    );
+  }
+  sessionHolderAccount(args.holders, key);
+  const holders = [...new Set(args.holders)].sort();
+  const m = 'eth.eip_712.typed_message';
+  const conditions = [
+    EIP712_RAW_PAYLOAD_CONDITION,
+    `eth.eip_712.domain.verifying_contract == '${SESSION_PRESENTATION_VERIFYING_CONTRACT}'`,
+    `eth.eip_712.domain.name == 'Atum Session'`,
+    `eth.eip_712.domain.version == '${SESSION_PRESENTATION_EIP712_DOMAIN_VERSION}'`,
+    `eth.eip_712.primary_type == '${SESSION_PRESENTATION_EIP712_PRIMARY_TYPE}'`,
+    `${m}['holder'] in [${holders.map((h) => `'${h}'`).join(', ')}]`,
+  ];
+  if (pin === 'full') {
+    conditions.push(
+      `${m}['proof']['domain'] == '${expectedDomain}'`,
+      `${m}['proof']['proofPurpose'] == 'authentication'`,
+      `${m}['proof']['type'] == 'EthereumEip712Signature2021'`,
+    );
+  }
+  const who = holders.length === 1 ? 'one holder' : `${holders.length} holders`;
+  return {
+    policyName: 'allowSessionPresentationEip712',
+    effect: 'EFFECT_ALLOW',
+    condition: conditions.join(' && '),
+    notes:
+      pin === 'full'
+        ? `Session sign-in at ${expectedDomain} as ${who}: the EthereumEip712Signature2021 session ` +
+          'presentation only. The challenge is not bound.'
+        : `Session sign-in as ${who}: the EthereumEip712Signature2021 session presentation only. ` +
+          `The environment is NOT pinned here; the authorization service's expected-domain check ` +
+          `pins it (intended: ${expectedDomain}). The challenge is not bound.`,
   };
 }
 

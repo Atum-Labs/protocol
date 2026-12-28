@@ -467,25 +467,35 @@ func TestConformance_VerifyTSSignedTypedPREVPSecp256k1(t *testing.T) {
 	}
 }
 
-// TestConformance_VerifyTSSignedTypedSessionVP — Go ⇐ TS leg for the typed session presentation:
-// the TS signer took an EIP-712 signature over AtumSessionPresentation{domain, challenge, holder,
-// proofHash, docHash} from ethers' Wallet.signTypedData. A verifier that accepts that form
-// recovers Hardhat #0; one that doesn't refuses it.
-func TestConformance_VerifyTSSignedTypedSessionVP(t *testing.T) {
-	signed := readFixture(t, "secp256k1-typed-ts-session-vp.json")
+// TestConformance_VerifyTSSignedEip712SessionVP: Go ⇐ TS leg for the typed session presentation:
+// the TS signer signed the presentation as an EthereumEip712Signature2021 proof through ethers'
+// Wallet.signTypedData. A verifier that accepts the typed form recovers Hardhat #0; one that
+// doesn't refuses its proof type.
+func TestConformance_VerifyTSSignedEip712SessionVP(t *testing.T) {
+	signed := readFixture(t, "eip712-ts-session-vp.json")
 	const holder = "did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
 	opts := vpHappyOpts(t, holder)
 	opts.AcceptSessionPresentationTypedProof = true
 	res, err := VerifyVP(signed, opts)
 	if err != nil {
-		t.Fatalf("VerifyVP(secp256k1-typed-ts-session-vp): %v", err)
+		t.Fatalf("VerifyVP(eip712-ts-session-vp): %v", err)
 	}
 	if !strings.EqualFold(res.SignerAddress.Hex(), "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266") ||
-		res.ProofForm != ProofFormSessionTyped {
-		t.Fatalf("signer %s form %q; want Hardhat #0, session_typed", res.SignerAddress.Hex(), res.ProofForm)
+		res.ProofForm != ProofFormSessionTyped || res.Cryptosuite != ProofTypeEthereumEip712Signature2021 {
+		t.Fatalf("signer %s form %q cryptosuite %q; want Hardhat #0, session_typed, %s",
+			res.SignerAddress.Hex(), res.ProofForm, res.Cryptosuite, ProofTypeEthereumEip712Signature2021)
 	}
-	if _, err := VerifyVP(signed, vpHappyOpts(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("VerifyVP without the session form = %v, want ErrVPSignerHolderMismatch", err)
+	if _, err := VerifyVP(signed, vpHappyOpts(t, holder)); !errors.Is(err, ErrUnsupportedProofType) {
+		t.Fatalf("VerifyVP without the session form = %v, want ErrUnsupportedProofType", err)
+	}
+}
+
+// TestConformance_Eip712SessionVPFixturesAreByteIdentical: the EIP-712 digest is the same in both
+// languages and the ECDSA nonce is RFC 6979's in both, so the typed session fixture the Go
+// generator writes is byte for byte the one the TypeScript generator writes.
+func TestConformance_Eip712SessionVPFixturesAreByteIdentical(t *testing.T) {
+	if g, ts := readFixture(t, "eip712-go-session-vp.json"), readFixture(t, "eip712-ts-session-vp.json"); !bytes.Equal(g, ts) {
+		t.Errorf("eip712-go-session-vp.json and eip712-ts-session-vp.json differ")
 	}
 }
 

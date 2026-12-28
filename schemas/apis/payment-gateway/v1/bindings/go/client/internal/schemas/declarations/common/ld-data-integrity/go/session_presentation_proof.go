@@ -10,6 +10,12 @@ import (
 // The session EIP-712 domain, for the presentation a holder signs to sign in: the
 // VerifiablePresentation an authorization service exchanges for a session token.
 //
+// Deprecated: this is the version 1 typed form. A session presentation's typed form is now an
+// EthereumEip712Signature2021 proof under the same domain at version 2 (package eip712, with
+// SessionDomain and SessionPrimaryType), and no verifier in this module accepts the version 1 form
+// any more. The name and verifying contract below are shared with version 2 and are not
+// deprecated; everything else in this file is, and is removed in the next major version.
+//
 // An EcdsaSecp256k1RecoverySignature2020 proof signs keccak256(proofHash || docHash), a raw
 // 32-byte digest. A key behind a policy engine that can read typed data but not a raw digest (a
 // custodial or MPC wallet, a browser wallet) signs the typed form instead: the same proof, whose
@@ -29,10 +35,17 @@ import (
 // keccak256("atum.session.v1").
 const (
 	SessionPresentationDomainName        = "Atum Session"
-	SessionPresentationDomainVersion     = "1"
 	SessionPresentationVerifyingContract = "0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA"
 
-	// SessionPresentationPrimaryType is the session presentation's typed struct.
+	// SessionPresentationDomainVersion is the version 1 typed form's domain version.
+	//
+	// Deprecated: the typed form is an EthereumEip712Signature2021 proof at version 2
+	// (eip712.SessionDomainVersion).
+	SessionPresentationDomainVersion = "1"
+
+	// SessionPresentationPrimaryType is the version 1 typed form's struct.
+	//
+	// Deprecated: the typed form's primary type is eip712.SessionPrimaryType.
 	SessionPresentationPrimaryType = "AtumSessionPresentation"
 )
 
@@ -48,7 +61,10 @@ var (
 	)
 )
 
-// SessionPresentationDomainSeparator returns the EIP-712 domain separator of the session domain.
+// SessionPresentationDomainSeparator returns the EIP-712 domain separator of the version 1 session
+// domain.
+//
+// Deprecated: use eip712.DomainSeparator(eip712.SessionDomain).
 func SessionPresentationDomainSeparator() []byte {
 	return common.CopyBytes(sessionPresentationDomainSeparator)
 }
@@ -58,6 +74,9 @@ func SessionPresentationDomainSeparator() []byte {
 // sign in with the typed form. domain is the proof's domain, challenge its challenge (the nonce the
 // presentation answers) and holder the presentation's holder DID, each exactly as the presentation
 // carries it.
+//
+// Deprecated: no verifier in this module accepts the version 1 typed form. A session presentation's
+// typed form is an EthereumEip712Signature2021 proof (package eip712).
 func SessionPresentationTypedDigest(domain, challenge, holder string, proofHash, docHash [32]byte) [32]byte {
 	structHash := crypto.Keccak256(
 		sessionPresentationTypeHash,
@@ -74,6 +93,10 @@ func SessionPresentationTypedDigest(domain, challenge, holder string, proofHash,
 
 // SessionPresentationTypedProofDigest returns the session typed form as a TypedProofDigest, bound to
 // one presentation's domain, challenge and holder, for RecoverSecp256k1ProofSignerFrom.
+//
+// Deprecated: no verifier in this module tries the version 1 typed form any more, and nothing may
+// try it by trial recovery. A session presentation's typed form is an EthereumEip712Signature2021
+// proof (package eip712), selected by its proof type.
 func SessionPresentationTypedProofDigest(domain, challenge, holder string) TypedProofDigest {
 	return func(proofHash, docHash []byte) ([]byte, error) {
 		ph, dh, err := hashPair(SessionPresentationPrimaryType, proofHash, docHash)

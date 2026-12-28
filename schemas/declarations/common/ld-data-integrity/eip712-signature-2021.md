@@ -1,0 +1,297 @@
+# EthereumEip712Signature2021: the Atum profile
+
+This note is normative for every signer and verifier in this repository that produces or checks an
+`EthereumEip712Signature2021` proof. Today that is one document: the **session presentation**, the
+VerifiablePresentation a holder exchanges for a session token at the authorization service. The
+code that implements it is:
+
+- Go: `schemas/declarations/common/ld-data-integrity/go/eip712` (go-ethereum `signer/core/apitypes`);
+- TypeScript: `schemas/declarations/common/ld-data-integrity/typescript/src/eip712-signature-2021.ts`
+  (ethers `TypedDataEncoder`);
+- the session presentation signers and verifiers built on them: Go `SignSessionPresentationTyped` and
+  `VerifyVP`, TypeScript `signSessionPresentationWithTypedDataSigner` and `verifyVP`, in
+  `schemas/declarations/FulfillmentQuote/v1/bindings/{go,typescript}/signing`.
+
+The proof signs the JSON document itself as EIP-712 typed data. A wallet or a policy engine reads
+the document's real fields (the holder, the environment, the challenge, the credentials) instead of
+an opaque digest, so a page that asks for the signature cannot pass off a different document behind
+two hashes.
+
+The key words MUST, MUST NOT and SHOULD are used as in RFC 2119.
+
+## 1. Pinned revision
+
+W3C CCG, "Ethereum EIP712 Signature 2021", CG-DRAFT:
+
+- source: <https://github.com/w3c-ccg/ethereum-eip712-signature-2021-spec/blob/35c7c6574ce5f75f469f2c5f212f16121fcad530/index.html>;
+- commit `35c7c6574ce5f75f469f2c5f212f16121fcad530` (2022-11-08), the head of the repository's
+  `main`; `index.html` at that commit has sha256
+  `b6ee4fb90f8bf0c3a4d476160addac0498f7843b59ecf75ecc45afff6089bcb8`;
+- suite context: `https://w3id.org/security/suites/eip712sig-2021/v1`, which is
+  `contexts/v1/index.json` at that commit, sha256
+  `c00366a334cbc2bacbdec3f18d51306af6c0f6a24c34bc6b66b2705544077ae0`.
+
+The draft calls itself experimental. This profile follows it wherever it defines an answer and
+pins a rule wherever it is silent or contradicts itself (section 5). Where this note and the draft
+differ, this note governs what Atum's verifiers accept.
+
+## 2. Proof shape
+
+| Member | Value |
+|---|---|
+| `type` | `"EthereumEip712Signature2021"` |
+| `created` | an ISO 8601 date-time string |
+| `verificationMethod` | a DID URL of the holder: the holder's DID followed by `#` and a fragment, `#blockchainAccountId` for a `did:pkh` account |
+| `proofPurpose` | `"authentication"` for a presentation |
+| `challenge`, `domain` | the nonce the presentation answers, and the verifier's expected domain (the environment) |
+| `proofValue` | `0x` and 130 lowercase hex digits: the 65-byte `r ‖ s ‖ v` that `eth_signTypedData_v4` returns, `s` low and `v` 27 or 28 |
+| `eip712` | exactly `{ domain, types, primaryType }` |
+
+No other member is allowed: not `jws`, not `canonicalizationHash`, not the older `eip712Domain`
+(section 5).
+
+A document signed with this proof names the suite context in its `@context`. A session
+presentation's `@context` MUST be exactly
+`["https://www.w3.org/2018/credentials/v1", "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld", "https://w3id.org/security/suites/eip712sig-2021/v1"]`,
+in that order; a verifier refuses any other.
+
+## 3. What is signed
+
+- The **proof options** are the proof without `proofValue` and without `eip712`. The draft says so
+  in its canonicalization-hash section ("the proof object in the message in the TypedData
+  structure does not include the eip712 property").
+- The **message** is the document with its `proof` member set to the proof options.
+- The **types** are generated from the message by the rules of section 4, with the primary type
+  `eip712.primaryType`. They never name `EIP712Domain`: the domain type follows from the domain's
+  members, which in this profile are always `string name, string version, address verifyingContract`.
+- The **digest** is `keccak256(0x1901 ‖ domainSeparator ‖ hashStruct(primaryType, message))`, which
+  is what `eth_signTypedData_v4` signs.
+
+No JSON-LD processing is involved: the JSON document is what is signed, `@context` included, as a
+`string[]` field. Credentials inside a presentation keep their own issuer proofs, which are verified
+exactly as before.
+
+### The session presentation
+
+| | |
+|---|---|
+| `eip712.domain` | `{ "name": "Atum Session", "version": "2", "verifyingContract": "0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA" }` |
+| `eip712.primaryType` | `"VerifiablePresentation"` |
+| `proofPurpose` | `"authentication"` |
+
+The domain has no `chainId`, so the digest is the same on every chain. Its verifying contract is a
+sentinel with no code, the last 20 bytes of `keccak256("atum.session.v1")`, the same as the version
+1 typed form's. Only the version differs, which changes the domain separator, so a version 1 typed
+signature never verifies as this form. The verifying contract is written in its EIP-55 form and
+compared exactly.
+
+## 4. Type generation
+
+Types are generated by one deterministic algorithm, which signers and verifiers MUST both run. It is
+the draft's types-generation algorithm with the extension and the narrowings below.
+
+1. **Field order.** A struct's fields are the object's members in RFC 8785 order. Field names are
+   ASCII (rule 6), so that is byte order, and UTF-16 code-unit order equals it.
+2. **Scalars.** A string is `string` and a boolean is `bool`.
+3. **Objects.** An object is a struct named after its property, the first letter capitalised:
+   `proof` becomes `Proof`, `credentialSubject` becomes `CredentialSubject`.
+4. **Arrays of scalars.** An array of strings is `string[]` and an array of booleans `bool[]`.
+5. **Arrays of objects (extension).** The draft's algorithm cannot type an array of objects ("The
+   current algorithm definition does not support auto generating types for arrays of structs"),
+   and a presentation's `verifiableCredential` is exactly that. In this profile such an array is
+   `<Name>[]`, `<Name>` the property's capitalised name, and every element MUST generate exactly the
+   same struct types; elements of differing shapes are refused.
+6. **Structs nested in array elements (extension).** Inside an element of an array of objects, a
+   nested struct is named `<Parent><Property>`, `<Parent>` the element's struct name. A credential's
+   own issuer proof is therefore `VerifiableCredentialProof` and its subject
+   `VerifiableCredentialCredentialSubject`, and they never collide with the presentation's `Proof`.
+   Under the draft's naming, a presentation whose credential carries an issuer proof generates
+   `Proof` twice and cannot be typed at all. Outside arrays of objects the names are the draft's,
+   so the draft's own `testNestedDocument` example generates exactly the types the draft prints.
+7. **Field names.** Every member name MUST match `^@?[A-Za-z][A-Za-z0-9_]*$`: an identifier, led by
+   `@` at most for a JSON-LD keyword such as `@context`. The draft sets no limit, but a name such as
+   `"a,string b"` would make `encodeType` ambiguous, and a quote would break a policy selector.
+8. **Refusals.** The document is refused, and nothing is signed or verified, when it holds:
+   - a number (the draft maps numbers to `uint256`; this document carries none, and a document that
+     needs them will pin its own rule) or `null`;
+   - an empty object or an empty array;
+   - a mixed array, or an array of arrays;
+   - a field name outside rule 7;
+   - a type name generated twice, or a struct named `EIP712Domain`.
+9. **Resource limits.** The document is also refused, as `untypable`, when it holds more than 64
+   struct values (objects: the primary struct, every object member and every element of an array of
+   objects, each counted once), when its structs nest more than 8 deep (the primary struct at depth
+   1, a struct-typed field or an element of an array of structs one level deeper than the struct
+   holding it), or when its types declare more than 256 fields, all types together. Every type is
+   generated from at least one struct value, so there are at most 64 types. The first element of an
+   array of objects declares its struct's fields; a later element must declare the same ones, so it
+   counts as a struct value but declares no fields of its own, and one with more fields than the
+   first is refused as a different shape. The limits are checked as each struct value is entered,
+   before its members are read: a struct value past the struct-value or depth limit stops type
+   generation, and so does a struct whose fields take the fields declared so far past 256. A verifier
+   applies the same bounds to `eip712.types` (at most 64 entries and 256 fields declared) before it
+   reads any entry, so both are checked before anything is hashed. The cost of hashing a message
+   grows with its struct values times its types, and with the fields its types declare; the limits
+   bound it. The session presentation with one Known-to-Atum credential holds 5 struct values and 5
+   types, nested 3 deep, declaring 27 fields. An implementation SHOULD check the limits the same way,
+   before it reads a struct's members.
+
+For the session vectors' presentation (one Known-to-Atum credential) this gives, one struct per
+line (the real `encodeType` concatenates them with no separator):
+
+```
+VerifiablePresentation(string[] @context,string holder,Proof proof,string[] type,VerifiableCredential[] verifiableCredential)
+Proof(string challenge,string created,string domain,string proofPurpose,string type,string verificationMethod)
+VerifiableCredential(string[] @context,VerifiableCredentialCredentialSubject credentialSubject,string expirationDate,string id,string issuanceDate,string issuer,VerifiableCredentialProof proof,string[] type)
+VerifiableCredentialCredentialSubject(string id,string role)
+VerifiableCredentialProof(string @context,string created,string jws,string proofPurpose,string type,string verificationMethod)
+```
+
+## 5. Rules pinned where the draft is silent or contradicts itself
+
+1. **`eip712.types` is an embedded object, never a URI.** The draft allows either. Types are never
+   fetched.
+2. **`eip712.types` does not name `EIP712Domain`.** The draft's prose says `types` "MUST be a JSON
+   array with at least two entries", `EIP712Domain` first, while every example it gives is an object
+   with no `EIP712Domain` entry. This profile follows the examples. ethers needs it: `getPayload`
+   refuses a type set that names `EIP712Domain`.
+3. **`canonicalizationHash` is omitted, and refused.** The draft says an implementation SHOULD use
+   it with a JSON-LD document, to secure the document's RDF reading. This profile does not: its
+   verifiers pin every context locally and never fetch one, each credential keeps its own URDNA2015
+   issuer proof, and the hash would put an opaque digest back in front of the signer.
+4. **Only `eip712`, never `eip712Domain`.** The suite context still defines both; a proof carrying
+   the older spelling is refused.
+5. **No JSON-LD step reads the proof's challenge.** Inside the proof type's scoped context, the
+   suite context defines `domain` but not `challenge`, so JSON-LD expansion of a proof drops its
+   challenge. The EIP-712 signature covers the challenge directly. The suite context is vendored
+   (`go/contexts/eip712sig-2021-v1.jsonld`) and resolved by the strict loaders in both languages,
+   and a test in each language pins that expansion drops the challenge.
+
+## 6. Verification
+
+A verifier MUST do all of the following, and MUST NOT trust the embedded types.
+
+1. Check the proof shape of section 2: the type, no member outside the list, `eip712` exactly
+   `{domain, types, primaryType}`, `types` an object of `{name, type}` arrays.
+2. Check `eip712.primaryType` against the primary type it pins for the document, and
+   `eip712.domain` against the domain it pins, member for member: no `chainId`, no `salt`, the
+   verifying contract in the exact pinned spelling.
+3. Check `proofValue`: `0x`, 130 lowercase hex digits, `v` 27 or 28.
+4. Build the message (section 3), generate the types from it (section 4), and require the
+   embedded types to equal them exactly: the same struct names, and for each struct the same fields
+   in the same order with the same types.
+5. Compute the digest with the **generated** types and recover the signer. A high-s signature is
+   refused.
+6. Bind the signer to the document: for a presentation, the signer is the holder's account, and the
+   `verificationMethod` is exactly the holder's DID followed by `#blockchainAccountId`, the one
+   verification method of a `did:pkh` account. Any other fragment is refused.
+
+**Why step 4 matters.** EIP-712 encodes only the fields the types name. A signer that drops a field
+from `types` leaves that field unsigned, and the signature still verifies under the narrowed types.
+A verifier that hashes with the embedded types accepts such a proof: drop `domain` from `Proof` and
+the proof no longer binds the environment; drop `verifiableCredential` from the presentation and it
+no longer binds the credentials. ethers' `verifyTypedData` accepts both narrowed vectors when handed
+their embedded types (the TypeScript suite asserts it), and eth-sig-util's `recoverTypedSignature`
+behaved the same way when checked during development.
+go-ethereum's `apitypes` happens to refuse a message with keys its type does not declare, where
+ethers, eth-sig-util and Turnkey ignore them; that difference is a library quirk, not a guard, and
+the equality check is what protects both languages. A third-party verifier that trusts embedded
+types is exposed to this attack.
+
+The refusal classes the shared vectors use:
+
+| Code | Go | TypeScript |
+|---|---|---|
+| `shape` | `eip712.ErrMalformedProof` | `Eip712ProofError`, code `shape` |
+| `domain` | `eip712.ErrDomain` | code `domain` |
+| `primaryType` | `eip712.ErrPrimaryType` | code `primaryType` |
+| `typesMismatch` | `eip712.ErrTypesMismatch` | code `typesMismatch` |
+| `untypable` | `eip712.ErrUntypable`; `eip712.ErrLimit` past a resource limit (section 4, rule 9) | code `untypable`; `Eip712LimitError` past a resource limit |
+| `signature` | `lddataintegrity.ErrSignatureRecovery` | `SignatureRecoveryError` |
+| `signer` | the proof verifies, but recovers an address other than the holder's (`VerifyVP`: `ErrVPSignerHolderMismatch`) | the same (`verifyVP`: a signer/holder mismatch) |
+
+Every `eip712` error wraps `lddataintegrity.ErrMalformedProof`; `VerifyVP` also wraps it in the
+signing package's `ErrMalformedProof`.
+
+## 7. The session presentation in `VerifyVP` and `verifyVP`
+
+- **Selected by proof type, never by trial.** A proof whose `type` is `EthereumEip712Signature2021`
+  runs this verification and nothing else. A proof of another type never reaches it, and this
+  verification never falls back to another.
+- **Only where accepted, only for a session presentation.** It runs only under
+  `AcceptSessionPresentationTypedProof` / `acceptSessionPresentationTypedProof`, and only for an
+  undeclared presentation, one whose `type` is `["VerifiablePresentation"]`. On a
+  PaymentRequestEnvelope or a FulfillmentQuoteEnvelope, or where the verifier does not opt in, the
+  proof type is refused as unsupported.
+- **The version 1 typed form is accepted nowhere.** That form was an
+  `EcdsaSecp256k1RecoverySignature2020` proof whose signature was over the EIP-712 digest of
+  `AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}`, found by trying that
+  digest after the raw one. The raw path no longer tries it. The raw form itself is unchanged.
+- **Admission and context.** Before the proof is checked, the presentation without its proof passes
+  the same admission check the raw form gets from canonicalization (no JSON-LD keyword but
+  `@context` as a key, no blank-node label, the depth and size budgets), since its credentials are
+  still read with JSON-LD, and its `@context` must be exactly the session presentation's (section
+  2). Every other `@context` URL it names, its credentials' and their proofs' included, must be one
+  the verifier resolves (a bundled context or one its caller supplies), as canonicalization requires
+  of the raw form whether or not credential proofs are checked. Each refusal is a malformed
+  presentation; an unresolved URL is also an unknown context (`ErrUnknownContext` /
+  `UnknownContextError`).
+- **The expected values.** The proof's `challenge` and `domain` are compared with the verifier's
+  expected values, its `created` with the freshness window, and its `proofPurpose` with
+  `authentication`, exactly as for the raw form. Both values are also members of the signed
+  message.
+- **The holder is the signer.** The recovered signer must be the holder's account; a presentation
+  whose signer is anyone else is refused, and no verifier reads chain state to decide it.
+- **One credential shape.** Every element of `verifiableCredential` generates the same struct types
+  (section 4, rule 5), so a typed session presentation carries credentials of one shape: in
+  practice the Known-to-Atum credential alone. A set mixing shapes cannot be typed; the signers
+  refuse it before the key is asked, and a verifier refuses it as `untypable`. The raw form has no
+  such limit.
+- **What it reports.** `Cryptosuite` / `cryptosuite` is `EthereumEip712Signature2021`;
+  `ProofForm` / `proofForm` is `session_typed`.
+
+The signers (`SignSessionPresentationTyped`, `signSessionPresentationWithTypedDataSigner`) produce
+byte-identical output for the same inputs: Go's `encoding/json` and the TypeScript fixture writer
+both sort object members, and both sign with RFC 6979 nonces. Before they ask the key, they refuse
+what a verifier refuses from the presentation alone: another `@context`, another
+`verificationMethod`, credentials of two shapes, and a presentation the admission check refuses.
+
+## 8. Interoperability notes
+
+- **Toolchains.** go-ethereum v1.17.5 `apitypes` and ethers v6.17.0 `TypedDataEncoder` accept
+  `@context` as a field name, nested structs and the struct array, and give the same digest and,
+  with the same key, the same signature; the shared vectors pin it. `@metamask/eth-sig-util` 11.0.0
+  (`signTypedData` V4), checked during development from an isolated install, gave the same digest
+  and signature for a presentation of the same shape; it is not a dependency of this repository. None of them validates field names, which is why rule 7 of section 4 does. ethers
+  refuses a type set with an unused type, so a narrowing signer has to prune the types it no longer
+  reaches; the narrowed vectors do.
+- **Payload size.** What a Turnkey session signer sends for the vectors' presentation,
+  `JSON.stringify(TypedDataEncoder.getPayload(domain, types, message))`, is 2,978 bytes. The signed
+  presentation is 2,995 bytes compact, of which the `eip712` block is 1,350.
+- **Turnkey policies.** A Turnkey policy reads the message through `eth.eip_712.typed_message`,
+  which Turnkey documents for nested structs and arrays (`['proof']['domain']`). The builder is
+  `buildAllowSessionPresentationEip712Policy` in `key-management/providers/turnkey/typescript`; its
+  rows, and the steps to run them against a live sub-org, are in that package's
+  `scripts/PROVISIONING.md`, "Session sign-in rows".
+- **Not checked here:** how a browser wallet's confirmation screen displays `@context` and a
+  one-element struct array.
+
+## 9. Conformance
+
+- `conformance/eip712-session-vectors.json` (next to this note): one session presentation with every
+  intermediate value (types, `encodeType`, domain separator, struct hash, digest, `proofValue`, the
+  signed presentation), derived from throwaway keys (`keccak256` of a fixed label, holding nothing),
+  and 28 negative vectors with their refusal code. The Go and TypeScript suites each rebuild the
+  whole file from its inputs and require their output to equal it byte for byte, and both
+  `VerifyVP` and `verifyVP` refuse every negative vector for the reason its code names. Regenerate
+  with `REGEN_EIP712_SESSION_VECTORS=1 go test -run TestSessionVectors ./eip712` in the Go lib, or
+  `REGEN_EIP712_SESSION_VECTORS=1 pnpm test` in the TypeScript lib: either writes the same bytes.
+- `schemas/declarations/FulfillmentQuote/v1/conformance/fixtures/eip712-{go,ts}-session-vp.json`:
+  the session presentation signed by each language's signer, regenerated by
+  `make check-conformance-fixtures`. The Go file is byte for byte its TypeScript twin, and each
+  language verifies the other's.
+
+Vector values, for a quick check: domain separator
+`0x78ec9a48bbfd458d949329a09369a96fd24a1cba3eb9b6574397d06bf6b350cf`, digest
+`0xc8bf4961a3e4dcc5428f7fe6aad4382bb0ba5939ae744061884b0d057973c951`, holder
+`0x1862Eb0AB46A48aCbc7B8FDD6c3CE32ee1d2bbE3`.

@@ -10,6 +10,7 @@ import (
 
 	fq "github.com/atum-labs/protocol/schemas/declarations/FulfillmentQuote/v1/bindings/go/generated"
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
+	"github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go/eip712"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -23,6 +24,9 @@ import (
 const (
 	ProofTypeSecp256k1Recovery2020 = "EcdsaSecp256k1RecoverySignature2020"
 	ProofTypeEd25519Signature2020  = "Ed25519Signature2020"
+	// ProofTypeEthereumEip712Signature2021 is a session presentation's typed form (VerifyVP only,
+	// under VerifyVPOptions.AcceptSessionPresentationTypedProof). Verify refuses it on a quote.
+	ProofTypeEthereumEip712Signature2021 = eip712.ProofType
 )
 
 // expectedProofPurpose is the only purpose the verifier accepts. W3C

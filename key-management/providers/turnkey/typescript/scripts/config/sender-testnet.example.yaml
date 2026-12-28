@@ -159,15 +159,21 @@ senderExtras:
   #     # Keep an escrow listed while it holds unreserved deposits: removing it removes the refund allow.
 
   # OPTIONAL: let this wallet's key sign in to the authorization service with the typed session
-  # presentation, as the listed holders in one environment. A holder is the wallet's own DID, on
-  # one chain or several; write it exactly as the credentials' subject names it.
+  # presentation (an EthereumEip712Signature2021 proof), as the listed holders in one environment.
+  # A holder is the wallet's own DID, on one chain or several; write it exactly as the credentials'
+  # subject names it. `pin: full` (the default) also pins the environment, the proof purpose and the
+  # proof type from the nested proof; `pin: fallback` pins the top level only.
   # turnkey:test-policies refuses to run when a holder is not this sub-org's EVM address. Run its
   # session rows before handing the key over.
   #
-  # sessionPresentation:
+  # sessionPresentationEip712:
   #   expectedDomain: 'did:web:auth.example'
   #   holders:
   #     - 'did:pkh:eip155:8453:<this wallet EVM address>'
+  #   pin: full
+  #
+  # DEPRECATED: `sessionPresentation` (same keys, no pin) allows the version 1 typed form, which
+  # verifiers no longer accept. Keep it only while the key's signer moves to the new form.
 
   # Optional gas/fee DoS caps.
   evmCaps:

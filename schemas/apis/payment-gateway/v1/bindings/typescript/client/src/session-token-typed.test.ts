@@ -3,8 +3,9 @@ import { requestSessionToken, signSessionPresentation, signerFromEthersWallet } 
 import type { SessionFetch, SessionNonce } from './signing';
 import { turnkeySessionSignerWithClient } from './signers/turnkey-impl';
 
-// The session presentation's typed form, for a key whose signing policy reads typed data. Every
-// assertion is against the verifier the authorization service runs.
+// The session presentation's typed form, an EthereumEip712Signature2021 proof, for a key whose
+// signing policy reads typed data. Every assertion is against the verifier the authorization
+// service runs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { verifyVP } = require('@atum-labs/ld-signing');
 
@@ -64,19 +65,90 @@ const typedOnly = {
 };
 
 describe('signSessionPresentation, typed form', () => {
-  it('signs the typed form with a typed-data signer, and the verifier accepts it as that form', async () => {
+  it('signs an EthereumEip712Signature2021 proof with a typed-data signer, and the verifier accepts it as that form', async () => {
     const presentation = await signSessionPresentation({
       credentials: [credential(EOA)],
       signer: typedOnly,
       nonce: NONCE,
       created: CREATED,
     });
+    expect(presentation['@context']).toContain(
+      'https://w3id.org/security/suites/eip712sig-2021/v1',
+    );
+    expect(presentation.proof.type).toBe('EthereumEip712Signature2021');
+    expect(presentation.proof.jws).toBeUndefined();
+    expect(presentation.proof.proofValue).toMatch(/^0x[0-9a-f]{130}$/);
+    expect(presentation.proof.eip712?.primaryType).toBe('VerifiablePresentation');
+    expect(presentation.proof.eip712?.domain).toEqual({
+      name: 'Atum Session',
+      version: '2',
+      verifyingContract: '0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA',
+    });
     const res = await verifyVP(presentation, verifyAs(EOA));
     expect(res.proofForm).toBe('session_typed');
-    // A verifier that doesn't take the typed form refuses it.
+    expect(res.cryptosuite).toBe('EthereumEip712Signature2021');
+    // A verifier that doesn't take the typed form refuses its proof type.
     await expect(
       verifyVP(presentation, verifyAs(EOA, { acceptSessionPresentationTypedProof: false })),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/unsupported proof\.type/);
+  });
+
+  // The signer is asked to sign the presentation itself, so a policy reads the fields it pins: the
+  // holder, and the proof's domain, purpose and type.
+  it('asks the signer to sign the presentation itself as typed data', async () => {
+    const seen: {
+      domain: ethers.TypedDataDomain;
+      types: Record<string, ethers.TypedDataField[]>;
+      message: Record<string, unknown>;
+    }[] = [];
+    await signSessionPresentation({
+      credentials: [credential(EOA)],
+      signer: {
+        getAddress: () => wallet.address,
+        signTypedData: (domain, types, message) => {
+          seen.push({ domain, types, message });
+          return wallet.signTypedData(domain, types, message);
+        },
+      },
+      nonce: NONCE,
+      created: CREATED,
+    });
+    expect(seen).toHaveLength(1);
+    const [{ domain, types, message }] = seen;
+    expect(domain.version).toBe('2');
+    expect(ethers.TypedDataEncoder.from(types).primaryType).toBe('VerifiablePresentation');
+    expect(message.holder).toBe(EOA);
+    expect(message.proof).toMatchObject({
+      domain: NONCE.expected_domain,
+      challenge: NONCE.nonce,
+      proofPurpose: 'authentication',
+      type: 'EthereumEip712Signature2021',
+    });
+    expect(message.proof).not.toHaveProperty('proofValue');
+    expect(message.proof).not.toHaveProperty('eip712');
+  });
+
+  // An EIP-712 array holds one struct type, so a typed-data signer signs credentials of one shape: a
+  // set mixing shapes is refused, with a stable code, before the signer is asked.
+  it('refuses credentials of two shapes before the typed-data signer is asked', async () => {
+    let asked = false;
+    const other = credential(EOA);
+    (other.credentialSubject as Record<string, unknown>).verificationLevel = 'basic';
+    await expect(
+      signSessionPresentation({
+        credentials: [credential(EOA), other],
+        signer: {
+          getAddress: () => wallet.address,
+          signTypedData: (domain, types, message) => {
+            asked = true;
+            return wallet.signTypedData(domain, types, message);
+          },
+        },
+        nonce: NONCE,
+        created: CREATED,
+      }),
+    ).rejects.toThrow(expect.objectContaining({ code: 'untypable' }));
+    expect(asked).toBe(false);
   });
 
   it('keeps the raw form for a digest signer, as before', async () => {
@@ -177,7 +249,17 @@ describe('createTurnkeySessionSigner (through an injected Turnkey client)', () =
           message: Record<string, unknown>;
           primaryType: string;
         };
-        expect(td.primaryType).toBe('AtumSessionPresentation');
+        // What the Turnkey policy reads: the version 2 session domain, the presentation as the
+        // message, and the fields its full pin selects (typed_message['holder'],
+        // typed_message['proof']['domain'], ['proofPurpose'] and ['type']).
+        expect(td.primaryType).toBe('VerifiablePresentation');
+        expect(td.domain).toMatchObject({ name: 'Atum Session', version: '2' });
+        expect(td.message.holder).toBe(EOA);
+        expect(td.message.proof).toMatchObject({
+          domain: NONCE.expected_domain,
+          proofPurpose: 'authentication',
+          type: 'EthereumEip712Signature2021',
+        });
         const { EIP712Domain: _omit, ...structTypes } = td.types;
         const sig = wallet.signingKey.sign(
           ethers.TypedDataEncoder.hash(td.domain, structTypes, td.message),

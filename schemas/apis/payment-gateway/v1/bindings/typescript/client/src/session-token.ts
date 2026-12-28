@@ -44,9 +44,13 @@ export type SessionSigner = DeclarationSigner | Ed25519EnvelopeSigner;
  * A secp256k1 signer that signs EIP-712 typed data rather than a raw digest: a browser wallet (an
  * ethers `JsonRpcSigner`, whose signTypedData is eth_signTypedData_v4), an ethers `Wallet`, or a
  * custodial key whose signing policy reads typed data, such as {@link createTurnkeySessionSigner}.
- * It signs the presentation's typed form: an `AtumSessionPresentation` struct whose `domain` and
- * `holder` fields a policy can pin, so the key can be allowed to sign in for one holder in one
- * environment and nothing else.
+ * It signs the presentation's typed form, an `EthereumEip712Signature2021` proof: the presentation
+ * itself is the typed message (primary type `VerifiablePresentation`, under the "Atum Session"
+ * domain at version 2), so a policy can read and pin its `holder` and its proof's `domain` (the
+ * environment), `proofPurpose` and `type`, and the key can be allowed to sign in for one holder in
+ * one environment and nothing else. The types it is asked to sign are generated from the
+ * presentation; sign them as given. Every credential in the presentation must have the same shape
+ * (see `SignSessionPresentationOptions.credentials`).
  */
 export interface SessionTypedDataSigner {
   /** The 0x address of the key that signs. */
@@ -87,8 +91,19 @@ export interface SignedSessionPresentation {
     challenge: string;
     /** The environment this presentation is bound to. */
     domain: string;
+    /** The raw form's detached JWS. */
     jws?: string;
+    /**
+     * The signature: an ed25519 proof's multibase value, or, for the typed form, 0x and the 65-byte
+     * r || s || v in lowercase hex.
+     */
     proofValue?: string;
+    /** The typed form's EIP-712 domain, types and primary type (`EthereumEip712Signature2021`). */
+    eip712?: {
+      domain: { name: string; version: string; verifyingContract: string };
+      types: Record<string, { name: string; type: string }[]>;
+      primaryType: string;
+    };
   };
 }
 
@@ -96,7 +111,11 @@ export interface SignSessionPresentationOptions {
   /**
    * The holder's credentials. At least one must be the Known to Atum credential issued to the
    * holder during onboarding, and every credential must be issued to the same holder: the
-   * holder's `did:pkh` is read from their `credentialSubject.id`.
+   * holder's `did:pkh` is read from their `credentialSubject.id`. With a
+   * {@link SessionTypedDataSigner}, every credential must also have the same shape, since an
+   * EIP-712 array holds one struct type: present the Known to Atum credential alone. A set mixing
+   * shapes is refused before the signer is asked (an `Eip712ProofError` with code `untypable`). A
+   * digest signer has no such limit.
    */
   credentials: readonly unknown[];
   /**
@@ -104,8 +123,8 @@ export interface SignSessionPresentationOptions {
    * secp256k1 signer that can return its address and sign a digest: {@link signerFromEthersWallet}
    * covers a local key. For a Solana account, an ed25519 signer: `ed25519SignerFromSecretKey`
    * covers a local key, and any signer with `keyType: 'ed25519'` and `signMessage` works. A
-   * {@link SessionTypedDataSigner} signs the typed form instead, for a key whose signing policy
-   * reads typed data.
+   * {@link SessionTypedDataSigner} signs the typed form instead, an `EthereumEip712Signature2021`
+   * proof over the presentation itself, for a key whose signing policy reads typed data.
    */
   signer: SessionSigner | SessionTypedDataSigner;
   /** The nonce to answer, exactly as `POST /v1/auth/nonce` returned it. */
