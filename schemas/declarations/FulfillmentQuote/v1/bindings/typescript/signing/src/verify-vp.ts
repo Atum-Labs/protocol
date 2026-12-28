@@ -608,6 +608,12 @@ async function verifyVPEip712(
       `verifyVP: session presentation @context ${JSON.stringify(doc["@context"])} is not ${JSON.stringify(SESSION_PRESENTATION_CONTEXT)}`
     );
   }
+  // Every @context URL the presentation names, its credentials' included, is one the per-call loader
+  // resolves: a bundled context or one the caller supplies. Canonicalization fails closed on any
+  // other, so the raw form refuses such a presentation whether or not credential proofs are checked;
+  // the typed form refuses it the same way (UnknownContextError). Mirror of the Go
+  // checkContextURLsResolve.
+  assertContextURLsResolve(stripProof(doc), verifyLoader(options));
   const verified = verifyEip712Proof(
     doc,
     SESSION_PRESENTATION_EIP712_DOMAIN,
@@ -643,6 +649,32 @@ async function verifyVPEip712(
     vcProofsVerifiedCount,
     proofForm: "session_typed",
   };
+}
+
+// assertContextURLsResolve throws when a document names, under any @context member at any depth, a
+// URL the loader does not resolve (UnknownContextError): the rule canonicalization applies to every
+// context it meets. The admission check has already limited each @context to a URL or a list of
+// URLs. Members are visited in sorted order, as Go visits them. Mirror of the Go
+// checkContextURLsResolve.
+function assertContextURLsResolve(v: unknown, loader: typeof fqLoader): void {
+  if (Array.isArray(v)) {
+    for (const e of v) assertContextURLsResolve(e, loader);
+    return;
+  }
+  if (v === null || typeof v !== "object") return;
+  const obj = v as Record<string, unknown>;
+  for (const k of Object.keys(obj).sort()) {
+    if (k !== "@context") {
+      assertContextURLsResolve(obj[k], loader);
+      continue;
+    }
+    const ctx = obj[k];
+    const urls = typeof ctx === "string" ? [ctx] : Array.isArray(ctx) ? ctx : undefined;
+    if (urls === undefined || !urls.every((u): u is string => typeof u === "string")) {
+      throw new Error("verifyVP: an @context that is not a URL or a list of URLs");
+    }
+    for (const u of urls) loader.load(u);
+  }
 }
 
 // SESSION_VERIFICATION_METHOD_FRAGMENT is the fragment of a session presentation's

@@ -778,6 +778,14 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 	if !isSessionPresentationContext(doc["@context"]) {
 		return VPResult{}, fmt.Errorf("session presentation @context %v is not %v: %w", doc["@context"], sessionPresentationContext, ErrMalformedQuote)
 	}
+	// Every @context URL the presentation names, its credentials' included, is one the per-call loader
+	// resolves: a bundled context or one the caller supplies. Canonicalization fails closed on any
+	// other, so the raw form refuses such a presentation whether or not credential proofs are checked;
+	// the typed form refuses it the same way.
+	loader := verifyLoader(opts)
+	if err := checkContextURLsResolve(unsigned, loader); err != nil {
+		return VPResult{}, fmt.Errorf("%w: %w", ErrMalformedQuote, err)
+	}
 	verified, err := eip712.Verify(doc, eip712.SessionDomain, eip712.SessionPrimaryType)
 	if err != nil {
 		if errors.Is(err, eip712.ErrMalformedProof) {
@@ -803,7 +811,6 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 		return VPResult{}, err
 	}
 
-	loader := verifyLoader(opts)
 	var issuerTrustObservations []IssuerTrustObservation
 	reader := newCredentialReader(envelopeJSON, loader)
 	matcher := newReservedTypeMatcher(matcherNames(opts), reader, suppliedContextURLs(opts))
@@ -823,6 +830,65 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 		IssuerTrustObservations: issuerTrustObservations,
 		ProofForm:               ProofFormSessionTyped,
 	}, nil
+}
+
+// checkContextURLsResolve refuses a document that names, under any @context member at any depth, a
+// URL loader does not resolve (lddataintegrity.ErrUnknownContext): the rule canonicalization applies
+// to every context it meets. The admission check has already limited each @context to a URL or a
+// list of URLs; anything else is refused here too. Members are visited in sorted order, so the same
+// document is refused for the same URL on every run.
+func checkContextURLsResolve(v any, loader *lddataintegrity.DocumentLoader) error {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if k != "@context" {
+				if err := checkContextURLsResolve(t[k], loader); err != nil {
+					return err
+				}
+				continue
+			}
+			urls, ok := contextURLs(t[k])
+			if !ok {
+				return fmt.Errorf("an @context that is not a URL or a list of URLs: %w", lddataintegrity.ErrNotCanonicalizable)
+			}
+			for _, u := range urls {
+				if _, err := loader.LoadDocument(u); err != nil {
+					return err
+				}
+			}
+		}
+	case []any:
+		for _, e := range t {
+			if err := checkContextURLsResolve(e, loader); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// contextURLs returns the URLs an @context value names: one string, or a list of strings.
+func contextURLs(v any) ([]string, bool) {
+	switch t := v.(type) {
+	case string:
+		return []string{t}, true
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, e := range t {
+			s, ok := e.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // sessionVerificationMethodFragment is the fragment of a session presentation's verificationMethod:

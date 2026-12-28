@@ -214,7 +214,11 @@ signing package's `ErrMalformedProof`.
   the same admission check the raw form gets from canonicalization (no JSON-LD keyword but
   `@context` as a key, no blank-node label, the depth and size budgets), since its credentials are
   still read with JSON-LD, and its `@context` must be exactly the session presentation's (section
-  2). Either refusal is a malformed presentation.
+  2). Every other `@context` URL it names, its credentials' and their proofs' included, must be one
+  the verifier resolves (a bundled context or one its caller supplies), as canonicalization requires
+  of the raw form whether or not credential proofs are checked. Each refusal is a malformed
+  presentation; an unresolved URL is also an unknown context (`ErrUnknownContext` /
+  `UnknownContextError`).
 - **The expected values.** The proof's `challenge` and `domain` are compared with the verifier's
   expected values, its `created` with the freshness window, and its `proofPurpose` with
   `authentication`, exactly as for the raw form. Both values are also members of the signed

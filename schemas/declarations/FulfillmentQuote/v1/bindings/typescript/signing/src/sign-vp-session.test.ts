@@ -10,6 +10,7 @@ import {
   SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
   sessionPresentationTypedDigest,
   signEip712Proof,
+  UnknownContextError,
 } from "@atum-labs/ld-data-integrity";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
@@ -337,6 +338,45 @@ describe("session presentation, typed form", () => {
       });
       await expect(verifyVP(edited, verifyOptions(EOA_HOLDER)), name).rejects.toThrow(want);
     }
+  });
+
+  // Every @context URL a typed presentation names, its credentials' included, must be one the
+  // verifier's loader resolves, as canonicalization requires of the raw form. Credential proofs are not
+  // checked here, so nothing else would load the credentials' contexts. Mirror of
+  // TestSessionTyped_CredentialContextsMustResolve.
+  it("refuses a credential @context URL the verifier does not resolve, as the raw form does", async () => {
+    const unknown = "https://unregistered.example/ctx.jsonld";
+    const typed = await typedSigned(EOA_HOLDER);
+    const raw = (await rawSigned(EOA_HOLDER)) as unknown as Json;
+    for (const [name, change] of [
+      [
+        "a credential @context URL",
+        (vp: Json) => {
+          const vc = (vp.verifiableCredential as Json[])[0];
+          vc["@context"] = [...(vc["@context"] as string[]), unknown];
+        },
+      ],
+      [
+        "a credential proof @context URL",
+        (vp: Json) => {
+          ((vp.verifiableCredential as Json[])[0].proof as Json)["@context"] = unknown;
+        },
+      ],
+    ] as const) {
+      const resigned = await resign(typed, (vp) => change(vp));
+      const typedErr = await verifyVP(resigned, verifyOptions(EOA_HOLDER)).catch((e: unknown) => e);
+      expect(typedErr, `typed, ${name}`).toBeInstanceOf(UnknownContextError);
+      const rawErr = await verifyVP(edit(raw, (vp) => change(vp)), verifyOptions(EOA_HOLDER)).catch((e: unknown) => e);
+      expect(rawErr, `raw, ${name}`).toBeInstanceOf(UnknownContextError);
+    }
+    // The same URL, supplied by the caller, resolves.
+    const added = await resign(typed, (vp) => {
+      const vc = (vp.verifiableCredential as Json[])[0];
+      vc["@context"] = [...(vc["@context"] as string[]), unknown];
+    });
+    await expect(
+      verifyVP(added, verifyOptions(EOA_HOLDER, { extraCredentialContexts: { [unknown]: { "@context": { "@version": 1.1 } } } }))
+    ).resolves.toBeDefined();
   });
 
   // The typed form is admitted as the raw form is: a presentation the canonicalization admission check

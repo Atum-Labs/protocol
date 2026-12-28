@@ -437,6 +437,48 @@ func TestSessionTyped_AdmissionAppliesToTheTypedForm(t *testing.T) {
 	}
 }
 
+// Every @context URL a typed presentation names, its credentials' included, must be one the
+// verifier's loader resolves, as canonicalization requires of the raw form. Credential proofs are not
+// checked here (VerifyVCProofs is unset), so nothing else would load the credentials' contexts. Each
+// typed case carries a genuine signature over the edited presentation; the raw form of the same edit
+// is refused by its canonicalization, before its signature is read.
+func TestSessionTyped_CredentialContextsMustResolve(t *testing.T) {
+	const unknown = "https://unregistered.example/ctx.jsonld"
+	holder := sessionEOA(t)
+	opts := sessionVerifyOptions(t, holder)
+	typed := signTypedSession(t, holder, sessionSignOptions(holder))
+	raw := signSession(t, holder, sessionSignOptions(holder), rawDigestOf)
+	for name, edit := range map[string]func(vp, proof map[string]any){
+		"a credential @context URL": func(vp, _ map[string]any) {
+			vc := vp["verifiableCredential"].([]any)[0].(map[string]any)
+			vc["@context"] = append(vc["@context"].([]any), unknown)
+		},
+		"a credential proof @context URL": func(vp, _ map[string]any) {
+			vc := vp["verifiableCredential"].([]any)[0].(map[string]any)
+			vc["proof"].(map[string]any)["@context"] = unknown
+		},
+	} {
+		_, err := VerifyVP(resignSession(t, typed, edit), opts)
+		if !errors.Is(err, lddataintegrity.ErrUnknownContext) || !errors.Is(err, ErrMalformedQuote) {
+			t.Errorf("typed, unknown %s: %v, want lddataintegrity.ErrUnknownContext wrapped in ErrMalformedQuote", name, err)
+		}
+		_, err = VerifyVP(editSession(t, raw, edit), opts)
+		if !errors.Is(err, lddataintegrity.ErrUnknownContext) || !errors.Is(err, ErrMalformedQuote) {
+			t.Errorf("raw, unknown %s: %v, want lddataintegrity.ErrUnknownContext wrapped in ErrMalformedQuote", name, err)
+		}
+	}
+	// The same URL, supplied by the caller, resolves.
+	supplied := opts
+	supplied.ExtraCredentialContexts = map[string]any{unknown: map[string]any{"@context": map[string]any{"@version": 1.1}}}
+	added := resignSession(t, typed, func(vp, _ map[string]any) {
+		vc := vp["verifiableCredential"].([]any)[0].(map[string]any)
+		vc["@context"] = append(vc["@context"].([]any), unknown)
+	})
+	if _, err := VerifyVP(added, supplied); err != nil {
+		t.Fatalf("typed, credential @context URL the caller supplies: %v", err)
+	}
+}
+
 // A session presentation's @context is fixed, so the signer refuses another envelope context before
 // it asks the key, and takes FulfillmentQuoteEnvelope's when it is named.
 func TestSignSessionPresentationTyped_RefusesAnotherEnvelopeContext(t *testing.T) {
