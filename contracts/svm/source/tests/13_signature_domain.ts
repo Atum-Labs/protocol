@@ -10,6 +10,8 @@ import {
   SystemProgram,
   expect,
   PublicKey,
+  Keypair,
+  getAccount,
   ESCROW_SIGNATURE_DOMAIN_VERSION,
   ESCROW_TEST_CLUSTER_ID,
   createDelegate,
@@ -425,7 +427,12 @@ describe("13. Signature Domain", () => {
     const fixture = await buildReservedFixture();
     const wrongMessage = await createMessage(
       "release",
-      [fixture.depositHash, quoteHashFor(fixture.depositHash)],
+      [
+        fixture.depositHash,
+        quoteHashFor(fixture.depositHash),
+        fixture.recipient.publicKey.toBuffer(),
+        DEPOSIT_AMOUNT.toBuffer("le", 8),
+      ],
       {
         protocolConfig,
         signatureDomainVersion: ESCROW_SIGNATURE_DOMAIN_VERSION + 1,
@@ -463,5 +470,47 @@ describe("13. Signature Domain", () => {
         "ESCROW_CLUSTER_ID"
       );
     }
+  });
+
+  it("13.9 rejects a release signature that names another recipient or amount, or neither", async () => {
+    const fixture = await buildReservedFixture();
+    const hashes = [
+      fixture.depositHash,
+      quoteHashFor(fixture.depositHash),
+    ];
+    const recipient = fixture.recipient.publicKey.toBuffer();
+    const amount = DEPOSIT_AMOUNT.toBuffer("le", 8);
+    const wrongPayloads = {
+      "another recipient": [
+        ...hashes,
+        Keypair.generate().publicKey.toBuffer(),
+        amount,
+      ],
+      "another amount": [
+        ...hashes,
+        recipient,
+        DEPOSIT_AMOUNT.subn(1).toBuffer("le", 8),
+      ],
+      "no recipient or amount": hashes,
+    };
+    const escrowed = async () =>
+      (await getAccount(provider.connection, fixture.escrowAta)).amount;
+    const before = await escrowed();
+    expect(before.toString()).to.equal(DEPOSIT_AMOUNT.toString());
+
+    for (const [name, payload] of Object.entries(wrongPayloads)) {
+      const message = await createMessage("release", payload, {
+        protocolConfig,
+      });
+      await expectReleaseResult(fixture, message, "InvalidMessage");
+      expect((await escrowed()).toString(), name).to.equal(before.toString());
+    }
+
+    const signed = await createMessage(
+      "release",
+      [...hashes, recipient, amount],
+      { protocolConfig }
+    );
+    await expectReleaseResult(fixture, signed);
   });
 });

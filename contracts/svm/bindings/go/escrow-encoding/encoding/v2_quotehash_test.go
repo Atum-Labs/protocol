@@ -28,10 +28,8 @@ func pubkeyFromHex(t *testing.T, h string) Pubkey {
 // TestSolanaV2QuoteHashLayout pins each V2 encoder output to a literal derived out of band from
 // the documented layout. Inputs: cluster "test", the escrow program's declared ID
 // 44DjKbs1uV3uq26HjJLY67EXuVvwCbBoSUC2tDBWbkrs, signature_domain_version 3, deposit_hash 0x11,
-// recipient 0x22, quote_hash 0x33. The release and refund literals are the ones the program's
-// compute_release_hash and compute_refund_hash reproduce in
-// contracts/svm/source/programs/escrow/tests/encoder_anchors.rs, and the TypeScript encoder pins
-// them too, so each side fails on its own if it drifts.
+// recipient 0x22, quote_hash 0x33. The TypeScript encoder pins the same literals, and the program
+// reproduces the refund one in contracts/svm/source/programs/escrow/tests/encoder_anchors.rs.
 func TestSolanaV2QuoteHashLayout(t *testing.T) {
 	const (
 		// Retired reserve layout (no source_amount); the current one is pinned in v3_sourceamount_test.go.
@@ -82,10 +80,9 @@ func TestSolanaV2QuoteHashLayout(t *testing.T) {
 	}
 }
 
-// TestSolanaReleaseRefundCurrentVersionAnchors pins release and refund at domain version 5, the
-// version the program stamps today, on the same inputs as TestSolanaV2QuoteHashLayout. The program
-// asserts the same literals in contracts/svm/source/programs/escrow/tests/encoder_anchors.rs.
-func TestSolanaReleaseRefundCurrentVersionAnchors(t *testing.T) {
+// TestSolanaReleaseRefundVersion5Anchors pins release and refund at domain version 5, the version the
+// deployed v4 escrows stamp, on the same inputs as TestSolanaV2QuoteHashLayout.
+func TestSolanaReleaseRefundVersion5Anchors(t *testing.T) {
 	const (
 		wantRelease = "64d43a5fa2dd3cfa93bb47fb00affffb3dfaa1597174d3de2b646f34ae5c57fe"
 		wantRefund  = "584a935d3088e3f30b1a47a4ac453f9a15f190b0a069781f69804af5a0995123"

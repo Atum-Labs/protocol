@@ -22,7 +22,7 @@
         "FLNuCtE9w1qsyr2wjDSf1BCy7KCR6pvnVYht2KaY2dAn"
       ],
       "signature": {
-        "svmDomainVersion": 5,
+        "svmDomainVersion": 6,
         "svmMessage": "escrow-text-v1"
       }
     }

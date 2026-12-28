@@ -347,6 +347,8 @@ describe("3. Deposit Lifecycle", () => {
     const releaseMessage = await createMessage("release", [
       depositMessage,
       quoteHashFor(depositMessage),
+      recipientKp.publicKey.toBuffer(),
+      DEPOSIT_AMOUNT.toBuffer("le", 8),
     ]);
 
     const depositSig = formSigIx(delegateSigner, DEPOSIT_LABEL, depositMessage, "v0");

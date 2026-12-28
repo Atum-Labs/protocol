@@ -65,9 +65,8 @@ pub struct DepositInfo {
     // members of the eleven-member Release/RefundWitness, so a log-only releaser cannot assemble a
     // settlement signature without them -- that is what EVM's separate commitments event exists for,
     // and refund is the escape hatch with no rescue function behind it. On SVM the settlement
-    // preimages bind only (deposit_hash, quote_hash): see `compute_release_hash` /
-    // `compute_refund_hash` in utils/signatures.rs, whose preimages are 142 and 141 bytes -- the
-    // 71-byte domain prefix, the tag, and exactly two 32-byte fields. Neither commitment appears. So
+    // preimages bind (deposit_hash, quote_hash), and release also the stored recipient and amount: see
+    // `compute_release_hash` / `compute_refund_hash` in utils/signatures.rs. Neither commitment appears. So
     // no SVM settlement participant needs to recover them, and the observability gap costs an
     // external ANALYTICS consumer rather than the funds-recovery path.
     //
@@ -188,7 +187,8 @@ impl ProtocolConfig {
     // much of the payer's authorization to consume — would still verify against the widened preimage
     // for whichever source_amount made the hash match, so the bump is what makes the old signature
     // unusable rather than merely under-specified.
-    pub const CURRENT_SIGNATURE_DOMAIN_VERSION: u8 = 5;
+    // 6: release binds the stored recipient and amount. The live v4 escrows stamp 5.
+    pub const CURRENT_SIGNATURE_DOMAIN_VERSION: u8 = 6;
 
     // Size calculation:
     // discriminator: 8

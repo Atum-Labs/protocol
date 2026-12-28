@@ -292,9 +292,16 @@ describe("16. Signed text forms", () => {
   }
 
   function releaseHash(f: Fixture) {
-    return createMessage("release", [f.depositHash, quoteHashFor(f.depositHash)], {
-      protocolConfig,
-    });
+    return createMessage(
+      "release",
+      [
+        f.depositHash,
+        quoteHashFor(f.depositHash),
+        f.recipient.publicKey.toBuffer(),
+        DEPOSIT_AMOUNT.toBuffer("le", 8),
+      ],
+      { protocolConfig }
+    );
   }
 
   function refundHash(f: Fixture, quoteHash: Buffer) {

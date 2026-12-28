@@ -54,7 +54,12 @@ export {
 } from './reserve-encoder';
 
 // Release encoder
-export { EscrowReleaseParams, computeReleaseHash, computeReleaseHashV2 } from './release-encoder';
+export {
+  EscrowReleaseParams,
+  computeReleaseHash,
+  computeReleaseHashV2,
+  computeReleaseHashV3,
+} from './release-encoder';
 
 // Refund encoder
 export { EscrowRefundParams, computeRefundHash, computeRefundHashV2 } from './refund-encoder';

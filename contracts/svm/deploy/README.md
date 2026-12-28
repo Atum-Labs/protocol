@@ -314,7 +314,7 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    legacy id until then. A v2 proxy built beside it needs the same id in `ESCROW_PROGRAM_ID`
    (`programs/fulfillment_proxy/src/utils/recipient.rs`), which a unit test compares.
 3. **`initialize_protocol`** (Step 6a) with the cluster's `ESCROW_CLUSTER_ID`. Confirm the
-   `ProtocolConfig` reads `signature_domain_version` **5** and `default_admin_delay_seconds`
+   `ProtocolConfig` reads `signature_domain_version` **6** and `default_admin_delay_seconds`
    **86400** (`read-state.ts`).
 4. **Lookup table.** Add the v5 escrow's addresses to the cluster's **existing** table with
    `ESCROW_ID=<v5 escrow id> create-address-lookup-table.ts --table <existing> --mint <mint>` per
@@ -339,7 +339,7 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    `../deployments-v5.json`, listing **only the clusters where v5 is deployed and initialized**:
    the registry generator trusts every chain in the file, and `published.txt` keeps a row for
    good. Add one `v5` entry for that file to `contracts/registry/versions.json`
-   (`svmDomainVersion` 5, `svmMessage` `"escrow-text-v1"`), run `go run ./cmd/gen-chains` in
+   (`svmDomainVersion` 6, `svmMessage` `"escrow-text-v1"`), run `go run ./cmd/gen-chains` in
    `contracts/registry`, and add the `published.txt` line.
 8. **Repins.** Pin that protocol commit in settler-agent, then protocol and settler-agent in
    atum-core (with the matching `go.mod` pseudo versions).
@@ -472,7 +472,7 @@ grep -rnE 'CURRENT_SIGNATURE_DOMAIN_VERSION|pub const (SIZE|LEN)|MAX_AUTHORIZED_
 ```
 
 `signature_domain_version` lives **inside the deposit preimage**, so a stale off-chain value fails
-every deposit. Read the live value; never assume it (the repo shows 2, 3→4 and 5 in different places).
+every deposit. Read the live value; never assume it (the repo shows 2, 3→4, 5 and 6 in different places).
 
 ---
 
@@ -1258,7 +1258,7 @@ Run by `deploy.ts` phase 3. Verified on-chain rather than taken from the script'
 | fulfillment_proxy `ProtocolConfig` PDA | **636 B** — the v4 layout the readiness gate looks for |
 | IDL accounts | present for both programs (escrow ~11.5 KB, proxy ~6.5 KB) |
 | all four roles | the authorities you passed, not the defaults |
-| `signature_domain_version` | **5** |
+| `signature_domain_version` | **6** for the v5 escrow. The v4 escrows read 5 |
 | upgrade authority | **RETAINED** (unless you deliberately revoked) |
 
 Assert the sizes rather than reading the script's own report — a wrong-but-plausible size is the
@@ -1290,7 +1290,7 @@ solana program show "$FP_ID"     --url "$SOLANA_RPC_URL" | grep -E 'Program Id|A
 > (Step 5), then re-run with both skips.
 
 The authorities and `default_admin_delay_seconds` are plain Pubkey **arguments**.
-`signature_domain_version = 5` is stamped here and there is **no setter** — getting it wrong means
+`signature_domain_version = 6` is stamped here and there is **no setter** — getting it wrong means
 redeploying at yet another program ID.
 
 ### 6b. Create the per-cluster ALT — exactly one

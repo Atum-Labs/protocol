@@ -120,9 +120,12 @@ fn with_release_preimage<R>(
     protocol_config: &ProtocolConfig,
     deposit_hash: [u8; 32],
     quote_hash: [u8; 32],
+    recipient: Pubkey,
+    amount: u64,
     consume: impl FnOnce(&[&[u8]]) -> R,
 ) -> R {
     let version = [protocol_config.signature_domain_version];
+    let amount_le = amount.to_le_bytes();
     consume(&[
         b"escrow",
         &version,
@@ -131,6 +134,8 @@ fn with_release_preimage<R>(
         b"release",
         &deposit_hash,
         &quote_hash,
+        recipient.as_ref(),
+        &amount_le,
     ])
 }
 
@@ -220,12 +225,23 @@ pub fn compute_reserve_hash(
     )
 }
 
+/// `recipient` and `amount` are the values `reserve` stored on the deposit, so the releaser attests
+/// who is paid and the charge, not only the quote.
 pub fn compute_release_hash(
     protocol_config: &ProtocolConfig,
     deposit_hash: [u8; 32],
     quote_hash: [u8; 32],
+    recipient: Pubkey,
+    amount: u64,
 ) -> [u8; 32] {
-    with_release_preimage(protocol_config, deposit_hash, quote_hash, keccak_hashv)
+    with_release_preimage(
+        protocol_config,
+        deposit_hash,
+        quote_hash,
+        recipient,
+        amount,
+        keccak_hashv,
+    )
 }
 
 pub fn compute_refund_hash(
@@ -434,7 +450,8 @@ mod hash_anchor_tests {
     //! actually runs. Every one was hand-derived out of band (an independent
     //! Keccak-256 implementation fed the byte layout by hand — not by running any
     //! encoder, on either side) and is asserted against the real
-    //! `compute_*_hash` below.
+    //! `compute_*_hash` below, or for a retired layout against that layout spelled out. The
+    //! literals of the current version are in `tests/encoder_anchors.rs`.
     //!
     //! CROSS-SIDE BINDING. The off-chain encoders now live in THIS repository at
     //! `contracts/svm/bindings/{go,typescript}/escrow-encoding` (they moved in with the
@@ -591,13 +608,31 @@ mod hash_anchor_tests {
         config("devnet", 4)
     }
 
-    /// Current domain version (5 after CORE-2022 put source_amount in the reserve preimage).
+    /// Current domain version (6, whose release preimage binds the recipient and the amount).
     fn devnet_current() -> ProtocolConfig {
         config("devnet", ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION)
     }
 
     fn hex32(bytes: [u8; 32]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn release(cfg: &ProtocolConfig, deposit_hash: [u8; 32], quote_hash: [u8; 32]) -> [u8; 32] {
+        let recipient = Pubkey::new_from_array(RECIPIENT_BYTES);
+        compute_release_hash(cfg, deposit_hash, quote_hash, recipient, AMOUNT)
+    }
+
+    /// The release layout of domain versions 3 to 5, which binds only the two hashes.
+    fn two_field_release_hash(version: u8, quote_hash: [u8; 32]) -> [u8; 32] {
+        keccak_hashv(&[
+            b"escrow",
+            &[version],
+            &cluster_id("devnet"),
+            &PROGRAM_ID_BYTES,
+            b"release",
+            &DEPOSIT_HASH,
+            &quote_hash,
+        ])
     }
 
     /// The consumer `preimage_lengths_are_pinned` hands to the `with_*_preimage` builders where
@@ -635,11 +670,11 @@ mod hash_anchor_tests {
         );
         assert_eq!(
             ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION,
-            5,
-            "the current anchors are v5; bumping the domain version again requires re-deriving them \
+            6,
+            "the current anchors are v6; bumping the domain version again requires re-deriving them \
              out of band and updating the off-chain encoders under \
              contracts/svm/bindings in LOCKSTEP. This assertion is the reminder: it fired when \
-             CORE-2120 moved 3 -> 4 and again when CORE-2022 moved 4 -> 5, which is what it is for. \
+             CORE-2120 moved 3 -> 4 and again on 4 -> 5 and 5 -> 6, which is what it is for. \
              When it fires, FREEZE the outgoing version's helper to its literal (see devnet_v3 / \
              devnet_v4) rather than letting its anchors follow the constant — otherwise every \
              historical anchor silently re-points at the new version and stops being evidence."
@@ -669,9 +704,49 @@ mod hash_anchor_tests {
 
     #[test]
     fn release_hash_matches_v3_anchor() {
+        // Retired layout, spelled out: `compute_release_hash` also binds recipient and amount.
         assert_eq!(
-            hex32(compute_release_hash(&devnet_v3(), DEPOSIT_HASH, QUOTE_HASH)),
+            hex32(two_field_release_hash(3, QUOTE_HASH)),
             ANCHOR_RELEASE_V3_DEVNET
+        );
+    }
+
+    #[test]
+    fn release_hash_matches_the_current_version_layout() {
+        let expected = keccak_hashv(&[
+            b"escrow",
+            &[ProtocolConfig::CURRENT_SIGNATURE_DOMAIN_VERSION],
+            &cluster_id("devnet"),
+            &PROGRAM_ID_BYTES,
+            b"release",
+            &DEPOSIT_HASH,
+            &QUOTE_HASH,
+            &RECIPIENT_BYTES,
+            &AMOUNT.to_le_bytes(),
+        ]);
+        assert_eq!(
+            release(&devnet_current(), DEPOSIT_HASH, QUOTE_HASH),
+            expected
+        );
+    }
+
+    #[test]
+    fn release_binds_the_recipient_and_the_amount() {
+        let cfg = devnet_current();
+        let signed = release(&cfg, DEPOSIT_HASH, QUOTE_HASH);
+        let recipient = Pubkey::new_from_array(RECIPIENT_BYTES);
+        let other = Pubkey::new_from_array(RESERVER_BYTES);
+        assert_ne!(
+            signed,
+            compute_release_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH, other, AMOUNT)
+        );
+        assert_ne!(
+            signed,
+            compute_release_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH, recipient, AMOUNT - 1)
+        );
+        assert_ne!(
+            signed,
+            two_field_release_hash(cfg.signature_domain_version, QUOTE_HASH)
         );
     }
 
@@ -825,7 +900,7 @@ mod hash_anchor_tests {
             ANCHOR_RESERVE_V3_MAX_QUOTE
         );
         assert_eq!(
-            hex32(compute_release_hash(&devnet_v3(), DEPOSIT_HASH, [0xff; 32])),
+            hex32(two_field_release_hash(3, [0xff; 32])),
             ANCHOR_RELEASE_V3_MAX_QUOTE
         );
         assert_eq!(
@@ -835,11 +910,11 @@ mod hash_anchor_tests {
         );
     }
 
-    /// quote_hash must be a real input to all three legs, positioned LAST.
+    /// quote_hash must be a real input to all three legs, at its own position.
     /// Without this, an encoder could ignore quote_hash and still pass anything
     /// that only checks one fixed vector.
     #[test]
-    fn quote_hash_is_bound_and_positioned_last() {
+    fn quote_hash_is_bound_and_ordered() {
         let cfg = devnet_v3();
         let recipient = Pubkey::new_from_array(RECIPIENT_BYTES);
 
@@ -849,8 +924,8 @@ mod hash_anchor_tests {
             compute_reserve_hash(&cfg, recipient, DEPOSIT_HASH, [0x34; 32], 90_000)
         );
         assert_ne!(
-            compute_release_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH),
-            compute_release_hash(&cfg, DEPOSIT_HASH, [0x34; 32])
+            release(&cfg, DEPOSIT_HASH, QUOTE_HASH),
+            release(&cfg, DEPOSIT_HASH, [0x34; 32])
         );
         assert_ne!(
             compute_refund_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH),
@@ -860,12 +935,12 @@ mod hash_anchor_tests {
         // Swapping deposit_hash and quote_hash must change the digest, i.e. the
         // two 32-byte fields are ordered, not merely concatenated as a set.
         assert_ne!(
-            compute_release_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH),
-            compute_release_hash(&cfg, QUOTE_HASH, DEPOSIT_HASH)
+            release(&cfg, DEPOSIT_HASH, QUOTE_HASH),
+            release(&cfg, QUOTE_HASH, DEPOSIT_HASH)
         );
 
         // The three operation tags must not collide with one another.
-        let r = compute_release_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH);
+        let r = release(&cfg, DEPOSIT_HASH, QUOTE_HASH);
         let f = compute_refund_hash(&cfg, DEPOSIT_HASH, QUOTE_HASH);
         assert_ne!(r, f, "release and refund must be domain-separated");
     }
@@ -1074,16 +1149,15 @@ mod hash_anchor_tests {
                is the ninth slice rather than the eighth"#
         );
         assert_eq!(
-            with_release_preimage(&cfg, DEPOSIT_HASH, QUOTE_HASH, measure),
-            (142, 7),
-            r#"release = the 71-byte prefix + "release"(7) + deposit_hash(32) + quote_hash(32)"#
+            with_release_preimage(&cfg, DEPOSIT_HASH, QUOTE_HASH, recipient, AMOUNT, measure),
+            (182, 9),
+            r#"release = the 71-byte prefix + "release"(7) + deposit_hash(32) + quote_hash(32)
+               + recipient(32) + amount(8). The same size as reserve, told apart by the tag"#
         );
         assert_eq!(
             with_refund_preimage(&cfg, DEPOSIT_HASH, QUOTE_HASH, measure),
             (141, 7),
-            r#"refund = the 71-byte prefix + "refund"(6) + deposit_hash(32) + quote_hash(32). One
-               byte shorter than release because b"refund" is 6 bytes where b"reserve"/b"release"
-               are 7 — not a typo"#
+            r#"refund = the 71-byte prefix + "refund"(6) + deposit_hash(32) + quote_hash(32)"#
         );
         assert_eq!(
             with_deposit_preimage(

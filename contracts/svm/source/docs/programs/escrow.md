@@ -305,16 +305,16 @@ off-chain side agrees on a hash the program rejects.
 The normative oracle is `programs/escrow/src/utils/signatures.rs`, module `hash_anchor_tests`:
 pinned digests for all four legs (deposit / reserve / release / refund), each hand-derived out of
 band from the byte layout with an independent Keccak-256 and asserted against the real
-`compute_*_hash`. atum-core pins the same hex strings, so both repositories are tied to values
+`compute_*_hash`. The current release literal, and one per leg at the current version, are in
+`programs/escrow/tests/encoder_anchors.rs`. atum-core pins the same hex strings, so both repositories are tied to values
 neither one generated. They run in CI (the `SVM contracts (anchor)` job in `.github/workflows/ci.yml`, step "Rust unit tests").
 
 If an anchor test goes red, the correct response is to re-derive out of band — never to paste in
 the newly computed value.
 
-Exact preimage sizes, for cross-checking an encoder: reserve 182 bytes, release 142, refund 141
-(note `b"refund"` is 6 bytes where `b"reserve"`/`b"release"` are 7), deposit 302. `quote_hash` is
-the last field on release and refund, comes before `source_amount` (the last field) on reserve, and
-is **absent** from the deposit preimage. The preimage lengths are pinned by
+Exact preimage sizes, for cross-checking an encoder: reserve 182 bytes, release 182, refund 141, deposit 302.
+`quote_hash` is the last field on refund, comes before `recipient` and `amount` on release and before
+`source_amount` on reserve, and is **absent** from the deposit preimage. The preimage lengths are pinned by
 `preimage_lengths_are_pinned` in `signatures.rs`.
 
 ### deposit
@@ -453,7 +453,7 @@ returns a surplus can need more than the default 200,000.
 | `instructions`             | Sysvar           |     | For Ed25519 verification         |
 | `memo_program`             | Program          |     | SPL Memo before depositor credit |
 
-**Payload:** `deposit_hash, quote_hash`
+**Payload:** `deposit_hash, quote_hash, recipient, amount`, with the `recipient` and `amount` stored on the deposit.
 
 ### refund
 

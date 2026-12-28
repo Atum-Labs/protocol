@@ -140,6 +140,48 @@
       "input": "oddLength",
       "error": "InvalidPubkeyLengthError",
       "goError": "ErrInvalidHex"
+    },
+    {
+      "fn": "computeReleaseHashV2",
+      "field": "signatureDomainVersion",
+      "input": "six",
+      "error": "InvalidEscrowDomainError",
+      "goError": "ErrInvalidEscrowDomain"
+    },
+    {
+      "fn": "computeReleaseHashV3",
+      "field": "signatureDomainVersion",
+      "input": "five",
+      "error": "InvalidEscrowDomainError",
+      "goError": "ErrInvalidEscrowDomain"
+    },
+    {
+      "fn": "computeReleaseHashV3",
+      "field": "depositHash",
+      "input": "zero",
+      "error": "ZeroDepositHashError",
+      "goError": "ErrZeroDepositHash"
+    },
+    {
+      "fn": "computeReleaseHashV3",
+      "field": "quoteHash",
+      "input": "zero",
+      "error": "ZeroQuoteHashError",
+      "goError": "ErrZeroQuoteHash"
+    },
+    {
+      "fn": "computeReleaseHashV3",
+      "field": "recipient",
+      "input": "zero",
+      "error": "ZeroRecipientError",
+      "goError": "ErrZeroRecipient"
+    },
+    {
+      "fn": "computeReleaseHashV3",
+      "field": "amount",
+      "input": "zero",
+      "error": "ZeroSourceAmountError",
+      "goError": "ErrZeroSourceAmount"
     }
   ]
 }

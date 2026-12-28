@@ -151,7 +151,7 @@ composing messages.
 | ------- | ------------------------------------------------------------------------------------------------- |
 | Deposit | `deposit_request_hash, destination_hash, depositor, mint, amount_le, reserver, releaser, nonce_le, issued_at_le, deadline_le` |
 | Reserve | `recipient, deposit_hash, quote_hash, source_amount_le`                                           |
-| Release | `deposit_hash, quote_hash`                                                                        |
+| Release | `deposit_hash, quote_hash, recipient, amount_le`                                                  |
 | Refund  | `deposit_hash, quote_hash`                                                                        |
 
 Note: `_le` suffix indicates little-endian byte encoding for u64 values.

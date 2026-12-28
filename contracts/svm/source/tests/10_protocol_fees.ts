@@ -269,6 +269,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -442,6 +444,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -615,6 +619,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -788,6 +794,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -964,6 +972,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -1146,6 +1156,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()
@@ -1323,6 +1335,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     const txSig = await escrowProgram.methods
       .release()
@@ -1797,6 +1811,8 @@ describe("10. Protocol Fees", () => {
     const releaseMessage = await createMessage("release", [
       depositHash,
       quoteHashFor(depositHash),
+      recipient.publicKey.toBuffer(),
+      amount.toBuffer("le", 8),
     ]);
     await escrowProgram.methods
       .release()

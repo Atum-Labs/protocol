@@ -166,8 +166,11 @@ clients discover the active message schema directly from chain state.
 | --------- | ------------------------------------------------------------------------------------- |
 | `deposit` | `deposit_request_hash, destination_hash, depositor, mint, amount, reserver, releaser, nonce, issued_at, deadline` |
 | `reserve` | `recipient, deposit_hash, quote_hash, source_amount`                                  |
-| `release` | `deposit_hash, quote_hash`                                                            |
+| `release` | `deposit_hash, quote_hash, recipient, amount`                                         |
 | `refund`  | `deposit_hash, quote_hash`                                                            |
+
+A release binds the `recipient` and the `amount` that `reserve` stored on the deposit, so the releaser
+attests who is paid and how much the payer is charged, not only the quote.
 
 Post-deposit actions bind to `deposit_hash`, preventing cross-cycle signature replay. They also
 bind the offchain `quote_hash` (attested by the reserver at `reserve`, zero for a deposit that was

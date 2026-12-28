@@ -490,6 +490,8 @@ describe("15 Real Token Compatibility", () => {
                 await createMessage("release", [
                   depositHash,
                   quoteHashFor(depositHash),
+                  recipient.publicKey.toBuffer(),
+                  RESERVED_AMOUNT.toBuffer("le", 8),
                 ])
               ),
             ])

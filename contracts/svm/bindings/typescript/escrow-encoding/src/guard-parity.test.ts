@@ -9,6 +9,7 @@ import {
 } from './deposit-encoder';
 import { escrowDomainPrefixBytes, newEscrowDomain, type EscrowDomain } from './escrow-domain';
 import { Pubkey } from './pubkey';
+import { computeReleaseHashV2, computeReleaseHashV3 } from './release-encoder';
 import {
   computeReserveHash,
   computeReserveHashV2,
@@ -27,6 +28,8 @@ interface GuardCase {
 const fixture: { cases: GuardCase[] } = JSON.parse(
   readFileSync(join(__dirname, '..', '..', '..', '..', 'conformance', 'guard-vectors.json'), 'utf8'),
 );
+
+const b32 = (byte: number) => new Uint8Array(32).fill(byte);
 
 const pk = (seed: number): Pubkey => {
   const b = new Uint8Array(32);
@@ -58,6 +61,17 @@ const depositWith = (mutate: (p: EscrowDepositParams) => void) => () => {
   mutate(p);
   computeDepositHash(p, validDomain());
 };
+
+const releaseV3 =
+  (
+    version: number,
+    { depositHash = b32(7), quoteHash = b32(9), recipient = pk(6), amount = 1n } = {},
+  ) =>
+  () =>
+    computeReleaseHashV3({ depositHash }, quoteHash, recipient, amount, {
+      ...validDomain(),
+      signatureDomainVersion: version,
+    });
 
 // One entry per fixture case. A case with no entry here fails the coverage check below, which is
 // what makes a guard added on the Go side turn this suite red until it is mirrored.
@@ -106,6 +120,16 @@ const triggers: Record<string, () => void> = {
     computeReserveHashV2(validReserveParams(), new Uint8Array(32), validDomain()),
   'computeReserveHash/sourceAmount/zero': () =>
     computeReserveHashV3(validReserveParams(), new Uint8Array(32).fill(9), 0n, validDomain()),
+  'computeReleaseHashV2/signatureDomainVersion/six': () =>
+    computeReleaseHashV2({ depositHash: b32(7) }, b32(9), {
+      ...validDomain(),
+      signatureDomainVersion: 6,
+    }),
+  'computeReleaseHashV3/signatureDomainVersion/five': releaseV3(5),
+  'computeReleaseHashV3/depositHash/zero': releaseV3(6, { depositHash: b32(0) }),
+  'computeReleaseHashV3/quoteHash/zero': releaseV3(6, { quoteHash: b32(0) }),
+  'computeReleaseHashV3/recipient/zero': releaseV3(6, { recipient: Pubkey.fromBytes(b32(0)) }),
+  'computeReleaseHashV3/amount/zero': releaseV3(6, { amount: 0n }),
   'pubkeyFromHex/hex/oddLength': () => {
     Pubkey.fromHex('abc');
   },

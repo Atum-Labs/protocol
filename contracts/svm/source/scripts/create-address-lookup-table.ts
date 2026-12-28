@@ -16,8 +16,9 @@
  * PDA — a plausible-looking table that is silently wrong on every deposit, because the PDA it
  * caches is one no v4 deposit ever references. This script therefore prints the escrow id and the
  * `protocol_config` PDA prominently and refuses to proceed unless that PDA exists, is owned by the
- * escrow program, has the v4 216-byte layout AND reports signature_domain_version 5. The last check
- * is the one that catches a stale cluster: devnet's retired escrow satisfies the first three.
+ * escrow program, has the v4 216-byte layout AND reports signature_domain_version 5 (v4)
+ * or 6 (v5). The last check is the one that catches a stale cluster: devnet's retired escrow
+ * satisfies the first three.
  *
  * Usage:
  *   # 1. offline: what deposit + reserve costs and what the table buys back
@@ -125,8 +126,8 @@ const BPF_LOADER_UPGRADEABLE_ID = new PublicKey(
 // distinguishes "flipped" from "plausible garbage".
 const ESCROW_PROTOCOL_CONFIG_SIZE = 216;
 
-// Expected ProtocolConfig::signature_domain_version for v4, stamped at initialize_protocol with no
-// setter. This is the FOURTH place the number is written down (after
+// Expected ProtocolConfig::signature_domain_version, 5 for v4 and 6 for v5, stamped at
+// initialize_protocol with no setter. This is the FOURTH place the number is written down (after
 // programs/escrow/src/state.rs, the Go/TS encoders, and deploy.ts) and the drift is real — see the
 // note in deploy-local.ts about deriving it from the IDL instead.
 //
@@ -134,7 +135,7 @@ const ESCROW_PROTOCOL_CONFIG_SIZE = 216;
 // from an older one: the retired devnet escrow's config is also 216 bytes and decodes cleanly, and
 // only reports version 2. Size catches a fabricated decode; the version catches the wrong
 // deployment. Both are needed.
-const ESCROW_SIGNATURE_DOMAIN_VERSION = 5;
+const ESCROW_SIGNATURE_DOMAIN_VERSIONS = [5, 6];
 
 // Address lookup table account: 56-byte metadata prefix, then 32 bytes per address.
 const LOOKUP_TABLE_META_SIZE = 56;
@@ -946,10 +947,10 @@ async function requireProtocolConfig(
     )}`
   );
 
-  if (state.signatureDomainVersion !== ESCROW_SIGNATURE_DOMAIN_VERSION) {
+  if (!ESCROW_SIGNATURE_DOMAIN_VERSIONS.includes(state.signatureDomainVersion)) {
     const message =
       `Escrow ${escrowProgramId.toBase58()} reports signature_domain_version ` +
-      `${state.signatureDomainVersion}, expected ${ESCROW_SIGNATURE_DOMAIN_VERSION} for v4. ` +
+      `${state.signatureDomainVersion}, expected 5 for v4 or 6 for v5. ` +
       `There is no setter for it, so this config was initialised by a pre-v4 program: the ` +
       `program-id flip has not happened on ${rpcUrl}, and a table built now caches the wrong ` +
       `protocol_config PDA.`;
