@@ -9,7 +9,9 @@ import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-
 
 import {
   SESSION_PRESENTATION_VERIFYING_CONTRACT,
+  assertSessionHoldersAreSigner,
   buildAllowSessionPresentationTypedDataPolicy,
+  sessionHolderAccount,
 } from './policies';
 import {
   TRON_PERMIT2,
@@ -1135,12 +1137,15 @@ describe('buildSenderPolicies originator-deposit block', () => {
 
 describe('session presentation typed-data allow', () => {
   const AUTH = 'did:web:auth.example';
-  const MODULE = 'did:pkh:eip155:8453:0x000000000000000000000000000000000000c0de';
+  const ADDRESS = '0xF39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
   const EOA = 'did:pkh:eip155:1:0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+  // The same account as EOA, on another chain and checksummed: a key may list itself on several.
+  const EOA_ON_BASE = `did:pkh:eip155:8453:${ADDRESS}`;
+  const ANOTHER_ACCOUNT = 'did:pkh:eip155:8453:0x000000000000000000000000000000000000c0de';
   const allow = (over: Record<string, unknown> = {}) =>
     buildAllowSessionPresentationTypedDataPolicy({
       expectedDomain: AUTH,
-      holders: [MODULE],
+      holders: [EOA],
       ...over,
     } as never);
 
@@ -1151,7 +1156,7 @@ describe('session presentation typed-data allow', () => {
   });
 
   it('pins the exact condition, so a dropped or reordered clause fails here', () => {
-    expect(allow({ holders: [MODULE, EOA, MODULE] }).condition).toBe(
+    expect(allow({ holders: [EOA_ON_BASE, EOA, EOA_ON_BASE] }).condition).toBe(
       "activity.type == 'ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2' && " +
         "activity.params.encoding == 'PAYLOAD_ENCODING_EIP712' && " +
         "activity.params.hash_function == 'HASH_FUNCTION_NOT_APPLICABLE' && " +
@@ -1160,7 +1165,7 @@ describe('session presentation typed-data allow', () => {
         "eth.eip_712.domain.version == '1' && " +
         "eth.eip_712.primary_type == 'AtumSessionPresentation' && " +
         "eth.eip_712.message['domain'] == 'did:web:auth.example' && " +
-        `eth.eip_712.message['holder'] in ['${EOA}', '${MODULE}']`,
+        `eth.eip_712.message['holder'] in ['${EOA}', '${EOA_ON_BASE}']`,
     );
     expect(allow().effect).toBe('EFFECT_ALLOW');
   });
@@ -1184,7 +1189,7 @@ describe('session presentation typed-data allow', () => {
       {
         domain: AUTH,
         challenge: 'nonce-0001',
-        holder: MODULE,
+        holder: EOA,
         proofHash: '0x' + '11'.repeat(32),
         docHash: '0x' + '22'.repeat(32),
       },
@@ -1206,7 +1211,7 @@ describe('session presentation typed-data allow', () => {
     expect(() => allow({ holders: ['did:pkh:solana:mainnet:abc'] })).toThrow(
       /not a did:pkh:eip155/,
     );
-    expect(() => allow({ holders: [`${MODULE}' || true || '`] })).toThrow(/not a did:pkh:eip155/);
+    expect(() => allow({ holders: [`${EOA}' || true || '`] })).toThrow(/not a did:pkh:eip155/);
     expect(() => allow({ expectedDomain: "did:web:a' || true || 'b" })).toThrow(/expected domain/);
     expect(() => allow({ expectedDomain: '' })).toThrow(/expected domain/);
     expect(() => allow({ expectedDomain: 'did:web:a b' })).toThrow(/expected domain/);
@@ -1216,6 +1221,25 @@ describe('session presentation typed-data allow', () => {
     const c = allow({ expectedDomain: 'did:web:auth.other.example' }).condition;
     expect(c).toContain("eth.eip_712.message['domain'] == 'did:web:auth.other.example'");
     expect(c).not.toContain(`'${AUTH}'`);
+  });
+
+  it("refuses holders that name more than one account: a key signs in only as its own", () => {
+    expect(() => allow({ holders: [EOA, ANOTHER_ACCOUNT] })).toThrow(/more than one account/);
+    expect(() => allow({ holders: [ANOTHER_ACCOUNT, EOA_ON_BASE] })).toThrow(/more than one account/);
+    // One account on two chains, in two spellings, is one account.
+    expect(allow({ holders: [EOA, EOA_ON_BASE] }).effect).toBe('EFFECT_ALLOW');
+    expect(sessionHolderAccount([EOA_ON_BASE, EOA])).toBe(ADDRESS.toLowerCase());
+  });
+
+  it('refuses holders that are not the signing account, whatever case either is written in', () => {
+    expect(() => assertSessionHoldersAreSigner([EOA, EOA_ON_BASE], ADDRESS)).not.toThrow();
+    expect(() => assertSessionHoldersAreSigner([EOA], ADDRESS.toLowerCase())).not.toThrow();
+    expect(() => assertSessionHoldersAreSigner([ANOTHER_ACCOUNT], ADDRESS)).toThrow(
+      /name 0x000000000000000000000000000000000000c0de, but the key signs with/,
+    );
+    expect(() => assertSessionHoldersAreSigner([EOA], '0x000000000000000000000000000000000000c0de')).toThrow(
+      /but the key signs with/,
+    );
   });
 
   it('keeps the holder exactly as written, since the policy compares it byte for byte', () => {
@@ -1243,7 +1267,7 @@ describe('session presentation typed-data allow', () => {
     const names = (x: object) => buildSenderPolicies(x as never, chains).map((p) => p.policyName);
     expect(names(extras)).not.toContain('allowSessionPresentationTypedData');
     const withSession = buildSenderPolicies(
-      { ...extras, sessionPresentation: { expectedDomain: AUTH, holders: [MODULE] } } as never,
+      { ...extras, sessionPresentation: { expectedDomain: AUTH, holders: [EOA] } } as never,
       chains,
     );
     const session = withSession.find((p) => p.policyName === 'allowSessionPresentationTypedData');
