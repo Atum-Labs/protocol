@@ -937,9 +937,30 @@ bypasses every policy. From `key-management/providers/turnkey/typescript`:
    | The positive control DENIES under both pins | Turnkey does not accept the payload itself (`@context` names or the credential array) | Stop: neither pin works |
    | A nested DENY row ALLOWs under `pin: full` | A nested selector matched when it should not | Stop and investigate; do not hand the key over |
 
-Then move the wallet's session signer to the payment-gateway-client release that signs the
-EthereumEip712Signature2021 form, and only then remove the deprecated `sessionPresentation` block, if
-the sub-org carries one, and re-apply with `--prune`.
+#### Moving the signer: signer and verifier move together
+
+The two typed forms are not accepted by the same verifiers. Holding both Turnkey allows lets the key
+sign either form, but no verifier accepts both:
+
+| The wallet's signer signs | An authorization service from before the EthereumEip712Signature2021 form | One from that form on |
+|---|---|---|
+| the version 1 typed form (the previous signer) | accepted | refused |
+| the EthereumEip712Signature2021 form (this signer) | refused | accepted |
+| the raw form (a digest signer) | accepted | accepted |
+
+So the signer switches when the service it signs in to switches, not before:
+
+1. Apply the `sessionPresentationEip712` block next to the deprecated `sessionPresentation` block, so
+   the key holds both allows, and run the rows above.
+2. Move the wallet's session signer to the payment-gateway-client release that signs the
+   EthereumEip712Signature2021 form only once the authorization service it signs in to accepts that
+   form. Ask the service's operator; a sign-in with the new form fails against a service that does
+   not.
+3. To roll back while both allows are held, move the signer back to the previous release. A service
+   rolled back to before the new form refuses it, so the signer goes back with it; the version 1
+   allow is still in place for it.
+4. Only once the switch is confirmed, remove the deprecated `sessionPresentation` block, if the
+   sub-org carries one, and re-apply with `--prune`.
 
 ---
 
