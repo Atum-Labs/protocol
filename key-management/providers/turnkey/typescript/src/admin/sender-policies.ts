@@ -312,8 +312,8 @@ export interface SenderExtras {
   /**
    * OPTIONAL: let the wallet's key sign in to the authorization service, with the typed session
    * presentation, as the listed holders in the environment whose expected domain is given. A holder
-   * is the wallet's own `did:pkh:eip155` DID or a contract wallet (EIP-1271) the key signs for. See
-   * `buildAllowSessionPresentationTypedDataPolicy`. Absent, nothing new is emitted.
+   * is the wallet's own `did:pkh:eip155` DID. See `buildAllowSessionPresentationTypedDataPolicy`.
+   * Absent, nothing new is emitted.
    */
   readonly sessionPresentation?: {
     readonly expectedDomain: string;

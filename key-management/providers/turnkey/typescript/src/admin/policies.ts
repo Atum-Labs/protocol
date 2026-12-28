@@ -521,6 +521,54 @@ export const SESSION_PRESENTATION_VERIFYING_CONTRACT = '0x98cb538818a5cc04c5a14b
 const SESSION_HOLDER = /^did:pkh:eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$/;
 
 /**
+ * The one account the session holders name, lowercase. Each holder must be a
+ * `did:pkh:eip155:<chain>:0x<address>` DID, and all of them must name the same account, in any case
+ * and on any chain: the verifier binds the signer to the holder, so a key signs in only as its own
+ * account, and a key has one. Throws otherwise.
+ */
+export function sessionHolderAccount(holders: readonly string[]): string {
+  if (!Array.isArray(holders) || holders.length === 0) {
+    throw new Error(
+      'sessionPresentation.holders is empty: list the holder DIDs the key signs in as.',
+    );
+  }
+  const accounts = new Set<string>();
+  for (const h of holders) {
+    if (typeof h !== 'string' || !SESSION_HOLDER.test(h)) {
+      throw new Error(
+        `sessionPresentation.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
+      );
+    }
+    accounts.add(h.slice(h.lastIndexOf(':') + 1).toLowerCase());
+  }
+  if (accounts.size !== 1) {
+    throw new Error(
+      `sessionPresentation.holders name more than one account (${[...accounts].sort().join(', ')}): ` +
+        "a session holder is the signing key's own account, and a key has one.",
+    );
+  }
+  return [...accounts][0];
+}
+
+/**
+ * Throws unless every session holder is `signerAddress`'s own account, compared case-insensitively.
+ * The verifier binds the signer to the holder, so a sign-in as any other holder is refused, and a
+ * policy probe that signs as it would certify a sign-in that can never succeed.
+ */
+export function assertSessionHoldersAreSigner(
+  holders: readonly string[],
+  signerAddress: string,
+): void {
+  const account = sessionHolderAccount(holders);
+  if (typeof signerAddress !== 'string' || account !== signerAddress.toLowerCase()) {
+    throw new Error(
+      `sessionPresentation.holders name ${account}, but the key signs with ${String(signerAddress)}: ` +
+        "the verifier binds the signer to the holder, so list the key's own did:pkh:eip155 DID.",
+    );
+  }
+}
+
+/**
  * Allow a key to sign in to the authorization service for the listed holders in one environment:
  * the typed form of the session presentation (`AtumSessionPresentation` under the chainless
  * "Atum Session" domain). It pins the struct, the domain, the environment the presentation is for
@@ -537,7 +585,10 @@ const SESSION_HOLDER = /^did:pkh:eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$/;
 export function buildAllowSessionPresentationTypedDataPolicy(args: {
   /** The authorization service's expected domain for the environment, e.g. `did:web:auth.example`. */
   readonly expectedDomain: string;
-  /** The holder DIDs the key may sign in as: an EOA's own DID, or a contract wallet it signs for. */
+  /**
+   * The holder DIDs the key may sign in as: the key's own `did:pkh:eip155` DID, on one chain or
+   * several. Holders that name more than one account are refused (`sessionHolderAccount`).
+   */
   readonly holders: readonly string[];
 }): PolicyDefinition {
   const { expectedDomain } = args;
@@ -551,18 +602,7 @@ export function buildAllowSessionPresentationTypedDataPolicy(args: {
         `authorization service's expected domain: printable, no spaces, quotes or backslashes.`,
     );
   }
-  if (!Array.isArray(args.holders) || args.holders.length === 0) {
-    throw new Error(
-      'sessionPresentation.holders is empty: list the holder DIDs the key signs in as.',
-    );
-  }
-  for (const h of args.holders) {
-    if (typeof h !== 'string' || !SESSION_HOLDER.test(h)) {
-      throw new Error(
-        `sessionPresentation.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
-      );
-    }
-  }
+  sessionHolderAccount(args.holders);
   const holders = [...new Set(args.holders)].sort();
   return {
     policyName: 'allowSessionPresentationTypedData',

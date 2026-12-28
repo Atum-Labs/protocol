@@ -3,26 +3,18 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { SigningKey, Wallet, getBytes } from "ethers";
-import { recoverSecp256k1Signer, sessionPresentationTypedDigest } from "@atum-labs/ld-data-integrity";
+import { sessionPresentationTypedDigest } from "@atum-labs/ld-data-integrity";
 import type { VerifiableCredential } from "@atum-labs/schema-declarations/FulfillmentQuoteEnvelope/v1/bindings/typescript";
 
 import { signSessionPresentationWithTypedDataSigner, signVPWithSigner, signVPWithTypedDataSigner } from "./sign-vp.js";
-import {
-  ContractSignatureUnavailableError,
-  verifyVP,
-  type ContractSignatureVerifier,
-  type VerifyVPOptions,
-} from "./verify-vp.js";
+import { verifyVP, type VerifyVPOptions } from "./verify-vp.js";
 import { W3C_VC_V1_CONTEXT_URL } from "./canonicalize.js";
 
-// The typed form of the session presentation, and contract wallets as its holder. Mirror of
-// verify_vp_session_test.go.
+// The typed form of the session presentation. Mirror of verify_vp_session_test.go.
 
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const wallet = new Wallet(KEY);
 const EOA_HOLDER = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
-const CONTRACT = "0x000000000000000000000000000000000000c0de";
-const CONTRACT_HOLDER = `did:pkh:eip155:1:${CONTRACT}`;
 const CHALLENGE = "req-fixture-1";
 const DOMAIN = "did:web:settler.atum.network";
 const CREATED = "2026-04-01T00:00:00.000Z";
@@ -131,28 +123,11 @@ function vZeroOne(sig: { r: string; s: string; yParity: number }): Uint8Array {
   return out;
 }
 
-// A contract wallet that accepts signatures by one key, as an EIP-1271 module checking its authorised key
-// does. It records every digest it is asked about.
-function contract(opts: { key?: string; fail?: boolean } = {}) {
-  const asked: Uint8Array[] = [];
-  const key = (opts.key ?? wallet.address).toLowerCase();
-  return {
-    asked,
-    verifier: async (chain: string, address: string, digest: Uint8Array, sig: Uint8Array) => {
-      asked.push(digest);
-      if (opts.fail) throw new Error("node timeout");
-      if (chain !== "eip155:1" || address.toLowerCase() !== CONTRACT || sig.length !== 65) return false;
-      return recoverSecp256k1Signer(digest, sig).toLowerCase() === key;
-    },
-  };
-}
-
 describe("session presentation, typed form", () => {
   it("verifies where accepted and reports the form", async () => {
     const signed = await signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, signOptions(EOA_HOLDER));
     const res = await verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER));
     expect(res.proofForm).toBe("session_typed");
-    expect(res.contractHolder).toBe(false);
     expect(res.signerAddress).toBe(wallet.address.toLowerCase());
   });
 
@@ -161,6 +136,24 @@ describe("session presentation, typed form", () => {
     await expect(
       verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER, { acceptSessionPresentationTypedProof: false }))
     ).rejects.toThrow();
+  });
+
+  // The holder is always the key that signed. A presentation correctly signed in the session form,
+  // naming another account as its holder, is refused at the verifier with the form accepted, as it is
+  // with any option a JavaScript caller may still pass for a contract holder.
+  it("refuses a well-formed session presentation that names another holder than its signer", async () => {
+    const own = await signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, signOptions(EOA_HOLDER));
+    await expect(verifyVP(own as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER))).resolves.toBeDefined();
+
+    const OTHER_HOLDER = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa";
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(OTHER_HOLDER), wallet, signOptions(OTHER_HOLDER));
+    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(OTHER_HOLDER))).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
+    const obsolete = { contractHolderSignature: () => true } as unknown as Partial<VerifyVPOptions>;
+    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(OTHER_HOLDER, obsolete))).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
   });
 
   it("reports the raw form", async () => {
@@ -186,16 +179,9 @@ describe("session presentation, typed form", () => {
 
   it("takes the domain from the presentation: one signed for another environment verifies there", async () => {
     const other = "did:web:auth.other.example";
-    const c = contract();
-    for (const [holder, extra] of [
-      [EOA_HOLDER, {}],
-      [CONTRACT_HOLDER, { contractHolderSignature: c.verifier }],
-    ] as const) {
-      const signed = await signSessionPresentationWithTypedDataSigner(credentials(holder), wallet, signOptions(holder, other));
-      const res = await verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(holder, { ...extra, expectedDomain: other }));
-      expect(res.proofForm).toBe("session_typed");
-    }
-    expect(c.asked).toHaveLength(1);
+    const signed = await signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, signOptions(EOA_HOLDER, other));
+    const res = await verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER, { expectedDomain: other }));
+    expect(res.proofForm).toBe("session_typed");
   });
 
   it("is never taken by a declared envelope, though the verifier accepts it", async () => {
@@ -218,202 +204,4 @@ describe("session presentation, typed form", () => {
       })
     ).rejects.toThrow(/declares no type/);
   });
-});
-
-describe("session presentation, contract wallet holder", () => {
-  it("verifies when the contract accepts, asking it once about the session digest", async () => {
-    const c = contract();
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    const res = await verifyVP(
-      signed as unknown as Record<string, unknown>,
-      verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier })
-    );
-    expect(res.contractHolder).toBe(true);
-    expect(res.proofForm).toBe("session_typed");
-    expect(res.holder).toBe(CONTRACT_HOLDER);
-    expect(res.signerAddress).toBe(wallet.address.toLowerCase());
-    expect(c.asked).toHaveLength(1);
-  });
-
-  it("is only ever offered the session digest: a raw-signed presentation is refused", async () => {
-    const c = contract();
-    const signed = await rawSigned(CONTRACT_HOLDER);
-    await expect(
-      verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier }))
-    ).rejects.toThrow(/does not accept/);
-    expect(c.asked).toHaveLength(1);
-    // What it was asked about is not the digest the raw signature signs.
-    const sig = getBytes(
-      "0x" + Buffer.from(((signed as unknown as { proof: { jws: string } }).proof.jws.split(".")[2]), "base64url").toString("hex")
-    );
-    expect(recoverSecp256k1Signer(c.asked[0], sig).toLowerCase()).not.toBe(wallet.address.toLowerCase());
-  });
-
-  it("is refused without the hook", async () => {
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER))).rejects.toThrow(
-      /VP signer\/holder mismatch/
-    );
-  });
-
-  // A hook without acceptSessionPresentationTypedProof would never be asked, so every contract holder
-  // would be refused as a mismatch and the caller would find out only from refused sign-ins. verifyVP
-  // refuses that configuration instead, for every presentation: an EOA's that verifies without the
-  // hook too, and without asking anything.
-  it("refuses a hook without the option as misconfigured, for every presentation", async () => {
-    const c = contract();
-    const noOption = { acceptSessionPresentationTypedProof: false, contractHolderSignature: c.verifier };
-    const eoa = (await rawSigned(EOA_HOLDER)) as unknown as Record<string, unknown>;
-    await expect(verifyVP(eoa, verifyOptions(EOA_HOLDER, { acceptSessionPresentationTypedProof: false }))).resolves.toBeDefined();
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    for (const [presentation, holder] of [
-      [signed as unknown as Record<string, unknown>, CONTRACT_HOLDER],
-      [eoa, EOA_HOLDER],
-    ] as const) {
-      await expect(verifyVP(presentation, verifyOptions(holder, noOption))).rejects.toThrow(
-        /contractHolderSignature is set without acceptSessionPresentationTypedProof/
-      );
-    }
-    expect(c.asked).toHaveLength(0);
-  });
-
-  // A hook that isn't a function, null or an object with a method, would throw a TypeError when
-  // called, which would surface as ContractSignatureUnavailableError and read as retryable. It is a
-  // configuration error, refused before anything is verified.
-  it("refuses a hook that isn't a function as misconfigured, not unavailable", async () => {
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    for (const hook of [null, { verifyContractSignature: () => true }, "0xc0de"]) {
-      const err = await verifyVP(
-        signed as unknown as Record<string, unknown>,
-        verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: hook as unknown as ContractSignatureVerifier })
-      ).catch((e: unknown) => e);
-      expect(err).not.toBeInstanceOf(ContractSignatureUnavailableError);
-      expect((err as Error).message).toMatch(/contractHolderSignature must be a function/);
-    }
-  });
-
-  it("never asks the contract about a declared envelope", async () => {
-    const c = contract();
-    const signed = await preSignedInSessionForm(CONTRACT_HOLDER);
-    await expect(
-      verifyVP(signed as unknown as Record<string, unknown>, preVerifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier }))
-    ).rejects.toThrow();
-    expect(c.asked).toHaveLength(0);
-  });
-
-  it("is refused when the contract says no", async () => {
-    const c = contract({ key: "0x00000000000000000000000000000000000000bb" });
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    await expect(
-      verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier }))
-    ).rejects.toThrow(/does not accept/);
-  });
-
-  // The hook gets a copy of the digest: the verifier recovers the signer from its own afterwards, so
-  // a hook that writes over what it was given can't change the key the result reports.
-  it("offers the hook copies, so it can't change the signer reported", async () => {
-    const c = contract();
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    const res = await verifyVP(
-      signed as unknown as Record<string, unknown>,
-      verifyOptions(CONTRACT_HOLDER, {
-        contractHolderSignature: async (chain, address, digest, sig) => {
-          const ok = await c.verifier(chain, address, digest, sig);
-          digest.fill(0);
-          sig.fill(0);
-          return ok;
-        },
-      })
-    );
-    expect(res.contractHolder).toBe(true);
-    expect(res.signerAddress).toBe(wallet.address.toLowerCase());
-  });
-
-  // The hook is offered v as 27 or 28, whichever v the proof carries: an ecrecover-based
-  // isValidSignature refuses a v of 0 or 1, though the verifier accepts the same signature with it.
-  it("offers the hook v as 27 or 28, whichever v the proof carries", async () => {
-    const signed = (await signSessionPresentationWithTypedDataSigner(
-      credentials(CONTRACT_HOLDER),
-      wallet,
-      signOptions(CONTRACT_HOLDER)
-    )) as unknown as { proof: { jws: string } };
-    const [header, , sigPart] = signed.proof.jws.split(".");
-    const sig = Buffer.from(sigPart, "base64url");
-    const want = sig[64];
-    expect([27, 28]).toContain(want);
-    for (const v of [want, want - 27]) {
-      sig[64] = v;
-      const withV = { ...signed, proof: { ...signed.proof, jws: `${header}..${sig.toString("base64url")}` } };
-      const seen: number[] = [];
-      // Like an ecrecover-based isValidSignature, it refuses a v of 0 or 1.
-      const ecrecoverWallet = (_chain: string, _address: string, digest: Uint8Array, s: Uint8Array) => {
-        seen.push(s[64]);
-        return (s[64] === 27 || s[64] === 28) && recoverSecp256k1Signer(digest, s).toLowerCase() === wallet.address.toLowerCase();
-      };
-      const res = await verifyVP(
-        withV as unknown as Record<string, unknown>,
-        verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: ecrecoverWallet })
-      );
-      expect(res.contractHolder).toBe(true);
-      expect(seen).toEqual([want]);
-    }
-  });
-
-  it("is unavailable, not invalid, when the contract can't be asked", async () => {
-    const c = contract({ fail: true });
-    const signed = await signSessionPresentationWithTypedDataSigner(credentials(CONTRACT_HOLDER), wallet, signOptions(CONTRACT_HOLDER));
-    await expect(
-      verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(CONTRACT_HOLDER, { contractHolderSignature: c.verifier }))
-    ).rejects.toBeInstanceOf(ContractSignatureUnavailableError);
-  });
-});
-
-// A contract verifier is asked only about a did:pkh:eip155:<chain id>:0x<address> holder, the chain
-// id a decimal with no leading zero. Any other holder, an eip155 account written another way or an
-// account on another chain, gets exactly the error it gets with no contract verifier, and the
-// verifier, which would accept anything, is never asked. The rows are shared with the Go suite.
-describe("session presentation, which holders a contract verifier is asked about", () => {
-  const table = JSON.parse(
-    readFileSync(
-      resolve(dirname(fileURLToPath(import.meta.url)), "../../../../conformance/fixtures/contract-holder-vectors.json"),
-      "utf-8"
-    )
-  ) as { rows: { name: string; holder: string; asked: boolean; chain?: string; refused?: string }[] };
-  const refusals: Record<string, RegExp> = {
-    signer_holder_mismatch: /VP signer\/holder mismatch/,
-    unsupported_namespace: /is not supported for secp256k1 VP holder binding/,
-  };
-
-  it("has rows", () => {
-    expect(table.rows.length).toBeGreaterThan(0);
-  });
-
-  for (const row of table.rows) {
-    it(row.name, async () => {
-      const signed = (await signSessionPresentationWithTypedDataSigner(
-        credentials(row.holder),
-        wallet,
-        signOptions(row.holder)
-      )) as unknown as Record<string, unknown>;
-      const asked: string[] = [];
-      const acceptAll = (chain: string, address: string) => {
-        asked.push(`${chain} ${address}`);
-        return true;
-      };
-      const withHook = verifyVP(signed, verifyOptions(row.holder, { contractHolderSignature: acceptAll }));
-      if (row.asked) {
-        const res = await withHook;
-        expect(res.contractHolder).toBe(true);
-        const address = row.holder.slice(`did:pkh:${row.chain}:`.length);
-        expect(asked).toEqual([`${row.chain} ${address}`]);
-        return;
-      }
-      const err = await withHook.catch((e: unknown) => e);
-      const without = await verifyVP(signed, verifyOptions(row.holder)).catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(Error);
-      expect((err as Error).message).toMatch(refusals[row.refused ?? ""] ?? /no refusal named/);
-      expect((err as Error).message).toBe((without as Error).message);
-      expect(asked).toEqual([]);
-    });
-  }
 });

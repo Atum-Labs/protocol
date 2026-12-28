@@ -165,9 +165,8 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 // opts.Challenge and opts.Holder. The proof options and the wire shape are the raw form's.
 // VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
 //
-// The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
-// accepts signatures from (VerifyVPOptions.ContractHolderSignature); this function does not compare
-// the two. A session presentation declares no type, so opts.DeclarationType must be empty.
+// The signer must be the holder's key: VerifyVP binds the recovered signer to the holder. A session
+// presentation declares no type, so opts.DeclarationType must be empty.
 func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
 	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	return SignSessionPresentationTypedWithCreatedString(vcs, signer, opts, createdStr)
