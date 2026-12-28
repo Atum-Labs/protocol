@@ -8,6 +8,7 @@ import (
 	"time"
 
 	lddataintegrity "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/common/ld-data-integrity/go"
+	"github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/common/ld-data-integrity/go/eip712"
 )
 
 // SignVPOptions controls the proof fields a SignVP call writes onto the
@@ -159,14 +160,17 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 
 // SignSessionPresentationTyped signs a session presentation, the undeclared VerifiablePresentation
 // an authorization service exchanges for a session token, in the typed form a key behind a
-// typed-data policy signs: the signature is over the EIP-712 digest of
-// AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}
-// (lddataintegrity.SessionPresentationTypedDigest), domain, challenge and holder being opts.Domain,
-// opts.Challenge and opts.Holder. The proof options and the wire shape are the raw form's.
+// typed-data policy signs: an EthereumEip712Signature2021 proof. The presentation itself is the
+// EIP-712 message, under the "Atum Session" domain at version 2 and the VerifiablePresentation
+// primary type (package eip712), so a wallet or a policy engine reads the holder, the proof's
+// domain and challenge and the credentials themselves. signer signs that digest; the proof carries
+// the signature as proofValue and the domain, types and primary type as eip712. Its @context names
+// the W3C credentials, FulfillmentQuoteEnvelope (or opts.EnvelopeContextURL) and suite contexts.
 // VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
 //
 // The signer must be the holder's key: VerifyVP binds the recovered signer to the holder. A session
-// presentation declares no type, so opts.DeclarationType must be empty.
+// presentation declares no type, so opts.DeclarationType must be empty. opts.ExtraEnvelopeContexts
+// is not read: no JSON-LD processing is involved in this signature.
 func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
 	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	return SignSessionPresentationTypedWithCreatedString(vcs, signer, opts, createdStr)
@@ -175,12 +179,63 @@ func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.
 // SignSessionPresentationTypedWithCreatedString is SignSessionPresentationTyped with proof.created
 // forwarded verbatim (the conformance generator pins it). opts.Created is ignored.
 func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions, createdStr string) ([]byte, error) {
+	if signer == nil {
+		return nil, errors.New("SignVP: nil signer")
+	}
+	if err := validateSignVPOptions(opts); err != nil {
+		return nil, err
+	}
 	if opts.DeclarationType != "" {
 		return nil, fmt.Errorf("SignVP: a session presentation declares no type; DeclarationType is %q", opts.DeclarationType)
 	}
-	return signVP(vcs, signer, opts, createdStr, func(hash HashResult) ([]byte, error) {
-		return lddataintegrity.SessionPresentationTypedProofDigest(opts.Domain, opts.Challenge, opts.Holder)(hash.ProofHash, hash.DocHash)
-	})
+	envCtxURL := opts.EnvelopeContextURL
+	if envCtxURL == "" {
+		envCtxURL = fulfillmentQuoteEnvelopeContextURL
+	}
+	body, err := sessionPresentationBody(vcs, opts.Holder, []any{w3cVCV1ContextURL, envCtxURL, eip712.SuiteContextURL})
+	if err != nil {
+		return nil, err
+	}
+	signed, err := eip712.Sign(body, map[string]any{
+		"type":               ProofTypeEthereumEip712Signature2021,
+		"created":            createdStr,
+		"verificationMethod": opts.VerificationMethod,
+		"proofPurpose":       expectedVPProofPurpose,
+		"challenge":          opts.Challenge,
+		"domain":             opts.Domain,
+	}, eip712.SessionDomain, eip712.SessionPrimaryType, signer.SignDigest)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
+	}
+	out, err := json.Marshal(signed)
+	if err != nil {
+		return nil, fmt.Errorf("SignVP: marshal: %w", err)
+	}
+	return out, nil
+}
+
+// sessionPresentationBody is the unsigned session presentation: the credentials parsed as JSON,
+// under ctxArr. Unlike buildVPBody it does not run checkCredentialProofsDefined: that check keeps a
+// credential's proof type defined for the JSON-LD canonicalization a raw holder signature covers,
+// and the EIP-712 signature covers every member of every credential as JSON instead.
+func sessionPresentationBody(vcs []json.RawMessage, holder string, ctxArr []any) (map[string]any, error) {
+	if len(vcs) == 0 {
+		return nil, fmt.Errorf("SignVP: verifiableCredential slice is empty")
+	}
+	vcsAny := make([]any, 0, len(vcs))
+	for i, raw := range vcs {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, fmt.Errorf("SignVP: parse verifiableCredential[%d]: %w", i, err)
+		}
+		vcsAny = append(vcsAny, v)
+	}
+	return map[string]any{
+		"@context":             ctxArr,
+		"type":                 []any{"VerifiablePresentation"},
+		"holder":               holder,
+		"verifiableCredential": vcsAny,
+	}, nil
 }
 
 // signVP is the core every form shares: it prepares the envelope and signs the 32-byte digest
