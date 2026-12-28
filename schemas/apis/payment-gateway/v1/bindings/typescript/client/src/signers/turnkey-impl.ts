@@ -12,7 +12,8 @@ import {
   noopMeter,
 } from '@atum-labs/turnkey-signer';
 import type { TurnkeyClient, Logger, Meter } from '@atum-labs/turnkey-signer';
-import { TypedDataEncoder } from 'ethers';
+import bs58 from 'bs58';
+import { concat, dataSlice, getBytes, sha256, TypedDataEncoder } from 'ethers';
 import { permitTypedDataForSigning } from '@atum-labs/evm-escrow-encoding';
 // The signer's own typed-data triple, not ethers' — this function exists to feed
 // `signer.signTypedData`, so it should name the types that call actually accepts.
@@ -22,6 +23,7 @@ import type { TypedDataDomain, TypedDataTypes } from '@atum-labs/km-core';
 import { signingBytes } from '@atum-labs/solana-escrow-encoding';
 import { solanaWitnessKind } from '@atum-labs/payment-request-sender-auth';
 
+import { normalizeAddress } from '../sender_auth_schemes/tron';
 import { requirePinnedSender } from './pinned-address';
 import { STELLAR_TURNKEY_UNSUPPORTED } from './stellar-turnkey';
 
@@ -205,7 +207,10 @@ export async function signWithTurnkeyClient(
         types,
         message: typedMessage,
       } = parsePrehash(messagePrehash, 'Tron', message);
-      const signer = new TurnkeyTronSigner(client, deps);
+      const signer = new TurnkeyTronSigner(client, {
+        ...deps,
+        ...(pinnedAddress ? { pinnedAddress: tronPinAsBase58(pinnedAddress) } : {}),
+      });
       await signer.initialize();
       return { signature: await signer.signTypedData(domain, types, typedMessage) };
     }
@@ -234,6 +239,17 @@ export async function signWithTurnkeyClient(
     default:
       throw new Error(`Unsupported source chain for Turnkey signing: ${chainPrefix}`);
   }
+}
+
+/**
+ * Turnkey lists a Tron account in base58 and the signer compares the pin as text, so a hex pin, the
+ * form a quote request carries, is spelled in base58 first.
+ */
+function tronPinAsBase58(pin: string): string {
+  if (pin.startsWith('T')) return pin;
+  const payload = concat(['0x41', normalizeAddress(pin)]);
+  const checksum = dataSlice(sha256(sha256(payload)), 0, 4);
+  return bs58.encode(getBytes(concat([payload, checksum])));
 }
 
 /** Decode a 0x-prefixed hex message to bytes, rejecting malformed hex (Buffer.from would coerce it silently). */

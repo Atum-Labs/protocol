@@ -108,7 +108,7 @@ export function createTurnkeySessionSigner(cfg: TurnkeyConfig): SessionTypedData
 
 /**
  * Resolve a Turnkey wallet's sender addresses keyed by CAIP-2 namespace, in one
- * query. The Turnkey impl is loaded lazily so a plain SDK import stays free of
+ * query. Of several accounts on one namespace it returns the first, the one that signs. The Turnkey impl is loaded lazily so a plain SDK import stays free of
  * @solana/web3.js.
  */
 export async function resolveTurnkeyAddresses(
@@ -129,7 +129,7 @@ export async function resolveTurnkeyAddresses(
   const addresses: Record<string, string> = {};
   for (const { address, addressFormat } of accounts) {
     const namespace = namespaceForTurnkeyAddressFormat(addressFormat);
-    if (namespace) addresses[namespace] = address;
+    if (namespace) addresses[namespace] ??= address;
   }
   return addresses;
 }
