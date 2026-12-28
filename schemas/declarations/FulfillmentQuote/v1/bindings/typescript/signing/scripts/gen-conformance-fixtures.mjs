@@ -164,7 +164,7 @@ async function main() {
     await genSecp256k1VP(`secp256k1-ts-vp-${pf.name}.json`, PINNED_VC_ISSUANCE_DATE, partnerExtras(pf));
   }
   await genSecp256k1TypedPREVP();
-  await genSecp256k1TypedSessionVP();
+  await genEip712SessionVP();
   await genVCProofSecp256k1(buildPinnedVCBody(), "secp256k1-ts-vc-proof.json");
   await genVCProofEd25519(buildPinnedVCBody(), "ed25519-ts-vc-proof.json");
   for (const f of KNOWN_TO_ATUM_V2_FIXTURES) {
@@ -321,12 +321,12 @@ async function genSecp256k1TypedPREVP() {
   writeFixture("secp256k1-typed-ts-pre-vp.json", signed);
 }
 
-// genSecp256k1TypedSessionVP signs an undeclared session presentation in the typed form a key
-// behind a typed-data policy signs, through ethers' Wallet.signTypedData: an EIP-712 signature by
-// Hardhat #0 over AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. The holder
-// is Hardhat #0's own account. The Go verifier MUST accept it where it accepts that form, and
-// refuse it otherwise.
-async function genSecp256k1TypedSessionVP() {
+// genEip712SessionVP signs an undeclared session presentation in the typed form a key behind a
+// typed-data policy signs, through ethers' Wallet.signTypedData: an EthereumEip712Signature2021
+// proof by Hardhat #0, the presentation itself the EIP-712 message under the "Atum Session" domain
+// at version 2. The holder is Hardhat #0's own account. The Go generator writes the same bytes; the
+// Go verifier MUST accept it where it accepts the typed form, and refuse it otherwise.
+async function genEip712SessionVP() {
   const wallet = new Wallet(HARDHAT_PRIVKEY);
   const holder = `did:pkh:eip155:1:${wallet.address.toLowerCase()}`;
   const signed = await signSessionPresentationWithTypedDataSigner(
@@ -340,7 +340,7 @@ async function genSecp256k1TypedSessionVP() {
       created: PINNED_CREATED,
     }
   );
-  writeFixture("secp256k1-typed-ts-session-vp.json", signed);
+  writeFixture("eip712-ts-session-vp.json", signed);
 }
 
 // genEd25519PREVP signs a PaymentRequestEnvelope under Ed25519Signature2020.

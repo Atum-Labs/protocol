@@ -2,19 +2,25 @@ package ldverification
 
 import (
 	"crypto/ecdsa"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	lddataintegrity "github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go"
+	"github.com/atum-labs/protocol/schemas/declarations/common/ld-data-integrity/go/eip712"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// The typed form of the session presentation. These pin that a verifier that accepts the form
-// verifies it, that one that doesn't refuses it, that it is taken only for an undeclared
-// presentation, and that it binds the environment and the holder.
+// The typed form of the session presentation, an EthereumEip712Signature2021 proof. These pin that
+// the form is selected by its proof type and never by trial, that a verifier that accepts it
+// verifies it and one that doesn't refuses it as an unsupported proof type, that it is taken only
+// for an undeclared presentation, that it binds the environment and the holder, and that the
+// version 1 typed form is accepted under neither type.
 
 const (
 	sessionChallenge = "req-fixture-1"
@@ -33,6 +39,22 @@ func sessionKey(t *testing.T) (*ecdsa.PrivateKey, common.Address) {
 	return priv, crypto.PubkeyToAddress(priv.PublicKey)
 }
 
+func sessionEOA(t *testing.T) string {
+	t.Helper()
+	_, key := sessionKey(t)
+	return "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
+}
+
+func sessionSigner(t *testing.T) lddataintegrity.Secp256k1Signer {
+	t.Helper()
+	priv, _ := sessionKey(t)
+	signer, err := lddataintegrity.NewECDSASigner(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
 func sessionSignOptions(holder string) SignVPOptions {
 	return SignVPOptions{
 		Holder:             holder,
@@ -42,16 +64,23 @@ func sessionSignOptions(holder string) SignVPOptions {
 	}
 }
 
-// signSession signs an undeclared presentation for holder with the session key, its 32-byte digest
-// chosen by digestOf (the session form, the raw form, or a deliberately wrong one).
+// signTypedSession signs an undeclared presentation for holder with the session key in the typed
+// form, an EthereumEip712Signature2021 proof.
+func signTypedSession(t *testing.T, holder string, opts SignVPOptions) []byte {
+	t.Helper()
+	signed, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), sessionSigner(t), opts, sessionCreated)
+	if err != nil {
+		t.Fatalf("SignSessionPresentationTypedWithCreatedString: %v", err)
+	}
+	return signed
+}
+
+// signSession signs an undeclared presentation for holder with the session key under
+// EcdsaSecp256k1RecoverySignature2020, its 32-byte digest chosen by digestOf (the raw form, or a
+// form no verifier may accept any more).
 func signSession(t *testing.T, holder string, opts SignVPOptions, digestOf func(HashResult) ([]byte, error)) []byte {
 	t.Helper()
-	priv, _ := sessionKey(t)
-	signer, err := lddataintegrity.NewECDSASigner(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signed, err := signVP(typedPRECredentials(t, holder), signer, opts, sessionCreated, digestOf)
+	signed, err := signVP(typedPRECredentials(t, holder), sessionSigner(t), opts, sessionCreated, digestOf)
 	if err != nil {
 		t.Fatalf("signVP: %v", err)
 	}
@@ -65,61 +94,189 @@ func sessionVerifyOptions(t *testing.T, holder string) VerifyVPOptions {
 	return opts
 }
 
-func sessionDigestOf(holder string) func(HashResult) ([]byte, error) {
+// v1SessionDigestOf is the version 1 typed form: AtumSessionPresentation{domain, challenge, holder,
+// proofHash, docHash} under the "Atum Session" domain at version 1. No verifier accepts it.
+func v1SessionDigestOf(holder string) func(HashResult) ([]byte, error) {
 	return func(h HashResult) ([]byte, error) {
+		//nolint:staticcheck // SA1019: the version 1 form is built here to prove it is refused.
 		return lddataintegrity.SessionPresentationTypedProofDigest(sessionDomain, sessionChallenge, holder)(h.ProofHash, h.DocHash)
 	}
 }
 
 func rawDigestOf(h HashResult) ([]byte, error) { return h.SigningInput, nil }
 
-func TestSessionTyped_VerifiesWhereAccepted(t *testing.T) {
-	_, key := sessionKey(t)
-	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
-	priv, _ := sessionKey(t)
-	signer, _ := lddataintegrity.NewECDSASigner(priv)
-	signed, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), signer, sessionSignOptions(holder), sessionCreated)
-	if err != nil {
-		t.Fatalf("SignSessionPresentationTypedWithCreatedString: %v", err)
+// editSession applies f to the decoded presentation and returns it re-encoded. Nothing is re-signed.
+func editSession(t *testing.T, signed []byte, f func(vp, proof map[string]any)) []byte {
+	t.Helper()
+	var vp map[string]any
+	if err := json.Unmarshal(signed, &vp); err != nil {
+		t.Fatal(err)
 	}
+	f(vp, vp["proof"].(map[string]any))
+	out, err := json.Marshal(vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// resignSession re-signs an edited presentation's EthereumEip712Signature2021 proof with the
+// session key, so only the edit is under test.
+func resignSession(t *testing.T, signed []byte, f func(vp, proof map[string]any)) []byte {
+	t.Helper()
+	edited := editSession(t, signed, f)
+	var vp map[string]any
+	if err := json.Unmarshal(edited, &vp); err != nil {
+		t.Fatal(err)
+	}
+	proof := vp["proof"].(map[string]any)
+	options, err := eip712.ProofOptions(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(vp, "proof")
+	resigned, err := eip712.Sign(vp, options, eip712.SessionDomain, eip712.SessionPrimaryType, sessionSigner(t).SignDigest)
+	if err != nil {
+		t.Fatalf("eip712.Sign: %v", err)
+	}
+	out, err := json.Marshal(resigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func proofValueSignature(t *testing.T, signed []byte) []byte {
+	t.Helper()
+	var env struct {
+		Proof struct {
+			ProofValue string `json:"proofValue"`
+		} `json:"proof"`
+	}
+	if err := json.Unmarshal(signed, &env); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := hex.DecodeString(strings.TrimPrefix(env.Proof.ProofValue, "0x"))
+	if err != nil || len(sig) != 65 {
+		t.Fatalf("proofValue %q: %v", env.Proof.ProofValue, err)
+	}
+	return sig
+}
+
+func TestSessionTyped_VerifiesWhereAccepted(t *testing.T) {
+	holder := sessionEOA(t)
+	_, key := sessionKey(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
 	res, err := VerifyVP(signed, sessionVerifyOptions(t, holder))
 	if err != nil {
 		t.Fatalf("VerifyVP: %v", err)
 	}
-	if res.ProofForm != ProofFormSessionTyped || res.SignerAddress != key {
-		t.Errorf("ProofForm %q signer %s; want session_typed, %s", res.ProofForm, res.SignerAddress.Hex(), key.Hex())
+	if res.ProofForm != ProofFormSessionTyped || res.Cryptosuite != ProofTypeEthereumEip712Signature2021 || res.SignerAddress != key {
+		t.Errorf("ProofForm %q Cryptosuite %q signer %s; want session_typed, %s, %s",
+			res.ProofForm, res.Cryptosuite, res.SignerAddress.Hex(), ProofTypeEthereumEip712Signature2021, key.Hex())
 	}
-	// A verifier that doesn't accept the form refuses it.
-	if _, err := VerifyVP(signed, vpHappyOpts(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Errorf("without AcceptSessionPresentationTypedProof: %v, want ErrVPSignerHolderMismatch", err)
-	}
-}
-
-func TestSessionTyped_ReportsTheRawForm(t *testing.T) {
-	_, key := sessionKey(t)
-	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
-	res, err := VerifyVP(signSession(t, holder, sessionSignOptions(holder), rawDigestOf), sessionVerifyOptions(t, holder))
-	if err != nil || res.ProofForm != ProofFormRaw {
-		t.Fatalf("raw-signed session: form %q, %v; want raw", res.ProofForm, err)
+	// A verifier that doesn't accept the form refuses it as an unsupported proof type: it has a
+	// type of its own, so no other path is tried.
+	if _, err := VerifyVP(signed, vpHappyOpts(t, holder)); !errors.Is(err, ErrUnsupportedProofType) {
+		t.Errorf("without AcceptSessionPresentationTypedProof: %v, want ErrUnsupportedProofType", err)
 	}
 }
 
-// The typed digest is rebuilt from the presentation's own domain: a signature over typed data for
-// another environment does not verify here, though everything else about it is genuine.
-func TestSessionTyped_BindsTheEnvironment(t *testing.T) {
-	_, key := sessionKey(t)
-	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
-	otherEnv := func(h HashResult) ([]byte, error) {
-		return lddataintegrity.SessionPresentationTypedProofDigest("did:web:settler.other.network", sessionChallenge, holder)(h.ProofHash, h.DocHash)
+// The wire shape: the presentation names the suite context, the proof carries proofValue and
+// eip712 and no jws, and eip712 holds the version 2 session domain.
+func TestSessionTyped_WireShape(t *testing.T) {
+	holder := sessionEOA(t)
+	var vp struct {
+		Context []string       `json:"@context"`
+		Proof   map[string]any `json:"proof"`
 	}
-	if _, err := VerifyVP(signSession(t, holder, sessionSignOptions(holder), otherEnv), sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("typed data for another environment: %v, want ErrVPSignerHolderMismatch", err)
+	if err := json.Unmarshal(signTypedSession(t, holder, sessionSignOptions(holder)), &vp); err != nil {
+		t.Fatal(err)
 	}
-	otherHolder := func(h HashResult) ([]byte, error) {
-		return lddataintegrity.SessionPresentationTypedProofDigest(sessionDomain, sessionChallenge, "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa")(h.ProofHash, h.DocHash)
+	if want := []string{W3CVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, lddataintegrity.Eip712Signature2021V1CtxURL}; !slices.Equal(vp.Context, want) {
+		t.Errorf("@context %v, want %v", vp.Context, want)
 	}
-	if _, err := VerifyVP(signSession(t, holder, sessionSignOptions(holder), otherHolder), sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("typed data naming another holder: %v, want ErrVPSignerHolderMismatch", err)
+	if vp.Proof["type"] != ProofTypeEthereumEip712Signature2021 || vp.Proof["jws"] != nil {
+		t.Errorf("proof %v; want type %s and no jws", vp.Proof, ProofTypeEthereumEip712Signature2021)
+	}
+	meta, _ := vp.Proof["eip712"].(map[string]any)
+	domain, _ := meta["domain"].(map[string]any)
+	if meta["primaryType"] != "VerifiablePresentation" || domain["name"] != "Atum Session" || domain["version"] != "2" ||
+		domain["verifyingContract"] != "0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA" || len(domain) != 3 {
+		t.Errorf("eip712 %v; want the version 2 session domain and VerifiablePresentation", meta)
+	}
+}
+
+// The raw form is unchanged: a presentation signed over keccak256(proofHash || docHash) verifies
+// as before, with or without the typed form accepted.
+func TestSessionTyped_RawFormUnchanged(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signSession(t, holder, sessionSignOptions(holder), rawDigestOf)
+	for name, opts := range map[string]VerifyVPOptions{"typed accepted": sessionVerifyOptions(t, holder), "typed off": vpHappyOpts(t, holder)} {
+		res, err := VerifyVP(signed, opts)
+		if err != nil || res.ProofForm != ProofFormRaw || res.Cryptosuite != ProofTypeSecp256k1Recovery2020 {
+			t.Errorf("%s: form %q cryptosuite %q, %v; want raw, %s", name, res.ProofForm, res.Cryptosuite, err, ProofTypeSecp256k1Recovery2020)
+		}
+	}
+}
+
+// The version 1 typed form is accepted nowhere. Signed as before, an
+// EcdsaSecp256k1RecoverySignature2020 proof over the AtumSessionPresentation digest, it is refused
+// even where the typed form is accepted: nothing tries that digest any more. Its signature carried
+// under the new type is refused too, as is a raw signature.
+func TestSessionTyped_TheVersion1FormIsRefused(t *testing.T) {
+	holder := sessionEOA(t)
+	opts := sessionVerifyOptions(t, holder)
+	v1 := signSession(t, holder, sessionSignOptions(holder), v1SessionDigestOf(holder))
+	if _, err := VerifyVP(v1, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Fatalf("version 1 typed form: %v, want ErrVPSignerHolderMismatch", err)
+	}
+	typed := signTypedSession(t, holder, sessionSignOptions(holder))
+	for name, other := range map[string][]byte{
+		"a version 1 typed signature": v1,
+		"a raw signature":             signSession(t, holder, sessionSignOptions(holder), rawDigestOf),
+	} {
+		sig := jwsSignature(t, other)
+		carried := editSession(t, typed, func(_, p map[string]any) { p["proofValue"] = "0x" + hex.EncodeToString(sig) })
+		if _, err := VerifyVP(carried, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
+			t.Errorf("%s under %s: %v, want ErrVPSignerHolderMismatch", name, ProofTypeEthereumEip712Signature2021, err)
+		}
+	}
+}
+
+// No trial in the other direction either: the EIP-712 signature carried in a raw-labelled proof
+// (EcdsaSecp256k1RecoverySignature2020, jws) is refused, since that type means the raw digest only.
+func TestSessionTyped_NoTrialUnderTheRawType(t *testing.T) {
+	holder := sessionEOA(t)
+	sig := proofValueSignature(t, signTypedSession(t, holder, sessionSignOptions(holder)))
+	jws, err := lddataintegrity.BuildSecp256k1JWS(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := signSession(t, holder, sessionSignOptions(holder), rawDigestOf)
+	relabelled := editSession(t, raw, func(_, p map[string]any) { p["jws"] = jws })
+	if _, err := VerifyVP(relabelled, sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Fatalf("EIP-712 signature under the raw type: %v, want ErrVPSignerHolderMismatch", err)
+	}
+}
+
+// The environment and the challenge are members of the signed message: a presentation whose
+// proof.domain or proof.challenge was changed after signing no longer recovers the holder, though
+// the verifier expects the new values.
+func TestSessionTyped_BindsTheEnvironmentAndTheChallenge(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	otherEnv := editSession(t, signed, func(_, p map[string]any) { p["domain"] = "did:web:settler.other.network" })
+	opts := sessionVerifyOptions(t, holder)
+	opts.ExpectedDomain = "did:web:settler.other.network"
+	if _, err := VerifyVP(otherEnv, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Errorf("proof.domain changed after signing: %v, want ErrVPSignerHolderMismatch", err)
+	}
+	otherChallenge := editSession(t, signed, func(_, p map[string]any) { p["challenge"] = "req-fixture-2" })
+	opts = sessionVerifyOptions(t, holder)
+	opts.ExpectedChallenge = "req-fixture-2"
+	if _, err := VerifyVP(otherChallenge, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Errorf("proof.challenge changed after signing: %v, want ErrVPSignerHolderMismatch", err)
 	}
 }
 
@@ -128,52 +285,113 @@ func TestSessionTyped_BindsTheEnvironment(t *testing.T) {
 // environment.
 func TestSessionTyped_VerifiesInAnyEnvironmentItIsFor(t *testing.T) {
 	const otherDomain = "did:web:auth.other.example"
-	_, key := sessionKey(t)
-	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
+	holder := sessionEOA(t)
 	sign := sessionSignOptions(holder)
 	sign.Domain = otherDomain
-	signed := signSession(t, holder, sign, func(h HashResult) ([]byte, error) {
-		return lddataintegrity.SessionPresentationTypedProofDigest(otherDomain, sessionChallenge, holder)(h.ProofHash, h.DocHash)
-	})
 	opts := sessionVerifyOptions(t, holder)
 	opts.ExpectedDomain = otherDomain
-	res, err := VerifyVP(signed, opts)
+	res, err := VerifyVP(signTypedSession(t, holder, sign), opts)
 	if err != nil || res.ProofForm != ProofFormSessionTyped {
 		t.Errorf("%s at %s: form %q, %v; want session_typed", holder, otherDomain, res.ProofForm, err)
 	}
 }
 
-// Only an undeclared presentation takes the session form: a PaymentRequestEnvelope signed that way
-// is refused even by a verifier that accepts it.
-func TestSessionTyped_NeverForADeclaredEnvelope(t *testing.T) {
-	_, key := sessionKey(t)
-	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
-	pre := typedPREOptions(t, holder)
-	signed := signSession(t, holder, pre, func(h HashResult) ([]byte, error) {
-		return lddataintegrity.SessionPresentationTypedProofDigest(pre.Domain, pre.Challenge, holder)(h.ProofHash, h.DocHash)
+// Every member of the presentation is signed: a credential member edited after signing changes
+// the rebuilt types or the digest, and one added to the presentation is a type mismatch.
+func TestSessionTyped_SignsEveryMember(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	roleChanged := editSession(t, signed, func(vp, _ map[string]any) {
+		vp["verifiableCredential"].([]any)[0].(map[string]any)["credentialSubject"].(map[string]any)["role"] = "settler"
 	})
-	opts := vpHappyOptsPRE(t, holder)
-	opts.AcceptSessionPresentationTypedProof = true
-	opts.AcceptPaymentRequestEnvelopeTypedProof = true
-	if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("session form on a PaymentRequestEnvelope: %v, want ErrVPSignerHolderMismatch", err)
+	if _, err := VerifyVP(roleChanged, sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
+		t.Errorf("credential role changed after signing: %v, want ErrVPSignerHolderMismatch", err)
 	}
-	// A FulfillmentQuoteEnvelope neither: it takes the settler form, never the session form. The raw
-	// control verifies, so the refusal is the form's.
-	fqe := sessionSignOptions(holder)
-	fqe.DeclarationType = "FulfillmentQuoteEnvelope"
+	added := editSession(t, signed, func(vp, _ map[string]any) { vp["id"] = "urn:uuid:added" })
+	_, err := VerifyVP(added, sessionVerifyOptions(t, holder))
+	if !errors.Is(err, eip712.ErrTypesMismatch) || !errors.Is(err, ErrMalformedProof) {
+		t.Errorf("member added after signing: %v, want eip712.ErrTypesMismatch wrapped in ErrMalformedProof", err)
+	}
+}
+
+// The proof names one of the holder's keys: a genuine signature whose verificationMethod names
+// another DID is refused, so the signer label a consumer reads never names anyone else.
+func TestSessionTyped_VerificationMethodIsTheHolders(t *testing.T) {
+	holder := sessionEOA(t)
+	sign := sessionSignOptions(holder)
+	sign.VerificationMethod = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId"
+	if _, err := VerifyVP(signTypedSession(t, holder, sign), sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPVerificationMethodMismatch) {
+		t.Fatalf("verificationMethod of another DID: %v, want ErrVPVerificationMethodMismatch", err)
+	}
+}
+
+// Only an undeclared presentation takes the typed form: a PaymentRequestEnvelope or a
+// FulfillmentQuoteEnvelope carrying a genuine EthereumEip712Signature2021 proof is refused as an
+// unsupported proof type, even by a verifier that accepts every typed form. The signer refuses to
+// produce one.
+func TestSessionTyped_NeverForADeclaredEnvelope(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	pre := resignSession(t, signed, func(vp, _ map[string]any) {
+		vp["@context"] = []any{W3CVCV1ContextURL, typedPREContextURL, lddataintegrity.Eip712Signature2021V1CtxURL}
+		vp["type"] = []any{"VerifiablePresentation", lddataintegrity.PaymentRequestEnvelopeType}
+	})
+	preOpts := vpHappyOptsPRE(t, holder)
+	preOpts.AcceptSessionPresentationTypedProof = true
+	preOpts.AcceptPaymentRequestEnvelopeTypedProof = true
+	if _, err := VerifyVP(pre, preOpts); !errors.Is(err, ErrUnsupportedProofType) {
+		t.Errorf("typed form on a PaymentRequestEnvelope: %v, want ErrUnsupportedProofType", err)
+	}
+	fqeSigned := resignSession(t, signed, func(vp, _ map[string]any) {
+		vp["type"] = []any{"VerifiablePresentation", "FulfillmentQuoteEnvelope"}
+	})
 	fqeOpts := sessionVerifyOptions(t, holder)
 	fqeOpts.ExpectedDeclarationType = "FulfillmentQuoteEnvelope"
-	if _, err := VerifyVP(signSession(t, holder, fqe, rawDigestOf), fqeOpts); err != nil {
-		t.Fatalf("raw FulfillmentQuoteEnvelope control: %v", err)
+	if _, err := VerifyVP(fqeSigned, fqeOpts); !errors.Is(err, ErrUnsupportedProofType) {
+		t.Errorf("typed form on a FulfillmentQuoteEnvelope: %v, want ErrUnsupportedProofType", err)
 	}
-	if _, err := VerifyVP(signSession(t, holder, fqe, sessionDigestOf(holder)), fqeOpts); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("session form on a FulfillmentQuoteEnvelope: %v, want ErrVPSignerHolderMismatch", err)
+	if _, err := SignSessionPresentationTyped(typedPRECredentials(t, holder), sessionSigner(t), typedPREOptions(t, holder)); err == nil {
+		t.Error("SignSessionPresentationTyped signed a declared envelope")
 	}
-	// And the signer refuses to produce one.
-	priv, _ := sessionKey(t)
-	signer, _ := lddataintegrity.NewECDSASigner(priv)
-	if _, err := SignSessionPresentationTyped(typedPRECredentials(t, holder), signer, pre); err == nil {
-		t.Fatal("SignSessionPresentationTyped signed a declared envelope")
+}
+
+// Verify refuses the new type on a quote: it is a presentation proof only.
+func TestSessionTyped_NotAQuoteProof(t *testing.T) {
+	holder := sessionEOA(t)
+	var vp map[string]any
+	if err := json.Unmarshal(signTypedSession(t, holder, sessionSignOptions(holder)), &vp); err != nil {
+		t.Fatal(err)
 	}
+	quote := readFixture(t, "secp256k1-go-signed.json")
+	var q map[string]any
+	if err := json.Unmarshal(quote, &q); err != nil {
+		t.Fatal(err)
+	}
+	proof := vp["proof"].(map[string]any)
+	proof["proofPurpose"] = "assertionMethod"
+	q["proof"] = proof
+	relabelled, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(relabelled); !errors.Is(err, ErrUnsupportedProofType) {
+		t.Fatalf("Verify on a quote with an %s proof: %v, want ErrUnsupportedProofType", ProofTypeEthereumEip712Signature2021, err)
+	}
+}
+
+func jwsSignature(t *testing.T, signed []byte) []byte {
+	t.Helper()
+	var env struct {
+		Proof struct {
+			Jws string `json:"jws"`
+		} `json:"proof"`
+	}
+	if err := json.Unmarshal(signed, &env); err != nil {
+		t.Fatal(err)
+	}
+	_, sig, err := ParseDetachedJWS(env.Proof.Jws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
 }

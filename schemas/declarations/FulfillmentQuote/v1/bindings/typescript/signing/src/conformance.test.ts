@@ -475,16 +475,23 @@ describe("conformance: TS verifies Go-signed PRE VP", () => {
     await expect(verifyVP(signed, vpHappyOptsPRE(holder))).rejects.toThrow();
   });
 
-  // The typed session presentation, by the Go signer: an EIP-712 signature by Hardhat #0 over
-  // AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}. Accepted where the
-  // verifier accepts that form, refused where it doesn't.
-  it("secp256k1 typed session: recovers Hardhat account #0 where the session form is accepted", async () => {
-    const signed = readFixture("secp256k1-typed-go-session-vp.json").toString("utf-8");
+  // The typed session presentation, by the Go signer: an EthereumEip712Signature2021 proof by
+  // Hardhat #0. Accepted where the verifier accepts the typed form, refused as an unsupported proof
+  // type where it doesn't.
+  it("EIP-712 session: recovers Hardhat account #0 where the session form is accepted", async () => {
+    const signed = readFixture("eip712-go-session-vp.json").toString("utf-8");
     const holder = `did:pkh:eip155:1:${HARDHAT_ACCOUNT_0}`;
     const res = await verifyVP(signed, { ...vpHappyOpts(holder), acceptSessionPresentationTypedProof: true });
     expect(res.signerAddress.toLowerCase()).toBe(HARDHAT_ACCOUNT_0);
     expect(res.proofForm).toBe("session_typed");
-    await expect(verifyVP(signed, vpHappyOpts(holder))).rejects.toThrow();
+    expect(res.cryptosuite).toBe("EthereumEip712Signature2021");
+    await expect(verifyVP(signed, vpHappyOpts(holder))).rejects.toThrow(/unsupported proof\.type/);
+  });
+
+  // The EIP-712 digest is the same in both languages and both sign with RFC 6979 nonces, so the
+  // typed session fixture the Go generator writes is byte for byte the one this package writes.
+  it("EIP-712 session fixtures are byte-identical across languages", () => {
+    expect(readFixture("eip712-go-session-vp.json").equals(readFixture("eip712-ts-session-vp.json"))).toBe(true);
   });
 
   it("ed25519: recovers the RFC 8032 zero-seed pubkey from the Go-signed PRE fixture", async () => {

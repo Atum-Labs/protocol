@@ -56,13 +56,16 @@ import jsonld from "jsonld";
 import type { Options } from "jsonld";
 
 import {
+  ETHEREUM_EIP712_SIGNATURE_2021,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedDigest,
   recoverSecp256k1ProofSignerForm,
-  sessionPresentationTypedProofDigest,
+  SESSION_PRESENTATION_EIP712_DOMAIN,
+  SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
   settlerProofTypedDigest,
   type TypedProofDigest,
   verifyEd25519Proof,
+  verifyEip712Proof,
 } from "@atum-labs/ld-data-integrity";
 import { firstAmbiguousMember } from "@atum-labs/payment-request-sender-auth";
 
@@ -224,12 +227,15 @@ export interface VerifyVPOptions {
   // form or `SettlerProof`, as before. A verifier of originator envelopes sets it; nothing else
   // should. Mirror of Go VerifyVPOptions.AcceptPaymentRequestEnvelopeTypedProof.
   acceptPaymentRequestEnvelopeTypedProof?: boolean;
-  // Also accept a secp256k1 holder proof in the typed form a key behind a typed-data policy signs to
-  // sign in: a signature over the EIP-712 digest of AtumSessionPresentation{domain, challenge,
-  // holder, proofHash, docHash}, with domain, challenge and holder rebuilt from the presentation
-  // being verified. Taken only for an undeclared presentation (its signed `type` is
-  // VerifiablePresentation alone), as a session presentation is. Mirror of Go
-  // VerifyVPOptions.AcceptSessionPresentationTypedProof.
+  // Also accept the typed form a key behind a typed-data policy signs to sign in: an
+  // EthereumEip712Signature2021 proof, whose signature is over the presentation itself as EIP-712
+  // typed data under the "Atum Session" domain at version 2, primary type VerifiablePresentation.
+  // The verifier rebuilds the types from the presentation and refuses any difference from the
+  // embedded ones. The form is chosen by proof.type, never by trying digests, and only for an
+  // undeclared presentation (its `type` is VerifiablePresentation alone): that proof type on a
+  // declared envelope, or anywhere while this is off, is refused as an unsupported proof type. The
+  // version 1 typed form (an EcdsaSecp256k1RecoverySignature2020 proof over the AtumSessionPresentation
+  // digest) is accepted nowhere. Mirror of Go VerifyVPOptions.AcceptSessionPresentationTypedProof.
   acceptSessionPresentationTypedProof?: boolean;
 }
 
@@ -239,11 +245,12 @@ export type ProofForm = "raw" | "settler_typed" | "payment_request_typed" | "ses
 export interface VPResult {
   // Bare did:pkh URI parsed from envelope.holder (no #fragment).
   holder: string;
-  // Verified proof type.
-  cryptosuite: Cryptosuite;
-  // 0x-prefixed lowercase EVM-style address recovered from the JWS
-  // when cryptosuite is EcdsaSecp256k1RecoverySignature2020; "" for
-  // ed25519.
+  // Verified proof type: a cryptosuite, or EthereumEip712Signature2021 for a typed session
+  // presentation.
+  cryptosuite: Cryptosuite | typeof ETHEREUM_EIP712_SIGNATURE_2021;
+  // 0x-prefixed lowercase EVM-style address recovered from the signature
+  // when cryptosuite is EcdsaSecp256k1RecoverySignature2020 or
+  // EthereumEip712Signature2021; "" for ed25519.
   signerAddress: string;
   // 32-byte ed25519 public key parsed from the verificationMethod when
   // cryptosuite is Ed25519Signature2020; null for secp256k1.
@@ -275,7 +282,8 @@ export interface VPResult {
   // the Go canonical's `VCProofsVerifiedCount` field.
   vcProofsVerifiedCount: number;
   // The form of the holder proof that verified: "raw" for every ed25519 proof and a secp256k1 proof
-  // over keccak256(proofHash || docHash), else the typed form. Mirror of Go VPResult.ProofForm.
+  // over keccak256(proofHash || docHash), else the typed form; "session_typed" is an
+  // EthereumEip712Signature2021 session presentation. Mirror of Go VPResult.ProofForm.
   proofForm: ProofForm;
 }
 
@@ -441,12 +449,16 @@ async function verifyVPInner(
   }
   await assertEnvelopeTypesDefined(doc, options);
 
+  // Dispatched on proof.type, never by trial: each type has exactly one verification path.
   const proofType = stringField(proof, "type");
   if (proofType === "EcdsaSecp256k1RecoverySignature2020") {
     return await verifyVPSecp256k1(doc, proof, holder, created, options);
   }
   if (proofType === "Ed25519Signature2020") {
     return await verifyVPEd25519(doc, proof, holder, created, options);
+  }
+  if (proofType === ETHEREUM_EIP712_SIGNATURE_2021) {
+    return await verifyVPEip712(doc, proof, holder, created, options);
   }
   throw new Error(`verifyVP: unsupported proof.type ${JSON.stringify(proofType)}`);
 }
@@ -522,21 +534,15 @@ async function verifyVPSecp256k1(
   // envelope may be signed in the settler identity form. An originator's, one declaring
   // PaymentRequestEnvelope, never is: it takes only the payer's PaymentRequestEnvelopeProof form,
   // and only where the caller accepts it. Mirror of the Go verifyVPSecp256k1.
-  // A session presentation (undeclared) may also be signed in the session form, where the caller
-  // accepts it.
+  // A session presentation's typed form is not tried here: it has a proof type of its own,
+  // EthereumEip712Signature2021 (verifyVPEip712), and the version 1 typed digest under this proof
+  // type is not accepted.
   const declared = Array.isArray(doc.type) && (doc.type as unknown[]).includes(PAYMENT_REQUEST_ENVELOPE_TYPE);
-  const domain = stringField(proof, "domain");
-  const challenge = stringField(proof, "challenge");
-  const session = options.acceptSessionPresentationTypedProof === true && undeclaredPresentation(doc.type);
   const forms: ProofForm[] = [];
   const typed: TypedProofDigest[] = [];
   if (!declared) {
     forms.push("settler_typed");
     typed.push(settlerProofTypedDigest);
-    if (session) {
-      forms.push("session_typed");
-      typed.push(sessionPresentationTypedProofDigest(domain, challenge, holder));
-    }
   } else if (options.acceptPaymentRequestEnvelopeTypedProof === true) {
     forms.push("payment_request_typed");
     typed.push(paymentRequestEnvelopeProofTypedDigest);
@@ -564,6 +570,61 @@ async function verifyVPSecp256k1(
     passThroughClaims: passThrough,
     vcProofsVerifiedCount,
     proofForm,
+  };
+}
+
+// verifyVPEip712 verifies a session presentation signed as an EthereumEip712Signature2021 proof:
+// the presentation itself is the EIP-712 message, under the "Atum Session" domain at version 2 and
+// the VerifiablePresentation primary type. Reached only through proof.type, and only for an
+// undeclared presentation where the caller accepts the typed form; anything else carrying this
+// proof type is refused as an unsupported proof type. No JSON-LD step reads the proof: the suite
+// context does not define `challenge`, which the EIP-712 signature covers directly. Mirror of the
+// Go verifyVPEip712.
+async function verifyVPEip712(
+  doc: Record<string, unknown>,
+  proof: Record<string, unknown>,
+  holder: string,
+  created: Date,
+  options: VerifyVPOptions
+): Promise<VPResult> {
+  if (options.acceptSessionPresentationTypedProof !== true || !undeclaredPresentation(doc.type)) {
+    throw new Error(
+      `verifyVP: unsupported proof.type ${JSON.stringify(ETHEREUM_EIP712_SIGNATURE_2021)}: accepted only for a ` +
+        "session presentation (type VerifiablePresentation alone), by a verifier that accepts the session typed form"
+    );
+  }
+  const verified = verifyEip712Proof(
+    doc,
+    SESSION_PRESENTATION_EIP712_DOMAIN,
+    SESSION_PRESENTATION_EIP712_PRIMARY_TYPE
+  );
+
+  // The proof names one of the holder's keys, so the signer label a consumer reads never names
+  // anyone else.
+  const verificationMethod = stringField(proof, "verificationMethod");
+  if (!verificationMethod.startsWith(`${holder}#`)) {
+    throw new Error(
+      `verifyVP: proof.verificationMethod ${JSON.stringify(verificationMethod)} is not a key of the holder ${JSON.stringify(holder)} (VP verificationMethod/holder mismatch)`
+    );
+  }
+
+  // Bind the signer to the holder: the holder is always the key that signed.
+  const recovered = verified.signer.toLowerCase();
+  signerMatchesHolderSecp256k1(recovered, holder);
+
+  const { accepted, passThrough, vcProofsVerifiedCount } = await applyVCPolicies(doc, options, holder);
+
+  return {
+    holder: stripDIDFragment(holder),
+    cryptosuite: ETHEREUM_EIP712_SIGNATURE_2021,
+    signerAddress: recovered,
+    ed25519PublicKey: null,
+    didNetwork: parseDIDNetwork(holder),
+    created,
+    attestedClaims: accepted,
+    passThroughClaims: passThrough,
+    vcProofsVerifiedCount,
+    proofForm: "session_typed",
   };
 }
 
