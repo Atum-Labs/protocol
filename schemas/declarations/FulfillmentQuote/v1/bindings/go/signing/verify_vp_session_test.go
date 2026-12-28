@@ -338,6 +338,38 @@ func TestSessionTyped_RefusesAnUntrustedIssuer(t *testing.T) {
 	}
 }
 
+// The credential checks run on the typed form as on the raw form. Each case carries a genuine
+// signature over the edited presentation, so only the credential check can refuse it: an expired
+// credential, and a credential issued to another subject. (An untrusted issuer is
+// TestSessionTyped_RefusesAnUntrustedIssuer.)
+func TestSessionTyped_CredentialChecksApply(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	opts := sessionVerifyOptions(t, holder)
+	credential := func(vp map[string]any) map[string]any {
+		return vp["verifiableCredential"].([]any)[0].(map[string]any)
+	}
+	for name, tc := range map[string]struct {
+		edit func(vp, proof map[string]any)
+		want error
+	}{
+		"an expired credential": {
+			edit: func(vp, _ map[string]any) { credential(vp)["expirationDate"] = "2026-02-01T00:00:00Z" },
+			want: ErrVPVCDateWindow,
+		},
+		"a credential issued to another subject": {
+			edit: func(vp, _ map[string]any) {
+				credential(vp)["credentialSubject"].(map[string]any)["id"] = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa"
+			},
+			want: ErrVPSubjectHolderMismatch,
+		},
+	} {
+		if _, err := VerifyVP(resignSession(t, signed, tc.edit), opts); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
 // Every member of the presentation is signed: a credential member edited after signing changes
 // the rebuilt types or the digest, and one added to the presentation is a type mismatch.
 func TestSessionTyped_SignsEveryMember(t *testing.T) {

@@ -515,6 +515,27 @@ describe("session presentation, typed form", () => {
     expect(asked).toBe(false);
   });
 
+  // The credential checks run on the typed form as on the raw form. Each case carries a genuine
+  // signature over the edited presentation, so only the credential check can refuse it. Mirror of
+  // TestSessionTyped_CredentialChecksApply; an untrusted issuer is the issuer trust test below.
+  it("runs the credential checks on the typed form", async () => {
+    const signed = await typedSigned(EOA_HOLDER);
+    const credential = (vp: Json) => (vp.verifiableCredential as Json[])[0];
+    for (const [name, change, want] of [
+      ["an expired credential", (vp: Json) => (credential(vp).expirationDate = "2026-02-01T00:00:00Z"), /verifiableCredential\[0\] expired at/],
+      [
+        "a credential issued to another subject",
+        (vp: Json) => ((credential(vp).credentialSubject as Json).id = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa"),
+        /credentialSubject\.id .* does not equal VP holder/,
+      ],
+    ] as const) {
+      const edited = await resign(signed, (vp) => {
+        change(vp);
+      });
+      await expect(verifyVP(edited, verifyOptions(EOA_HOLDER)), name).rejects.toThrow(want);
+    }
+  });
+
   // A FulfillmentQuoteEnvelope neither: it takes the raw or settler form, never the session form.
   // The raw FulfillmentQuoteEnvelope and the undeclared typed presentation verify, so the refusal of
   // the typed form on the envelope is the rule's: the typed form is taken only for an undeclared
