@@ -1133,6 +1133,7 @@ async function main() {
         holder?: string;
         domain?: string;
         proofPurpose?: string;
+        proofType?: string;
         drop?: { type: string; field: string };
       } = {},
     ) => {
@@ -1156,6 +1157,7 @@ async function main() {
           challenge: 'policy-probe-challenge',
           domain: over.domain ?? expectedDomain,
           proofPurpose: over.proofPurpose ?? 'authentication',
+          ...(over.proofType ? { type: over.proofType } : {}),
         },
       };
       return { domain, types, message };
@@ -1186,6 +1188,7 @@ async function main() {
       ['types narrowed: no holder field', { drop: { type: 'VerifiablePresentation', field: 'holder' } }, 'DENY'],
       ['another environment (proof.domain)', { domain: `${expectedDomain}.other` }, full ? 'DENY' : 'ALLOW'],
       ['proof purpose assertionMethod', { proofPurpose: 'assertionMethod' }, full ? 'DENY' : 'ALLOW'],
+      ['another proof type (proof.type)', { proofType: 'EcdsaSecp256k1RecoverySignature2020' }, full ? 'DENY' : 'ALLOW'],
       ['types narrowed: no proof.domain field', { drop: { type: 'Proof', field: 'domain' } }, full ? 'DENY' : 'ALLOW'],
     ] as const) {
       tests.push({

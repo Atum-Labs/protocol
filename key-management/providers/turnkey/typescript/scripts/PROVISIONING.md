@@ -883,6 +883,7 @@ each DENY row differs from it in one binding.
 | types narrowed: no `holder` | DENY | DENY |
 | another environment (`proof.domain`) | DENY | ALLOW |
 | proof purpose `assertionMethod` | DENY | ALLOW |
+| another proof type (`proof.type` `EcdsaSecp256k1RecoverySignature2020`) | DENY | ALLOW |
 | types narrowed: no `proof.domain` | DENY | ALLOW |
 | the version 1 typed form (`AtumSessionPresentation`), when `sessionPresentation` is not also configured | DENY | DENY |
 | the same preimage signed raw with `HASH_FUNCTION_KECCAK256` | DENY | DENY |
