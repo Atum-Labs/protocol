@@ -28,8 +28,7 @@ settled. It encapsulates:
 
 - **`version`**: Declaration version (`MAJOR.MINOR`); producers emit the value
   exported by the bindings' version constant.
-- **`request_id`**: Unique identifier for this payment request (used for idempotency): 1 to 128
-  characters, each a letter, a digit, `.`, `_` or `-`.
+- **`request_id`**: Unique identifier for this payment request (used for idempotency).
 - **`source`**: The source asset and the account that owns it — a single
   `OwnedAsset` object.
 - **`destination`**: Exactly one destination asset, as a one-element array of `OwnedAsset`.
@@ -45,7 +44,9 @@ settled. It encapsulates:
 
 ### Optional Fields
 
-- **`max_source_amount`**: Maximum amount willing to be spent from the source.
+- **`max_source_amount`**: Maximum amount willing to be spent from the source. Optional in the
+  schema; `POST /v1/payments` requires it (see
+  [Limits the payment gateway applies](#limits-the-payment-gateway-applies)).
 - **`settler_auth_required`**: Policy requirements for settler authentication.
 - **`settler_requirements`**: Optional settler `whitelist` / `blacklist` (DIDs).
 - **`quote_selector`**: The account that picks the settler and signs the reserve. When set, it must be
@@ -122,18 +123,31 @@ signatures and `conformance/request-hash-golden.json` cover those exact bytes.
 ## Validation Rules
 
 ### Array Constraints
-- `source` is a single object; `destination` is an array with exactly one item.
+- `source` is a single object; `destination` is an array with at least one item and at most 16.
 - `sender_auth.signed_messages` contains at least one item.
 - `settler_requirements.whitelist` / `blacklist`, when present, contain unique DIDs.
 
 ### Format Requirements
 - `version` matches `^1\.[0-9]+$`.
-- `fulfillment_amount` is an integer string (`^[0-9]+$`), greater than zero and at most 10^30; for a
-  Solana destination it must also fit in 64 bits. `max_source_amount`, when present, is an integer
-  string (`^[0-9]+$`) of at most 2^256 - 1; for a direct deposit it must also be greater than zero.
+- `fulfillment_amount` and, when present, `max_source_amount` are non-empty, non-negative integer
+  strings (`^[0-9]+$`).
 - All timestamps use ISO 8601 (`date-time`) format.
 - `asset_identifier` follows the CAIP-19 pattern; `account` is a non-empty string.
 - Settler DIDs follow the W3C DID format.
+
+### Limits the payment gateway applies
+
+The JSON schema does not check these. The gateway refuses a request outside them on
+`POST /v1/payments` and `POST /v1/payments/quote-requests`.
+
+- `destination` names exactly one asset.
+- `request_id` is 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
+- `fulfillment_amount` is greater than zero and at most 10^30; for a Solana destination it must also
+  fit in 64 bits.
+- `max_source_amount` is at most 2^256 - 1. `POST /v1/payments` requires it: for a signed payment it
+  equals the amount authorized in `sender_auth`, written without leading zeros, and for a direct
+  deposit it is the amount deposited, greater than zero. A quote request may leave it out; on a
+  direct deposit it must be greater than zero when present.
 
 ## Security Considerations
 

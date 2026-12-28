@@ -75,21 +75,26 @@ export type PaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Exactly one destination asset, as a one-element array.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
-     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
+     * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -213,21 +218,26 @@ export type SubmitPaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency): 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Exactly one destination asset, as a one-element array.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
-     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
-     * The maximum amount willing to be spent from the source (in the smallest unit). At most 2^256 - 1; for a direct deposit, also greater than zero.
+     * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -1622,14 +1632,14 @@ export type CreateQuoteRequest = {
      * Client-supplied idempotency key for this quote-request. The same request_id from the
      * same originator returns the same quote_request_id. Independent of the award-call request_id.
      * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
-     * `400`.
+     * `400` `INVALID_REQUEST_ID`, or `MALFORMED_REQUEST_BODY` on a direct deposit.
      *
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Exactly one destination asset, as a one-element array. A request that names more than one
-     * is refused with `400` `MALFORMED_REQUEST_BODY`.
+     * Exactly one destination asset, as a one-element array. An otherwise valid request that
+     * names more than one is refused with `400` `MALFORMED_REQUEST_BODY`.
      *
      */
     destination: Array<OwnedAsset>;
@@ -2191,7 +2201,8 @@ export type AwardRequest = {
      * Idempotency key of this award call, scoped to the source account and originator. It
      * shares one namespace with the `request_id` of POST /v1/payments, so use a value not
      * used there. `sender_auth` commits to the quote request's `request_id`, not to this
-     * one.
+     * one. 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused
+     * with `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -2898,8 +2909,8 @@ export type $OpenApiTs = {
                  *
                  * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema,
                  * `destination` names more than one asset, or another field is outside the limits in
-                 * its description. Some limits can answer with a more specific code instead, such as
-                 * `INVALID_FULFILLMENT_AMOUNT`.
+                 * its description. Another check can answer first with a more specific code, such as
+                 * `INVALID_REQUEST_ID` or `INVALID_FULFILLMENT_AMOUNT`.
                  *
                  */
                 400: ErrorResponse;
