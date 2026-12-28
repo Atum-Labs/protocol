@@ -118,6 +118,23 @@ the draft's types-generation algorithm with the extension and the narrowings bel
    - a mixed array, or an array of arrays;
    - a field name outside rule 7;
    - a type name generated twice, or a struct named `EIP712Domain`.
+9. **Resource limits.** The document is also refused, as `untypable`, when it holds more than 64
+   struct values (objects: the primary struct, every object member and every element of an array of
+   objects, each counted once), when its structs nest more than 8 deep (the primary struct at depth
+   1, a struct-typed field or an element of an array of structs one level deeper than the struct
+   holding it), or when its types declare more than 256 fields, all types together. Every type is
+   generated from at least one struct value, so there are at most 64 types. The first element of an
+   array of objects declares its struct's fields; a later element must declare the same ones, so it
+   counts as a struct value but declares no fields of its own, and one with more fields than the
+   first is refused as a different shape. The limits are checked as each struct value is entered,
+   before its members are read: a struct value past the struct-value or depth limit stops type
+   generation, and so does a struct whose fields take the fields declared so far past 256. A verifier
+   applies the same bounds to `eip712.types` (at most 64 entries and 256 fields declared) before it
+   reads any entry, so both are checked before anything is hashed. The cost of hashing a message
+   grows with its struct values times its types, and with the fields its types declare; the limits
+   bound it. The session presentation with one Known-to-Atum credential holds 5 struct values and 5
+   types, nested 3 deep, declaring 27 fields. An implementation SHOULD check the limits the same way,
+   before it reads a struct's members.
 
 For the session vectors' presentation (one Known-to-Atum credential) this gives, one struct per
 line (the real `encodeType` concatenates them with no separator):
@@ -189,7 +206,7 @@ The refusal classes the shared vectors use:
 | `domain` | `eip712.ErrDomain` | code `domain` |
 | `primaryType` | `eip712.ErrPrimaryType` | code `primaryType` |
 | `typesMismatch` | `eip712.ErrTypesMismatch` | code `typesMismatch` |
-| `untypable` | `eip712.ErrUntypable` | code `untypable` |
+| `untypable` | `eip712.ErrUntypable`; `eip712.ErrLimit` past a resource limit (section 4, rule 9) | code `untypable`; `Eip712LimitError` past a resource limit |
 | `signature` | `lddataintegrity.ErrSignatureRecovery` | `SignatureRecoveryError` |
 | `signer` | the proof verifies, but recovers an address other than the holder's (`VerifyVP`: `ErrVPSignerHolderMismatch`) | the same (`verifyVP`: a signer/holder mismatch) |
 
@@ -264,7 +281,7 @@ what a verifier refuses from the presentation alone: another `@context`, another
 - `conformance/eip712-session-vectors.json` (next to this note): one session presentation with every
   intermediate value (types, `encodeType`, domain separator, struct hash, digest, `proofValue`, the
   signed presentation), derived from throwaway keys (`keccak256` of a fixed label, holding nothing),
-  and 24 negative vectors with their refusal code. The Go and TypeScript suites each rebuild the
+  and 28 negative vectors with their refusal code. The Go and TypeScript suites each rebuild the
   whole file from its inputs and require their output to equal it byte for byte, and both
   `VerifyVP` and `verifyVP` refuse every negative vector for the reason its code names. Regenerate
   with `REGEN_EIP712_SESSION_VECTORS=1 go test -run TestSessionVectors ./eip712` in the Go lib, or

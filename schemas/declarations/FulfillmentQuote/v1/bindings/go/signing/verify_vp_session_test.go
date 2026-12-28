@@ -488,23 +488,26 @@ func TestSessionTyped_ContextIsTheSessionContext(t *testing.T) {
 }
 
 // The typed form is admitted as the raw form is: a presentation the canonicalization admission
-// check refuses is refused, though its signature over the edited presentation is genuine.
+// check refuses is refused. The @id and blank-node cases carry a genuine signature over the edited
+// presentation. Nesting past the admission depth budget is past the profile's struct depth limit
+// too, so no signer produces it; it carries the original signature, and admission, which runs
+// before the proof is read, refuses it as not canonicalizable rather than the type generation as
+// past its limit.
 func TestSessionTyped_AdmissionAppliesToTheTypedForm(t *testing.T) {
 	holder := sessionEOA(t)
 	signed := signTypedSession(t, holder, sessionSignOptions(holder))
 	opts := sessionVerifyOptions(t, holder)
-	// 40 levels, past the admission depth budget. Each level has its own name, so the EIP-712
-	// type generation does not refuse it for a type name generated twice.
+	// 40 levels, past the admission depth budget.
 	deep := map[string]any{"leaf": "x"}
 	for i := 0; i < 40; i++ {
 		deep = map[string]any{"n" + string(rune('a'+i%26)) + string(rune('a'+i/26)): deep}
 	}
-	for name, edit := range map[string]func(vp, proof map[string]any){
-		"an @id member":                 func(vp, _ map[string]any) { vp["@id"] = "urn:uuid:1" },
-		"nesting past the depth budget": func(vp, _ map[string]any) { vp["note"] = deep },
-		"a blank-node label":            func(vp, _ map[string]any) { vp["note"] = "_:b0" },
+	for name, edited := range map[string][]byte{
+		"an @id member":                 resignSession(t, signed, func(vp, _ map[string]any) { vp["@id"] = "urn:uuid:1" }),
+		"nesting past the depth budget": editSession(t, signed, func(vp, _ map[string]any) { vp["note"] = deep }),
+		"a blank-node label":            resignSession(t, signed, func(vp, _ map[string]any) { vp["note"] = "_:b0" }),
 	} {
-		_, err := VerifyVP(resignSession(t, signed, edit), opts)
+		_, err := VerifyVP(edited, opts)
 		if !errors.Is(err, lddataintegrity.ErrNotCanonicalizable) || !errors.Is(err, ErrMalformedQuote) {
 			t.Errorf("%s: %v, want lddataintegrity.ErrNotCanonicalizable wrapped in ErrMalformedQuote", name, err)
 		}

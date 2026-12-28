@@ -396,23 +396,22 @@ describe("session presentation, typed form", () => {
   });
 
   // The typed form is admitted as the raw form is: a presentation the canonicalization admission check
-  // refuses is refused, though its signature over the edited presentation is genuine.
+  // refuses is refused. The @id and blank-node cases carry a genuine signature over the edited
+  // presentation. Nesting past the admission depth budget is past the profile's struct depth limit
+  // too, so no signer produces it; it carries the original signature, and admission, which runs
+  // before the proof is read, refuses it. Mirror of TestSessionTyped_AdmissionAppliesToTheTypedForm.
   it("runs the admission check on the typed form", async () => {
     const signed = await typedSigned(EOA_HOLDER);
-    // 40 levels, past the admission depth budget, each level with its own name so the EIP-712 type
-    // generation does not refuse it for a type name generated twice.
+    // 40 levels, past the admission depth budget.
     let deep: Json = { leaf: "x" };
     for (let i = 0; i < 40; i++) {
       deep = { [`n${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`]: deep };
     }
-    for (const [name, change] of [
-      ["an @id member", (vp: Json) => (vp["@id"] = "urn:uuid:1")],
-      ["nesting past the depth budget", (vp: Json) => (vp.note = deep)],
-      ["a blank-node label", (vp: Json) => (vp.note = "_:b0")],
+    for (const [name, edited] of [
+      ["an @id member", await resign(signed, (vp) => void (vp["@id"] = "urn:uuid:1"))],
+      ["nesting past the depth budget", edit(signed, (vp) => void (vp.note = deep))],
+      ["a blank-node label", await resign(signed, (vp) => void (vp.note = "_:b0"))],
     ] as const) {
-      const edited = await resign(signed, (vp) => {
-        change(vp);
-      });
       const err = await verifyVP(edited, verifyOptions(EOA_HOLDER)).catch((e: unknown) => e);
       expect(err, name).toBeInstanceOf(AdmissionError);
     }

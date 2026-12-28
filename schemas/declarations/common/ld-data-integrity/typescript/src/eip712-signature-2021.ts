@@ -73,6 +73,39 @@ export class Eip712ProofError extends MalformedProofError {
   }
 }
 
+/**
+ * The document, or the proof's embedded types, is beyond the profile's resource limits
+ * (`EIP712_MAX_STRUCT_VALUES`, `EIP712_MAX_DEPTH`, `EIP712_MAX_FIELDS`). Its code is `untypable`.
+ * Mirror of the Go lib's eip712.ErrLimit.
+ */
+export class Eip712LimitError extends Eip712ProofError {
+  constructor(message: string) {
+    super("untypable", `beyond the profile's limits: ${message}`);
+    this.name = "Eip712LimitError";
+  }
+}
+
+/*
+ * The profile's resource limits. The cost of hashing a typed message grows with the number of struct
+ * values times the number of types, and with the fields the types declare, so each is bounded; a
+ * document beyond any of them is refused before it is hashed, by the signer and by the verifier
+ * alike. A session presentation with one Known-to-Atum credential has 5 struct values and 5 types,
+ * nested 3 deep, declaring 27 fields. Mirror of the Go lib's MaxStructValues, MaxDepth and MaxFields.
+ */
+/**
+ * The most objects a typed message may hold, the primary struct and every element of an array of
+ * objects included. Every struct type is generated from at least one, so it bounds the types too,
+ * and the embedded types may hold no more entries.
+ */
+export const EIP712_MAX_STRUCT_VALUES = 64;
+/**
+ * How deeply structs may nest: the primary struct is at depth 1, and a struct-typed field or an
+ * element of an array of structs is one level deeper than the struct holding it.
+ */
+export const EIP712_MAX_DEPTH = 8;
+/** The most fields the types may declare, all types together, generated or embedded. */
+export const EIP712_MAX_FIELDS = 256;
+
 // A field name is an identifier, led by "@" at most, for a JSON-LD keyword such as @context.
 // Anything else could put ",", "(" or " " into encodeType, or a quote into a policy selector. ASCII
 // names also make RFC 8785's UTF-16 code-unit order the byte order, so JS sort() orders fields as
@@ -121,18 +154,59 @@ const capitalize = (key: string): string => key[0].toUpperCase() + key.slice(1);
  *   must generate exactly the same types;
  * - inside an element of an array of objects, a nested struct is named `<Parent><Property>`;
  * - a type name generated twice, a number, null, an empty object, an empty array, a mixed array, an
- *   array of arrays, and a field name outside `^@?[A-Za-z][A-Za-z0-9_]*$` are refused (`untypable`).
+ *   array of arrays, and a field name outside `^@?[A-Za-z][A-Za-z0-9_]*$` are refused (`untypable`);
+ * - more than `EIP712_MAX_STRUCT_VALUES` struct values, structs nested deeper than
+ *   `EIP712_MAX_DEPTH`, or types declaring more than `EIP712_MAX_FIELDS` fields are refused
+ *   (`Eip712LimitError`, code `untypable`).
+ *
+ * The limits are checked as each struct value is entered, before its members are read: a struct
+ * value past the struct-value or depth limit stops generation, and so does a struct whose fields take
+ * the fields declared so far past the field limit. The first element of an array of objects declares
+ * its struct's fields; every later element must declare the same ones, so it is held to the first
+ * element's count and declares nothing new, though it still counts as a struct value. Nothing is
+ * hashed here. Mirror of the Go lib's GenerateTypes.
  */
 export function generateEip712Types(doc: JsonObject, primaryType: string): Eip712Types {
-  return generateStruct(primaryType, doc, false);
+  return generateStruct(
+    { structValues: 0, fields: 0, fieldLimit: EIP712_MAX_FIELDS, repeat: false },
+    primaryType,
+    doc,
+    false,
+    1
+  );
 }
 
-function generateStruct(name: string, obj: JsonObject, inArray: boolean): Eip712Types {
+/**
+ * What generation has typed: the struct values, against EIP712_MAX_STRUCT_VALUES, and the fields
+ * declared, against fieldLimit. fieldLimit is EIP712_MAX_FIELDS, except while a later element of an
+ * array of objects is typed (repeat set): the element may then declare no more fields than the first
+ * element did, since it must declare the same ones. Mirror of the Go lib's generator.
+ */
+interface Generation {
+  structValues: number;
+  fields: number;
+  fieldLimit: number;
+  repeat: boolean;
+}
+
+function generateStruct(g: Generation, name: string, obj: JsonObject, inArray: boolean, depth: number): Eip712Types {
+  g.structValues++;
+  if (g.structValues > EIP712_MAX_STRUCT_VALUES) {
+    throw new Eip712LimitError(`more than ${EIP712_MAX_STRUCT_VALUES} struct values`);
+  }
+  if (depth > EIP712_MAX_DEPTH) {
+    throw new Eip712LimitError(`structs nested more than ${EIP712_MAX_DEPTH} deep`);
+  }
+  const keys = Object.keys(obj);
+  g.fields += keys.length;
+  if (g.fields > g.fieldLimit) {
+    if (g.repeat) throw new Eip712ProofError("untypable", "array of structs with differing shapes");
+    throw new Eip712LimitError(`the types declare more than ${EIP712_MAX_FIELDS} fields`);
+  }
   if (!TYPE_NAME.test(name) || name === "EIP712Domain") {
     throw new Eip712ProofError("untypable", `struct type name ${JSON.stringify(name)}`);
   }
   const prefix = inArray ? name : "";
-  const keys = Object.keys(obj);
   for (const k of keys) {
     if (!FIELD_NAME.test(k)) {
       throw new Eip712ProofError("untypable", `field name ${JSON.stringify(k)} in ${name}`);
@@ -142,7 +216,7 @@ function generateStruct(name: string, obj: JsonObject, inArray: boolean): Eip712
   const out: Eip712Types = {};
   const fields: TypedDataField[] = [];
   for (const k of keys) {
-    const [type, nested] = fieldType(prefix, inArray, k, obj[k]);
+    const [type, nested] = fieldType(g, prefix, inArray, depth, k, obj[k]);
     merge(out, nested);
     fields.push({ name: k, type });
   }
@@ -150,13 +224,20 @@ function generateStruct(name: string, obj: JsonObject, inArray: boolean): Eip712
   return out;
 }
 
-function fieldType(prefix: string, inArray: boolean, key: string, v: unknown): [string, Eip712Types] {
+function fieldType(
+  g: Generation,
+  prefix: string,
+  inArray: boolean,
+  depth: number,
+  key: string,
+  v: unknown
+): [string, Eip712Types] {
   if (typeof v === "string") return ["string", {}];
   if (typeof v === "boolean") return ["bool", {}];
   if (isObject(v)) {
     if (Object.keys(v).length === 0) throw new Eip712ProofError("untypable", "empty object");
     const name = prefix + capitalize(key);
-    return [name, generateStruct(name, v, inArray)];
+    return [name, generateStruct(g, name, v, inArray, depth + 1)];
   }
   if (Array.isArray(v)) {
     if (v.length === 0) throw new Eip712ProofError("untypable", "empty array");
@@ -170,12 +251,31 @@ function fieldType(prefix: string, inArray: boolean, key: string, v: unknown): [
     if (isObject(first)) {
       const name = prefix + capitalize(key);
       let shape: Eip712Types | undefined;
+      const start = g.fields;
+      let firstFields = 0;
       for (const e of v) {
         if (!isObject(e)) throw new Eip712ProofError("untypable", "mixed array");
         if (Object.keys(e).length === 0) throw new Eip712ProofError("untypable", "empty object");
-        const got = generateStruct(name, e, true);
-        if (shape === undefined) shape = got;
-        else if (canonical(shape) !== canonical(got)) {
+        if (shape === undefined) {
+          shape = generateStruct(g, name, e, true, depth + 1);
+          firstFields = g.fields - start;
+          continue;
+        }
+        // A later element declares nothing new: it is held to the first element's count, and what it
+        // counts is set aside once it is typed.
+        const { fields, fieldLimit, repeat } = g;
+        g.fields = 0;
+        g.fieldLimit = firstFields;
+        g.repeat = true;
+        let got: Eip712Types;
+        try {
+          got = generateStruct(g, name, e, true, depth + 1);
+        } finally {
+          g.fields = fields;
+          g.fieldLimit = fieldLimit;
+          g.repeat = repeat;
+        }
+        if (canonical(shape) !== canonical(got)) {
           throw new Eip712ProofError("untypable", "array of structs with differing shapes");
         }
       }
@@ -315,9 +415,20 @@ export function parseEip712Types(v: unknown): Eip712Types {
   if (!isObject(v)) {
     throw new Eip712ProofError("shape", `proof.eip712.types must be an object, got a ${jsonKind(v)}`);
   }
+  // Bounded before any entry is read: no document within the limits generates more.
+  const entries = Object.entries(v);
+  if (entries.length > EIP712_MAX_STRUCT_VALUES) {
+    throw new Eip712LimitError(
+      `proof.eip712.types holds ${entries.length} entries, more than ${EIP712_MAX_STRUCT_VALUES}`
+    );
+  }
+  const declared = entries.reduce((n, [, fs]) => n + (Array.isArray(fs) ? fs.length : 0), 0);
+  if (declared > EIP712_MAX_FIELDS) {
+    throw new Eip712LimitError(`proof.eip712.types declares ${declared} fields, more than ${EIP712_MAX_FIELDS}`);
+  }
   // No prototype, so a type named __proto__ is an entry like any other and reaches the comparison.
   const out = Object.create(null) as Eip712Types;
-  for (const [name, fields] of Object.entries(v)) {
+  for (const [name, fields] of entries) {
     if (
       !Array.isArray(fields) ||
       !fields.every(

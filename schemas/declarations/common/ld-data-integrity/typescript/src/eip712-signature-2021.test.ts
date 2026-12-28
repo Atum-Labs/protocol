@@ -24,7 +24,11 @@ import {
   buildSecp256k1JWS,
   CRYPTOSUITE_SECP256K1_RECOVERY_2020,
   DocumentLoader,
+  EIP712_MAX_DEPTH,
+  EIP712_MAX_FIELDS,
+  EIP712_MAX_STRUCT_VALUES,
   EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
+  Eip712LimitError,
   Eip712ProofError,
   eip712DomainSeparator,
   eip712Digest,
@@ -35,6 +39,7 @@ import {
   generateEip712Types,
   hashDocument,
   KNOWN_TO_ATUM_V2_CONTEXT_URL,
+  parseEip712Types,
   parseSecp256k1JWS,
   recoverSecp256k1Signer,
   SECP256K1_RECOVERY_2020_V2_CTX_URL,
@@ -292,6 +297,31 @@ function buildRefusals(
     mutate("an extra key in a types entry", "shape", (_, __, m) => {
       ((m.types as JsonObject).Proof as JsonObject[])[0].extra = "x";
     }),
+    // The resource limits. The presentation holds 5 struct values nested 3 deep, declaring 27 fields;
+    // each row takes one measure one past its limit and leaves the embedded types as signed, so only
+    // the limit can refuse it. The struct-value limit has two rows: 60 distinct objects (65 struct
+    // values and 65 types), and 60 elements of one array of objects (65 struct values, 6 types, 29
+    // fields), which only a count of every struct value refuses.
+    mutate("struct values past the limit", "untypable", (doc) => {
+      const subject = credential(doc).credentialSubject as JsonObject;
+      for (let i = 0; i < EIP712_MAX_STRUCT_VALUES - 4; i++) subject[`s${String(i).padStart(2, "0")}`] = { v: "x" };
+    }),
+    mutate("struct values past the limit in one repeated array", "untypable", (doc) => {
+      const subject = credential(doc).credentialSubject as JsonObject;
+      subject.items = Array.from({ length: EIP712_MAX_STRUCT_VALUES - 4 }, () => ({ v: "x" }));
+    }),
+    mutate("structs nested past the limit", "untypable", (doc) => {
+      let node = credential(doc).credentialSubject as JsonObject;
+      for (let d = 4; d <= EIP712_MAX_DEPTH + 1; d++) {
+        const next: JsonObject = { v: "x" };
+        node[`d${d}`] = next;
+        node = next;
+      }
+    }),
+    mutate("fields past the limit", "untypable", (doc) => {
+      const subject = credential(doc).credentialSubject as JsonObject;
+      for (let i = 0; i < EIP712_MAX_FIELDS - 26; i++) subject[`f${String(i).padStart(3, "0")}`] = "x";
+    }),
   ];
 }
 
@@ -528,6 +558,145 @@ describe("generateEip712Types", () => {
         { name: "lastName", type: "string" },
       ],
     });
+  });
+});
+
+// Documents at a resource limit and one past it, for each limit: a root with one-field struct members
+// (struct values), a chain of distinctly named structs (depth), and a root with string members
+// (fields). Mirror of the Go limitDocs.
+function limitDocs(): Record<string, [JsonObject, JsonObject]> {
+  const withStructs = (n: number): JsonObject =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${String(i).padStart(2, "0")}`, { v: "x" }]));
+  const chain = (depth: number): JsonObject => {
+    const doc: JsonObject = { v: "x" };
+    let node = doc;
+    for (let d = 2; d <= depth; d++) {
+      const next: JsonObject = { v: "x" };
+      node[`d${d}`] = next;
+      node = next;
+    }
+    return doc;
+  };
+  const withFields = (n: number): JsonObject =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${String(i).padStart(3, "0")}`, "x"]));
+  return {
+    "struct values": [withStructs(EIP712_MAX_STRUCT_VALUES - 1), withStructs(EIP712_MAX_STRUCT_VALUES)],
+    depth: [chain(EIP712_MAX_DEPTH), chain(EIP712_MAX_DEPTH + 1)],
+    fields: [withFields(EIP712_MAX_FIELDS), withFields(EIP712_MAX_FIELDS + 1)],
+  };
+}
+
+describe("resource limits", () => {
+  // Each limit admits a document at the limit and refuses one past it as untypable. The root counts as
+  // a struct value. Mirror of TestGenerateTypes_Limits.
+  for (const [name, [at, past]] of Object.entries(limitDocs())) {
+    it(`${name}: generates at the limit and refuses one past it`, () => {
+      expect(() => generateEip712Types(at, "Root")).not.toThrow();
+      expect(() => generateEip712Types(past, "Root")).toThrow(Eip712LimitError);
+      expect(() => generateEip712Types(past, "Root")).toThrow(expect.objectContaining({ code: "untypable" }));
+    });
+  }
+
+  // The field limit is checked as each struct is entered, before its members are read: a struct whose
+  // fields take the declarations past the limit stops generation, so a member typing would refuse (a
+  // number) is never reached. Mirror of TestGenerateTypes_StopsAtTheFieldLimit.
+  it("stops at the field limit before reading the struct's members", () => {
+    const strings = (n: number): JsonObject =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${String(i).padStart(3, "0")}`, "x"]));
+    const root = { ...strings(EIP712_MAX_FIELDS + 1), zz: 1 };
+    const nested = { n: strings(EIP712_MAX_FIELDS - 1), zz: 1 };
+    for (const doc of [root, nested]) {
+      expect(() => generateEip712Types(doc, "Root")).toThrow(Eip712LimitError);
+    }
+  });
+
+  // Every element of an array of objects counts as a struct value, nested arrays included, while a
+  // repeated element declares no fields of its own. Mirror of TestGenerateTypes_RepeatedArrayElements.
+  it("counts every repeated array element as a struct value and its fields once", () => {
+    const array = (n: number, elem: () => JsonObject) => Array.from({ length: n }, elem);
+    const leaf = () => ({ v: "x" });
+    const holding = (m: number) => () => ({ sub: array(m, leaf) });
+    const tenFields = () => Object.fromEntries(Array.from({ length: 10 }, (_, f) => [`f${f}`, "x"]));
+    const cases: [string, JsonObject, boolean][] = [
+      ["63 identical objects", { items: array(EIP712_MAX_STRUCT_VALUES - 1, leaf) }, false],
+      ["64 identical objects", { items: array(EIP712_MAX_STRUCT_VALUES, leaf) }, true],
+      ["7 elements holding 8", { items: array(7, holding(8)) }, false],
+      ["8 elements holding 7", { items: array(8, holding(7)) }, true],
+      ["60 elements of 10 fields each, then a struct", { items: array(60, tenFields), tail: leaf() }, false],
+    ];
+    for (const [name, doc, limit] of cases) {
+      if (limit) expect(() => generateEip712Types(doc, "Root"), name).toThrow(Eip712LimitError);
+      else expect(() => generateEip712Types(doc, "Root"), name).not.toThrow();
+    }
+  });
+
+  // A later element of an array of objects declares nothing new, so it is held to the first element's
+  // field count: one with more members is refused as a different shape before its members are read,
+  // here before a number among them is reached. Mirror of
+  // TestGenerateTypes_LaterArrayElementHeldToTheFirst.
+  it("holds a later array element to the first element's field count", () => {
+    const doc = { items: [{ v: "x" }, { v: "x", n: 1 }] };
+    expect(() => generateEip712Types(doc, "Root")).toThrow(/differing shapes/);
+    expect(() => generateEip712Types(doc, "Root")).not.toThrow(Eip712LimitError);
+  });
+
+  // The embedded types are bounded the same way, before any entry is read. Mirror of
+  // TestParseTypes_Limits.
+  it("bounds the embedded types' entries and fields", () => {
+    const entries = (n: number, fieldsEach: number) =>
+      Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `T${String(i).padStart(2, "0")}`,
+          Array.from({ length: fieldsEach }, (_, f) => ({ name: `f${f}`, type: "string" })),
+        ])
+      );
+    expect(() => parseEip712Types(entries(EIP712_MAX_STRUCT_VALUES, 1))).not.toThrow();
+    expect(() => parseEip712Types(entries(EIP712_MAX_STRUCT_VALUES + 1, 1))).toThrow(Eip712LimitError);
+    const atFields = entries(EIP712_MAX_FIELDS / 4, 4);
+    expect(() => parseEip712Types(atFields)).not.toThrow();
+    (atFields.T00 as unknown[]).push({ name: "extra", type: "string" });
+    expect(() => parseEip712Types(atFields)).toThrow(Eip712LimitError);
+  });
+
+  // Both embedded bounds are checked before any entry is read: past a bound, an entry that is not
+  // {name, type} is never reached and the refusal is the limit; within the bounds, the same entry is
+  // refused as malformed. Mirror of TestParseTypes_LimitsBeforeEntries.
+  it("bounds the embedded types before reading any entry", () => {
+    const entries = (n: number, fieldsEach: number) =>
+      Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `T${String(i).padStart(2, "0")}`,
+          Array.from({ length: fieldsEach }, (_, f) => ({ name: `f${f}`, type: "string" })),
+        ])
+      );
+    const malformed = (types: Record<string, unknown>) => {
+      (types.T00 as unknown[])[0] = { name: "f0" };
+      return types;
+    };
+    // EIP712_MAX_FIELDS / 8 entries of 8 fields is at the field limit; one more field is past it, with
+    // the entries still within theirs.
+    const oneMore = (types: Record<string, unknown>) => {
+      (types.T01 as unknown[]).push({ name: "extra", type: "string" });
+      return types;
+    };
+    const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+      ["entries", malformed(entries(EIP712_MAX_STRUCT_VALUES, 1)), malformed(entries(EIP712_MAX_STRUCT_VALUES + 1, 1))],
+      ["fields", malformed(entries(EIP712_MAX_FIELDS / 8, 8)), malformed(oneMore(entries(EIP712_MAX_FIELDS / 8, 8)))],
+    ];
+    for (const [name, within, past] of cases) {
+      expect(() => parseEip712Types(past), name).toThrow(Eip712LimitError);
+      const err = (() => {
+        try {
+          parseEip712Types(within);
+        } catch (e) {
+          return e;
+        }
+        return undefined;
+      })();
+      expect(err, name).toBeInstanceOf(Eip712ProofError);
+      expect(err, name).not.toBeInstanceOf(Eip712LimitError);
+      expect((err as Eip712ProofError).code, name).toBe("shape");
+    }
   });
 });
 

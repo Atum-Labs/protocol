@@ -95,6 +95,26 @@ var (
 	ErrTypesMismatch = fmt.Errorf("%w: eip712.types differ from the types rebuilt from the document", ErrMalformedProof)
 	// ErrUntypable: the document holds a value or a name the type generation refuses.
 	ErrUntypable = fmt.Errorf("%w: the document cannot be typed", ErrMalformedProof)
+	// ErrLimit: the document, or the proof's embedded types, is beyond the profile's resource limits
+	// (MaxStructValues, MaxDepth, MaxFields). It wraps ErrUntypable.
+	ErrLimit = fmt.Errorf("%w: beyond the profile's limits", ErrUntypable)
+)
+
+// The profile's resource limits. The cost of hashing a typed message grows with the number of
+// struct values times the number of types, and with the fields the types declare, so each is
+// bounded; a document beyond any of them is refused before it is hashed, by the signer and by the
+// verifier alike. A session presentation with one Known-to-Atum credential has 5 struct values and
+// 5 types, nested 3 deep, declaring 27 fields.
+const (
+	// MaxStructValues bounds the objects in a typed message, the primary struct and every element
+	// of an array of objects included. Every struct type is generated from at least one of them, so
+	// it bounds the types too, and the embedded types may hold no more entries.
+	MaxStructValues = 64
+	// MaxDepth bounds how deeply structs nest: the primary struct is at depth 1, and a struct-typed
+	// field or an element of an array of structs is one level deeper than the struct holding it.
+	MaxDepth = 8
+	// MaxFields bounds the fields the types declare, all types together, generated or embedded.
+	MaxFields = 256
 )
 
 var (
@@ -121,14 +141,49 @@ var (
 //     (Proof). Outside such arrays the names are the draft's;
 //   - a type name generated twice, a number, null, an empty object, an empty array, a mixed array,
 //     an array of arrays, and a field name outside `^@?[A-Za-z][A-Za-z0-9_]*$` are refused
-//     (ErrUntypable).
+//     (ErrUntypable);
+//   - more than MaxStructValues struct values, structs nested deeper than MaxDepth, or types
+//     declaring more than MaxFields fields are refused (ErrLimit).
+//
+// The limits are checked as each struct value is entered, before its members are read: a struct
+// value past MaxStructValues or MaxDepth stops generation, and so does a struct whose fields take
+// the fields declared so far past MaxFields. The first element of an array of objects declares its
+// struct's fields; every later element must declare the same ones, so it is held to the first
+// element's count and declares nothing new, though it still counts as a struct value. Nothing is
+// hashed here.
 func GenerateTypes(doc map[string]any, primaryType string) (Types, error) {
-	return generateStruct(primaryType, doc, false)
+	g := generator{fieldLimit: MaxFields}
+	return g.generateStruct(primaryType, doc, false, 1)
 }
 
-// generateStruct types obj as the struct name. inArray is set inside an element of an array of
-// objects: the struct's own struct-typed fields are then named after it.
-func generateStruct(name string, obj map[string]any, inArray bool) (Types, error) {
+// generator counts what GenerateTypes has typed: the struct values, against MaxStructValues, and
+// the fields declared, against fieldLimit. fieldLimit is MaxFields, except while a later element
+// of an array of objects is typed (repeat set): the element may then declare no more fields than
+// the first element did, since it must declare the same ones.
+type generator struct {
+	structValues int
+	fields       int
+	fieldLimit   int
+	repeat       bool
+}
+
+// generateStruct types obj as the struct name, at the given depth. inArray is set inside an element
+// of an array of objects: the struct's own struct-typed fields are then named after it.
+func (g *generator) generateStruct(name string, obj map[string]any, inArray bool, depth int) (Types, error) {
+	g.structValues++
+	if g.structValues > MaxStructValues {
+		return nil, fmt.Errorf("%w: more than %d struct values", ErrLimit, MaxStructValues)
+	}
+	if depth > MaxDepth {
+		return nil, fmt.Errorf("%w: structs nested more than %d deep", ErrLimit, MaxDepth)
+	}
+	g.fields += len(obj)
+	if g.fields > g.fieldLimit {
+		if g.repeat {
+			return nil, fmt.Errorf("%w: array of structs with differing shapes", ErrUntypable)
+		}
+		return nil, fmt.Errorf("%w: the types declare more than %d fields", ErrLimit, MaxFields)
+	}
 	if !typeNameRE.MatchString(name) || name == "EIP712Domain" {
 		return nil, fmt.Errorf("%w: struct type name %q", ErrUntypable, name)
 	}
@@ -148,7 +203,7 @@ func generateStruct(name string, obj map[string]any, inArray bool) (Types, error
 	out := Types{}
 	fields := make([]Field, 0, len(keys))
 	for _, k := range keys {
-		typ, nested, err := fieldType(prefix, inArray, k, obj[k])
+		typ, nested, err := g.fieldType(prefix, inArray, depth, k, obj[k])
 		if err != nil {
 			return nil, fmt.Errorf("%s.%s: %w", name, k, err)
 		}
@@ -163,7 +218,7 @@ func generateStruct(name string, obj map[string]any, inArray bool) (Types, error
 	return out, nil
 }
 
-func fieldType(prefix string, inArray bool, key string, v any) (string, Types, error) {
+func (g *generator) fieldType(prefix string, inArray bool, depth int, key string, v any) (string, Types, error) {
 	switch val := v.(type) {
 	case string:
 		return "string", nil, nil
@@ -174,7 +229,7 @@ func fieldType(prefix string, inArray bool, key string, v any) (string, Types, e
 			return "", nil, fmt.Errorf("%w: empty object", ErrUntypable)
 		}
 		name := prefix + capitalize(key)
-		nested, err := generateStruct(name, val, inArray)
+		nested, err := g.generateStruct(name, val, inArray, depth+1)
 		return name, nested, err
 	case []any:
 		if len(val) == 0 {
@@ -195,6 +250,8 @@ func fieldType(prefix string, inArray bool, key string, v any) (string, Types, e
 		case map[string]any:
 			name := prefix + capitalize(key)
 			var first Types
+			start := g.fields
+			firstFields := 0
 			for i, e := range val {
 				obj, ok := e.(map[string]any)
 				if !ok {
@@ -203,13 +260,24 @@ func fieldType(prefix string, inArray bool, key string, v any) (string, Types, e
 				if len(obj) == 0 {
 					return "", nil, fmt.Errorf("%w: empty object", ErrUntypable)
 				}
-				got, err := generateStruct(name, obj, true)
+				if i == 0 {
+					got, err := g.generateStruct(name, obj, true, depth+1)
+					if err != nil {
+						return "", nil, err
+					}
+					first, firstFields = got, g.fields-start
+					continue
+				}
+				// A later element declares nothing new: it is held to the first element's count, and
+				// what it counts is set aside once it is typed.
+				fields, limit, repeat := g.fields, g.fieldLimit, g.repeat
+				g.fields, g.fieldLimit, g.repeat = 0, firstFields, true
+				got, err := g.generateStruct(name, obj, true, depth+1)
+				g.fields, g.fieldLimit, g.repeat = fields, limit, repeat
 				if err != nil {
 					return "", nil, err
 				}
-				if i == 0 {
-					first = got
-				} else if !reflect.DeepEqual(first, got) {
+				if !reflect.DeepEqual(first, got) {
 					return "", nil, fmt.Errorf("%w: array of structs with differing shapes", ErrUntypable)
 				}
 			}
@@ -354,11 +422,25 @@ func TypesJSON(types Types) map[string]any {
 
 // ParseTypes reads `proof.eip712.types` strictly: an object whose every member is an array of
 // exactly `{name, type}` strings. A URI, the draft's other spelling, is refused: types are never
-// fetched.
+// fetched. More than MaxStructValues entries, or more than MaxFields fields declared, is refused
+// (ErrLimit) before any entry is read.
 func ParseTypes(v any) (Types, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("%w: proof.eip712.types must be an object, got a %s", ErrMalformedProof, jsonKind(v))
+	}
+	// Bounded before any entry is read: no document within the limits generates more.
+	if len(obj) > MaxStructValues {
+		return nil, fmt.Errorf("%w: proof.eip712.types holds %d entries, more than %d", ErrLimit, len(obj), MaxStructValues)
+	}
+	declared := 0
+	for _, raw := range obj {
+		if list, ok := raw.([]any); ok {
+			declared += len(list)
+		}
+	}
+	if declared > MaxFields {
+		return nil, fmt.Errorf("%w: proof.eip712.types declares %d fields, more than %d", ErrLimit, declared, MaxFields)
 	}
 	out := make(Types, len(obj))
 	for name, raw := range obj {
@@ -466,6 +548,8 @@ type Verified struct {
 //     or salt included (ErrDomain);
 //   - embedded types that differ in any way from the types GenerateTypes rebuilds from the signed
 //     message (ErrTypesMismatch), or a document it cannot type (ErrUntypable);
+//   - embedded types, or a document, beyond the profile's resource limits (ErrLimit, which wraps
+//     ErrUntypable), before anything is hashed;
 //   - a proofValue that is not 0x and 130 lowercase hex digits, or whose v is not 27 or 28
 //     (ErrMalformedProof);
 //   - a signature that does not recover, a high-s one included (lddataintegrity.ErrSignatureRecovery).

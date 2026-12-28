@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -339,6 +340,39 @@ func buildRefusals(t *testing.T, vp, opts, signed map[string]any, holderKey *ecd
 		}),
 		mutate("an extra key in a types entry", codeShape, func(_, _, m map[string]any) {
 			m["types"].(map[string]any)["Proof"].([]any)[0].(map[string]any)["extra"] = "x"
+		}),
+		// The resource limits. The presentation holds 5 struct values nested 3 deep, declaring 27
+		// fields; each row takes one measure one past its limit and leaves the embedded types as
+		// signed, so only the limit can refuse it. The struct-value limit has two rows: 60 distinct
+		// objects (65 struct values and 65 types), and 60 elements of one array of objects (65 struct
+		// values, 6 types, 29 fields), which only a count of every struct value refuses.
+		mutate("struct values past the limit", codeUntypable, func(vp, _, _ map[string]any) {
+			subject := vp["verifiableCredential"].([]any)[0].(map[string]any)["credentialSubject"].(map[string]any)
+			for i := 0; i < MaxStructValues-4; i++ {
+				subject[fmt.Sprintf("s%02d", i)] = map[string]any{"v": "x"}
+			}
+		}),
+		mutate("struct values past the limit in one repeated array", codeUntypable, func(vp, _, _ map[string]any) {
+			subject := vp["verifiableCredential"].([]any)[0].(map[string]any)["credentialSubject"].(map[string]any)
+			items := make([]any, MaxStructValues-4)
+			for i := range items {
+				items[i] = map[string]any{"v": "x"}
+			}
+			subject["items"] = items
+		}),
+		mutate("structs nested past the limit", codeUntypable, func(vp, _, _ map[string]any) {
+			node := vp["verifiableCredential"].([]any)[0].(map[string]any)["credentialSubject"].(map[string]any)
+			for d := 4; d <= MaxDepth+1; d++ {
+				next := map[string]any{"v": "x"}
+				node[fmt.Sprintf("d%d", d)] = next
+				node = next
+			}
+		}),
+		mutate("fields past the limit", codeUntypable, func(vp, _, _ map[string]any) {
+			subject := vp["verifiableCredential"].([]any)[0].(map[string]any)["credentialSubject"].(map[string]any)
+			for i := 0; i < MaxFields-26; i++ {
+				subject[fmt.Sprintf("f%03d", i)] = "x"
+			}
 		}),
 	}
 }
@@ -689,8 +723,258 @@ func TestGenerateTypes_MatchesTheDraftsExample(t *testing.T) {
 	}
 }
 
-// Sign refuses proof options that already carry signature material or another type, and a signer
-// that answers anything but a 65-byte signature with v as 0 or 1.
+// limitDocs are documents at a resource limit and one past it, for each limit: a root with the
+// given number of one-field struct members (struct values), a chain of distinctly named structs
+// (depth), and a root with the given number of string members (fields).
+func limitDocs() map[string][2]map[string]any {
+	withStructs := func(n int) map[string]any {
+		doc := map[string]any{}
+		for i := 0; i < n; i++ {
+			doc[fmt.Sprintf("s%02d", i)] = map[string]any{"v": "x"}
+		}
+		return doc
+	}
+	chain := func(depth int) map[string]any {
+		doc := map[string]any{"v": "x"}
+		node := doc
+		for d := 2; d <= depth; d++ {
+			next := map[string]any{"v": "x"}
+			node[fmt.Sprintf("d%d", d)] = next
+			node = next
+		}
+		return doc
+	}
+	withFields := func(n int) map[string]any {
+		doc := map[string]any{}
+		for i := 0; i < n; i++ {
+			doc[fmt.Sprintf("f%03d", i)] = "x"
+		}
+		return doc
+	}
+	return map[string][2]map[string]any{
+		"struct values": {withStructs(MaxStructValues - 1), withStructs(MaxStructValues)},
+		"depth":         {chain(MaxDepth), chain(MaxDepth + 1)},
+		"fields":        {withFields(MaxFields), withFields(MaxFields + 1)},
+	}
+}
+
+// Each resource limit admits a document at the limit and refuses one past it with ErrLimit, which
+// is ErrUntypable to every caller. The root counts as a struct value, so MaxStructValues-1 members
+// make MaxStructValues.
+func TestGenerateTypes_Limits(t *testing.T) {
+	for name, docs := range limitDocs() {
+		if _, err := GenerateTypes(docs[0], "Root"); err != nil {
+			t.Errorf("%s at the limit: %v", name, err)
+		}
+		if _, err := GenerateTypes(docs[1], "Root"); !errors.Is(err, ErrLimit) || !errors.Is(err, ErrUntypable) {
+			t.Errorf("%s past the limit: %v, want ErrLimit", name, err)
+		}
+	}
+}
+
+// The field limit is checked as each struct is entered, before its members are read: a struct
+// whose fields take the declarations past MaxFields stops generation, so a member typing would
+// refuse (a number) is never reached. A check made after generation would refuse these as untypable
+// numbers instead.
+func TestGenerateTypes_StopsAtTheFieldLimit(t *testing.T) {
+	root := map[string]any{"zz": 1}
+	for i := 0; i < MaxFields+1; i++ {
+		root[fmt.Sprintf("f%03d", i)] = "x"
+	}
+	nested := map[string]any{"zz": 1}
+	inner := map[string]any{}
+	for i := 0; i < MaxFields-1; i++ {
+		inner[fmt.Sprintf("f%03d", i)] = "x"
+	}
+	nested["n"] = inner
+	for name, doc := range map[string]map[string]any{
+		"the root past the limit":        root,
+		"a nested struct past the limit": nested,
+	} {
+		if _, err := GenerateTypes(doc, "Root"); !errors.Is(err, ErrLimit) {
+			t.Errorf("%s, with a number after it: %v, want ErrLimit", name, err)
+		}
+	}
+}
+
+// Every element of an array of objects counts as a struct value, nested arrays included, while a
+// repeated element declares no fields of its own. A root array of 63 identical objects is 64 struct
+// values and 64 is 65; seven elements each holding eight is 1 + 7 + 56 = 64 and eight each holding
+// seven is 1 + 8 + 56 = 65; and 60 elements of ten fields each followed by a struct (600 field
+// occurrences, 13 fields declared) is within the field limit, the struct after them included.
+func TestGenerateTypes_RepeatedArrayElements(t *testing.T) {
+	array := func(n int, elem func() map[string]any) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = elem()
+		}
+		return out
+	}
+	leaf := func() map[string]any { return map[string]any{"v": "x"} }
+	holding := func(m int) func() map[string]any {
+		return func() map[string]any { return map[string]any{"sub": array(m, leaf)} }
+	}
+	tenFields := func() map[string]any {
+		obj := map[string]any{}
+		for f := 0; f < 10; f++ {
+			obj[fmt.Sprintf("f%d", f)] = "x"
+		}
+		return obj
+	}
+	for name, tc := range map[string]struct {
+		doc   map[string]any
+		limit bool
+	}{
+		"63 identical objects":                         {map[string]any{"items": array(MaxStructValues-1, leaf)}, false},
+		"64 identical objects":                         {map[string]any{"items": array(MaxStructValues, leaf)}, true},
+		"7 elements holding 8":                         {map[string]any{"items": array(7, holding(8))}, false},
+		"8 elements holding 7":                         {map[string]any{"items": array(8, holding(7))}, true},
+		"60 elements of 10 fields each, then a struct": {map[string]any{"items": array(60, tenFields), "tail": leaf()}, false},
+	} {
+		_, err := GenerateTypes(tc.doc, "Root")
+		if tc.limit && !errors.Is(err, ErrLimit) {
+			t.Errorf("%s: %v, want ErrLimit", name, err)
+		}
+		if !tc.limit && err != nil {
+			t.Errorf("%s: %v, want it typed", name, err)
+		}
+	}
+}
+
+// A later element of an array of objects declares nothing new, so it is held to the first element's
+// field count: one with more members is refused as a different shape before its members are read,
+// here before a number among them is reached.
+func TestGenerateTypes_LaterArrayElementHeldToTheFirst(t *testing.T) {
+	doc := map[string]any{"items": []any{
+		map[string]any{"v": "x"},
+		map[string]any{"v": "x", "n": 1},
+	}}
+	_, err := GenerateTypes(doc, "Root")
+	if !errors.Is(err, ErrUntypable) || errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), "differing shapes") {
+		t.Fatalf("a later element with more members: %v, want the differing shapes refusal", err)
+	}
+}
+
+// The embedded types are bounded the same way, before any entry is read.
+func TestParseTypes_Limits(t *testing.T) {
+	entries := func(n, fieldsEach int) map[string]any {
+		out := map[string]any{}
+		for i := 0; i < n; i++ {
+			fields := []any{}
+			for f := 0; f < fieldsEach; f++ {
+				fields = append(fields, map[string]any{"name": fmt.Sprintf("f%d", f), "type": "string"})
+			}
+			out[fmt.Sprintf("T%02d", i)] = fields
+		}
+		return out
+	}
+	for name, tc := range map[string]struct{ at, past map[string]any }{
+		"entries": {entries(MaxStructValues, 1), entries(MaxStructValues+1, 1)},
+		"fields":  {entries(MaxFields/4, 4), entries(MaxFields/4, 4)},
+	} {
+		if name == "fields" {
+			tc.past["T00"] = append(tc.past["T00"].([]any), map[string]any{"name": "extra", "type": "string"})
+		}
+		if _, err := ParseTypes(tc.at); err != nil {
+			t.Errorf("%s at the limit: %v", name, err)
+		}
+		if _, err := ParseTypes(tc.past); !errors.Is(err, ErrLimit) {
+			t.Errorf("%s past the limit: %v, want ErrLimit", name, err)
+		}
+	}
+}
+
+// Both embedded bounds are checked before any entry is read: past a bound, an entry that is not
+// {name, type} is never reached and the refusal is the limit; within the bounds, the same entry is
+// refused as malformed.
+func TestParseTypes_LimitsBeforeEntries(t *testing.T) {
+	entries := func(n, fieldsEach int) map[string]any {
+		out := map[string]any{}
+		for i := 0; i < n; i++ {
+			fields := []any{}
+			for f := 0; f < fieldsEach; f++ {
+				fields = append(fields, map[string]any{"name": fmt.Sprintf("f%d", f), "type": "string"})
+			}
+			out[fmt.Sprintf("T%02d", i)] = fields
+		}
+		return out
+	}
+	malformed := func(types map[string]any) map[string]any {
+		fields := types["T00"].([]any)
+		fields[0] = map[string]any{"name": "f0"}
+		return types
+	}
+	// MaxFields/8 entries of 8 fields is at the field limit; one more field is past it, with the
+	// entries still within theirs.
+	oneMore := func(types map[string]any) map[string]any {
+		types["T01"] = append(types["T01"].([]any), map[string]any{"name": "extra", "type": "string"})
+		return types
+	}
+	for name, tc := range map[string]struct{ within, past map[string]any }{
+		"entries": {malformed(entries(MaxStructValues, 1)), malformed(entries(MaxStructValues+1, 1))},
+		"fields":  {malformed(entries(MaxFields/8, 8)), malformed(oneMore(entries(MaxFields/8, 8)))},
+	} {
+		if _, err := ParseTypes(tc.past); !errors.Is(err, ErrLimit) {
+			t.Errorf("%s past the limit, with a malformed field: %v, want ErrLimit", name, err)
+		}
+		if _, err := ParseTypes(tc.within); !errors.Is(err, ErrMalformedProof) || errors.Is(err, ErrLimit) {
+			t.Errorf("%s within the limit, with a malformed field: %v, want the shape refusal", name, err)
+		}
+	}
+}
+
+// The cost of verifying a proof within the resource limits: the shared vector's presentation, and
+// documents at the struct-value and field limits, each signed and verified as a proof under the
+// session domain. Run with go test -bench Verify ./eip712.
+func BenchmarkVerify(b *testing.B) {
+	key, err := crypto.ToECDSA(crypto.Keccak256([]byte(holderKeyLabel)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	// The signed message adds the proof options (one struct value, one field on the root and three
+	// in the proof), so each document stops that much short of its limit.
+	opts := map[string]any{"type": ProofType, "created": "2026-12-28T00:00:00Z", "proofPurpose": "authentication"}
+	atStructs, atFields := map[string]any{}, map[string]any{}
+	for i := 0; i < MaxStructValues-2; i++ {
+		atStructs[fmt.Sprintf("s%02d", i)] = map[string]any{"v": "x"}
+	}
+	for i := 0; i < MaxFields-4; i++ {
+		atFields[fmt.Sprintf("f%03d", i)] = "x"
+	}
+	docs := map[string]map[string]any{
+		"struct values at the limit": atStructs,
+		"depth at the limit":         limitDocs()["depth"][0],
+		"fields at the limit":        atFields,
+	}
+	var v vectors
+	raw, err := os.ReadFile(filepath.Join("..", "..", "conformance", "eip712-session-vectors.json"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		b.Fatal(err)
+	}
+	docs["session presentation"] = v.Presentation
+	for name, doc := range docs {
+		primary := "Root"
+		if name == "session presentation" {
+			primary = SessionPrimaryType
+		}
+		signed, err := Sign(doc, opts, SessionDomain, primary, signWith(key))
+		if err != nil {
+			b.Fatalf("%s: Sign: %v", name, err)
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if _, err := Verify(signed, SessionDomain, primary); err != nil {
+					b.Fatalf("Verify: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // Verify checks the proof type itself: a proof of another type is refused before anything else is
 // read, though its other members are this profile's.
 func TestVerify_RefusesAnotherProofType(t *testing.T) {
@@ -709,6 +993,8 @@ func TestVerify_RefusesAnotherProofType(t *testing.T) {
 	}
 }
 
+// Sign refuses proof options that already carry signature material or another type, and a signer
+// that answers anything but a 65-byte signature with v as 0 or 1.
 func TestSign_Refusals(t *testing.T) {
 	vp, opts := inputs(t)
 	key := throwawayKey(t, holderKeyLabel)
