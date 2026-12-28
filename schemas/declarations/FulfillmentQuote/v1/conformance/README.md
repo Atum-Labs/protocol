@@ -361,7 +361,7 @@ verifies the other's.
 The EIP-712 primitives have their own shared vectors,
 `schemas/declarations/common/ld-data-integrity/conformance/eip712-session-vectors.json`: one
 presentation with every intermediate value (types, encodeType, domain separator, struct hash,
-digest, signature), which the Go and TypeScript libraries each regenerate byte for byte, and 21
+digest, signature), which the Go and TypeScript libraries each regenerate byte for byte, and 22
 negative vectors, each with the class of its refusal. Among them are two narrowed type sets that
 carry a genuine signature, which a verifier trusting the embedded types accepts. Both `VerifyVP`
 and `verifyVP` refuse every one of them for the reason its code names.

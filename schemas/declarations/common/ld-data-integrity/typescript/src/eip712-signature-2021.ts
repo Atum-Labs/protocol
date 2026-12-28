@@ -315,7 +315,8 @@ export function parseEip712Types(v: unknown): Eip712Types {
   if (!isObject(v)) {
     throw new Eip712ProofError("shape", `proof.eip712.types must be an object, got a ${jsonKind(v)}`);
   }
-  const out: Eip712Types = {};
+  // No prototype, so a type named __proto__ is an entry like any other and reaches the comparison.
+  const out = Object.create(null) as Eip712Types;
   for (const [name, fields] of Object.entries(v)) {
     if (
       !Array.isArray(fields) ||

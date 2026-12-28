@@ -329,6 +329,11 @@ func buildRefusals(t *testing.T, vp, opts, signed map[string]any, holderKey *ecd
 		mutate("a null in the document", codeUntypable, func(vp, _, _ map[string]any) {
 			vp["verifiableCredential"].([]any)[0].(map[string]any)["expirationDate"] = nil
 		}),
+		// A type named __proto__: an object that keeps it as a key holds it as an entry like any other,
+		// so it is an extra type.
+		mutate("a type named __proto__", codeTypesMismatch, func(_, _, m map[string]any) {
+			m["types"].(map[string]any)["__proto__"] = []any{map[string]any{"name": "x", "type": "string"}}
+		}),
 	}
 }
 

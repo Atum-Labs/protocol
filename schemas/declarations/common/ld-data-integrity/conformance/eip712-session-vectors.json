@@ -3839,6 +3839,192 @@
           }
         ]
       }
+    },
+    {
+      "name": "a type named __proto__",
+      "code": "typesMismatch",
+      "signedPresentation": {
+        "@context": [
+          "https://www.w3.org/2018/credentials/v1",
+          "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+          "https://w3id.org/security/suites/eip712sig-2021/v1"
+        ],
+        "holder": "did:pkh:eip155:1:0x1862eb0ab46a48acbc7b8fdd6c3ce32ee1d2bbe3",
+        "proof": {
+          "challenge": "Q2hhbGxlbmdlLWZvci10aGUtc2Vzc2lvbi12ZWN0b3ItMDE",
+          "created": "2026-12-28T00:00:00Z",
+          "domain": "did:web:auth.example",
+          "eip712": {
+            "domain": {
+              "name": "Atum Session",
+              "verifyingContract": "0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA",
+              "version": "2"
+            },
+            "primaryType": "VerifiablePresentation",
+            "types": {
+              "Proof": [
+                {
+                  "name": "challenge",
+                  "type": "string"
+                },
+                {
+                  "name": "created",
+                  "type": "string"
+                },
+                {
+                  "name": "domain",
+                  "type": "string"
+                },
+                {
+                  "name": "proofPurpose",
+                  "type": "string"
+                },
+                {
+                  "name": "type",
+                  "type": "string"
+                },
+                {
+                  "name": "verificationMethod",
+                  "type": "string"
+                }
+              ],
+              "VerifiableCredential": [
+                {
+                  "name": "@context",
+                  "type": "string[]"
+                },
+                {
+                  "name": "credentialSubject",
+                  "type": "VerifiableCredentialCredentialSubject"
+                },
+                {
+                  "name": "expirationDate",
+                  "type": "string"
+                },
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "issuanceDate",
+                  "type": "string"
+                },
+                {
+                  "name": "issuer",
+                  "type": "string"
+                },
+                {
+                  "name": "proof",
+                  "type": "VerifiableCredentialProof"
+                },
+                {
+                  "name": "type",
+                  "type": "string[]"
+                }
+              ],
+              "VerifiableCredentialCredentialSubject": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                }
+              ],
+              "VerifiableCredentialProof": [
+                {
+                  "name": "@context",
+                  "type": "string"
+                },
+                {
+                  "name": "created",
+                  "type": "string"
+                },
+                {
+                  "name": "jws",
+                  "type": "string"
+                },
+                {
+                  "name": "proofPurpose",
+                  "type": "string"
+                },
+                {
+                  "name": "type",
+                  "type": "string"
+                },
+                {
+                  "name": "verificationMethod",
+                  "type": "string"
+                }
+              ],
+              "VerifiablePresentation": [
+                {
+                  "name": "@context",
+                  "type": "string[]"
+                },
+                {
+                  "name": "holder",
+                  "type": "string"
+                },
+                {
+                  "name": "proof",
+                  "type": "Proof"
+                },
+                {
+                  "name": "type",
+                  "type": "string[]"
+                },
+                {
+                  "name": "verifiableCredential",
+                  "type": "VerifiableCredential[]"
+                }
+              ],
+              "__proto__": [
+                {
+                  "name": "x",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "proofPurpose": "authentication",
+          "proofValue": "0x1ad7ec9c1d4728836a102f0eeee6c4014e0d40dbd75702079cf255cdd3abf62327ca2ce6da59e972192172cc8c6d4c81601e5170cc1275b1aae5abe72ae28aa91c",
+          "type": "EthereumEip712Signature2021",
+          "verificationMethod": "did:pkh:eip155:1:0x1862eb0ab46a48acbc7b8fdd6c3ce32ee1d2bbe3#blockchainAccountId"
+        },
+        "type": [
+          "VerifiablePresentation"
+        ],
+        "verifiableCredential": [
+          {
+            "@context": [
+              "https://www.w3.org/2018/credentials/v1",
+              "https://schemas.atum.xyz/credentials/known-to-atum/v2"
+            ],
+            "credentialSubject": {
+              "id": "did:pkh:eip155:1:0x1862eb0ab46a48acbc7b8fdd6c3ce32ee1d2bbe3",
+              "role": "merchant"
+            },
+            "expirationDate": "2027-01-30T00:00:00Z",
+            "id": "urn:uuid:4f1c2b7e-8d3a-4e5f-9a6b-0c1d2e3f4a5b",
+            "issuanceDate": "2026-12-01T00:00:00Z",
+            "issuer": "did:web:issuer.example",
+            "proof": {
+              "@context": "https://w3id.org/security/suites/secp256k1recovery-2020/v2",
+              "created": "2026-12-01T00:00:00Z",
+              "jws": "eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..zKsBBYaiHSVkpzlziFZ5mu_pUtV24gYA4gZNBb8TaqQN79mwgZusWZwt3PHEKYpWn3li8XcTapY110iCoJfFyxw",
+              "proofPurpose": "assertionMethod",
+              "type": "EcdsaSecp256k1RecoverySignature2020",
+              "verificationMethod": "did:web:issuer.example#key-1"
+            },
+            "type": [
+              "VerifiableCredential",
+              "KnownToAtumVerifiableCredential"
+            ]
+          }
+        ]
+      }
     }
   ]
 }

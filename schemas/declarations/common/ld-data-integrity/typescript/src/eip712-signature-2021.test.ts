@@ -276,6 +276,16 @@ function buildRefusals(
     mutate("a null in the document", "untypable", (doc) => {
       credential(doc).expirationDate = null;
     }),
+    // A type named __proto__, as JSON text carries it. Assigning it would set the object's prototype
+    // instead, so it is defined as an own member, the way JSON.parse makes it.
+    mutate("a type named __proto__", "typesMismatch", (_, __, m) => {
+      Object.defineProperty(m.types, "__proto__", {
+        value: [{ name: "x", type: "string" }],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }),
   ];
 }
 
