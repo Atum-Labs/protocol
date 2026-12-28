@@ -622,6 +622,98 @@ export function buildAllowSessionPresentationTypedDataPolicy(args: {
   };
 }
 
+/** The session presentation's EIP-712 domain version as an EthereumEip712Signature2021 proof. */
+export const SESSION_PRESENTATION_EIP712_DOMAIN_VERSION = '2';
+/** The session presentation's primary type as an EthereumEip712Signature2021 proof. */
+export const SESSION_PRESENTATION_EIP712_PRIMARY_TYPE = 'VerifiablePresentation';
+
+/**
+ * DRAFT (spike): allow a key to sign in as the listed holders with the session presentation signed
+ * as an EthereumEip712Signature2021 proof: the presentation itself is the typed message, under the
+ * chainless "Atum Session" domain at version "2", primary type `VerifiablePresentation`. See
+ * docs/spikes/eip712-signature-2021.md.
+ *
+ * It reads the message through `eth.eip_712.typed_message`, which Turnkey documents for nested
+ * structs and arrays (`['outer']['inner']`, `[0]`, `.all()`, `.count()`).
+ *
+ * - `pin: 'full'` (default) binds the domain, the primary type, the holder and, from the nested
+ *   proof options, the environment (`proof.domain`, the authorization service's expected domain),
+ *   the proof purpose and the proof type.
+ * - `pin: 'fallback'` binds only the top level: the domain, the primary type and the holder. The
+ *   environment is then pinned by the authorization service's expected-domain check alone. For use
+ *   only if the live run shows Turnkey cannot select the nested fields.
+ *
+ * As in the v1 builder, the challenge is not bound and every condition sits in this ALLOW: a
+ * selector that does not evaluate, including a field a narrowed type set leaves undeclared, makes
+ * Turnkey skip the policy, which denies the sign-in. None of the message selectors is live-verified
+ * until the `sessionPresentationEip712` rows of `turnkey:test-policies` pass against a live
+ * sub-org (the spike doc gives the commands).
+ */
+export function buildAllowSessionPresentationEip712Policy(args: {
+  /** The authorization service's expected domain for the environment, e.g. `did:web:auth.example`. */
+  readonly expectedDomain: string;
+  /** The holder DIDs the key may sign in as. */
+  readonly holders: readonly string[];
+  readonly pin?: 'full' | 'fallback';
+}): PolicyDefinition {
+  const key = 'sessionPresentationEip712';
+  const { expectedDomain } = args;
+  const pin = args.pin ?? 'full';
+  if (pin !== 'full' && pin !== 'fallback') {
+    throw new Error(`${key}.pin ${JSON.stringify(pin)} must be 'full' or 'fallback'.`);
+  }
+  if (
+    typeof expectedDomain !== 'string' ||
+    !/^[!-~]+$/.test(expectedDomain) ||
+    /['\\]/.test(expectedDomain)
+  ) {
+    throw new Error(
+      `${key}.expectedDomain ${JSON.stringify(expectedDomain)} must be the ` +
+        `authorization service's expected domain: printable, no spaces, quotes or backslashes.`,
+    );
+  }
+  if (!Array.isArray(args.holders) || args.holders.length === 0) {
+    throw new Error(`${key}.holders is empty: list the holder DIDs the key signs in as.`);
+  }
+  for (const h of args.holders) {
+    if (typeof h !== 'string' || !SESSION_HOLDER.test(h)) {
+      throw new Error(
+        `${key}.holders: ${JSON.stringify(h)} is not a did:pkh:eip155:<chain>:0x<address> holder.`,
+      );
+    }
+  }
+  const holders = [...new Set(args.holders)].sort();
+  const m = 'eth.eip_712.typed_message';
+  const conditions = [
+    EIP712_RAW_PAYLOAD_CONDITION,
+    `eth.eip_712.domain.verifying_contract == '${SESSION_PRESENTATION_VERIFYING_CONTRACT}'`,
+    `eth.eip_712.domain.name == 'Atum Session'`,
+    `eth.eip_712.domain.version == '${SESSION_PRESENTATION_EIP712_DOMAIN_VERSION}'`,
+    `eth.eip_712.primary_type == '${SESSION_PRESENTATION_EIP712_PRIMARY_TYPE}'`,
+    `${m}['holder'] in [${holders.map((h) => `'${h}'`).join(', ')}]`,
+  ];
+  if (pin === 'full') {
+    conditions.push(
+      `${m}['proof']['domain'] == '${expectedDomain}'`,
+      `${m}['proof']['proofPurpose'] == 'authentication'`,
+      `${m}['proof']['type'] == 'EthereumEip712Signature2021'`,
+    );
+  }
+  const who = holders.length === 1 ? 'one holder' : `${holders.length} holders`;
+  return {
+    policyName: 'allowSessionPresentationEip712',
+    effect: 'EFFECT_ALLOW',
+    condition: conditions.join(' && '),
+    notes:
+      pin === 'full'
+        ? `Session sign-in at ${expectedDomain} as ${who}: the EthereumEip712Signature2021 session ` +
+          'presentation only. The challenge is not bound.'
+        : `Session sign-in as ${who}: the EthereumEip712Signature2021 session presentation only. ` +
+          `The environment is NOT pinned here; the authorization service's expected-domain check ` +
+          `pins it (intended: ${expectedDomain}). The challenge is not bound.`,
+  };
+}
+
 /**
  * Deny the ERC-20 allowance grants in `ALLOWANCE_GRANT_SELECTORS` (approve, increaseAllowance,
  * increaseApproval, approveAndCall) to any spender outside the allowlist. Closes the USDC-drain vector where a leaked Turnkey credential

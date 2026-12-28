@@ -40,6 +40,7 @@ import { createHash } from 'node:crypto';
 
 import {
   EIP712_RAW_PAYLOAD_CONDITION,
+  buildAllowSessionPresentationEip712Policy,
   buildAllowSessionPresentationTypedDataPolicy,
   buildAllowSignRawPayloadPolicy,
   buildAllowStellarRawPayloadPolicy,
@@ -319,6 +320,16 @@ export interface SenderExtras {
     readonly expectedDomain: string;
     readonly holders: readonly string[];
   };
+  /**
+   * DRAFT (spike), OPTIONAL: the same sign-in with the session presentation signed as an
+   * EthereumEip712Signature2021 proof. See `buildAllowSessionPresentationEip712Policy`. Absent,
+   * nothing new is emitted.
+   */
+  readonly sessionPresentationEip712?: {
+    readonly expectedDomain: string;
+    readonly holders: readonly string[];
+    readonly pin?: 'full' | 'fallback';
+  };
 }
 
 export interface ChainEntry {
@@ -544,6 +555,9 @@ export function buildSenderPolicies(
 
   if (extras.sessionPresentation !== undefined) {
     policies.push(buildAllowSessionPresentationTypedDataPolicy(extras.sessionPresentation));
+  }
+  if (extras.sessionPresentationEip712 !== undefined) {
+    policies.push(buildAllowSessionPresentationEip712Policy(extras.sessionPresentationEip712));
   }
 
   // Every raw-signing mode the sender does not use. Denies are evaluated ahead of allows, so
