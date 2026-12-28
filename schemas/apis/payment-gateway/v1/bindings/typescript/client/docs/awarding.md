@@ -9,8 +9,16 @@ before the award, which then signs only the reserve.
 |---|---|---|
 | 1. Build the quote request | `prepareQuoteRequest` | nothing |
 | 2. Open it and collect quotes | `quoteRequests.createQuoteRequest` | nothing |
-| 3. Check a quote (optional) | `verifyFulfillmentQuote` from `/signing` | nothing |
+| 3. Check a quote (optional) | `verifyFulfillmentQuote` or `verifySettlerIdentity` from `/signing` | nothing |
 | 4. Award the chosen quote | `awardQuote` | the deposit and the reserve |
+
+To choose by who the settler is, and not only by its key, check the quote's `settler_identity` with
+`verifySettlerIdentity` in step 3. It checks the quote as `verifyFulfillmentQuote` does, and
+returns the credentials the settler presented with it, for you to check. See
+[Checking a settler's identity](./signing.md#checking-a-settlers-identity). Its `did` can name
+another chain than `signerDID` does for the same settler, so an exact match against a list of
+`signerDID` values can miss it: compare the account addresses instead, ignoring letter case for an
+EVM address.
 
 ## On Stellar
 

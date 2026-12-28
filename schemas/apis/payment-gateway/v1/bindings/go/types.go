@@ -302,8 +302,10 @@ type AwardedQuote struct {
 	FulfillmentQuote json.RawMessage `json:"fulfillment_quote"`
 	QuoteId          string          `json:"quote_id"`
 
-	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when it
-	// presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when the
+	// gateway verified the settler's signed presentation and can return it; absent otherwise.
+	// Everyone who reads the quote request gets it for every quote, awarded or not. See
+	// `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 }
 
@@ -782,8 +784,8 @@ type GetPaymentStatusResponse struct {
 	RequestedCount *int `json:"requested_count,omitempty"`
 
 	// SettlerIdentity The winning settler, as it presented itself on its quote. Present once a quote has been
-	// awarded and the settler presented credentials the gateway verified; absent when it
-	// presented none. See `SettlerIdentity`.
+	// awarded, when the gateway verified the settler's signed presentation and can return it;
+	// absent otherwise. See `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
@@ -1230,8 +1232,8 @@ type PaymentResponse struct {
 	RequestedCount *int `json:"requested_count,omitempty"`
 
 	// SettlerIdentity The winning settler, as it presented itself on its quote. Present when `status` is
-	// `completed` and the settler presented credentials the gateway verified; absent when it
-	// presented none. See `SettlerIdentity`.
+	// `completed`, and the gateway verified the settler's signed presentation and can return
+	// it; absent otherwise. See `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 
 	// Status Where your payment is in its lifecycle. One payment reads the same however you ask
@@ -1776,8 +1778,10 @@ type Quote struct {
 	// commits on chain as the quote hash. Send it as `quote_id` to award this quote.
 	QuoteId string `json:"quote_id"`
 
-	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when it
-	// presented credentials the gateway verified; absent otherwise. See `SettlerIdentity`.
+	// SettlerIdentity The settler that made this quote, as it presented itself when quoting. Present when the
+	// gateway verified the settler's signed presentation and can return it; absent otherwise.
+	// Everyone who reads the quote request gets it for every quote, awarded or not. See
+	// `SettlerIdentity`.
 	SettlerIdentity *SettlerIdentity `json:"settler_identity,omitempty"`
 }
 
@@ -2114,10 +2118,13 @@ type SenderAuthMessageScheme string
 // Atum credentials whose signature it verified and whose issuer it trusts. It is absent
 // when it vouches for none. `presentation` is the settler's signed presentation: its Known
 // to Atum credential and any other credentials the settler chose to present. The gateway
-// does not check those other credentials; verify them, and the presentation, yourself.
+// does not check those other credentials, nor whether they are about this settler; verify
+// them, and the presentation, yourself.
 type SettlerIdentity struct {
-	// Did The settler's DID, the presentation's verified holder. An EVM address keeps the letter
-	// case the settler used, so ignore case when comparing it.
+	// Did The settler's DID, the presentation's verified holder. The DID that signed the quote can
+	// name another chain for the same settler, so compare the account addresses, not the
+	// whole DIDs. An EVM address keeps the letter case the settler used, so ignore case when
+	// comparing it.
 	Did string `json:"did"`
 
 	// Presentation A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
@@ -2132,7 +2139,9 @@ type SettlerIdentity struct {
 
 	// Roles The Known to Atum roles the gateway vouches for, such as `settler`, as of when the
 	// quote arrived. A credential that expires or is withdrawn later does not change them.
-	// Absent when it vouches for none.
+	// The gateway does not vouch for a Known to Atum credential in `presentation` whose role
+	// is not listed here. A listed role means at least one credential with that role checked,
+	// not that each one did. Absent when it vouches for none.
 	Roles *[]string `json:"roles,omitempty"`
 }
 

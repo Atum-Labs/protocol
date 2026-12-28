@@ -100,13 +100,13 @@ describe('ApiError message', () => {
 
   describe('keeps the generated text when the body is not a gateway error', () => {
     // The spec's text for a 404 from the quote-request status endpoint.
-    const generated = 'Quote-request not found, or not owned by the caller.';
+    const generated = 'Quote-request not found.';
 
     it.each([
       ['plain text', 'not found', 'text/plain'],
       ['only a code', { code: 'NOT_FOUND' }, 'application/json'],
       ['a blank message', { code: 'NOT_FOUND', message: '  ' }, 'application/json'],
-      ['a blank code', { code: ' ', message: 'Quote-request not found.' }, 'application/json'],
+      ['a blank code', { code: ' ', message: 'no such quote request' }, 'application/json'],
     ])('%s', async (_case, body, contentType) => {
       const client = respondWith(404, body, contentType);
 

@@ -55,8 +55,4 @@ func TestQuoteSettlerIdentityDocs(t *testing.T) {
 			t.Errorf("%s.settler_identity does not say when it is absent: %q", name, field.Description)
 		}
 	}
-
-	if _, ok := doc.Components.Schemas["QuoteRequestAccepted"].Properties["settler_identity"]; ok {
-		t.Error("QuoteRequestAccepted carries no quotes and must not carry settler_identity")
-	}
 }

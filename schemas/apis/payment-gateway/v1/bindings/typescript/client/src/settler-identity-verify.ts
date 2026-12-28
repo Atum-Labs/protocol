@@ -18,6 +18,9 @@ export const SETTLER_PRESENTATION_DOMAINS = Object.freeze({
 
 const KNOWN_TO_ATUM_TYPE = 'KnownToAtumVerifiableCredential';
 
+// The settler's clock dates the presentation, so a fresh one can be dated slightly after `now`.
+const MAX_FUTURE_SKEW_MS = 60 * 1000;
+
 /** Options for {@link verifySettlerIdentity}. */
 export interface VerifySettlerIdentityOptions {
   /** The settler domain of the network you are calling: see SETTLER_PRESENTATION_DOMAINS. */
@@ -25,7 +28,9 @@ export interface VerifySettlerIdentityOptions {
   /**
    * The moment the credentials' dates are checked against. Defaults to when the settler signed
    * the presentation, so a credential that expired after the quote still checks; pass the
-   * current time to require that it is valid now.
+   * current time to require that it is valid now, as you want before you award a quote. A
+   * presentation dated more than a minute after it is not valid; up to a minute is allowed, for
+   * clocks that differ.
    */
   now?: Date;
   /**
@@ -48,13 +53,26 @@ export interface SettlerIdentityVerification {
    * when the presentation does not verify.
    */
   quoteChecked?: boolean;
-  /** The settler's Known to Atum credentials. Their own proofs are not checked here. */
+  /**
+   * The settler's Known to Atum credentials: each names the settler as its subject and is within
+   * its dates. Their own proofs are not checked here. One whose role is not in
+   * `settler_identity.roles` is one the gateway does not vouch for, for example because it was
+   * withdrawn, so check `roles` before you rely on it. A listed role means at least one
+   * credential with that role checked, not that each one did.
+   */
   knownToAtumCredentials?: unknown[];
   /**
-   * The other credentials the settler presented, for you to check. Untouched: a presentation with
-   * a member no context defines, which its signature would not cover, is not valid.
+   * The other credentials the settler presented, for you to check: issuer, proof, subject and
+   * dates. Untouched: a presentation with a member no context defines, which its signature would
+   * not cover, is not valid.
    */
   otherCredentials?: unknown[];
+  /**
+   * Those of `otherCredentials` that do not name the settler's account as their subject, whatever
+   * chain they name it on: they name another account or no account, so nothing here ties them to
+   * the settler. Do not count them in its favour. Empty when every one names the settler.
+   */
+  credentialsNotAboutSettler?: unknown[];
   /** Why it is not valid. Absent when it is. */
   reason?: string;
 }
@@ -67,7 +85,9 @@ export interface SettlerIdentityVerification {
  * checks that quote: its signature verifies, `quote_id` is its hash, and its signer is the
  * presentation's holder (`quoteChecked: true`). Without it, that `did` signed this quote is the
  * gateway's statement (`quoteChecked: false`). It does not decide whom to trust, and it does not
- * verify the credentials' own proofs: check the issuers and proofs of the credentials it returns.
+ * verify the credentials' own proofs: check the issuers and proofs of the credentials it returns,
+ * and the dates of `otherCredentials`. Those that do not name the settler's account are listed in
+ * `credentialsNotAboutSettler`.
  * Never throws on a bad presentation; it answers `valid: false` with a `reason`.
  */
 export async function verifySettlerIdentity(
@@ -96,6 +116,7 @@ export async function verifySettlerIdentity(
       expectedDomain: options.expectedDomain,
       expectedHolder: identity.did,
       now,
+      maxFutureSkewMs: MAX_FUTURE_SKEW_MS,
       reservedVCTypes: [KNOWN_TO_ATUM_TYPE],
       extraCredentialContexts: options.extraCredentialContexts,
     });
@@ -144,7 +165,16 @@ export async function verifySettlerIdentity(
     quoteChecked,
     knownToAtumCredentials: result.attestedClaims,
     otherCredentials: result.passThroughClaims,
+    credentialsNotAboutSettler: result.passThroughClaims.filter(
+      (credential) => !isAbout(credential, result.holder),
+    ),
   };
+}
+
+// verifyVP refuses a credential whose subject is a list, so there is one subject to compare.
+function isAbout(credential: unknown, did: string): boolean {
+  const id = (credential as { credentialSubject?: { id?: unknown } | null }).credentialSubject?.id;
+  return typeof id === 'string' && ldSigning.sameAccountDID(id, did);
 }
 
 function messageOf(e: unknown): string {

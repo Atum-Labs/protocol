@@ -131,6 +131,86 @@ describe('verifySettlerIdentity', () => {
     expect(got.quoteChecked).toBe(false);
     expect(got.knownToAtumCredentials).toHaveLength(1);
     expect(got.otherCredentials).toEqual([OTHER]);
+    expect(got.credentialsNotAboutSettler).toEqual([]);
+  });
+
+  const ANOTHER = `did:pkh:eip155:42161:${ethers.Wallet.createRandom().address.toLowerCase()}`;
+  const about = (credentialSubject: unknown) => ({
+    ...OTHER,
+    id: 'urn:uuid:7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d',
+    credentialSubject,
+    proof: { ...OTHER.proof, created: '2035-01-02T00:00:00Z' },
+  });
+
+  it.each([
+    ['another account', about({ id: ANOTHER })],
+    ['nobody by id', about({})],
+    ['a did that is not an account', about({ id: 'did:web:settler.example' })],
+  ])('lists another credential about %s as not about the settler', async (_name, credential) => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [KNOWN_TO_ATUM, OTHER, credential]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.reason).toBeUndefined();
+    expect(got.valid).toBe(true);
+    expect(got.otherCredentials).toEqual([OTHER, credential]);
+    expect(got.credentialsNotAboutSettler).toEqual([credential]);
+  });
+
+  it.each([
+    ['on another chain', about({ id: `did:pkh:eip155:1:${settler.address.toLowerCase()}` })],
+    ['in checksum case', about({ id: `did:pkh:eip155:42161:${settler.address}` })],
+  ])("takes another credential naming the settler's account %s as its own", async (_name, own) => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [KNOWN_TO_ATUM, own]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.reason).toBeUndefined();
+    expect(got.otherCredentials).toEqual([own]);
+    expect(got.credentialsNotAboutSettler).toEqual([]);
+  });
+
+  it('refuses a credential that lists the settler among several subjects', async () => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [
+          KNOWN_TO_ATUM,
+          about([{ id: HOLDER }, { id: ANOTHER }]),
+        ]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/credentialSubject/);
+  });
+
+  it.each([
+    [60, true],
+    [61, false],
+  ])('with the presentation dated %i seconds after now, valid is %p', async (seconds, valid) => {
+    const got = await verifySettlerIdentity(await status(), {
+      expectedDomain: DOMAIN,
+      now: new Date(Date.parse(CREATED) - seconds * 1000),
+    });
+
+    expect(got.valid).toBe(valid);
+    if (!valid) expect(got.reason).toMatch(/proof\.created/);
   });
 
   it('checks the quote the response carries was signed by the presentation holder', async () => {
@@ -186,6 +266,7 @@ describe('verifySettlerIdentity', () => {
     );
 
     expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/^the quote does not check: /);
     expect(got.reason).toMatch(/quote_id is not the quote's hash/);
   });
 
