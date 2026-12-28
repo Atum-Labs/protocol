@@ -25,10 +25,9 @@ export const stellarAdapter: ChainAdapter = {
     }
   },
 
-  // Pinning the sender asserts the key IS the depositor's own: the delegate signer is then the
-  // depositor's key. A depositor whose delegate is a different key (or a contract account, which
-  // has no key of its own) omits `pinnedAddress`, since the registration of the delegate is on-chain
-  // state that no offline check reads; `send-payment` does so with `--delegate-signer`.
+  // The pin is the address of the delegate signer's key, which is the depositor's own unless the
+  // delegate is a separate key. That the depositor registered the delegate is on-chain state no
+  // offline check reads. `send-payment --delegate-signer` pins nothing: it is given no address for it.
   verifyAddressMatchesKey(privateKey: string, address: string): void {
     const derived = deriveStellarAddress(privateKey);
     assertKeyMatchesSender(derived === address, address, derived);

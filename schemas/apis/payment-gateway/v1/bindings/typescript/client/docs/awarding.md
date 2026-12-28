@@ -119,19 +119,18 @@ console.log(paymentId, response.status);
 From here the payment is tracked like any other, with `getPaymentStatus` or `waitForStatus`. See
 [Tracking a payment](../README.md#tracking-a-payment).
 
-### Pin each signer to its account
+### Pin each signer to its key
 
-Pass `pinnedAddress` to `createSenderSigner`: the `source.account` for `depositorSigner`, and the
-`quote_selector` for `selectorSigner`. A signer for any other address then throws instead of signing,
-and no award is sent: a private key when you create the signer, a Turnkey wallet when it is asked to
-sign. `awardQuote` does not catch every wrong key itself: without the pin, it can send an award the
-gateway refuses.
+Pass `pinnedAddress` to `createSenderSigner`, set to the address of the key that signs. That is
+`source.account` for `depositorSigner` and `quote_selector` for `selectorSigner`, unless another key
+signs for the account. Then pin that key's own address:
 
-On Tron, pin the base58 `T...` address. The quote request carries its `quote_selector` in hex, which a
-Turnkey signer does not match.
+- the owner's, for a contract account that accepts the owner's signature under ERC-1271;
+- the delegate signer's, for a Stellar payer whose delegate is a separate key.
 
-Leave `pinnedAddress` out when the key derives another address than the account it signs for, such as
-the owner key of a contract account that accepts the owner's signature under ERC-1271.
+A signer for any other address then throws instead of signing, and no award is sent: a private key
+when you create the signer, a Turnkey wallet when it is asked to sign. `awardQuote` does not catch
+every wrong key itself: without the pin, it can send an award the gateway refuses.
 
 ### What `awardQuote` checks before it signs
 
@@ -317,9 +316,11 @@ console.log(response.status);
   `depositId` to `awardQuote`, as above, and it refuses such a quote before it signs anything.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
   ERC-1271, name a key account of yours. A depositor that can sign can name itself. Create its
-  signer before you fund, with `pinnedAddress` set to the `quoteSelector` address, as above, so a
-  wrong private key throws before any money moves. A Turnkey signer checks the pin only when it
-  signs, so check its wallet's address yourself before you fund.
+  signer before you fund, with `pinnedAddress` set to the address of the key that signs for it
+  ([Pin each signer to its key](#pin-each-signer-to-its-key)), so a wrong private key throws before
+  any money moves. A Turnkey signer checks the pin only when it signs, so check its wallet before you
+  fund: `resolveTurnkeyAddresses` returns the wallet's addresses without signing, and its `eip155`
+  entry must be the address you pin, ignoring letter case.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
   request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
 - **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
@@ -457,8 +458,11 @@ refuses a quote request whose escrow, fulfillment verifier or fulfillment proxy 
 
 Every award at a terminal asks before it signs. It shows the gateway, what you pay, the escrow and
 the receiver in full, and the `fulfillment_deadline` after which an undelivered payment is
-refundable. The `Gateway:` line ends with `⚠ not an Atum gateway` when it is neither Atum's mainnet
-nor testnet gateway; check that you meant to use it before you answer `y`.
+refundable. The `Gateway:` line ends with
+`⚠ not an Atum gateway; it also chooses who can release the deposit` when it is neither Atum's mainnet
+nor testnet gateway. `request-quote` takes the fulfillment verifier, whose signature releases the
+deposit, from that gateway's `/v1/defaults`, so check that you trust the gateway before you answer
+`y`, even when you know the escrow.
 
 It reads the depositor key as `send-payment` does: `PRIVATE_KEY`, a prompt, or
 `--provider turnkey`. One key signs both the deposit and the reserve, so the CLI awards only quote

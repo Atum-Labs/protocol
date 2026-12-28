@@ -491,7 +491,7 @@ describe('Turnkey pinned sender', () => {
     ).rejects.toThrow(/does not match Turnkey's/);
   });
 
-  it('Tron: a pinned sender that is not the wallet address fails before signing', async () => {
+  describe('Tron', () => {
     const wallet = new ethers.Wallet(EVM_PK);
     const prehash = createTvmPermitWitnessTransferFromPrehashWithDestination({
       chainId: 728126428,
@@ -507,15 +507,53 @@ describe('Turnkey pinned sender', () => {
       reserverAddress: '0x4444444444444444444444444444444444444444',
       releaserAddress: '0x5555555555555555555555555555555555555555',
     });
-    await expect(
-      signWithTurnkeyClient(
-        secp256k1Client(wallet, 'ADDRESS_FORMAT_TRON', evmToTronBase58(wallet.address)) as never,
+    const signPinned = (pinnedAddress: string) => {
+      const client = secp256k1Client(
+        wallet,
+        'ADDRESS_FORMAT_TRON',
+        evmToTronBase58(wallet.address),
+      );
+      const signRawPayload = jest.spyOn(client, 'signRawPayload');
+      const signed = signWithTurnkeyClient(
+        client as never,
         'tron',
-        { ...CFG, pinnedAddress: 'TR6y9bCmyGBvb3ALZSwVJkw8YThbwmFX8N' },
+        { ...CFG, pinnedAddress },
         hashTvmPermitWitnessTransferFrom(prehash),
         JSON.stringify(prehash),
-      ),
-    ).rejects.toThrow(/does not match Turnkey's/);
+      );
+      return { signed, signRawPayload };
+    };
+
+    it.each([
+      ['base58', evmToTronBase58(wallet.address)],
+      ['hex', wallet.address],
+      ['lower-case hex', wallet.address.toLowerCase()],
+      ['hex with the 41 prefix', `41${wallet.address.slice(2)}`],
+    ])('accepts the wallet address in %s', async (_form, pinnedAddress) => {
+      const { signed } = signPinned(pinnedAddress);
+
+      expect((await signed).signature).toMatch(/^0x[0-9a-f]{130}$/);
+    });
+
+    it.each([
+      [
+        'another base58 address',
+        'TR6y9bCmyGBvb3ALZSwVJkw8YThbwmFX8N',
+        /TR6y9bCmyGBvb3ALZSwVJkw8YThbwmFX8N does not match Turnkey's/,
+      ],
+      [
+        'another hex address',
+        '0xa601a68f95f0cb1ec1e186b1f4f709478bde679f',
+        /TR6y9bCmyGBvb3ALZSwVJkw8YThbwmFX8N does not match Turnkey's/,
+      ],
+      ['a short hex address', wallet.address.slice(0, -2), /Invalid address length/],
+      ['text that is no address', 'z'.repeat(40), /Invalid hex address format/],
+    ])('refuses %s before signing', async (_form, pinnedAddress, error) => {
+      const { signed, signRawPayload } = signPinned(pinnedAddress);
+
+      await expect(signed).rejects.toThrow(error);
+      expect(signRawPayload).not.toHaveBeenCalled();
+    });
   });
 
   it('EVM: accepts the wallet address in another case, since checksum case carries no meaning', async () => {

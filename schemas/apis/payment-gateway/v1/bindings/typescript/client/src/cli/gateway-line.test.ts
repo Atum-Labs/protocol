@@ -93,7 +93,9 @@ describe('confirmGatewayLine', () => {
     ['text that is no URL', 'not a url', 'not a url'],
     ['a host and port without a scheme', 'gw.example:8080', 'gw.example:8080'],
   ])('warns about any other gateway: %s', (_name, base, shown) => {
-    expect(line(base)).toBe(`Gateway: ${shown}   ⚠ not an Atum gateway`);
+    expect(line(base)).toBe(
+      `Gateway: ${shown}   ⚠ not an Atum gateway; it also chooses who can release the deposit`,
+    );
   });
 });
 

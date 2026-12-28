@@ -232,8 +232,9 @@ payment exists. Do not chain a payment-conditional step off a `--prepare-only` r
 
 Choose how the sender authorization is signed with `--provider` (default: `raw`).
 
-Whichever provider you use, pass `pinnedAddress` to `createSenderSigner` with the payment's
-source account. The SDK checks that the signing key resolves to that address before anything
+Whichever provider you use, pass `pinnedAddress` to `createSenderSigner` with the address of the key
+that signs: the payment's source account, unless another key signs for it, such as a separate Stellar
+delegate signer. Then pin that key's own address. The SDK checks that the signing key resolves to that address before anything
 is signed, so the wrong key fails immediately instead of producing a signature the gateway
 rejects. This works on every chain and on both providers.
 
@@ -447,9 +448,11 @@ The table redraws every second. A quote whose award window runs out stays in its
 and always show the smallest units the deposit signs. Where keys cannot be read one at a time, or
 stderr is not a terminal, it numbers the rows and asks for a number instead.
 
-The `Gateway:` line ends with `⚠ not an Atum gateway` when the requests go anywhere other than Atum's
-mainnet or testnet gateway, such as a local one. You can still answer `y`; check first that you meant
-to use that gateway.
+The `Gateway:` line ends with `⚠ not an Atum gateway; it also chooses who can release the deposit`
+when the requests go anywhere other than Atum's mainnet or testnet gateway, such as a local one. That
+gateway's `/v1/defaults` names the fulfillment verifier, whose signature releases the deposit, so a
+known escrow address is not enough on its own. You can still answer `y`; check first that you trust
+that gateway.
 
 `q` stops without signing anything. `quote-status <quote_request_id>` shows the quotes again, and
 `award-quote <quote_request_id>` lets you pick and pay one later, with the same table and the same
@@ -885,8 +888,8 @@ v5 escrows sign the readable text `atum deposit v1 <base64url of the deposit has
 picks the form from the escrow the request names and signs the raw hash when it does not know
 the escrow's form. A custom `SenderSigner` for Solana signs the bytes it is given, verbatim.
 
-The key you sign with must be the payment's source account, which is what `pinnedAddress`
-checks — see [Signing provider](#signing-provider).
+The key you sign with must be the payment's source account, so pass that address as
+`pinnedAddress` — see [Signing provider](#signing-provider).
 
 ### Error Handling
 

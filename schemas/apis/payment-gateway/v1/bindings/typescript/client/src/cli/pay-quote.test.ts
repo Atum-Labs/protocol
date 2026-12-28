@@ -343,7 +343,7 @@ describe('paying a quote at a terminal', () => {
     await expect(run).resolves.toBe(EXIT_PENDING);
     const confirm = events.findIndex((e) => 'ask' in e && e.ask.startsWith('Pay '));
     expect(events[confirm - 1]).toEqual({
-      write: `Gateway: ${gateway.url}   ⚠ not an Atum gateway`,
+      write: `Gateway: ${gateway.url}   ⚠ not an Atum gateway; it also chooses who can release the deposit`,
     });
     expect(awards()).toHaveLength(1);
   });

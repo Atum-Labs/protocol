@@ -406,34 +406,6 @@ describe('awardQuote', () => {
       createSenderSigner(chain.chainId, { privateKey: key, pinnedAddress });
     const awards = () => gateway.received('POST', '/v1/payments/awards');
 
-    it.each<[string, () => Partial<AwardQuoteParams>, string]>([
-      [
-        'depositor',
-        () => ({
-          depositorSigner: pinned(chain.selectorKey, chain.depositor),
-          selectorSigner: pinned(chain.selectorKey, chain.selector),
-        }),
-        chain.depositor,
-      ],
-      [
-        'selector',
-        () => ({
-          depositorSigner: pinned(chain.depositorKey, chain.depositor),
-          selectorSigner: pinned(chain.depositorKey, chain.selector),
-        }),
-        chain.selector,
-      ],
-    ])(
-      'sends no award when the pinned %s signer has another key',
-      async (_who, signers, account) => {
-        const quoteRequest = await quoteRequestFor(chain, chain.selector);
-        const award = async () => client.awardQuote(awardParams(chain, quoteRequest, signers()));
-
-        await expect(award()).rejects.toThrow(account);
-        expect(awards()).toHaveLength(0);
-      },
-    );
-
     // A Turnkey signer checks its pin only here, when it is asked to sign.
     it.each(['depositorSigner', 'selectorSigner'] as const)(
       'sends no award when the %s refuses to sign',
@@ -480,19 +452,26 @@ describe('awardQuote', () => {
     });
 
     // A contract account's owner signs with a key that does not derive the account.
-    it('sends an award whose unpinned signers have other keys than the accounts they sign for', async () => {
-      const quoteRequest = await quoteRequestFor(chain, chain.selector);
-      const { request } = await client.awardQuote(
-        awardParams(chain, quoteRequest, {
-          depositorSigner: signer(chain, chain.selectorKey),
-          selectorSigner: signer(chain, chain.depositorKey),
-        }),
-      );
+    it.each([
+      ['unpinned', signer(chain, chain.selectorKey), signer(chain, chain.depositorKey)],
+      [
+        'pinned to their own addresses',
+        pinned(chain.selectorKey, chain.selector),
+        pinned(chain.depositorKey, chain.depositor),
+      ],
+    ])(
+      'sends an award whose signers have other keys than the accounts, %s',
+      async (_name, depositorSigner, selectorSigner) => {
+        const quoteRequest = await quoteRequestFor(chain, chain.selector);
+        const { request } = await client.awardQuote(
+          awardParams(chain, quoteRequest, { depositorSigner, selectorSigner }),
+        );
 
-      expect(awards()).toHaveLength(1);
-      expect(awards()[0].violation).toBeUndefined();
-      expect(awards()[0].body).toEqual(request);
-    });
+        expect(awards()).toHaveLength(1);
+        expect(awards()[0].violation).toBeUndefined();
+        expect(awards()[0].body).toEqual(request);
+      },
+    );
   });
 
   describe.each(CHAINS.filter((chain) => chain.name !== 'solana'))('$name retry', (chain) => {

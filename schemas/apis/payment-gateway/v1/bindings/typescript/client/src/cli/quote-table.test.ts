@@ -199,22 +199,25 @@ describe('the payment a person confirms', () => {
     );
   });
 
-  it('shows control characters in the escrow as ?, line breaks and tabs included', () => {
-    const odd = { ...request, escrow_contract_address: `${escrow}\r\n\t\u001b[2K0x1234` };
+  it.each([
+    ['escrow', (odd: string) => ({ ...request, escrow_contract_address: odd }), escrow, ' → '],
+    [
+      'receiver',
+      (odd: string) => ({
+        ...request,
+        destination: [{ ...request.destination[0], account: odd }],
+      }),
+      receiver,
+      ', refundable',
+    ],
+  ])(
+    'shows control characters in the %s as ?, line breaks and tabs included',
+    (_name, withAccount, account, after) => {
+      const odd = withAccount(`${account}\r\n\t\u001b[2K0x1234`) as CreateQuoteRequest;
 
-    expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
-      ` into escrow ${escrow}????[2K0x1234 → `,
-    );
-  });
-
-  it('shows control characters in the receiver as ?', () => {
-    const odd = {
-      ...request,
-      destination: [{ ...request.destination[0], account: `${receiver}\r\u001b[2K0x1234` }],
-    };
-
-    expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
-      `to ${receiver}??[2K0x1234, refundable`,
-    );
-  });
+      expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
+        ` ${account}????[2K0x1234${after}`,
+      );
+    },
+  );
 });

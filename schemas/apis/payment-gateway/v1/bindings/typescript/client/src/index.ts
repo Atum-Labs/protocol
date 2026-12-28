@@ -2256,9 +2256,10 @@ export interface AwardQuoteParams {
    * Signs `sender_auth`: the owner of the quote request's `source.account`. Required, except for a
    * direct deposit, which carries no `sender_auth`.
    *
-   * Create it with `pinnedAddress` set to `source.account`, so a wrong key throws instead of signing.
-   * Leave the pin out when another key signs for the account, such as the owner key of a contract
-   * account that accepts the owner's signature under ERC-1271.
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is `source.account`, unless another key signs for it: then pin that
+   * key's own address, such as the owner's for a contract account that accepts the owner's signature
+   * under ERC-1271, or the delegate signer's on Stellar.
    */
   depositorSigner?: SenderSigner;
   /**
@@ -2272,9 +2273,9 @@ export interface AwardQuoteParams {
    * other than `source.account`, or when you pass no `depositorSigner`; otherwise `depositorSigner`
    * signs the reserve.
    *
-   * Create it with `pinnedAddress` set to the `quote_selector`, so a wrong key throws instead of
-   * signing. On Tron, pin its base58 address, not the hex the quote request carries. Leave the pin
-   * out when another key signs for the account, as for `depositorSigner`.
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is the `quote_selector`, unless another key signs for it, as for
+   * `depositorSigner`.
    */
   selectorSigner?: SenderSigner;
   /**

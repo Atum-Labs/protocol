@@ -12,14 +12,15 @@ export function gatewayLine(client: PaymentGatewayClient): string {
 }
 
 /**
- * The gateway an award is about to go to, marked when it is not an Atum one. Shows the URL's
+ * The gateway an award is about to go to, marked when it is not an Atum one: the pay line names the
+ * escrow but not the fulfillment verifier, which also comes from the gateway. Shows the URL's
  * origin, because `https://<Atum host>@other.example` sends to `other.example`.
  */
 export function confirmGatewayLine(client: PaymentGatewayClient): string {
   const origin = originOf(client.request.config.BASE);
   if (origin !== undefined && ATUM_ORIGINS.includes(origin)) return `Gateway: ${origin}`;
   const line = origin === undefined ? gatewayLine(client) : `Gateway: ${origin}`;
-  return `${line}   ⚠ not an Atum gateway`;
+  return `${line}   ⚠ not an Atum gateway; it also chooses who can release the deposit`;
 }
 
 /** `undefined` for text that is no URL, and for a scheme without an origin, as in `host:8080`. */
