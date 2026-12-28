@@ -112,15 +112,6 @@ export interface SignSessionPresentationOptions {
   nonce: SessionNonce;
   /** ISO timestamp for `proof.created`. Defaults to now; set it only to make output reproducible. */
   created?: string;
-  /**
-   * Set when the holder is a contract wallet (EIP-1271), such as a smart account or a module, and
-   * `signer` is the key the contract accepts signatures from. The value is the holder's
-   * `did:pkh:eip155:<chain>:<contract address>`, which must be the account the credentials are
-   * issued to, on a chain where the contract is deployed: the authorization service asks that
-   * contract whether it accepts the signature. The signer must sign typed data
-   * ({@link SessionTypedDataSigner}): the service offers the contract only the typed form's digest.
-   */
-  contractHolder?: string;
 }
 
 /**
@@ -136,7 +127,7 @@ export interface SignSessionPresentationOptions {
 export async function signSessionPresentation(
   options: SignSessionPresentationOptions,
 ): Promise<SignedSessionPresentation> {
-  const { credentials, signer, nonce, created, contractHolder } = options;
+  const { credentials, signer, nonce, created } = options;
 
   if (!Array.isArray(credentials) || credentials.length === 0) {
     throw new Error(
@@ -145,10 +136,7 @@ export async function signSessionPresentation(
     );
   }
   const ed25519 = isEd25519Signer(signer);
-  const typedData =
-    !ed25519 &&
-    isTypedDataSigner(signer) &&
-    (contractHolder !== undefined || !hasSignDigest(signer));
+  const typedData = !ed25519 && isTypedDataSigner(signer) && !hasSignDigest(signer);
   if (
     !ed25519 &&
     !typedData &&
@@ -199,32 +187,6 @@ export async function signSessionPresentation(
     return vpSigning.signVPEd25519WithSigner(
       [...credentials],
       holderKeySigner(signer, key, solana[1]),
-      proofOptions,
-    );
-  }
-
-  if (contractHolder !== undefined) {
-    // A contract holder: the signer is the contract's key, not the holder's account, so the two are
-    // not compared. The authorization service asks the contract instead.
-    if (
-      typeof contractHolder !== 'string' ||
-      contractHolder.toLowerCase() !== holder.toLowerCase() ||
-      !evm
-    ) {
-      throw new Error(
-        `signSessionPresentation: contractHolder ${JSON.stringify(contractHolder)} must be the ` +
-          `did:pkh:eip155 account the credentials are issued to (${holder})`,
-      );
-    }
-    if (!typedData) {
-      throw new Error(
-        'signSessionPresentation: a contract holder signs in with the typed form, so the signer ' +
-          'must implement getAddress and signTypedData',
-      );
-    }
-    return vpSigning.signSessionPresentationWithTypedDataSigner(
-      [...credentials],
-      signer,
       proofOptions,
     );
   }
@@ -344,8 +306,6 @@ export interface RequestSessionTokenOptions {
   credentials: readonly unknown[];
   /** As for {@link signSessionPresentation}. */
   signer: SessionSigner | SessionTypedDataSigner;
-  /** As for {@link signSessionPresentation}: set when the holder is a contract wallet. */
-  contractHolder?: string;
   /** Defaults to the global `fetch`. */
   fetch?: SessionFetch;
   /**
@@ -444,7 +404,6 @@ export async function requestSessionToken(
     credentials,
     signer,
     nonce: nonce as SessionNonce,
-    ...(options.contractHolder !== undefined ? { contractHolder: options.contractHolder } : {}),
   });
 
   const form = new URLSearchParams({

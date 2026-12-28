@@ -58,11 +58,11 @@ export function createSenderSigner(sourceChainId: string, opts: SenderSignerOpti
  * A session signer over a Turnkey wallet's EVM account, for `requestSessionToken` and
  * `createSessionTokenSource`. It signs the session presentation's typed form as typed data, so the
  * wallet's Turnkey policy can allow exactly that struct for one holder and one environment (see
- * `buildAllowSessionPresentationTypedDataPolicy` in the Turnkey key-management package). Where the
- * holder is a contract wallet whose authorised key this account is, pass the contract's DID as
- * `contractHolder`. Set `pinnedAddress` to the account you expect; the wallet is checked against it
- * before anything is signed, and an empty one throws here. The Turnkey implementation is loaded,
- * and the account discovered, on first use; if that fails, the next call tries again.
+ * `buildAllowSessionPresentationTypedDataPolicy` in the Turnkey key-management package). The
+ * account must be the holder the credentials are issued to. Set `pinnedAddress` to the account you
+ * expect; the wallet is checked against it before anything is signed, and an empty one throws
+ * here. The Turnkey implementation is loaded, and the account discovered, on first use; if that
+ * fails, the next call tries again.
  */
 export function createTurnkeySessionSigner(cfg: TurnkeyConfig): SessionTypedDataSigner {
   // Checked here, as TurnkeySenderSigner checks it at construction: an empty pin (an unset

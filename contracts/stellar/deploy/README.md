@@ -10,7 +10,7 @@ Tooling for deploying the Stellar contracts. Source: `contracts/stellar/source/s
 > Run end to end on **Stellar testnet (Protocol 30)** on 2026-11-10: both contracts deployed from the `stellar-wasm`
 > CI artifact for commit `0b64dbf0`, the on-chain wasm hashes verified against that artifact's `hashes.txt`, and
 > both flows of `smoke-deposit-release.ts` passed (deposit, release; deposit, refund). The deployment record is
-> `deployments-testnet.json`. Not yet run on mainnet. Unit tests use an in-memory fake RPC; the local run and the
+> `deployments-testnet-v4.json`. Not yet run on mainnet. Unit tests use an in-memory fake RPC; the local run and the
 > testnet run are the real-chain evidence.
 >
 > The extra scenarios (`smoke-scenarios.ts`: over-cap deposit #75, expired delegate #73, pause #10, proxy
@@ -18,9 +18,9 @@ Tooling for deploying the Stellar contracts. Source: `contracts/stellar/source/s
 > on 2026-11-11 against a **separate deployment of the same wasm** (salt tag `scenarios-20261111`, escrow
 > `CBQZLNAHCTFXASTCJ2XWYHJ6UXB45HLU37OY4SXUFPNQMSKJJ5BAXBT3`, proxy
 > `CDRPDY75EYOP5GJTVXCAPFOBGSFNVEKJJ5DF5NH3VBG7J4GMXSZEVXJL`), not the deployment in
-> `deployments-testnet.json`. That run was automated and did not use the recorded deployer's key, so it deployed
+> `deployments-testnet-v4.json`. That run was automated and did not use the recorded deployer's key, so it deployed
 > its own copy; the recorded deployer holds every role too, so this is not a difference in roles. The testnet
-> deploy extended the TTL of the code and instances (`ttl` in `deployments-testnet.json`), but `extend_deposit_ttl`
+> deploy extended the TTL of the code and instances (`ttl` in `deployments-testnet-v4.json`), but `extend_deposit_ttl`
 > and archival with ledgers advanced past the TTL have not been run on testnet.
 
 ## Still blocked
@@ -224,6 +224,19 @@ Signature domain: every escrow digest commits to `sha256(network passphrase)` an
 `networkId` in the deployments file is the former. A redeploy changes the contract id, so signers must
 reload it.
 
+### After a redeploy: add a registry version
+
+`contracts/registry` builds its chain files from the deployments files here, and a published version never changes
+its escrow. `deploy.ts` overwrites `deployments-<network>.json`, so in the pull request that records a redeploy:
+
+1. Keep the record being replaced as `deployments-<network>-<version>.json`, and point its entry in
+   `contracts/registry/versions.json` at that file.
+2. Add an entry with a new version id for `deployments-<network>.json`.
+3. Run `go run ./cmd/gen-chains` in `contracts/registry`, add the new version to `published.txt`, and run
+   `go test ./...` there.
+
+On testnet, `v4` is the pre-audit deployment of 2026-11-10 and `v5` is the audited one.
+
 ## Smoke
 
 Times (`issued_at`, deadlines, delegate expiry) come from the latest ledger's close time, never the wall clock.
@@ -251,6 +264,6 @@ same digests with the same encoders; they do not prove the contract accepts the 
 - Testnet token: Circle's testnet USDC SAC address, or a Stellar Asset Contract for a test asset we issue?
 - Mainnet RPC provider, and whether staging uses one endpoint for all runs.
 - `--extend-to` default is `max entry TTL - 1`, read from the ledger. Answered for testnet: max entry TTL is 3110400 and
-  the default 3110399 was accepted (`ttl.extendTo` in `deployments-testnet.json`). The bound itself, `max entry TTL`, was not exercised by this run.
+  the default 3110399 was accepted (`ttl.extendTo` in `deployments-testnet-v4.json`). The bound itself, `max entry TTL`, was not exercised by this run.
 - Deployments key: `stellar:testnet` / `stellar:pubnet` (CAIP-2 style) versus the passphrase hash; the
   off-chain gateway's token registry key for Stellar is not defined yet.

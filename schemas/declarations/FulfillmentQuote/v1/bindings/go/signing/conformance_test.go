@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -482,46 +481,11 @@ func TestConformance_VerifyTSSignedTypedSessionVP(t *testing.T) {
 		t.Fatalf("VerifyVP(secp256k1-typed-ts-session-vp): %v", err)
 	}
 	if !strings.EqualFold(res.SignerAddress.Hex(), "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266") ||
-		res.ProofForm != ProofFormSessionTyped || res.ContractHolder {
-		t.Fatalf("signer %s form %q contract %v; want Hardhat #0, session_typed, false", res.SignerAddress.Hex(), res.ProofForm, res.ContractHolder)
+		res.ProofForm != ProofFormSessionTyped {
+		t.Fatalf("signer %s form %q; want Hardhat #0, session_typed", res.SignerAddress.Hex(), res.ProofForm)
 	}
 	if _, err := VerifyVP(signed, vpHappyOpts(t, holder)); !errors.Is(err, ErrVPSignerHolderMismatch) {
 		t.Fatalf("VerifyVP without the session form = %v, want ErrVPSignerHolderMismatch", err)
-	}
-}
-
-// fixtureContract stands in for the contract wallet the contract-holder session fixtures name: it
-// accepts a signature that recovers Hardhat #0 over the digest it is offered.
-type fixtureContract struct{ asked []string }
-
-func (c *fixtureContract) VerifyContractSignature(_ context.Context, chain, contract string, digest [32]byte, sig []byte) (bool, error) {
-	c.asked = append(c.asked, chain+":"+strings.ToLower(contract))
-	recovered, err := lddataintegrity.RecoverSecp256k1Signer(digest[:], sig)
-	return err == nil && strings.EqualFold(recovered.Hex(), "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"), nil
-}
-
-// TestConformance_VerifyTSSignedTypedSessionVPContractHolder — Go ⇐ TS leg for the typed session
-// presentation held by a contract wallet that accepts Hardhat #0's signatures.
-func TestConformance_VerifyTSSignedTypedSessionVPContractHolder(t *testing.T) {
-	signed := readFixture(t, "secp256k1-typed-ts-session-vp-contract-holder.json")
-	const holder = "did:pkh:eip155:1:0x000000000000000000000000000000000000c0de"
-	contract := &fixtureContract{}
-	opts := vpHappyOpts(t, holder)
-	opts.AcceptSessionPresentationTypedProof = true
-	opts.ContractHolderSignature = contract
-	res, err := VerifyVP(signed, opts)
-	if err != nil {
-		t.Fatalf("VerifyVP(secp256k1-typed-ts-session-vp-contract-holder): %v", err)
-	}
-	if !res.ContractHolder || res.Holder != holder || !strings.EqualFold(res.SignerAddress.Hex(), "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266") {
-		t.Fatalf("result %+v; want contract holder %s signed by Hardhat #0", res, holder)
-	}
-	if want := []string{"eip155:1:0x000000000000000000000000000000000000c0de"}; !slices.Equal(contract.asked, want) {
-		t.Fatalf("contract asked %v, want %v", contract.asked, want)
-	}
-	opts.ContractHolderSignature = nil
-	if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPSignerHolderMismatch) {
-		t.Fatalf("VerifyVP without a contract verifier = %v, want ErrVPSignerHolderMismatch", err)
 	}
 }
 
