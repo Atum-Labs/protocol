@@ -81,7 +81,7 @@ export interface PaymentRequest {
   request_id: string;
   source: OwnedAsset;
   /**
-   * Array of destination assets (at least one required, at most 16). The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+   * Exactly one destination asset, as a one-element array.
    *
    * @minItems 1
    * @maxItems 16

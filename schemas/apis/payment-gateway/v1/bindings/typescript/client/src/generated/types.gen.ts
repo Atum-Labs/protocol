@@ -75,21 +75,26 @@ export type PaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
      * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -213,21 +218,26 @@ export type SubmitPaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
      * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -1104,6 +1114,8 @@ export type PreparePaymentRequest = {
     /**
      * Unique identifier for tracking this payment request.
      * Used for idempotency and matching responses to requests.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -1628,24 +1640,28 @@ export type CreateQuoteRequest = {
     /**
      * Client-supplied idempotency key for this quote-request. The same request_id from the
      * same originator returns the same quote_request_id. Independent of the award-call request_id.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400` `INVALID_REQUEST_ID`, or `MALFORMED_REQUEST_BODY` on a direct deposit.
      *
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * Exactly one destination asset, as a one-element array. An otherwise valid request that
+     * names more than one is refused with `400` `MALFORMED_REQUEST_BODY`.
      *
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+     *
      */
     fulfillment_amount: string;
     /**
      * Optional cap on what the originator is willing to spend from source (smallest unit).
      * Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-     * string is refused.
+     * string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
      *
      */
     max_source_amount?: string;
@@ -2210,7 +2226,8 @@ export type AwardRequest = {
      * Idempotency key of this award call, scoped to the source account and originator. It
      * shares one namespace with the `request_id` of POST /v1/payments, so use a value not
      * used there. `sender_auth` commits to the quote request's `request_id`, not to this
-     * one.
+     * one. 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused
+     * with `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -2914,6 +2931,11 @@ export type $OpenApiTs = {
                  * `MISSING_QUOTE_SELECTOR`: the request names no `quote_selector`.
                  *
                  * `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector` names the gateway's own selector.
+                 *
+                 * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema,
+                 * `destination` names more than one asset, or another field is outside the limits in
+                 * its description. Another check can answer first with a more specific code, such as
+                 * `INVALID_REQUEST_ID` or `INVALID_FULFILLMENT_AMOUNT`.
                  *
                  */
                 400: ErrorResponse;

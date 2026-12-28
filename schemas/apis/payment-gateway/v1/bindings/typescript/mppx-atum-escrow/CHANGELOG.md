@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment-gateway client's descriptions of `destination`, `request_id`, `fulfillment_amount` and `max_source_amount` state the values the gateway accepts. Only descriptions changed, so payments made through this package are unchanged.
 - A Turnkey signer for a Tron source accepts its pinned address in hex as well as base58. A hex address was refused even for the right wallet.
 - The bundled payment gateway client's descriptions of `awardQuote` and its `depositorSigner` and `selectorSigner` recommend `pinnedAddress`. Only descriptions changed, and this package awards no quotes, so its payments are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.

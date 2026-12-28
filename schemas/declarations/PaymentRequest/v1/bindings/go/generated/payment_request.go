@@ -221,8 +221,7 @@ type SchemaJson struct {
 	// the payer funded. Each nonce funds one deposit per account, forever.
 	DepositNonce *string `json:"deposit_nonce,omitempty" yaml:"deposit_nonce,omitempty" mapstructure:"deposit_nonce,omitempty"`
 
-	// Array of destination assets (at least one required, at most 16). The ceiling
-	// bounds the fan-out one request can buy: every consumer iterates this list.
+	// Exactly one destination asset, as a one-element array.
 	Destination []OwnedAsset `json:"destination" yaml:"destination" mapstructure:"destination"`
 
 	// Escrow contract on the source chain that holds the source funds until proof of
