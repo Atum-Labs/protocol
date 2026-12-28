@@ -2135,6 +2135,8 @@ type SignedMessage struct {
 	MessagePrehash *string `json:"message_prehash,omitempty"`
 
 	// Payload Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
+	//
+	// On Solana, `delegate_signer`, when present, must equal `source.account`. The escrow program accepts a separate delegate signer by design, but the standard gateway flow does not: a different one is refused as a signer mismatch.
 	Payload *map[string]interface{} `json:"payload,omitempty"`
 
 	// Signature The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not.

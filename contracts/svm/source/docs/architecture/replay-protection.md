@@ -56,6 +56,12 @@ its `strict_fulfill_v2` never raises it.
 Escrow: [b"replay", authority, nonce[4..8]]
 ```
 
+The seeds hold the depositor and not the delegate signer or the mint. All delegate signers of one
+depositor therefore share the same slots across all mints. Once a deposit has used a bucket and slot,
+any other deposit from that depositor with the same bucket and slot fails with `DuplicateTransaction`
+until the slot is reusable, 256 to 512 seconds later (see "Reuse and capacity"). Sign again with a new
+nonce. Signers of the same depositor can avoid this by using separate buckets.
+
 The fulfillment proxy has no bucket. `strict_fulfill_v2` keeps a permanent per-(quote, settler)
 marker instead; see [Fulfillment Proxy](../programs/fulfillment-proxy.md).
 
@@ -226,22 +232,31 @@ validate uniqueness within the replay bitmap.
 | Concern          | Strategy                                                                          |
 | ---------------- | --------------------------------------------------------------------------------- |
 | Nonce assignment | Increment slot sequentially per bucket per actor, skipping invalid slots (>= 235) |
-| Bucket selection | Encode bucket selector in `nonce[4..8]`; start with minimal buckets               |
+| Bucket selection | Encode bucket selector in `nonce[4..8]`, from a bounded set                       |
 | Capacity scaling | Dynamically open new buckets when throughput demands exceed 235 slots per 256-512s |
 | Cost management  | Fewer buckets = fewer on-chain `ReplayBucket` accounts = lower rent costs         |
 | Actor scoping    | Maintain separate nonce counters per authority                                    |
 
 ### Bucket Allocation
 
-Each unique `nonce[4..8]` value maps to a distinct `ReplayBucket` PDA (72 bytes, ~rent-exempt cost).
-The issuing server controls cost by constraining which bucket selectors it issues:
+Each unique `nonce[4..8]` value maps to a distinct `ReplayBucket` PDA (72 bytes, about 0.0005 SOL of
+rent as of December 2026). The `payer` of the first deposit in a bucket pays that rent. No instruction
+closes a bucket, so the rent never comes back.
+
+The Go and TypeScript nonce generators in `contracts/svm/bindings` pick a random bucket out of 256 for
+every nonce, so a busy depositor ends up with up to 256 buckets, about 0.13 SOL of rent in total. They
+hold 60,160 slots per 256-512s.
+
+A client that generates its own nonces can choose another policy, for example fewer buckets to pay
+less rent:
 
 - **Low traffic**: Use a single bucket (e.g., `nonce[4..8] = [0,0,0,0]`) — 235 slots per 256-512s
 - **Medium traffic**: Open 2-4 buckets — up to 940 slots per 256-512s
 - **High traffic**: Dynamically assign new bucket selectors as needed
 
 When a bucket's slots are exhausted within a window, the server issues nonces for the next bucket.
-Old buckets are automatically reclaimed by the epoch-wipe mechanism after 2 slices (512s).
+A bitmap is wiped by the first later deposit that maps to it 2 or more slices on. The account itself stays
+on chain.
 
 ## Security Summary
 
@@ -266,7 +281,7 @@ Old buckets are automatically reclaimed by the epoch-wipe mechanism after 2 slic
 
 | Program           | Size     | Notes                              |
 | ----------------- | -------- | ---------------------------------- |
-| Escrow            | 72 bytes | One PDA per authority/bucket combo |
+| Escrow            | 72 bytes | One PDA per authority/bucket combo, never closed |
 | Fulfillment Proxy | none     | `strict_fulfill_v2` creates no replay account; buckets from `strict_fulfill` stay on chain, unused |
 
 ## Test Coverage

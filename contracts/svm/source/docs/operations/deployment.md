@@ -104,7 +104,7 @@ The script writes `deployment-artifact.json` containing:
 
 | Requirement      | Description                           |
 | ---------------- | ------------------------------------- |
-| Funded wallet    | Deployer wallet with sufficient SOL   |
+| Funded wallet    | Deployer wallet with sufficient SOL. It signs `initialize_protocol` as the upgrade authority and pays the `ProtocolConfig` rent, so it must be a System account |
 | Anchor.toml      | Configured for target cluster         |
 | Program keypairs | Optional, for deterministic addresses |
 
@@ -230,6 +230,8 @@ on their original proxy through retries and rollback. See
 - [ ] Code reviewed
 - [ ] Program IDs confirmed
 - [ ] Deployer wallet funded
+- [ ] `token_config_authority` is a System account that holds SOL, since it signs and pays the rent for
+      every `allow_mint`. A multisig vault needs SOL before its first one
 - [ ] Backup of deployer keypair
 
 ### Post-Deployment

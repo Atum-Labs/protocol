@@ -451,6 +451,8 @@ export type SignedMessage = {
     signature: string;
     /**
      * Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
+     *
+     * On Solana, `delegate_signer`, when present, must equal `source.account`. The escrow program accepts a separate delegate signer by design, but the standard gateway flow does not: a different one is refused as a signer mismatch.
      */
     payload?: {
         [key: string]: unknown;

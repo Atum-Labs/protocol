@@ -261,10 +261,10 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 > 1. `initialize_protocol` with the **hot deployer** holding all four roles
 > 2. every step that needs a signature: token config, settler allowlist, ALT
 > 3. read the state back and verify it
-> 4. **only then** rotate the roles to the Squads vault, via `escrow-rotate-all-roles` and the `fp-*`
->    scripts, as the last action of the deploy. On mainnet, `default_admin` must stay on a key that
->    can sign until CORE-2121 (Squads signing path for mainnet admin operations) ships: only it can
->    unpause, so before that a pause would have no way back. Both `*-rotate-all-roles` scripts always
+> 4. **only then** hand the roles to the Squads vault, as the last action of the deploy (for the v5
+>    escrow, see step 12 of the checklist above). The rotate scripts need the new admin's keypair, so
+>    they cannot target a vault. On mainnet, `default_admin` must stay on a key that can sign until
+>    CORE-2121 (Squads signing path for mainnet admin operations) ships: only it can unpause, so before that a pause would have no way back. Both `*-rotate-all-roles` scripts always
 >    move `default_admin`, so on mainnet they wait for CORE-2121 too
 > 5. and separately, transfer the programs' **upgrade** authority (below) — a different thing from
 >    the roles
@@ -361,8 +361,17 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
     `key-management/providers/turnkey/typescript/scripts/svm/create-delegate.ts <v5 escrow id> <mint> <capacity>`
     for a wallet only after the gateway lists v5 (step 10) and the wallet has no open v4 payment
     for that mint. From then on it names the v5 escrow on every payment for that mint.
-12. **Upgrade authority.** The deploy keeps v5's upgrade authority on the deployer. Move it to the
-    cluster's Squads vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>`).
+12. **Roles and upgrade authority, last.** The deploy leaves both on the deployer. Move every escrow
+    role to the cluster's Squads vault: `token_config_authority`, `treasurer`, `pauser` and, last,
+    `default_admin`. The deployer sends the `set_*` calls and the nomination. The vault accepts the
+    nomination through a proposal, from one day after it is made and within the 7 days after that.
+    `escrow-rotate-all-roles.ts` cannot do this, because it needs the new admin's keypair. On mainnet,
+    move `default_admin` only once the vault can sign admin operations (see "Do not hand the roles to
+    Squads at init" above), because only that role can unpause. Keep SOL in the vault: as
+    `token_config_authority` it pays the rent of every later `allow_mint`. Confirm the new holders with `read-state.ts`. Then move the upgrade authority to
+    the same vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>
+    --skip-new-upgrade-authority-signer-check`, since a vault cannot sign there). Check the vault address
+    twice: with that flag nothing proves that anyone controls it.
     On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e, it
     is the one chance), run `SOLANA_ESCROW_PROGRAM_ID=<v5 escrow id> CLUSTER=mainnet-beta ./pre-finalize.sh`
     (it defaults to the v4 ids), and revoke through a vault proposal, since the vault holds the

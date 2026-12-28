@@ -19,7 +19,7 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | Account                     | Type    | Mut | Description                                         |
 | --------------------------- | ------- | --- | --------------------------------------------------- |
 | `protocol_config`           | PDA     | Yes | Created config account                              |
-| `authority`                 | Signer  | Yes | Program upgrade authority (pays for rent)           |
+| `authority`                 | Signer  | Yes | Program upgrade authority. Pays the rent, so it must be a System account that holds SOL |
 | `fulfillment_proxy_program` | Program |     | Fulfillment proxy program (executable validation)   |
 | `program_data`              | Account |     | Program data account (upgrade authority validation) |
 | `system_program`            | Program |     | System program                                      |

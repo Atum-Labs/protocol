@@ -1812,7 +1812,10 @@ components:
           example: "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890ab1c"
         payload:
           type: object
-          description: Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
+          description: |-
+            Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
+
+            On Solana, `delegate_signer`, when present, must equal `source.account`. The escrow program accepts a separate delegate signer by design, but the standard gateway flow does not: a different one is refused as a signer mismatch.
           additionalProperties: true
           example:
             delegate_signer: 9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin
