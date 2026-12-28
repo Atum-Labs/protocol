@@ -169,7 +169,8 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 // must be empty or FulfillmentQuoteEnvelope's.
 // VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
 //
-// The signer must be the holder's key: VerifyVP binds the recovered signer to the holder. A session
+// The signer must be the holder's key: VerifyVP binds the recovered signer to the holder, and
+// opts.VerificationMethod must be opts.Holder followed by #blockchainAccountId. A session
 // presentation declares no type, so opts.DeclarationType must be empty. opts.ExtraEnvelopeContexts
 // is not read: no JSON-LD processing is involved in this signature.
 func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
@@ -188,6 +189,10 @@ func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer
 	}
 	if opts.DeclarationType != "" {
 		return nil, fmt.Errorf("SignVP: a session presentation declares no type; DeclarationType is %q", opts.DeclarationType)
+	}
+	// VerifyVP requires the holder's own verification method, exactly.
+	if want := opts.Holder + sessionVerificationMethodFragment; opts.VerificationMethod != want {
+		return nil, fmt.Errorf("SignVP: a session presentation's verificationMethod is the holder's %q; VerificationMethod is %q", want, opts.VerificationMethod)
 	}
 	// A session presentation's @context is fixed (VerifyVP refuses any other), so the only envelope
 	// context it takes is FulfillmentQuoteEnvelope's.

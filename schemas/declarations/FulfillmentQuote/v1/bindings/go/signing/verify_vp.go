@@ -788,11 +788,13 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 		return VPResult{}, err
 	}
 
-	// The proof names one of the holder's keys. The signature binds the holder below; this keeps
-	// the signer label a consumer reads from naming anyone else.
-	if !strings.HasPrefix(envelope.Proof.VerificationMethod, envelope.Holder+"#") {
-		return VPResult{}, fmt.Errorf("proof.verificationMethod %q is not a key of the holder %q: %w",
-			envelope.Proof.VerificationMethod, envelope.Holder, ErrVPVerificationMethodMismatch)
+	// The proof names the holder's key: a did:pkh account has one verification method,
+	// #blockchainAccountId, and the profile requires exactly that DID URL. The signature binds the
+	// holder below; this keeps the signer label a consumer reads from naming anyone else, or any
+	// other method.
+	if want := envelope.Holder + sessionVerificationMethodFragment; envelope.Proof.VerificationMethod != want {
+		return VPResult{}, fmt.Errorf("proof.verificationMethod %q is not the holder's %q: %w",
+			envelope.Proof.VerificationMethod, want, ErrVPVerificationMethodMismatch)
 	}
 
 	// Bind the signer to the holder: the holder is always the key that signed.
@@ -822,6 +824,10 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 		ProofForm:               ProofFormSessionTyped,
 	}, nil
 }
+
+// sessionVerificationMethodFragment is the fragment of a session presentation's verificationMethod:
+// the holder's did:pkh account's one verification method.
+const sessionVerificationMethodFragment = "#blockchainAccountId"
 
 // sessionPresentationContext is the @context of a session presentation signed as an
 // EthereumEip712Signature2021 proof, exactly.

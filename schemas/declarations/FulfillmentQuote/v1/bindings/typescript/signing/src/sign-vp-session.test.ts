@@ -257,12 +257,48 @@ describe("session presentation, typed form", () => {
     );
   });
 
-  it("refuses a verificationMethod that is not one of the holder's keys", async () => {
-    const signed = (await signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, {
-      ...signOptions(EOA_HOLDER),
-      verificationMethod: "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId",
-    })) as unknown as Json;
-    await expect(verifyVP(signed, verifyOptions(EOA_HOLDER))).rejects.toThrow(/verificationMethod\/holder mismatch/);
+  // The proof names the holder's key, exactly: the holder's DID and #blockchainAccountId. A genuine
+  // signature whose verificationMethod names another DID, or another fragment of the holder's, is
+  // refused. Mirror of TestSessionTyped_VerificationMethodIsTheHolders.
+  it("refuses a verificationMethod that is not exactly the holder's #blockchainAccountId", async () => {
+    const signed = await typedSigned(EOA_HOLDER);
+    for (const [name, vm] of [
+      ["another DID", "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId"],
+      ["another fragment", `${EOA_HOLDER}#key-1`],
+      ["an empty fragment", `${EOA_HOLDER}#`],
+      ["no fragment at all", EOA_HOLDER],
+    ] as const) {
+      const edited = await resign(signed, (vp) => {
+        (vp.proof as Json).verificationMethod = vm;
+      });
+      await expect(verifyVP(edited, verifyOptions(EOA_HOLDER)), name).rejects.toThrow(
+        /verificationMethod\/holder mismatch/
+      );
+    }
+  });
+
+  // The signer refuses a verificationMethod verifyVP would refuse, before it asks the key.
+  it("refuses to sign with a verificationMethod that is not exactly the holder's", async () => {
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
+    for (const vm of [
+      "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId",
+      `${EOA_HOLDER}#key-1`,
+    ]) {
+      await expect(
+        signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), recording, {
+          ...signOptions(EOA_HOLDER),
+          verificationMethod: vm,
+        })
+      ).rejects.toThrow(/verificationMethod/);
+    }
+    expect(asked).toBe(false);
   });
 
   it("is never taken by a declared envelope, though the verifier accepts every typed form", async () => {

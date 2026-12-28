@@ -53,6 +53,7 @@ import {
 import { FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL, W3C_VC_V1_CONTEXT_URL } from "./canonicalize.js";
 import type { HashResult } from "./hash.js";
 import { prepareVPHashes, type VPProofOptions } from "./prepare-vp.js";
+import { SESSION_VERIFICATION_METHOD_FRAGMENT } from "./verify-vp.js";
 import type {
   FulfillmentQuoteEnvelope,
   VerifiableCredential,
@@ -256,7 +257,8 @@ export async function signVPWithTypedDataSigner(
  * contexts, so `options.envelopeContextUrl` must be unset or FulfillmentQuoteEnvelope's. verifyVP
  * accepts it under `acceptSessionPresentationTypedProof`.
  *
- * The signer must be the holder's key: verifyVP binds the recovered signer to the holder. Its answer
+ * The signer must be the holder's key: verifyVP binds the recovered signer to the holder, and
+ * `options.verificationMethod` must be `options.holder` followed by `#blockchainAccountId`. Its answer
  * must recover its own address. A session presentation declares no type, so
  * `options.declarationType` must be unset, and `options.extraEnvelopeContexts` is not read: no
  * JSON-LD processing is involved in this signature. Mirrors the Go half's
@@ -283,6 +285,13 @@ export async function signSessionPresentationWithTypedDataSigner(
   }
   for (const field of ["holder", "verificationMethod", "challenge", "domain"] as const) {
     if (!options[field]) throw new Error(`SignVPOptions.${field} is required`);
+  }
+  // verifyVP requires the holder's own verification method, exactly.
+  const wantVerificationMethod = `${options.holder}${SESSION_VERIFICATION_METHOD_FRAGMENT}`;
+  if (options.verificationMethod !== wantVerificationMethod) {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation's verificationMethod is the holder's ${JSON.stringify(wantVerificationMethod)}; verificationMethod is ${JSON.stringify(options.verificationMethod)}`
+    );
   }
   // A session presentation's @context is fixed (verifyVP refuses any other), so the only envelope
   // context it takes is FulfillmentQuoteEnvelope's.

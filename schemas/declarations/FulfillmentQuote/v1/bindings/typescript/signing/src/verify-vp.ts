@@ -614,12 +614,14 @@ async function verifyVPEip712(
     SESSION_PRESENTATION_EIP712_PRIMARY_TYPE
   );
 
-  // The proof names one of the holder's keys, so the signer label a consumer reads never names
-  // anyone else.
+  // The proof names the holder's key: a did:pkh account has one verification method,
+  // #blockchainAccountId, and the profile requires exactly that DID URL, so the signer label a
+  // consumer reads never names anyone else, or any other method.
   const verificationMethod = stringField(proof, "verificationMethod");
-  if (!verificationMethod.startsWith(`${holder}#`)) {
+  const wantVerificationMethod = `${holder}${SESSION_VERIFICATION_METHOD_FRAGMENT}`;
+  if (verificationMethod !== wantVerificationMethod) {
     throw new Error(
-      `verifyVP: proof.verificationMethod ${JSON.stringify(verificationMethod)} is not a key of the holder ${JSON.stringify(holder)} (VP verificationMethod/holder mismatch)`
+      `verifyVP: proof.verificationMethod ${JSON.stringify(verificationMethod)} is not the holder's ${JSON.stringify(wantVerificationMethod)} (VP verificationMethod/holder mismatch)`
     );
   }
 
@@ -642,6 +644,11 @@ async function verifyVPEip712(
     proofForm: "session_typed",
   };
 }
+
+// SESSION_VERIFICATION_METHOD_FRAGMENT is the fragment of a session presentation's
+// verificationMethod: the holder's did:pkh account's one verification method. Mirror of the Go
+// sessionVerificationMethodFragment.
+export const SESSION_VERIFICATION_METHOD_FRAGMENT = "#blockchainAccountId";
 
 // SESSION_PRESENTATION_CONTEXT is the @context of a session presentation signed as an
 // EthereumEip712Signature2021 proof, exactly. Mirror of the Go sessionPresentationContext.

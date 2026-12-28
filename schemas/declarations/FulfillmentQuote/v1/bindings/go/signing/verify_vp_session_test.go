@@ -314,14 +314,38 @@ func TestSessionTyped_SignsEveryMember(t *testing.T) {
 	}
 }
 
-// The proof names one of the holder's keys: a genuine signature whose verificationMethod names
-// another DID is refused, so the signer label a consumer reads never names anyone else.
+// The proof names the holder's key, exactly: the holder's DID and #blockchainAccountId. A genuine
+// signature whose verificationMethod names another DID, or another fragment of the holder's, is
+// refused, so the signer label a consumer reads never names anyone else.
 func TestSessionTyped_VerificationMethodIsTheHolders(t *testing.T) {
 	holder := sessionEOA(t)
-	sign := sessionSignOptions(holder)
-	sign.VerificationMethod = "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId"
-	if _, err := VerifyVP(signTypedSession(t, holder, sign), sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPVerificationMethodMismatch) {
-		t.Fatalf("verificationMethod of another DID: %v, want ErrVPVerificationMethodMismatch", err)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	for name, vm := range map[string]string{
+		"another DID":        "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId",
+		"another fragment":   holder + "#key-1",
+		"an empty fragment":  holder + "#",
+		"no fragment at all": holder,
+	} {
+		edited := resignSession(t, signed, func(_, p map[string]any) { p["verificationMethod"] = vm })
+		if _, err := VerifyVP(edited, sessionVerifyOptions(t, holder)); !errors.Is(err, ErrVPVerificationMethodMismatch) {
+			t.Errorf("verificationMethod with %s: %v, want ErrVPVerificationMethodMismatch", name, err)
+		}
+	}
+}
+
+// The signer refuses a verificationMethod VerifyVP would refuse, before it asks the key.
+func TestSignSessionPresentationTyped_VerificationMethodMustBeTheHolders(t *testing.T) {
+	holder := sessionEOA(t)
+	for name, vm := range map[string]string{
+		"another DID":      "did:pkh:eip155:1:0x00000000000000000000000000000000000000aa#blockchainAccountId",
+		"another fragment": holder + "#key-1",
+	} {
+		sign := sessionSignOptions(holder)
+		sign.VerificationMethod = vm
+		signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+		if _, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), signer, sign, sessionCreated); err == nil || signer.asked {
+			t.Errorf("verificationMethod with %s: err %v, key asked %v; want an error before the key is asked", name, err, signer.asked)
+		}
 	}
 }
 

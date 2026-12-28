@@ -166,7 +166,8 @@ A verifier MUST do all of the following, and MUST NOT trust the embedded types.
 5. Compute the digest with the **generated** types and recover the signer. A high-s signature is
    refused.
 6. Bind the signer to the document: for a presentation, the signer is the holder's account, and the
-   `verificationMethod` is a DID URL of the holder.
+   `verificationMethod` is exactly the holder's DID followed by `#blockchainAccountId`, the one
+   verification method of a `did:pkh` account. Any other fragment is refused.
 
 **Why step 4 matters.** EIP-712 encodes only the fields the types name. A signer that drops a field
 from `types` leaves that field unsigned, and the signature still verifies under the narrowed types.
