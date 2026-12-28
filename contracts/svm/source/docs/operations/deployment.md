@@ -50,7 +50,7 @@ The `scripts/deploy.ts` script handles complete production deployment:
 1. Builds and deploys both programs
 2. Initializes escrow protocol with RBAC configuration
 3. Verifies RBAC roles and escrow signature-domain fields match expected configuration
-4. Revokes upgrade authority (makes programs immutable)
+4. Keeps the upgrade authority, unless `REVOKE_UPGRADE_AUTHORITY=true` revokes it permanently
 
 ```bash
 # Using keypair file (recommended)

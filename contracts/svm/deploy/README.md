@@ -372,11 +372,9 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
     the same vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>
     --skip-new-upgrade-authority-signer-check`, since a vault cannot sign there). Check the vault address
     twice: with that flag nothing proves that anyone controls it.
-    On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e, it
-    is the one chance), run `SOLANA_ESCROW_PROGRAM_ID=<v5 escrow id> CLUSTER=mainnet-beta ./pre-finalize.sh`
-    (it defaults to the v4 ids), and revoke through a vault proposal, since the vault holds the
-    authority. Devnet keeps its authority: it is where upgrades are tested, and `pre-finalize.sh`
-    refuses it. v4 stays frozen
+    On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e). The
+    vault keeps the upgrade authority, so v5 stays upgradeable through a vault proposal. Revoking it is
+    not part of this checklist: it is irreversible and needs its own decision (Step 6e). v4 stays frozen
     by convention: `upgrade-verified.sh` refuses to apply to the v4 programs without
     `ALLOW_V4_UPGRADE=1`.
 
@@ -1640,15 +1638,18 @@ different hosts. There is no version to pin that makes them agree.
 
 ### ⚠️ If you revoke the upgrade authority, you get exactly ONE chance
 
-Revoking is the right end state — a program nobody can rewrite is the point. But revocation and
-verification interact, and the order is unforgiving:
+The v5 checklist does not revoke: on mainnet the Squads vault keeps the upgrade authority. Revoking is
+a separate, irreversible decision. If it is ever made, revocation and verification interact, and the
+order is unforgiving:
 
 > **A frozen program can never be re-deployed. If it was not built in the container, it can never be
 > verified. Not "later", not "when someone gets to it" — never.**
 
 So when the intent is to freeze (`REVOKE_UPGRADE_AUTHORITY=true`, or freezing later), the **initial
 deploy must use the container-built artifact**. Build with `solana-verify build`, deploy *that*
-artifact, register the verified build, confirm `is_verified`, and only then revoke.
+artifact, register the verified build, confirm `is_verified`, run `pre-finalize.sh` with
+`CLUSTER=mainnet-beta` and `SOLANA_ESCROW_PROGRAM_ID` set to the escrow (it defaults to the v4 ids), and
+only then revoke, through a vault proposal when the vault holds the authority.
 
 Deploying natively and planning to "fix verification afterwards" works only while the authority is
 still held. That is the position the v4 programs are in today: they are reproducible byte-for-byte

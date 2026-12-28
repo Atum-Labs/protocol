@@ -24,7 +24,8 @@ The v4 row was read on chain on 2026-12-24 (slot 485502890). The key is
 `FVt14Ru5WvzRgy64qDBxCSPf815wUnrSsR4p58eaitBW`. The v5 row is where the deployment ends: the deployer
 holds the roles during setup and hands them to the vault as the last step (see the v5 checklist in
 `contracts/svm/deploy/README.md`). `default_admin` moves only once the vault can sign admin operations,
-and on mainnet the vault then revokes the upgrade authority after the build is verified.
+and the vault keeps the upgrade authority, so upgrades need a vault proposal. Revoking it is
+irreversible and is a separate decision, not part of the deployment.
 
 Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1) verification.
 
