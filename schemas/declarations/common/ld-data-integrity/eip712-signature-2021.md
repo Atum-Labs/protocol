@@ -264,7 +264,7 @@ what a verifier refuses from the presentation alone: another `@context`, another
 - `conformance/eip712-session-vectors.json` (next to this note): one session presentation with every
   intermediate value (types, `encodeType`, domain separator, struct hash, digest, `proofValue`, the
   signed presentation), derived from throwaway keys (`keccak256` of a fixed label, holding nothing),
-  and 22 negative vectors with their refusal code. The Go and TypeScript suites each rebuild the
+  and 24 negative vectors with their refusal code. The Go and TypeScript suites each rebuild the
   whole file from its inputs and require their output to equal it byte for byte, and both
   `VerifyVP` and `verifyVP` refuse every negative vector for the reason its code names. Regenerate
   with `REGEN_EIP712_SESSION_VECTORS=1 go test -run TestSessionVectors ./eip712` in the Go lib, or

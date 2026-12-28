@@ -521,6 +521,39 @@ func TestSessionTyped_CredentialContextsMustResolve(t *testing.T) {
 	}
 }
 
+// A session presentation declares no type: the signer refuses a DeclarationType, the only option
+// set apart from the session ones, before it asks the key.
+func TestSignSessionPresentationTyped_RefusesADeclarationType(t *testing.T) {
+	holder := sessionEOA(t)
+	sign := sessionSignOptions(holder)
+	sign.DeclarationType = lddataintegrity.PaymentRequestEnvelopeType
+	signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+	_, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), signer, sign, sessionCreated)
+	if err == nil || !strings.Contains(err.Error(), "declares no type") || signer.asked {
+		t.Fatalf("DeclarationType set: err %v, key asked %v; want the declaration refused before the key is asked", err, signer.asked)
+	}
+}
+
+// The signer requires the holder, the verificationMethod, the challenge and the domain, and refuses
+// an empty one, by name, before it asks the key.
+func TestSignSessionPresentationTyped_RequiresTheSessionOptions(t *testing.T) {
+	holder := sessionEOA(t)
+	for field, clear := range map[string]func(*SignVPOptions){
+		"Holder":             func(o *SignVPOptions) { o.Holder = "" },
+		"VerificationMethod": func(o *SignVPOptions) { o.VerificationMethod = "" },
+		"Challenge":          func(o *SignVPOptions) { o.Challenge = "" },
+		"Domain":             func(o *SignVPOptions) { o.Domain = "" },
+	} {
+		sign := sessionSignOptions(holder)
+		clear(&sign)
+		signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+		_, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), signer, sign, sessionCreated)
+		if err == nil || !strings.Contains(err.Error(), field+" required") || signer.asked {
+			t.Errorf("%s empty: err %v, key asked %v; want %q before the key is asked", field, err, signer.asked, field+" required")
+		}
+	}
+}
+
 // The signers run the admission check VerifyVP runs: a credential the check refuses, though the
 // EIP-712 type generation types it, is refused before the key is asked.
 func TestSignSessionPresentationTyped_RunsTheAdmissionCheck(t *testing.T) {

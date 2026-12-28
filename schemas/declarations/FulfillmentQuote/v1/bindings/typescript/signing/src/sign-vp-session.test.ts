@@ -418,6 +418,27 @@ describe("session presentation, typed form", () => {
     }
   });
 
+  // The signer requires the holder, the verificationMethod, the challenge and the domain, and refuses
+  // an empty one, by name, before it asks the key. Mirror of
+  // TestSignSessionPresentationTyped_RequiresTheSessionOptions.
+  it("requires the holder, the verificationMethod, the challenge and the domain", async () => {
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
+    for (const field of ["holder", "verificationMethod", "challenge", "domain"] as const) {
+      await expect(
+        signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), recording, { ...signOptions(EOA_HOLDER), [field]: "" }),
+        field
+      ).rejects.toThrow(`SignVPOptions.${field} is required`);
+    }
+    expect(asked).toBe(false);
+  });
+
   // The signer runs the admission check verifyVP runs: a credential the check refuses, though the
   // EIP-712 type generation types it, is refused before the key is asked. Mirror of
   // TestSignSessionPresentationTyped_RunsTheAdmissionCheck.

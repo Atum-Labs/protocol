@@ -334,6 +334,12 @@ func buildRefusals(t *testing.T, vp, opts, signed map[string]any, holderKey *ecd
 		mutate("a type named __proto__", codeTypesMismatch, func(_, _, m map[string]any) {
 			m["types"].(map[string]any)["__proto__"] = []any{map[string]any{"name": "x", "type": "string"}}
 		}),
+		mutate("an extra member in eip712", codeShape, func(_, _, m map[string]any) {
+			m["extra"] = "x"
+		}),
+		mutate("an extra key in a types entry", codeShape, func(_, _, m map[string]any) {
+			m["types"].(map[string]any)["Proof"].([]any)[0].(map[string]any)["extra"] = "x"
+		}),
 	}
 }
 
@@ -685,6 +691,24 @@ func TestGenerateTypes_MatchesTheDraftsExample(t *testing.T) {
 
 // Sign refuses proof options that already carry signature material or another type, and a signer
 // that answers anything but a 65-byte signature with v as 0 or 1.
+// Verify checks the proof type itself: a proof of another type is refused before anything else is
+// read, though its other members are this profile's.
+func TestVerify_RefusesAnotherProofType(t *testing.T) {
+	vp, opts := inputs(t)
+	key := throwawayKey(t, holderKeyLabel)
+	signed, err := Sign(vp, opts, SessionDomain, SessionPrimaryType, signWith(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(signed, SessionDomain, SessionPrimaryType); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+	signed["proof"].(map[string]any)["type"] = "EcdsaSecp256k1RecoverySignature2020"
+	if _, err := Verify(signed, SessionDomain, SessionPrimaryType); !errors.Is(err, ErrMalformedProof) {
+		t.Fatalf("another proof type: %v, want ErrMalformedProof", err)
+	}
+}
+
 func TestSign_Refusals(t *testing.T) {
 	vp, opts := inputs(t)
 	key := throwawayKey(t, holderKeyLabel)

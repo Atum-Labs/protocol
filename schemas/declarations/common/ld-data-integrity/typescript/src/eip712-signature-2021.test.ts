@@ -286,6 +286,12 @@ function buildRefusals(
         configurable: true,
       });
     }),
+    mutate("an extra member in eip712", "shape", (_, __, m) => {
+      m.extra = "x";
+    }),
+    mutate("an extra key in a types entry", "shape", (_, __, m) => {
+      ((m.types as JsonObject).Proof as JsonObject[])[0].extra = "x";
+    }),
   ];
 }
 
@@ -522,6 +528,18 @@ describe("generateEip712Types", () => {
         { name: "lastName", type: "string" },
       ],
     });
+  });
+});
+
+describe("verifyEip712Proof", () => {
+  // The proof type itself is checked: a proof of another type is refused before anything else is
+  // read, though its other members are this profile's. Mirror of TestVerify_RefusesAnotherProofType.
+  it("refuses a proof of another type", async () => {
+    const { vp, proofOptions } = await inputs();
+    const signed = await signEip712Proof(vp, proofOptions, DOMAIN, PRIMARY, new Wallet(throwawayKey(HOLDER_KEY_LABEL)));
+    expect(() => verifyEip712Proof(signed, DOMAIN, PRIMARY)).not.toThrow();
+    (signed.proof as JsonObject).type = "EcdsaSecp256k1RecoverySignature2020";
+    expect(() => verifyEip712Proof(signed, DOMAIN, PRIMARY)).toThrow(expect.objectContaining({ code: "shape" }));
   });
 });
 
