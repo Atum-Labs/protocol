@@ -6,8 +6,8 @@ jest.mock('./turnkey-impl', () => ({
   resolveSenderAddresses: jest.fn(),
 }));
 
-import { createSenderSigner } from './index';
-import { turnkeySign } from './turnkey-impl';
+import { createSenderSigner, resolveTurnkeyAddresses } from './index';
+import { resolveSenderAddresses, turnkeySign } from './turnkey-impl';
 
 const turnkeySignMock = turnkeySign as jest.MockedFunction<typeof turnkeySign>;
 
@@ -36,5 +36,20 @@ describe('createSenderSigner Turnkey chain prefix', () => {
     await signer.sign({ message: '0xab', signature: '' });
 
     expect(turnkeySignMock.mock.calls[0]![0]).toBe(expected);
+  });
+});
+
+describe('resolveTurnkeyAddresses', () => {
+  it('returns the first account of each chain family, the one a Turnkey signer signs with', async () => {
+    jest.mocked(resolveSenderAddresses).mockResolvedValue([
+      { addressFormat: 'ADDRESS_FORMAT_ETHEREUM', address: '0xfirst' },
+      { addressFormat: 'ADDRESS_FORMAT_TRON', address: 'Tfirst' },
+      { addressFormat: 'ADDRESS_FORMAT_ETHEREUM', address: '0xsecond' },
+    ]);
+
+    await expect(resolveTurnkeyAddresses(cfg)).resolves.toEqual({
+      eip155: '0xfirst',
+      tron: 'Tfirst',
+    });
   });
 });

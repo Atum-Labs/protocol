@@ -58,11 +58,11 @@ export function createSenderSigner(sourceChainId: string, opts: SenderSignerOpti
  * A session signer over a Turnkey wallet's EVM account, for `requestSessionToken` and
  * `createSessionTokenSource`. It signs the session presentation's typed form as typed data, so the
  * wallet's Turnkey policy can allow exactly that struct for one holder and one environment (see
- * `buildAllowSessionPresentationTypedDataPolicy` in the Turnkey key-management package). Where the
- * holder is a contract wallet whose authorised key this account is, pass the contract's DID as
- * `contractHolder`. Set `pinnedAddress` to the account you expect; the wallet is checked against it
- * before anything is signed, and an empty one throws here. The Turnkey implementation is loaded,
- * and the account discovered, on first use; if that fails, the next call tries again.
+ * `buildAllowSessionPresentationTypedDataPolicy` in the Turnkey key-management package). The
+ * account must be the holder the credentials are issued to. Set `pinnedAddress` to the account you
+ * expect; the wallet is checked against it before anything is signed, and an empty one throws
+ * here. The Turnkey implementation is loaded, and the account discovered, on first use; if that
+ * fails, the next call tries again.
  */
 export function createTurnkeySessionSigner(cfg: TurnkeyConfig): SessionTypedDataSigner {
   // Checked here, as TurnkeySenderSigner checks it at construction: an empty pin (an unset
@@ -108,7 +108,7 @@ export function createTurnkeySessionSigner(cfg: TurnkeyConfig): SessionTypedData
 
 /**
  * Resolve a Turnkey wallet's sender addresses keyed by CAIP-2 namespace, in one
- * query. The Turnkey impl is loaded lazily so a plain SDK import stays free of
+ * query. Of several accounts on one namespace it returns the first, the one that signs. The Turnkey impl is loaded lazily so a plain SDK import stays free of
  * @solana/web3.js.
  */
 export async function resolveTurnkeyAddresses(
@@ -129,7 +129,7 @@ export async function resolveTurnkeyAddresses(
   const addresses: Record<string, string> = {};
   for (const { address, addressFormat } of accounts) {
     const namespace = namespaceForTurnkeyAddressFormat(addressFormat);
-    if (namespace) addresses[namespace] = address;
+    if (namespace) addresses[namespace] ??= address;
   }
   return addresses;
 }

@@ -221,9 +221,8 @@ export async function signVPWithTypedDataSigner(
  * binds. The proof options and the wire shape are the raw form's. verifyVP accepts it under
  * `acceptSessionPresentationTypedProof`.
  *
- * The signer is the holder's key, or, where the holder is a contract wallet, the key the contract
- * accepts signatures from (verifyVP's `contractHolderSignature`); this function does not compare
- * the two. A session presentation declares no type, so `options.declarationType` must be unset.
+ * The signer must be the holder's key: verifyVP binds the recovered signer to the holder. A session
+ * presentation declares no type, so `options.declarationType` must be unset.
  * Mirrors the Go half's SignSessionPresentationTyped.
  */
 export async function signSessionPresentationWithTypedDataSigner(

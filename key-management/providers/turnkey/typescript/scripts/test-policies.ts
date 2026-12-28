@@ -51,6 +51,7 @@ import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-
 import {
   EVM_PERMIT2,
   SESSION_PRESENTATION_VERIFYING_CONTRACT,
+  assertSessionHoldersAreSigner,
   SETTLER_IDENTITY_VERIFYING_CONTRACT,
   TRON_PERMIT2,
   parseCowswapHook,
@@ -989,6 +990,10 @@ async function main() {
   // `domain.version` and the message selectors are not live-verified until these rows pass.
   if (isSender && cfg.senderExtras?.sessionPresentation) {
     const { expectedDomain, holders } = cfg.senderExtras.sessionPresentation;
+    // The verifier binds the signer to the holder, so a holder that is not this key's account
+    // would pass the ALLOW probe below and still be refused at every sign-in. Refuse the run instead
+    // of certifying it. The probes keep each DID exactly as written.
+    assertSessionHoldersAreSigner(holders, evmAddr);
     const sessionTypes = (primary: string) => ({
       [primary]: [
         { name: 'domain', type: 'string' },

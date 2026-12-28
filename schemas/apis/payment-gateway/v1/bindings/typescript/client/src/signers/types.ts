@@ -48,8 +48,9 @@ export interface TurnkeyConfig {
   /**
    * Chain-native address the signer is expected to resolve to. Verified against
    * the address Turnkey returns at initialize(); a mismatch fails fast rather
-   * than signing as the wrong depositor. Omit it to skip the check; an empty
-   * value is rejected rather than treated as omitted.
+   * than signing as the wrong depositor. A Tron address may be base58 or hex.
+   * Omit it to skip the check; an empty value is rejected rather than treated as
+   * omitted.
    */
   pinnedAddress?: string;
   /**

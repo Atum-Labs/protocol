@@ -39,14 +39,12 @@ export {
   matchesSecp256k1DID,
   sameAccountDID,
   undefinedMemberOf,
-  ContractSignatureUnavailableError,
 } from "./verify-vp.js";
 export type { UndefinedMember } from "./verify-vp.js";
 export type {
   VerifyVPOptions,
   VPResult,
   IsIssuerTrustedFunc,
-  ContractSignatureVerifier,
   ProofForm,
 } from "./verify-vp.js";
 export { verifyVCProof, VPVCProofError } from "./verify-vc.js";
