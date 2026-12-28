@@ -558,19 +558,31 @@ only live copy of that policy, and never run two applies against one sub-org at 
   `escrows`, and the chain's block in place, while it holds unreserved deposits from this wallet.
   Otherwise the agent key loses its refund path, and only the root user or re-adding the escrow
   gets it back.
-- optionally, with `senderExtras.sessionPresentation: { expectedDomain, holders }`,
-  `allowSessionPresentationTypedData`: the key signs in to the authorization service with the
-  typed session presentation (`AtumSessionPresentation` under `{name: "Atum Session", version:
-  "1", verifyingContract: 0x98cb538818a5cc04c5a14b66d3deb9d768221eda}`, the last 20 bytes of
-  `keccak256("atum.session.v1")`, no code, no chainId). It binds the struct, the domain, the
-  environment (`message.domain`, the authorization service's expected domain) and the holder
-  (`message.holder`, one of `holders`). A holder is the wallet's own `did:pkh:eip155` DID, on one
-  chain or several, since the verifier binds the signer to the holder; list it exactly as the
-  credentials' subject names it, since the policy compares the string. The builder refuses holders
-  that name more than one account, and `turnkey:test-policies` refuses to run when a holder is not
-  the sub-org's EVM address, rather than certify a sign-in that would be refused. The challenge and
-  the proof hashes are not bound. `domain.version` and the message selectors are not live-verified: the session rows of
-  Step 4 must pass before the key is handed over.
+- optionally, with `senderExtras.sessionPresentationEip712: { expectedDomain, holders, pin }`,
+  `allowSessionPresentationEip712`: the key signs in to the authorization service with the typed
+  session presentation, an EthereumEip712Signature2021 proof. The presentation itself is the typed
+  message, primary type `VerifiablePresentation`, under `{name: "Atum Session", version: "2",
+  verifyingContract: 0x98cb538818a5cc04c5a14b66d3deb9d768221eda}` (the last 20 bytes of
+  `keccak256("atum.session.v1")`, no code, no chainId). The message is read through
+  `eth.eip_712.typed_message`. With `pin: full`, the default, it binds the domain, the primary
+  type, the holder (`typed_message['holder']`, one of `holders`) and, from the nested proof
+  options, the environment (`typed_message['proof']['domain']`, the authorization service's
+  expected domain), the proof purpose (`authentication`) and the proof type. With `pin: fallback`
+  it binds the domain, the primary type and the holder only, and the environment is pinned by the
+  authorization service's expected-domain check alone; set it only where the full pin's positive
+  control is denied and the fallback's is allowed (see "Session sign-in rows" in Step 4). A holder
+  is the wallet's own `did:pkh:eip155` DID, on one chain or several, since the verifier binds the
+  signer to the holder; list it exactly as the credentials' subject names it, since the policy
+  compares the string. The builder refuses holders that name more than one account, and
+  `turnkey:test-policies` refuses to run when a holder is not the sub-org's EVM address, rather
+  than certify a sign-in that would be refused. The challenge is not bound. The message selectors
+  are not live-verified: the session rows of Step 4 must pass before the key is handed over.
+- deprecated: `senderExtras.sessionPresentation: { expectedDomain, holders }` emits
+  `allowSessionPresentationTypedData` for the version 1 typed session presentation
+  (`AtumSessionPresentation` under the same domain at version `"1"`, binding `message.domain` and
+  `message.holder`). Verifiers built from this repository no longer accept that form. Keep the
+  block only while the key's signer moves to the EthereumEip712Signature2021 form, with both
+  blocks applied, then remove it and re-apply with `--prune`.
 
 Notes on this set:
 
@@ -849,6 +861,84 @@ pass `--suborg-file ./<name>.suborg.json` in place of the id and address flags.
 For a **sender** sub-org, point `--config` at the sender YAML and use the sender's agent key. The
 matrix switches automatically: approve-to-Permit2 allowed, transfer / other-spender / non-zero
 value denied, and the Solana SOL and top-level SPL drain paths denied.
+
+### Session sign-in rows
+
+With `senderExtras.sessionPresentationEip712` in the config, the matrix signs the real session
+presentation of the shared vectors
+(`schemas/declarations/common/ld-data-integrity/conformance/eip712-session-vectors.json`, one
+Known-to-Atum credential) with the configured holder and environment, as `signSessionPresentation`
+sends it through a Turnkey session signer: `@context` field names, the nested proof and the
+credential array, about 3 KB of typed data. The positive control proves Turnkey parses that payload;
+each DENY row differs from it in one binding.
+
+| Row | `pin: full` | `pin: fallback` |
+|---|---|---|
+| positive control, per holder | ALLOW | ALLOW |
+| another primary type | DENY | DENY |
+| another domain name | DENY | DENY |
+| domain version 1 | DENY | DENY |
+| another verifying contract (the settler identity sentinel) | DENY | DENY |
+| another holder | DENY | DENY |
+| types narrowed: no `holder` | DENY | DENY |
+| another environment (`proof.domain`) | DENY | ALLOW |
+| proof purpose `assertionMethod` | DENY | ALLOW |
+| types narrowed: no `proof.domain` | DENY | ALLOW |
+| the version 1 typed form (`AtumSessionPresentation`), when `sessionPresentation` is not also configured | DENY | DENY |
+| the same preimage signed raw with `HASH_FUNCTION_KECCAK256` | DENY | DENY |
+| batch `signRawPayloads` of two presentations | DENY | DENY |
+
+The live run needs a **non-production** sender sub-org and its **non-root** agent key; a root key
+bypasses every policy. From `key-management/providers/turnkey/typescript`:
+
+1. Add the block to the sub-org's sender config. List the holder DIDs exactly as the credentials'
+   subject names them, and leave the deprecated `sessionPresentation` block out so the version 1
+   row runs:
+
+   ```yaml
+   senderExtras:
+     # ...the sub-org's existing sender extras...
+     sessionPresentationEip712:
+       expectedDomain: '<the environment's expected domain>'
+       holders:
+         - 'did:pkh:eip155:<chain>:0x<holder address>'
+       pin: full
+   ```
+
+2. Preview the matrix offline (nothing is sent; the payloads are built in the unit tests):
+
+   ```sh
+   pnpm turnkey:test-policies -- --config ./sender-eip712.yaml \
+     --sub-org <subOrganizationId> --evm-address <0x…> --dry-run
+   ```
+
+3. Apply with the sub-org **root** key (`TURNKEY_SUBORG_ROOT_API_PUBLIC_KEY` /
+   `TURNKEY_SUBORG_ROOT_API_PRIVATE_KEY`), dry-run first:
+
+   ```sh
+   pnpm turnkey:apply-policies -- --config ./sender-eip712.yaml --suborg-file ./<name>.suborg.json --dry-run
+   pnpm turnkey:apply-policies -- --config ./sender-eip712.yaml --suborg-file ./<name>.suborg.json
+   ```
+
+4. Test with the **agent** key (`TURNKEY_SUBORG_USER_API_PUBLIC_KEY` /
+   `TURNKEY_SUBORG_USER_API_PRIVATE_KEY`):
+
+   ```sh
+   pnpm turnkey:test-policies -- --config ./sender-eip712.yaml --suborg-file ./<name>.suborg.json
+   ```
+
+5. Read the result:
+
+   | `pin: full` result | Meaning | Next |
+   |---|---|---|
+   | The positive control ALLOWs and every DENY row denies | Turnkey parses the payload and the nested selectors work | Hand the key over with `pin: full` |
+   | The positive control DENIES; rerun with `pin: fallback` (apply, then test) and its positive control ALLOWs | The payload parses, but the nested selectors do not evaluate | Use `pin: fallback`, the decided fallback; the authorization service's expected-domain check pins the environment |
+   | The positive control DENIES under both pins | Turnkey does not accept the payload itself (`@context` names or the credential array) | Stop: neither pin works |
+   | A nested DENY row ALLOWs under `pin: full` | A nested selector matched when it should not | Stop and investigate; do not hand the key over |
+
+Then move the wallet's session signer to the payment-gateway-client release that signs the
+EthereumEip712Signature2021 form, and only then remove the deprecated `sessionPresentation` block, if
+the sub-org carries one, and re-apply with `--prune`.
 
 ---
 

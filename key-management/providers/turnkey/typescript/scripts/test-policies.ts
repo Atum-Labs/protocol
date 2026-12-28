@@ -985,9 +985,9 @@ async function main() {
   }
 
 
-  // ── Sender: session sign-in as the configured holders ────────────────────
-  // The typed session presentation, as `signSessionPresentation` sends it through a typed-data
-  // signer. Each DENY differs from the ALLOW in one binding, so a denial is attributable to it.
+  // ── Sender: session sign-in as the configured holders, version 1 (deprecated) ──
+  // The version 1 typed session presentation, which verifiers no longer accept; these rows run only
+  // while a sub-org still carries the deprecated `sessionPresentation` block. Each DENY differs from the ALLOW in one binding, so a denial is attributable to it.
   // `domain.version` and the message selectors are not live-verified until these rows pass.
   if (isSender && cfg.senderExtras?.sessionPresentation) {
     const { expectedDomain, holders } = cfg.senderExtras.sessionPresentation;
@@ -1099,13 +1099,17 @@ async function main() {
     });
   }
 
-  // ── Sender: session sign-in, EthereumEip712Signature2021 form (DRAFT, spike) ──
+  // ── Sender: session sign-in, EthereumEip712Signature2021 form ──────────────
   // The real session presentation from the shared vectors (one Known-to-Atum credential), typed
   // by the pinned generator: `@context` field names, nested structs and a struct array. The
   // positive control proves Turnkey parses that payload; each DENY differs from it in one binding.
   // With `pin: 'fallback'` the nested bindings are not in the policy, so their rows expect ALLOW.
   if (isSender && cfg.senderExtras?.sessionPresentationEip712) {
     const { expectedDomain, holders, pin = 'full' } = cfg.senderExtras.sessionPresentationEip712;
+    // The verifier binds the signer to the holder, so a holder that is not this key's account would
+    // pass the ALLOW probe below and still be refused at every sign-in. Refuse the run instead of
+    // certifying it. The probes keep each DID exactly as written.
+    assertSessionHoldersAreSigner(holders, evmAddr, 'sessionPresentationEip712');
     const full = pin === 'full';
     const vectorsPath = path.resolve(
       __dirname,
