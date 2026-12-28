@@ -232,8 +232,9 @@ payment exists. Do not chain a payment-conditional step off a `--prepare-only` r
 
 Choose how the sender authorization is signed with `--provider` (default: `raw`).
 
-Whichever provider you use, pass `pinnedAddress` to `createSenderSigner` with the payment's
-source account. The SDK checks that the signing key resolves to that address before anything
+Whichever provider you use, pass `pinnedAddress` to `createSenderSigner` with the address of the key
+that signs: the payment's source account, unless another key signs for it, such as a separate Stellar
+delegate signer. Then pin that key's own address. The SDK checks that the signing key resolves to that address before anything
 is signed, so the wrong key fails immediately instead of producing a signature the gateway
 rejects. This works on every chain and on both providers.
 
@@ -414,15 +415,16 @@ npm install -g tronweb
 `request-quote` asks settlers for quotes. Opening a quote request signs nothing.
 
 At a terminal, it lists the quotes cheapest first. You pick one with ↑/↓ and Enter while each
-quote's award window counts down, it shows what you pay and when an undelivered payment becomes
-refundable, and pays it in the same run:
+quote's award window counts down, it shows the gateway, what you pay, the escrow that takes the
+deposit and when an undelivered payment becomes refundable, and pays it in the same run:
 
 ```text
 $ request-quote 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 100000 \
     eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831 \
     0x90F79bf6EB2c4f870365E785982E1f101E93b906 \
     eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
-    --max-source-amount 101000 --wait
+    --max-source-amount 101000 --wait \
+    --gateway https://payment-gw.production-mainnet.atum.xyz
 Collecting quotes: 0.1 USDC (100000 units) on eip155:8453 to 0x90F79bf6EB2c4f870365E785982E1f101E93b906 …
 3 quotes (qr_019f3c2a-7b1e-7d40-9a01-5e6f7a8b9c0d) for 0.1 USDC (100000 units) on eip155:8453 to 0x90F79bf6EB2c4f870365E785982E1f101E93b906
 
@@ -433,7 +435,8 @@ Collecting quotes: 0.1 USDC (100000 units) on eip155:8453 to 0x90F79bf6EB2c4f870
 
   quote 0xe27041663d0a1063bfedb8a575959ca60be6e485ad7eb7c04a907179cd0dd866
   ↑/↓ move · 1-3 jump · Enter award · q quit
-Pay 0.10015 USDC (100150 units) on eip155:42161 → 0.1 USDC (100000 units) on eip155:8453 to 0x90F79bf6EB2c4f870365E785982E1f101E93b906, refundable if not delivered by 2026-11-09T12:05:04.218Z (in 4m 52s)? [y/N] y
+Gateway: https://payment-gw.production-mainnet.atum.xyz
+Pay 0.10015 USDC (100150 units) on eip155:42161 into escrow 0x1111111111111111111111111111111111111111 → 0.1 USDC (100000 units) on eip155:8453 to 0x90F79bf6EB2c4f870365E785982E1f101E93b906, refundable if not delivered by 2026-11-09T12:05:04.218Z (in 4m 52s)? [y/N] y
 Enter private key (input hidden):
 Awarded quote 0xe270…d866 → payment 0x9d418b65cb176ad0f0f863eb4c9c46a40fe5c0097289a6b58d388555372e5661
 waiting up to 60s for 0x9d418b65cb176ad0f0f863eb4c9c46a40fe5c0097289a6b58d388555372e5661 to reach finalizing...
@@ -445,10 +448,16 @@ The table redraws every second. A quote whose award window runs out stays in its
 and always show the smallest units the deposit signs. Where keys cannot be read one at a time, or
 stderr is not a terminal, it numbers the rows and asks for a number instead.
 
+The `Gateway:` line ends with `⚠ not an Atum gateway; it also chooses who can release the deposit`
+when the requests go anywhere other than Atum's mainnet or testnet gateway, such as a local one. That
+gateway's `/v1/defaults` names the fulfillment verifier, whose signature releases the deposit, so a
+known escrow address is not enough on its own. You can still answer `y`; check first that you trust
+that gateway.
+
 `q` stops without signing anything. `quote-status <quote_request_id>` shows the quotes again, and
 `award-quote <quote_request_id>` lets you pick and pay one later, with the same table and the same
-`Pay …? [y/N]` line. Quotes whose settler signature does not verify, or whose signer the quote
-request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
+`Gateway:` and `Pay …? [y/N]` lines. Quotes whose settler signature does not verify, or whose signer
+the quote request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
 
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
 and the quote request it sent as JSON, and signs nothing. `award-quote --from` pays from that
@@ -879,8 +888,8 @@ v5 escrows sign the readable text `atum deposit v1 <base64url of the deposit has
 picks the form from the escrow the request names and signs the raw hash when it does not know
 the escrow's form. A custom `SenderSigner` for Solana signs the bytes it is given, verbatim.
 
-The key you sign with must be the payment's source account, which is what `pinnedAddress`
-checks — see [Signing provider](#signing-provider).
+The key you sign with must be the payment's source account, so pass that address as
+`pinnedAddress` — see [Signing provider](#signing-provider).
 
 ### Error Handling
 

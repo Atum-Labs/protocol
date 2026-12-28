@@ -67,6 +67,10 @@ function verifyOptions(holder: string, extra: Partial<VerifyVPOptions> = {}): Ve
   };
 }
 
+function sessionSigned(holder: string) {
+  return signSessionPresentationWithTypedDataSigner(credentials(holder), wallet, signOptions(holder));
+}
+
 function rawSigned(holder: string) {
   return signVPWithSigner(
     credentials(holder),
@@ -139,6 +143,18 @@ function vZeroOne(sig: { r: string; s: string; yParity: number }): Uint8Array {
 
 const jwsSignature = (signed: Json): Uint8Array =>
   getBytes(`0x${Buffer.from(((signed.proof as Json).jws as string).split(".")[2], "base64url").toString("hex")}`);
+
+function fqeSignOptions(holder: string) {
+  return { ...signOptions(holder), declarationType: "FulfillmentQuoteEnvelope" };
+}
+
+// A FulfillmentQuoteEnvelope signed in the version 1 typed form, which no signer here produces any
+// more: the version 1 session digest over the envelope's own hashes, signed raw.
+async function fqeSignedInVersion1Form(holder: string) {
+  const { hashes, assemble } = await prepareVPHashes(credentials(holder), fqeSignOptions(holder));
+  const digest = sessionPresentationTypedDigest(DOMAIN, CHALLENGE, holder, hashes.proofHash, hashes.docHash);
+  return assemble(vZeroOne(new SigningKey(KEY).sign(digest)));
+}
 
 describe("session presentation, typed form", () => {
   it("verifies where accepted and reports the form and the proof type", async () => {
@@ -476,6 +492,60 @@ describe("session presentation, typed form", () => {
       signSessionPresentationWithTypedDataSigner([kta, other as unknown as VerifiableCredential], recording, signOptions(EOA_HOLDER))
     ).rejects.toThrow(expect.objectContaining({ code: "untypable" }));
     expect(asked).toBe(false);
+  });
+
+  // A FulfillmentQuoteEnvelope neither: it takes the raw or settler form, never the session form.
+  // The raw FulfillmentQuoteEnvelope and the undeclared typed presentation verify, so the refusal of
+  // the typed form on the envelope is the rule's: the typed form is taken only for an undeclared
+  // presentation. The version 1 typed form carried on the envelope is refused too.
+  it("is never taken by a FulfillmentQuoteEnvelope, though the verifier accepts it", async () => {
+    const fqeVerify = verifyOptions(EOA_HOLDER, { expectedDeclarationType: "FulfillmentQuoteEnvelope" });
+    const raw = await signVPWithSigner(
+      credentials(EOA_HOLDER),
+      { signDigest: (digest) => vZeroOne(new SigningKey(KEY).sign(digest)) },
+      fqeSignOptions(EOA_HOLDER)
+    );
+    await expect(verifyVP(raw as unknown as Record<string, unknown>, fqeVerify)).resolves.toBeDefined();
+    const typed = await typedSigned(EOA_HOLDER);
+    await expect(verifyVP(typed, verifyOptions(EOA_HOLDER))).resolves.toBeDefined();
+    const typedFqe = await resign(typed, (vp) => {
+      vp.type = ["VerifiablePresentation", "FulfillmentQuoteEnvelope"];
+    });
+    await expect(verifyVP(typedFqe, fqeVerify)).rejects.toThrow(
+      /unsupported proof\.type "EthereumEip712Signature2021": accepted only for a session presentation/
+    );
+    const version1 = await fqeSignedInVersion1Form(EOA_HOLDER);
+    await expect(verifyVP(version1 as unknown as Record<string, unknown>, fqeVerify)).rejects.toThrow(
+      /VP signer\/holder mismatch/
+    );
+  });
+
+  // A secp256k1 key binds only an eip155 or a tron holder. A presentation it signs for a Solana
+  // account is refused, in either form. The same presentations for its own account verify, so the
+  // refusal is the namespace's.
+  it("refuses a secp256k1 proof for a Solana holder, in the raw form and the session form", async () => {
+    const SOLANA_HOLDER = "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS";
+    for (const sign of [rawSigned, sessionSigned]) {
+      const own = await sign(EOA_HOLDER);
+      await expect(verifyVP(own as unknown as Record<string, unknown>, verifyOptions(EOA_HOLDER))).resolves.toBeDefined();
+      const signed = await sign(SOLANA_HOLDER);
+      await expect(verifyVP(signed as unknown as Record<string, unknown>, verifyOptions(SOLANA_HOLDER))).rejects.toThrow(
+        /namespace "solana" is not supported for secp256k1 VP holder binding/
+      );
+    }
+  });
+
+  // A session presentation's credentials pass the same issuer trust as any other presentation's.
+  it("refuses a session presentation whose credential's issuer is not trusted", async () => {
+    const signed = (await sessionSigned(EOA_HOLDER)) as unknown as Record<string, unknown>;
+    const trusting = (issuer: string): Partial<VerifyVPOptions> => ({
+      isIssuerTrusted: (did) => ({ allowed: did === issuer, enforced: true }),
+    });
+    const res = await verifyVP(signed, verifyOptions(EOA_HOLDER, trusting("did:web:atumlabs.xyz")));
+    expect(res.proofForm).toBe("session_typed");
+    await expect(verifyVP(signed, verifyOptions(EOA_HOLDER, trusting("did:web:issuer.other.example")))).rejects.toThrow(
+      /issuer "did:web:atumlabs.xyz" not in trust anchors/
+    );
   });
 
   it("refuses to sign a declared envelope", async () => {

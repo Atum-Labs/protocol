@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A Turnkey signer for a Tron source accepts its pinned address in hex as well as base58. A hex address was refused even for the right wallet.
+- The bundled payment gateway client's descriptions of `awardQuote` and its `depositorSigner` and `selectorSigner` recommend `pinnedAddress`. Only descriptions changed, and this package awards no quotes, so its payments are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.
 - The bundled payment-gateway client's `PreparePaymentRequest` schema has a 30-second default for `quote_deadline_seconds`, and its description changed. The client's own default is still 3 seconds, so payments made through this package are unchanged.
 - The bundled payment gateway client signs a session presentation as an `EthereumEip712Signature2021` proof, the presentation itself as EIP-712 typed data, for a signer whose policy refuses a raw digest. This package requests no session tokens, so its payments are unchanged.

@@ -161,6 +161,32 @@ describe('signSessionPresentation, typed form', () => {
     expect((await verifyVP(presentation, verifyAs(EOA))).proofForm).toBe('raw');
   });
 
+  // A signer that can do both keeps the raw form: the typed form is only for a signer that can't
+  // sign a digest. Its signTypedData is never asked.
+  it('keeps the raw form for a signer that signs both a digest and typed data', async () => {
+    const digest = signerFromEthersWallet(wallet);
+    const typedRequests: unknown[] = [];
+    const presentation = await signSessionPresentation({
+      credentials: [credential(EOA)],
+      signer: {
+        getAddress: () => wallet.address,
+        signDigest: (d: Uint8Array) => digest.signDigest(d),
+        signTypedData: (
+          domain: ethers.TypedDataDomain,
+          types: Record<string, ethers.TypedDataField[]>,
+          message: Record<string, unknown>,
+        ) => {
+          typedRequests.push(message);
+          return wallet.signTypedData(domain, types, message);
+        },
+      },
+      nonce: NONCE,
+      created: CREATED,
+    });
+    expect((await verifyVP(presentation, verifyAs(EOA))).proofForm).toBe('raw');
+    expect(typedRequests).toEqual([]);
+  });
+
   it("refuses a typed-data signer that is not the holder's account", async () => {
     await expect(
       signSessionPresentation({
