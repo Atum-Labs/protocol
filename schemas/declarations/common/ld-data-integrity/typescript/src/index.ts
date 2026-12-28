@@ -90,6 +90,30 @@ export {
 export type { SessionPresentationTypedData } from "./session-presentation-proof.js";
 
 export {
+  ETHEREUM_EIP712_SIGNATURE_2021,
+  EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
+  SESSION_PRESENTATION_EIP712_DOMAIN,
+  SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
+  Eip712ProofError,
+  generateEip712Types,
+  eip712EncodeType,
+  eip712DomainSeparator,
+  eip712HashStruct,
+  eip712Digest,
+  eip712ProofOptions,
+  eip712Message,
+  parseEip712Types,
+  signEip712Proof,
+  verifyEip712Proof,
+} from "./eip712-signature-2021.js";
+export type {
+  Eip712Domain,
+  Eip712ErrorCode,
+  Eip712Types,
+  Eip712Verified,
+} from "./eip712-signature-2021.js";
+
+export {
   encodeEd25519ProofValue,
   decodeEd25519ProofValue,
   signEd25519,
