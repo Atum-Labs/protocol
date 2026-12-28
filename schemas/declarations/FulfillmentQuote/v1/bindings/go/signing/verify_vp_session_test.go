@@ -14,7 +14,8 @@ import (
 
 // The typed form of the session presentation. These pin that a verifier that accepts the form
 // verifies it, that one that doesn't refuses it, that it is taken only for an undeclared
-// presentation, and that it binds the environment and the holder.
+// presentation, that it binds the environment and the holder, and that the holder namespace and
+// issuer trust rules still apply to it.
 
 const (
 	sessionChallenge = "req-fixture-1"
@@ -140,6 +141,49 @@ func TestSessionTyped_VerifiesInAnyEnvironmentItIsFor(t *testing.T) {
 	res, err := VerifyVP(signed, opts)
 	if err != nil || res.ProofForm != ProofFormSessionTyped {
 		t.Errorf("%s at %s: form %q, %v; want session_typed", holder, otherDomain, res.ProofForm, err)
+	}
+}
+
+// A secp256k1 key binds only an eip155 or a tron holder. A presentation it signs for a Solana
+// account is refused as an unsupported holder, in the raw form and in the session form alike. The
+// same presentations for the key's own eip155 account verify, so the refusal is the namespace's.
+func TestSessionTyped_RefusesASolanaHolder(t *testing.T) {
+	_, key := sessionKey(t)
+	eoa := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
+	const solana = "did:pkh:solana:devnet:4zvwRjXUKGfvwnParsHAS3HuSVzV5cA4McphgmoCtajS"
+	for form, digestOf := range map[string]func(string) func(HashResult) ([]byte, error){
+		"raw":     func(string) func(HashResult) ([]byte, error) { return rawDigestOf },
+		"session": sessionDigestOf,
+	} {
+		if _, err := VerifyVP(signSession(t, eoa, sessionSignOptions(eoa), digestOf(eoa)), sessionVerifyOptions(t, eoa)); err != nil {
+			t.Fatalf("%s-signed eip155 control: %v", form, err)
+		}
+		_, err := VerifyVP(signSession(t, solana, sessionSignOptions(solana), digestOf(solana)), sessionVerifyOptions(t, solana))
+		if !errors.Is(err, ErrUnsupportedProofType) || !strings.Contains(err.Error(), `namespace "solana" is not supported for secp256k1 VP holder binding`) {
+			t.Errorf("%s-signed for a Solana holder: %v, want the namespace refused with ErrUnsupportedProofType", form, err)
+		}
+	}
+}
+
+// A session presentation's credentials pass the same issuer trust as any other presentation's: one
+// in the session form whose credential's issuer is outside the trust anchors is refused, beside a
+// control where the same presentation verifies with that issuer trusted.
+func TestSessionTyped_RefusesAnUntrustedIssuer(t *testing.T) {
+	_, key := sessionKey(t)
+	holder := "did:pkh:eip155:1:" + strings.ToLower(key.Hex())
+	signed := signSession(t, holder, sessionSignOptions(holder), sessionDigestOf(holder))
+	trusting := func(issuer string) IsIssuerTrustedFunc {
+		return func(did string) (bool, bool) { return did == issuer, true }
+	}
+	opts := sessionVerifyOptions(t, holder)
+	opts.IsIssuerTrusted = trusting("did:web:atumlabs.xyz")
+	res, err := VerifyVP(signed, opts)
+	if err != nil || res.ProofForm != ProofFormSessionTyped {
+		t.Fatalf("trusted issuer control: form %q, %v; want session_typed", res.ProofForm, err)
+	}
+	opts.IsIssuerTrusted = trusting("did:web:issuer.other.example")
+	if _, err := VerifyVP(signed, opts); !errors.Is(err, ErrVPIssuerNotTrusted) {
+		t.Fatalf("untrusted issuer: %v, want ErrVPIssuerNotTrusted", err)
 	}
 }
 
