@@ -539,7 +539,7 @@ delay.
                 quoteRequestId: data.quoteRequestId
             },
             errors: {
-                404: 'Quote-request not found, or not owned by the caller.',
+                404: 'Quote-request not found.',
                 500: 'Internal server error'
             }
         });

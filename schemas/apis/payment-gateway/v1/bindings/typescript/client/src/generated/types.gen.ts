@@ -780,8 +780,8 @@ export type PaymentResponse = {
     };
     /**
      * The winning settler, as it presented itself on its quote. Present when `status` is
-     * `completed` and the settler presented credentials the gateway verified; absent when it
-     * presented none. See `SettlerIdentity`.
+     * `completed`, and the gateway verified the settler's signed presentation and can return
+     * it; absent otherwise. See `SettlerIdentity`.
      *
      */
     settler_identity?: SettlerIdentity;
@@ -889,8 +889,8 @@ export type GetPaymentStatusResponse = {
     };
     /**
      * The winning settler, as it presented itself on its quote. Present once a quote has been
-     * awarded and the settler presented credentials the gateway verified; absent when it
-     * presented none. See `SettlerIdentity`.
+     * awarded, when the gateway verified the settler's signed presentation and can return it;
+     * absent otherwise. See `SettlerIdentity`.
      *
      */
     settler_identity?: SettlerIdentity;
@@ -947,7 +947,8 @@ export type GetPaymentStatusResponse = {
 };
 
 /**
- * Who settled the payment, as the winning settler presented itself on its quote.
+ * The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+ * winning settler.
  *
  * `did` is the holder whose signature over `presentation` the gateway verified when the
  * quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -956,28 +957,36 @@ export type GetPaymentStatusResponse = {
  * Atum credentials whose signature it verified and whose issuer it trusts. It is absent
  * when it vouches for none. `presentation` is the settler's signed presentation: its Known
  * to Atum credential and any other credentials the settler chose to present. The gateway
- * does not check those other credentials; verify them, and the presentation, yourself.
+ * does not check those other credentials, nor whether they are about this settler; verify
+ * them, and the presentation, yourself.
  *
  */
 export type SettlerIdentity = {
     /**
-     * The settler's DID, the presentation's verified holder.
+     * The settler's DID, the presentation's verified holder. The DID that signed the quote can
+     * name another chain for the same settler, so compare the account addresses, not the
+     * whole DIDs. An EVM address keeps the letter case the settler used, so ignore case when
+     * comparing it.
+     *
      */
     did: string;
     /**
-     * The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
-     * vouches for none.
+     * The Known to Atum roles the gateway vouches for, such as `settler`, as of when the
+     * quote arrived. A credential that expires or is withdrawn later does not change them.
+     * The gateway does not vouch for a Known to Atum credential in `presentation` whose role
+     * is not listed here. A listed role means at least one credential with that role checked,
+     * not that each one did. Absent when it vouches for none.
      *
      */
     roles?: Array<(string)>;
     /**
      * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
-     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * it. Its `proof.challenge` is the `quote_id` of its quote, and its `proof.domain` is the
      * settler domain of the network: `did:web:settler.atum.network` on mainnet and
      * `did:web:settler.testnet.atum.network` on testnet.
      *
-     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
-     * escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>`, `&`,
+     * U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
      * unaffected by either. Never re-serialized through a typed representation.
      *
      */
@@ -1842,6 +1851,14 @@ export type Quote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when the
+     * gateway verified the settler's signed presentation and can return it; absent otherwise.
+     * Everyone who reads the quote request gets it for every quote, awarded or not. See
+     * `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
 };
 
 /**
@@ -1865,6 +1882,14 @@ export type AwardedQuote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when the
+     * gateway verified the settler's signed presentation and can return it; absent otherwise.
+     * Everyone who reads the quote request gets it for every quote, awarded or not. See
+     * `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     /**
      * payment_id if this quote was awarded; null otherwise. Under MVP single-award, at most
      * one quote per batch carries a non-null value.
@@ -2973,7 +2998,7 @@ export type $OpenApiTs = {
                  */
                 200: QuoteRequestStatusResponse;
                 /**
-                 * Quote-request not found, or not owned by the caller.
+                 * Quote-request not found.
                  */
                 404: ErrorResponse;
                 /**

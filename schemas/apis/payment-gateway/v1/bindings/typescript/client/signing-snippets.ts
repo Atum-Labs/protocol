@@ -42,6 +42,8 @@ import {
   type DeclarationSigner,
   requestSessionToken,
   createSessionTokenSource,
+  verifySettlerIdentity,
+  SETTLER_PRESENTATION_DOMAINS,
 } from '@atumlabs/payment-gateway-client/signing';
 
 // --- Shared setup ----------------------------------------------------------------
@@ -60,6 +62,8 @@ declare const agreedTokenAddress: string;
 declare const agreedMaxAmount: string;
 declare const solanaKnownToAtumCredential: unknown;
 declare const tronAddress: string;
+declare const paymentId: string;
+declare const quoteRequestId: string;
 
 // --- Keys never reach this package -----------------------------------------------
 // The doc reproduces the DeclarationSigner interface. These two assignments bind that
@@ -120,6 +124,35 @@ export async function verifyADocument(
     console.log(signer.address);
   } else {
     // Self-asserted ed25519: bind it to a trusted source before relying on it.
+  }
+}
+
+// --- Checking a settler's identity ------------------------------------------------
+export async function checkTheWinningSettler() {
+  const client = new PaymentGatewayClient({ BASE: gateway });
+
+  const status = await client.payments.getPaymentStatus({ paymentId });
+  const settler = await verifySettlerIdentity(status, {
+    expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
+  });
+  if (settler.valid) {
+    // Check the credentials it returns.
+  }
+}
+
+export async function checkEachQuotesSettler() {
+  const client = new PaymentGatewayClient({ BASE: gateway });
+
+  const batch = await client.quoteRequests.getQuoteRequestStatus({ quoteRequestId });
+  for (const quote of batch.quotes ?? []) {
+    if (!quote.settler_identity?.roles?.includes('settler')) continue;
+    const settler = await verifySettlerIdentity(quote, {
+      expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
+      now: new Date(),
+    });
+    if (settler.valid) {
+      // Check the credentials it returns.
+    }
   }
 }
 

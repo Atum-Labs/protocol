@@ -1,5 +1,5 @@
-// Checking who settled a payment: the winning settler's signed presentation, as a payment's
-// status or completed response carries it in settler_identity.
+// Checking the settler behind a quote: its signed presentation, as a quote request's quotes, a
+// payment's status and a completed response carry it in settler_identity.
 
 import type { GetPaymentStatusResponse } from './generated/types.gen';
 import { verifyFulfillmentQuote } from './quote-verify';
@@ -18,14 +18,19 @@ export const SETTLER_PRESENTATION_DOMAINS = Object.freeze({
 
 const KNOWN_TO_ATUM_TYPE = 'KnownToAtumVerifiableCredential';
 
+// The settler's clock dates the presentation, so a fresh one can be dated slightly after `now`.
+const MAX_FUTURE_SKEW_MS = 60 * 1000;
+
 /** Options for {@link verifySettlerIdentity}. */
 export interface VerifySettlerIdentityOptions {
-  /** The settler domain of the network the payment ran on: see SETTLER_PRESENTATION_DOMAINS. */
+  /** The settler domain of the network you are calling: see SETTLER_PRESENTATION_DOMAINS. */
   expectedDomain: string;
   /**
    * The moment the credentials' dates are checked against. Defaults to when the settler signed
    * the presentation, so a credential that expired after the quote still checks; pass the
-   * current time to require that it is valid now.
+   * current time to require that it is valid now, as you want before you award a quote. A
+   * presentation dated more than a minute after it is not valid; up to a minute is allowed, for
+   * clocks that differ.
    */
   now?: Date;
   /**
@@ -37,7 +42,7 @@ export interface VerifySettlerIdentityOptions {
 
 /** What {@link verifySettlerIdentity} found. */
 export interface SettlerIdentityVerification {
-  /** The presentation's holder signature verifies, bound to this payment's quote and network. */
+  /** The presentation's holder signature verifies, bound to this quote and network. */
   valid: boolean;
   /** The settler's DID, the presentation's holder. Absent when it does not verify. */
   did?: string;
@@ -48,25 +53,41 @@ export interface SettlerIdentityVerification {
    * when the presentation does not verify.
    */
   quoteChecked?: boolean;
-  /** The settler's Known to Atum credentials. Their own proofs are not checked here. */
+  /**
+   * The settler's Known to Atum credentials: each names the settler as its subject and is within
+   * its dates. Their own proofs are not checked here. One whose role is not in
+   * `settler_identity.roles` is one the gateway does not vouch for, for example because it was
+   * withdrawn, so check `roles` before you rely on it. A listed role means at least one
+   * credential with that role checked, not that each one did.
+   */
   knownToAtumCredentials?: unknown[];
   /**
-   * The other credentials the settler presented, for you to check. Untouched: a presentation with
-   * a member no context defines, which its signature would not cover, is not valid.
+   * The other credentials the settler presented, for you to check: issuer, proof, subject and
+   * dates. Untouched: a presentation with a member no context defines, which its signature would
+   * not cover, is not valid.
    */
   otherCredentials?: unknown[];
+  /**
+   * Those of `otherCredentials` that do not name the settler's account as their subject, whatever
+   * chain they name it on: they name another account or no account, so nothing here ties them to
+   * the settler. Do not count them in its favour. Empty when every one names the settler.
+   */
+  credentialsNotAboutSettler?: unknown[];
   /** Why it is not valid. Absent when it is. */
   reason?: string;
 }
 
 /**
- * Checks the winning settler's presentation from a payment's status or completed response: the
- * holder's signature verifies, it is bound to the payment's `quote_id` and to `expectedDomain`,
- * and its holder is `settler_identity.did`. When the response carries `fulfillment_quote`, it also
+ * Checks a settler's presentation, from a quote of a quote request (pass the quote itself) or from
+ * a payment's status or completed response: the holder's signature verifies, it is bound to the
+ * `quote_id` and to `expectedDomain`, and its holder is `settler_identity.did`. When
+ * `fulfillment_quote` is there, as it always is on a quote of a quote request, it also
  * checks that quote: its signature verifies, `quote_id` is its hash, and its signer is the
  * presentation's holder (`quoteChecked: true`). Without it, that `did` signed this quote is the
  * gateway's statement (`quoteChecked: false`). It does not decide whom to trust, and it does not
- * verify the credentials' own proofs: check the issuers and proofs of the credentials it returns.
+ * verify the credentials' own proofs: check the issuers and proofs of the credentials it returns,
+ * and the dates of `otherCredentials`. Those that do not name the settler's account are listed in
+ * `credentialsNotAboutSettler`.
  * Never throws on a bad presentation; it answers `valid: false` with a `reason`.
  */
 export async function verifySettlerIdentity(
@@ -95,6 +116,7 @@ export async function verifySettlerIdentity(
       expectedDomain: options.expectedDomain,
       expectedHolder: identity.did,
       now,
+      maxFutureSkewMs: MAX_FUTURE_SKEW_MS,
       reservedVCTypes: [KNOWN_TO_ATUM_TYPE],
       extraCredentialContexts: options.extraCredentialContexts,
     });
@@ -126,7 +148,7 @@ export async function verifySettlerIdentity(
       fulfillment_quote: response.fulfillment_quote,
     } as Parameters<typeof verifyFulfillmentQuote>[0]);
     if (!quote.valid) {
-      return { valid: false, reason: `the payment's quote does not check: ${quote.reason}` };
+      return { valid: false, reason: `the quote does not check: ${quote.reason}` };
     }
     // The quote's DID names the chain its signer chose; the holder names the source chain. The
     // same key signed both when they name the same account.
@@ -143,7 +165,16 @@ export async function verifySettlerIdentity(
     quoteChecked,
     knownToAtumCredentials: result.attestedClaims,
     otherCredentials: result.passThroughClaims,
+    credentialsNotAboutSettler: result.passThroughClaims.filter(
+      (credential) => !isAbout(credential, result.holder),
+    ),
   };
+}
+
+// verifyVP refuses a credential whose subject is a list, so there is one subject to compare.
+function isAbout(credential: unknown, did: string): boolean {
+  const id = (credential as { credentialSubject?: { id?: unknown } | null }).credentialSubject?.id;
+  return typeof id === 'string' && ldSigning.sameAccountDID(id, did);
 }
 
 function messageOf(e: unknown): string {

@@ -198,17 +198,20 @@ term means, and therefore what the signature covers.
 For development against a modified snapshot, an environment variable can override the embedded
 copies. It reads from local disk only, and the library reports it on first use when it is set.
 
-## Checking who settled a payment
+## Checking a settler's identity
 
-Once a quote is awarded, a payment's status, and a completed `POST /v1/payments` response, can
-carry `settler_identity`: the winning settler's DID, the Known to Atum roles the gateway vouches
-for, and the presentation the settler signed for that quote. `verifySettlerIdentity` checks the
-presentation yourself instead of taking the gateway's word for it: the holder's signature
-verifies, it is bound to the payment's `quote_id` and to the network's settler domain, and its
-holder is `settler_identity.did`. When the response also carries the awarded quote
-(`fulfillment_quote`), it checks that quote too: its signature verifies, `quote_id` is its hash,
-and its signer is the presentation's holder. `quoteChecked` says whether it did; without the
-quote, that the settler signed this quote is the gateway's statement.
+Each quote of a quote request can carry `settler_identity`, so you can check who made a quote
+before you award it. Once a quote is awarded, a payment's status, and a completed
+`POST /v1/payments` response, can carry it too, for the winning settler. It holds the settler's
+DID, the Known to Atum roles the gateway vouches for, and the presentation the settler signed for
+that quote.
+
+`verifySettlerIdentity` checks the presentation yourself instead of taking the gateway's word for
+it: the holder's signature verifies, it is bound to the `quote_id` and to the network's settler
+domain, and its holder is `settler_identity.did`. When the response also carries the quote
+(`fulfillment_quote`), as each quote of a quote request does, it checks that too: its signature
+verifies, `quote_id` is its hash, and its signer is the presentation's holder. `quoteChecked` says
+whether it did; without the quote, that the settler signed this quote is the gateway's statement.
 
 ```ts
 import {
@@ -222,18 +225,56 @@ const settler = await verifySettlerIdentity(status, {
 });
 if (settler.valid) {
   // settler.did presented for this payment's quote; when settler.quoteChecked,
-  // it also signed that quote. Check the issuers and proofs of
-  // settler.knownToAtumCredentials and settler.otherCredentials yourself.
+  // it also signed that quote. Check the credentials it returns as described below.
+}
+```
+
+For a quote request, pass each quote as it came:
+
+```ts
+const batch = await client.quoteRequests.getQuoteRequestStatus({ quoteRequestId });
+for (const quote of batch.quotes ?? []) {
+  // Skip a quote whose settler the gateway does not vouch for.
+  if (!quote.settler_identity?.roles?.includes('settler')) continue;
+  const settler = await verifySettlerIdentity(quote, {
+    expectedDomain: SETTLER_PRESENTATION_DOMAINS.mainnet,
+    now: new Date(), // a Known to Atum credential must still be valid now
+  });
+  if (settler.valid) {
+    // settler.did signed this quote and presented these credentials for it.
+    // Check them as described below before you rely on them.
+  }
 }
 ```
 
 It answers `valid: false` with a `reason` rather than throwing. A presentation with a member no
 context defines is not valid: canonicalization drops such a member, so the settler's signature
-would not cover it. The credentials it returns are therefore exactly what the settler signed. It
-does not decide whom to trust, and it does not verify the credentials' own proofs. The credentials' dates are checked as of when
-the settler signed the presentation, so a credential that expired after the quote still checks;
-pass `now` to require that it is valid now. A context is never fetched: pass the contexts of other
-credentials you expect as `extraCredentialContexts`.
+would not cover it. The credentials it returns are therefore exactly what the settler signed. A
+context is never fetched: pass the contexts of other credentials you expect as
+`extraCredentialContexts`.
+
+It does not decide whom to trust, and what it checks depends on the credential:
+
+| | `knownToAtumCredentials` | `otherCredentials` |
+|---|---|---|
+| Issuer and proof | you check | you check |
+| Subject is the settler | checked | listed in `credentialsNotAboutSettler` when it is not |
+| Dates | checked | you check |
+
+- **Known to Atum credentials.** The dates are checked as of when the settler signed the
+  presentation, so a credential that expired after the quote still checks. Pass `now` to require
+  that it is valid now. The gateway does not vouch for a credential whose role is not in
+  `settler_identity.roles`, for example because it was withdrawn before the quote arrived. The
+  credential is still in the presentation, and its issuer and proof can still check, so look at
+  `roles` too. A listed role means at least one credential with that role checked, not that each
+  one did.
+- **Other credentials.** A settler can present any credential, including one issued to somebody
+  else, whose issuer and proof are good. Do not count a credential in `credentialsNotAboutSettler`
+  as the settler's.
+
+`did` and the `signerDID` of `verifyFulfillmentQuote` can name different chains for the same
+settler. To compare two DIDs, compare the account addresses, ignoring letter case for an EVM
+address.
 
 ## The identity envelope
 
