@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { SigningKey, Wallet, getBytes, hexlify } from "ethers";
 import {
+  AdmissionError,
   eip712ProofOptions,
   SESSION_PRESENTATION_EIP712_DOMAIN,
   SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
@@ -277,6 +278,78 @@ describe("session presentation, typed form", () => {
     await expect(
       verifyVP(fqe, verifyOptions(EOA_HOLDER, { expectedDeclarationType: "FulfillmentQuoteEnvelope" }))
     ).rejects.toThrow(/unsupported proof\.type/);
+  });
+
+  // The typed form's @context is exactly the session presentation's. Each case carries a genuine
+  // signature over the edited presentation. "suite context dropped" and "reordered" pass the envelope
+  // type check every proof type runs, so only the session context check refuses them; the other two
+  // are refused by both checks, as the Go verifier refuses them.
+  it("refuses a session presentation whose @context is not the session context", async () => {
+    const signed = await typedSigned(EOA_HOLDER);
+    await expect(verifyVP(await resign(signed, () => {}), verifyOptions(EOA_HOLDER))).resolves.toBeDefined();
+    const fqe = "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld";
+    const suite = "https://w3id.org/security/suites/eip712sig-2021/v1";
+    const sessionContext = /session presentation @context .* is not \[/;
+    for (const [name, ctx, want] of [
+      ["suite context dropped", [W3C_VC_V1_CONTEXT_URL, fqe], sessionContext],
+      ["reordered", [fqe, W3C_VC_V1_CONTEXT_URL, suite], sessionContext],
+      ["unknown context appended", [W3C_VC_V1_CONTEXT_URL, fqe, suite, "https://unregistered.example/ctx.jsonld"], /./],
+      ["suite context only", [suite], /./],
+    ] as const) {
+      const edited = await resign(signed, (vp) => {
+        vp["@context"] = [...ctx];
+      });
+      await expect(verifyVP(edited, verifyOptions(EOA_HOLDER)), name).rejects.toThrow(want);
+    }
+  });
+
+  // The typed form is admitted as the raw form is: a presentation the canonicalization admission check
+  // refuses is refused, though its signature over the edited presentation is genuine.
+  it("runs the admission check on the typed form", async () => {
+    const signed = await typedSigned(EOA_HOLDER);
+    // 40 levels, past the admission depth budget, each level with its own name so the EIP-712 type
+    // generation does not refuse it for a type name generated twice.
+    let deep: Json = { leaf: "x" };
+    for (let i = 0; i < 40; i++) {
+      deep = { [`n${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`]: deep };
+    }
+    for (const [name, change] of [
+      ["an @id member", (vp: Json) => (vp["@id"] = "urn:uuid:1")],
+      ["nesting past the depth budget", (vp: Json) => (vp.note = deep)],
+      ["a blank-node label", (vp: Json) => (vp.note = "_:b0")],
+    ] as const) {
+      const edited = await resign(signed, (vp) => {
+        change(vp);
+      });
+      const err = await verifyVP(edited, verifyOptions(EOA_HOLDER)).catch((e: unknown) => e);
+      expect(err, name).toBeInstanceOf(AdmissionError);
+    }
+  });
+
+  // A session presentation's @context is fixed, so the signer refuses another envelope context before
+  // it asks the key, and takes FulfillmentQuoteEnvelope's when it is named.
+  it("refuses to sign with another envelope context", async () => {
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
+    await expect(
+      signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), recording, {
+        ...signOptions(EOA_HOLDER),
+        envelopeContextUrl: PRE_CONTEXT_URL,
+      })
+    ).rejects.toThrow(/envelope context/);
+    expect(asked).toBe(false);
+    await expect(
+      signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, {
+        ...signOptions(EOA_HOLDER),
+        envelopeContextUrl: "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld",
+      })
+    ).resolves.toBeDefined();
   });
 
   it("refuses to sign a declared envelope", async () => {

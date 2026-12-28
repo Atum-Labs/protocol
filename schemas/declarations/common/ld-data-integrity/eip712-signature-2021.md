@@ -50,9 +50,10 @@ differ, this note governs what Atum's verifiers accept.
 No other member is allowed: not `jws`, not `canonicalizationHash`, not the older `eip712Domain`
 (section 5).
 
-A document signed with this proof names the suite context in its `@context`. The session
-presentation's `@context` is
-`["https://www.w3.org/2018/credentials/v1", "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld", "https://w3id.org/security/suites/eip712sig-2021/v1"]`.
+A document signed with this proof names the suite context in its `@context`. A session
+presentation's `@context` MUST be exactly
+`["https://www.w3.org/2018/credentials/v1", "https://schemas.atum.network/declarations/FulfillmentQuoteEnvelope/v1/context.jsonld", "https://w3id.org/security/suites/eip712sig-2021/v1"]`,
+in that order; a verifier refuses any other.
 
 ## 3. What is signed
 
@@ -208,6 +209,11 @@ signing package's `ErrMalformedProof`.
   `EcdsaSecp256k1RecoverySignature2020` proof whose signature was over the EIP-712 digest of
   `AtumSessionPresentation{domain, challenge, holder, proofHash, docHash}`, found by trying that
   digest after the raw one. The raw path no longer tries it. The raw form itself is unchanged.
+- **Admission and context.** Before the proof is checked, the presentation without its proof passes
+  the same admission check the raw form gets from canonicalization (no JSON-LD keyword but
+  `@context` as a key, no blank-node label, the depth and size budgets), since its credentials are
+  still read with JSON-LD, and its `@context` must be exactly the session presentation's (section
+  2). Either refusal is a malformed presentation.
 - **The expected values.** The proof's `challenge` and `domain` are compared with the verifier's
   expected values, its `created` with the freshness window, and its `proofPurpose` with
   `authentication`, exactly as for the raw form. Both values are also members of the signed

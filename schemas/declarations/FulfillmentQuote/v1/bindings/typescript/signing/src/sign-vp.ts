@@ -252,9 +252,9 @@ export async function signVPWithTypedDataSigner(
  * policy engine reads the holder, the proof's domain and challenge, and the credentials themselves.
  * The signer is asked for eth_signTypedData_v4 over the types generated from the presentation; the
  * proof carries its answer as proofValue and the domain, types and primary type as eip712. The
- * presentation's @context names the W3C credentials, FulfillmentQuoteEnvelope (or
- * `options.envelopeContextUrl`) and suite contexts. verifyVP accepts it under
- * `acceptSessionPresentationTypedProof`.
+ * presentation's @context is exactly the W3C credentials, FulfillmentQuoteEnvelope and suite
+ * contexts, so `options.envelopeContextUrl` must be unset or FulfillmentQuoteEnvelope's. verifyVP
+ * accepts it under `acceptSessionPresentationTypedProof`.
  *
  * The signer must be the holder's key: verifyVP binds the recovered signer to the holder. Its answer
  * must recover its own address. A session presentation declares no type, so
@@ -284,12 +284,15 @@ export async function signSessionPresentationWithTypedDataSigner(
   for (const field of ["holder", "verificationMethod", "challenge", "domain"] as const) {
     if (!options[field]) throw new Error(`SignVPOptions.${field} is required`);
   }
+  // A session presentation's @context is fixed (verifyVP refuses any other), so the only envelope
+  // context it takes is FulfillmentQuoteEnvelope's.
+  if (options.envelopeContextUrl !== undefined && options.envelopeContextUrl !== FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL) {
+    throw new Error(
+      `signSessionPresentationWithTypedDataSigner: a session presentation's envelope context is ${FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL}; envelopeContextUrl is ${JSON.stringify(options.envelopeContextUrl)}`
+    );
+  }
   const body = {
-    "@context": [
-      W3C_VC_V1_CONTEXT_URL,
-      options.envelopeContextUrl ?? FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL,
-      EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
-    ],
+    "@context": [W3C_VC_V1_CONTEXT_URL, FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL, EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL],
     type: ["VerifiablePresentation"],
     holder: options.holder,
     verifiableCredential: credentials,

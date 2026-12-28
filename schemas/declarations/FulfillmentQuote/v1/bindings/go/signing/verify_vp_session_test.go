@@ -355,6 +355,80 @@ func TestSessionTyped_NeverForADeclaredEnvelope(t *testing.T) {
 	}
 }
 
+// recordingSigner is the session key that records whether it was asked to sign.
+type recordingSigner struct {
+	lddataintegrity.Secp256k1Signer
+	asked bool
+}
+
+func (r *recordingSigner) SignDigest(digest []byte) ([]byte, error) {
+	r.asked = true
+	return r.Secp256k1Signer.SignDigest(digest)
+}
+
+// The typed form's @context is exactly the session presentation's. Each case carries a genuine
+// signature over the edited presentation, so only the context check can refuse it.
+func TestSessionTyped_ContextIsTheSessionContext(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	opts := sessionVerifyOptions(t, holder)
+	if _, err := VerifyVP(resignSession(t, signed, func(_, _ map[string]any) {}), opts); err != nil {
+		t.Fatalf("re-signed unchanged: %v", err)
+	}
+	suite := lddataintegrity.Eip712Signature2021V1CtxURL
+	for name, ctx := range map[string][]any{
+		"suite context dropped":    {W3CVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL},
+		"unknown context appended": {W3CVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, suite, "https://unregistered.example/ctx.jsonld"},
+		"suite context only":       {suite},
+		"reordered":                {fulfillmentQuoteEnvelopeContextURL, W3CVCV1ContextURL, suite},
+	} {
+		edited := resignSession(t, signed, func(vp, _ map[string]any) { vp["@context"] = ctx })
+		if _, err := VerifyVP(edited, opts); !errors.Is(err, ErrMalformedQuote) {
+			t.Errorf("%s: %v, want ErrMalformedQuote", name, err)
+		}
+	}
+}
+
+// The typed form is admitted as the raw form is: a presentation the canonicalization admission
+// check refuses is refused, though its signature over the edited presentation is genuine.
+func TestSessionTyped_AdmissionAppliesToTheTypedForm(t *testing.T) {
+	holder := sessionEOA(t)
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	opts := sessionVerifyOptions(t, holder)
+	// 40 levels, past the admission depth budget. Each level has its own name, so the EIP-712
+	// type generation does not refuse it for a type name generated twice.
+	deep := map[string]any{"leaf": "x"}
+	for i := 0; i < 40; i++ {
+		deep = map[string]any{"n" + string(rune('a'+i%26)) + string(rune('a'+i/26)): deep}
+	}
+	for name, edit := range map[string]func(vp, proof map[string]any){
+		"an @id member":                 func(vp, _ map[string]any) { vp["@id"] = "urn:uuid:1" },
+		"nesting past the depth budget": func(vp, _ map[string]any) { vp["note"] = deep },
+		"a blank-node label":            func(vp, _ map[string]any) { vp["note"] = "_:b0" },
+	} {
+		_, err := VerifyVP(resignSession(t, signed, edit), opts)
+		if !errors.Is(err, lddataintegrity.ErrNotCanonicalizable) || !errors.Is(err, ErrMalformedQuote) {
+			t.Errorf("%s: %v, want lddataintegrity.ErrNotCanonicalizable wrapped in ErrMalformedQuote", name, err)
+		}
+	}
+}
+
+// A session presentation's @context is fixed, so the signer refuses another envelope context before
+// it asks the key, and takes FulfillmentQuoteEnvelope's when it is named.
+func TestSignSessionPresentationTyped_RefusesAnotherEnvelopeContext(t *testing.T) {
+	holder := sessionEOA(t)
+	sign := sessionSignOptions(holder)
+	sign.EnvelopeContextURL = typedPREContextURL
+	signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+	if _, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), signer, sign, sessionCreated); err == nil || signer.asked {
+		t.Fatalf("another envelope context: err %v, key asked %v; want an error before the key is asked", err, signer.asked)
+	}
+	sign.EnvelopeContextURL = fulfillmentQuoteEnvelopeContextURL
+	if _, err := SignSessionPresentationTypedWithCreatedString(typedPRECredentials(t, holder), sessionSigner(t), sign, sessionCreated); err != nil {
+		t.Fatalf("FulfillmentQuoteEnvelope's context named: %v", err)
+	}
+}
+
 // Verify refuses the new type on a quote: it is a presentation proof only.
 func TestSessionTyped_NotAQuoteProof(t *testing.T) {
 	holder := sessionEOA(t)

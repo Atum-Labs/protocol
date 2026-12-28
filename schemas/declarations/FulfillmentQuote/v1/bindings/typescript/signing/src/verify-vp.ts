@@ -56,6 +56,8 @@ import jsonld from "jsonld";
 import type { Options } from "jsonld";
 
 import {
+  checkCanonicalizable,
+  EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
   ETHEREUM_EIP712_SIGNATURE_2021,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
   paymentRequestEnvelopeProofTypedDigest,
@@ -82,6 +84,7 @@ import {
   FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL,
   SECP256K1_RECOVERY_CONTEXT_URL,
   ED25519_2020_CONTEXT_URL,
+  W3C_VC_V1_CONTEXT_URL,
 } from "./canonicalize.js";
 
 // W3C VC Data Model v1.1 §5.6 mandates "authentication" for
@@ -593,6 +596,18 @@ async function verifyVPEip712(
         "session presentation (type VerifiablePresentation alone), by a verifier that accepts the session typed form"
     );
   }
+  // The same admission check the raw form gets from canonicalization. The holder signature reads the
+  // presentation as JSON, but its credentials are still read with JSON-LD below, so a presentation
+  // the raw form refuses (an @id, a blank-node label, nesting past the depth budget, an oversized
+  // document) is refused here too, before anything else reads it. Mirror of the Go verifyVPEip712.
+  checkCanonicalizable(stripProof(doc));
+  // The @context is exactly the session presentation's: the W3C credentials, FulfillmentQuoteEnvelope
+  // and suite contexts, in that order.
+  if (!isSessionPresentationContext(doc["@context"])) {
+    throw new Error(
+      `verifyVP: session presentation @context ${JSON.stringify(doc["@context"])} is not ${JSON.stringify(SESSION_PRESENTATION_CONTEXT)}`
+    );
+  }
   const verified = verifyEip712Proof(
     doc,
     SESSION_PRESENTATION_EIP712_DOMAIN,
@@ -626,6 +641,22 @@ async function verifyVPEip712(
     vcProofsVerifiedCount,
     proofForm: "session_typed",
   };
+}
+
+// SESSION_PRESENTATION_CONTEXT is the @context of a session presentation signed as an
+// EthereumEip712Signature2021 proof, exactly. Mirror of the Go sessionPresentationContext.
+const SESSION_PRESENTATION_CONTEXT: readonly string[] = [
+  W3C_VC_V1_CONTEXT_URL,
+  FULFILLMENT_QUOTE_ENVELOPE_CONTEXT_URL,
+  EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
+];
+
+function isSessionPresentationContext(ctx: unknown): boolean {
+  return (
+    Array.isArray(ctx) &&
+    ctx.length === SESSION_PRESENTATION_CONTEXT.length &&
+    SESSION_PRESENTATION_CONTEXT.every((url, i) => ctx[i] === url)
+  );
 }
 
 // undeclaredPresentation reports whether a presentation's signed `type` is VerifiablePresentation

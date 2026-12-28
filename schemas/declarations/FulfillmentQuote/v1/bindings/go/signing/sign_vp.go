@@ -164,8 +164,9 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 // EIP-712 message, under the "Atum Session" domain at version 2 and the VerifiablePresentation
 // primary type (package eip712), so a wallet or a policy engine reads the holder, the proof's
 // domain and challenge and the credentials themselves. signer signs that digest; the proof carries
-// the signature as proofValue and the domain, types and primary type as eip712. Its @context names
-// the W3C credentials, FulfillmentQuoteEnvelope (or opts.EnvelopeContextURL) and suite contexts.
+// the signature as proofValue and the domain, types and primary type as eip712. Its @context is
+// exactly the W3C credentials, FulfillmentQuoteEnvelope and suite contexts, so opts.EnvelopeContextURL
+// must be empty or FulfillmentQuoteEnvelope's.
 // VerifyVP accepts it under VerifyVPOptions.AcceptSessionPresentationTypedProof.
 //
 // The signer must be the holder's key: VerifyVP binds the recovered signer to the holder. A session
@@ -188,11 +189,12 @@ func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer
 	if opts.DeclarationType != "" {
 		return nil, fmt.Errorf("SignVP: a session presentation declares no type; DeclarationType is %q", opts.DeclarationType)
 	}
-	envCtxURL := opts.EnvelopeContextURL
-	if envCtxURL == "" {
-		envCtxURL = fulfillmentQuoteEnvelopeContextURL
+	// A session presentation's @context is fixed (VerifyVP refuses any other), so the only envelope
+	// context it takes is FulfillmentQuoteEnvelope's.
+	if opts.EnvelopeContextURL != "" && opts.EnvelopeContextURL != fulfillmentQuoteEnvelopeContextURL {
+		return nil, fmt.Errorf("SignVP: a session presentation's envelope context is %s; EnvelopeContextURL is %q", fulfillmentQuoteEnvelopeContextURL, opts.EnvelopeContextURL)
 	}
-	body, err := sessionPresentationBody(vcs, opts.Holder, []any{w3cVCV1ContextURL, envCtxURL, eip712.SuiteContextURL})
+	body, err := sessionPresentationBody(vcs, opts.Holder, []any{w3cVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, eip712.SuiteContextURL})
 	if err != nil {
 		return nil, err
 	}

@@ -762,6 +762,22 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 	if err := json.Unmarshal(envelopeJSON, &doc); err != nil {
 		return VPResult{}, fmt.Errorf("failed to parse the session presentation: %w", errors.Join(ErrMalformedQuote, err))
 	}
+	// The same admission check the raw form gets from canonicalization. The holder signature reads
+	// the presentation as JSON, but its credentials are still read with JSON-LD below, so a
+	// presentation the raw form refuses (an @id, a blank-node label, nesting past the depth budget,
+	// an oversized document) is refused here too, before anything else reads it.
+	unsigned, _, err := documentForCanonicalization(envelopeJSON)
+	if err != nil {
+		return VPResult{}, err
+	}
+	if err := lddataintegrity.CheckCanonicalizable(unsigned); err != nil {
+		return VPResult{}, fmt.Errorf("%w: %w", ErrMalformedQuote, err)
+	}
+	// The @context is exactly the session presentation's: the W3C credentials, FulfillmentQuoteEnvelope
+	// and suite contexts, in that order. Nothing else names a context the verifier would have to load.
+	if !isSessionPresentationContext(doc["@context"]) {
+		return VPResult{}, fmt.Errorf("session presentation @context %v is not %v: %w", doc["@context"], sessionPresentationContext, ErrMalformedQuote)
+	}
 	verified, err := eip712.Verify(doc, eip712.SessionDomain, eip712.SessionPrimaryType)
 	if err != nil {
 		if errors.Is(err, eip712.ErrMalformedProof) {
@@ -805,6 +821,25 @@ func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json
 		IssuerTrustObservations: issuerTrustObservations,
 		ProofForm:               ProofFormSessionTyped,
 	}, nil
+}
+
+// sessionPresentationContext is the @context of a session presentation signed as an
+// EthereumEip712Signature2021 proof, exactly.
+var sessionPresentationContext = []string{w3cVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, eip712.SuiteContextURL}
+
+// isSessionPresentationContext reports whether ctx, as encoding/json decodes it, is exactly
+// sessionPresentationContext.
+func isSessionPresentationContext(ctx any) bool {
+	list, ok := ctx.([]any)
+	if !ok || len(list) != len(sessionPresentationContext) {
+		return false
+	}
+	for i, want := range sessionPresentationContext {
+		if got, ok := list[i].(string); !ok || got != want {
+			return false
+		}
+	}
+	return true
 }
 
 // undeclaredPresentation reports whether a presentation's signed `type` is
