@@ -8,7 +8,11 @@ Shared Go primitives for W3C Data Integrity 1.0 signing + verification.
   Callers register vendored JSON-LD contexts; unknown URLs fail-closed
   (SSRF defense on pre-auth verification paths).
 - **Generic W3C contexts** vendored byte-identical: W3C VC v1,
-  EcdsaSecp256k1RecoverySignature2020 v2, and Ed25519Signature2020 v1.
+  EcdsaSecp256k1RecoverySignature2020 v2, Ed25519Signature2020 v1, and
+  the EthereumEip712Signature2021 v1 suite context (pinned to the W3C CCG
+  spec commit named in `document_loader.go`). The last one does not define
+  `challenge` for its proof type, so JSON-LD expansion drops a proof's
+  challenge: nothing reads it through JSON-LD.
 - **Atum credential contexts**: known-to-atum v1 and v2, kyc v1 and
   sender-compliance v1, each under `https://schemas.atum.xyz/credentials/`.
   known-to-atum v2 defines every v1 term as v1 does and adds the

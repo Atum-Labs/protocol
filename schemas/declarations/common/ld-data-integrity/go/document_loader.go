@@ -66,6 +66,20 @@ var kycV1ContextBytes []byte
 //go:embed contexts/sender-compliance-v1.jsonld
 var senderComplianceV1ContextBytes []byte
 
+// The EthereumEip712Signature2021 suite context, byte for byte as the W3C CCG spec repository
+// serves it at commit 35c7c6574ce5f75f469f2c5f212f16121fcad530 (contexts/v1/index.json, sha256
+// c00366a334cbc2bacbdec3f18d51306af6c0f6a24c34bc6b66b2705544077ae0). A session presentation signed
+// in that suite names it in its @context, so the loader resolves it like any other context and
+// never fetches it.
+//
+// It does not define `challenge` inside the proof type's scoped context: JSON-LD expansion of such
+// a proof drops its challenge. The EIP-712 signature involves no JSON-LD processing, so nothing
+// that verifies one may read the challenge through JSON-LD. See
+// TestEip712SuiteContextDropsTheChallenge.
+//
+//go:embed contexts/eip712sig-2021-v1.jsonld
+var eip712Signature2021V1ContextBytes []byte
+
 // w3cVCv1MinimalTwin is the active resolver entry for the W3C VC v1
 // context URL. Mirrors the TS signer's local definition so canonical
 // n-quads are byte-identical across Go + TS. See the
@@ -140,6 +154,8 @@ const (
 	KnownToAtumV2ContextURL       = "https://schemas.atum.xyz/credentials/known-to-atum/v2"
 	KYCV1ContextURL               = "https://schemas.atum.xyz/credentials/kyc/v1"
 	SenderComplianceV1ContextURL  = "https://schemas.atum.xyz/credentials/sender-compliance/v1"
+	// Eip712Signature2021V1CtxURL is the EthereumEip712Signature2021 suite context.
+	Eip712Signature2021V1CtxURL = "https://w3id.org/security/suites/eip712sig-2021/v1"
 )
 
 // genericContexts builds the map of URL → parsed context for the
@@ -159,6 +175,7 @@ func genericContexts() map[string]any {
 		KnownToAtumV2ContextURL:       mustParseJSONContext(knownToAtumV2ContextBytes),
 		KYCV1ContextURL:               mustParseJSONContext(kycV1ContextBytes),
 		SenderComplianceV1ContextURL:  mustParseJSONContext(senderComplianceV1ContextBytes),
+		Eip712Signature2021V1CtxURL:   mustParseJSONContext(eip712Signature2021V1ContextBytes),
 	}
 }
 
