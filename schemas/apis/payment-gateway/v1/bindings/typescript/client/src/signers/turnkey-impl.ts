@@ -84,9 +84,10 @@ export async function turnkeySign(
 
 /**
  * A session signer over the Turnkey wallet's EVM account: it signs the session presentation's typed
- * form as typed data (PAYLOAD_ENCODING_EIP712), so Turnkey's policy engine reads the struct and a
- * policy can allow exactly the AtumSessionPresentation for one holder and one environment. The
- * account is discovered (and checked against `pinnedAddress`, when set) before it is returned.
+ * form, an EthereumEip712Signature2021 proof, as typed data (PAYLOAD_ENCODING_EIP712), so Turnkey's
+ * policy engine reads the presentation itself and a policy can allow exactly that presentation for
+ * one holder and one environment. The account is discovered (and checked against `pinnedAddress`,
+ * when set) before it is returned.
  */
 export async function turnkeySessionSigner(cfg: TurnkeyImplConfig): Promise<{
   address: string;
