@@ -23,8 +23,11 @@ const AUTH = 'did:web:auth.example';
 
 let configs = 0;
 
-/** Dry-runs test-policies against a sender config listing `holders` as its session holders. */
-function dryRun(holders: string[]) {
+/** The session sign-in blocks: the deprecated version 1 form and the EthereumEip712Signature2021 form. */
+type SessionBlock = 'sessionPresentation' | 'sessionPresentationEip712';
+
+/** Dry-runs test-policies against a sender config listing `holders` in its `block` session block. */
+function dryRun(holders: string[], block: SessionBlock = 'sessionPresentation') {
   const config = path.join(SCRATCH, `sender-${++configs}.yaml`);
   // YAML is a superset of JSON, so the script reads this as it reads an authored config.
   fs.writeFileSync(
@@ -32,7 +35,7 @@ function dryRun(holders: string[]) {
     JSON.stringify({
       type: 'sender',
       chains: { Ethereum: { kind: 'evm', chainId: 'eip155:11155111' } },
-      senderExtras: { sessionPresentation: { expectedDomain: AUTH, holders } },
+      senderExtras: { [block]: { expectedDomain: AUTH, holders } },
     }),
   );
   return spawnSync(
@@ -57,6 +60,28 @@ describe('turnkey:test-policies session holders', { timeout: 120_000 }, () => {
       expect(run.stderr).toMatch(/test-policies failed: Error: sessionPresentation\.holders name/);
       expect(run.stdout).not.toContain('policy test');
       expect(run.stdout).not.toContain('Sender session presentation as');
+    }
+  });
+
+  // The same holds for the EthereumEip712Signature2021 block, whose rows have their own check.
+  it('refuses a session holder that is not the signing key in the EthereumEip712Signature2021 block', () => {
+    for (const holders of [[ANOTHER_ACCOUNT], [OWN, ANOTHER_ACCOUNT]]) {
+      const run = dryRun(holders, 'sessionPresentationEip712');
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1);
+      expect(run.stderr).toMatch(/test-policies failed: Error: sessionPresentationEip712\.holders name/);
+      expect(run.stdout).not.toContain('policy test');
+      expect(run.stdout).not.toContain('Sender EIP-712 session presentation as');
+    }
+  });
+
+  it("probes the signing key's own account in the EthereumEip712Signature2021 block", () => {
+    const onBase = `did:pkh:eip155:8453:${SIGNER}`;
+    const run = dryRun([OWN, onBase], 'sessionPresentationEip712');
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    for (const holder of [OWN, onBase]) {
+      expect(run.stdout).toContain(
+        `[ALLOW] Sender EIP-712 session presentation as ${holder} at ${AUTH} (positive control; pin full)`,
+      );
     }
   });
 
