@@ -385,7 +385,8 @@ func ParseTypes(v any) (Types, error) {
 // primaryType, and returns the signed document: a copy of document whose `proof` is proofOptions
 // with `proofValue` and `eip712` added. proofOptions must not hold either of them. signDigest
 // signs the 32-byte digest and returns the 65-byte r || s || v, v as 0 or 1 (it must not add 27);
-// proofValue carries v as 27 or 28.
+// proofValue carries v as 27 or 28. A proof option Verify refuses (a jws, a canonicalizationHash,
+// the older eip712Domain, any member outside the profile) is refused before signDigest is asked.
 func Sign(document, proofOptions map[string]any, d Domain, primaryType string, signDigest func(digest []byte) ([]byte, error)) (map[string]any, error) {
 	if _, ok := proofOptions["proofValue"]; ok {
 		return nil, fmt.Errorf("%w: proof options must not carry proofValue", ErrMalformedProof)
@@ -395,6 +396,12 @@ func Sign(document, proofOptions map[string]any, d Domain, primaryType string, s
 	}
 	if proofOptions["type"] != ProofType {
 		return nil, fmt.Errorf("%w: proof options type is %v, want %s", ErrMalformedProof, proofOptions["type"], ProofType)
+	}
+	// Only the members Verify accepts, so Sign never produces a proof its verifier refuses.
+	for k := range proofOptions {
+		if !proofMembers[k] {
+			return nil, fmt.Errorf("%w: proof option %q is not part of this profile", ErrMalformedProof, k)
+		}
 	}
 	msg, err := Message(document, proofOptions)
 	if err != nil {

@@ -258,8 +258,9 @@ export function eip712Message(document: JsonObject, proofOptions: JsonObject): J
  * Signs `document` with `proofOptions` as an EthereumEip712Signature2021 proof under `domain` and
  * `primaryType`, and returns the signed document: a copy whose `proof` is `proofOptions` with
  * `proofValue` (0x, r || s || v, v 27 or 28) and `eip712` added. `signer` is asked for
- * eth_signTypedData_v4 over the generated types, and its answer must recover its own address.
- * Mirror of the Go lib's eip712.Sign.
+ * eth_signTypedData_v4 over the generated types, and its answer must recover its own address. A proof
+ * option verifyEip712Proof refuses (a jws, a canonicalizationHash, the older eip712Domain, any member
+ * outside the profile) is refused before the signer is asked. Mirror of the Go lib's eip712.Sign.
  */
 export async function signEip712Proof(
   document: JsonObject,
@@ -276,6 +277,12 @@ export async function signEip712Proof(
       "shape",
       `proof options type is ${JSON.stringify(proofOptions.type)}, want ${ETHEREUM_EIP712_SIGNATURE_2021}`
     );
+  }
+  // Only the members verifyEip712Proof accepts, so this never produces a proof its verifier refuses.
+  for (const k of Object.keys(proofOptions)) {
+    if (!PROOF_MEMBERS.has(k)) {
+      throw new Eip712ProofError("shape", `proof option ${JSON.stringify(k)} is not part of this profile`);
+    }
   }
   const message = eip712Message(document, proofOptions);
   const types = generateEip712Types(message, primaryType);

@@ -684,17 +684,39 @@ func TestSign_Refusals(t *testing.T) {
 	vp, opts := inputs(t)
 	key := throwawayKey(t, holderKeyLabel)
 	for name, o := range map[string]map[string]any{
-		"proofValue": {"proofValue": "0x00"},
-		"eip712":     {"eip712": map[string]any{}},
-		"type":       {"type": "EcdsaSecp256k1RecoverySignature2020"},
+		"proofValue":           {"proofValue": "0x00"},
+		"eip712":               {"eip712": map[string]any{}},
+		"type":                 {"type": "EcdsaSecp256k1RecoverySignature2020"},
+		"jws":                  {"jws": "eyJhbGciOiJFUzI1NksifQ..c2ln"},
+		"canonicalizationHash": {"canonicalizationHash": "0x00"},
+		"eip712Domain":         {"eip712Domain": map[string]any{"domain": map[string]any{}}},
+		"an undefined member":  {"nonce": "1"},
 	} {
 		bad := mustClone(t, opts)
 		for k, val := range o {
 			bad[k] = val
 		}
-		if _, err := Sign(vp, bad, SessionDomain, SessionPrimaryType, signWith(key)); !errors.Is(err, ErrMalformedProof) {
-			t.Errorf("proof options with %s: %v, want ErrMalformedProof", name, err)
+		asked := false
+		sign := func(d []byte) ([]byte, error) {
+			asked = true
+			return signWith(key)(d)
 		}
+		if _, err := Sign(vp, bad, SessionDomain, SessionPrimaryType, sign); !errors.Is(err, ErrMalformedProof) || asked {
+			t.Errorf("proof options with %s: %v, signer asked %v; want ErrMalformedProof before the signer is asked", name, err, asked)
+		}
+	}
+	// Every member Verify accepts, and nothing else, signs and verifies.
+	signed, err := Sign(vp, opts, SessionDomain, SessionPrimaryType, signWith(key))
+	if err != nil {
+		t.Fatalf("Sign with the profile's members: %v", err)
+	}
+	for k := range signed["proof"].(map[string]any) {
+		if !proofMembers[k] {
+			t.Errorf("signed proof carries %q, which Verify refuses", k)
+		}
+	}
+	if _, err := Verify(signed, SessionDomain, SessionPrimaryType); err != nil {
+		t.Fatalf("Verify(Sign(...)): %v", err)
 	}
 	for name, answer := range map[string]func([]byte) ([]byte, error){
 		"v already 27": func(d []byte) ([]byte, error) {

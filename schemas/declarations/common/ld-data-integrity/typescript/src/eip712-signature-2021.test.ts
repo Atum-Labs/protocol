@@ -516,18 +516,35 @@ describe("generateEip712Types", () => {
 });
 
 describe("signEip712Proof", () => {
-  it("refuses proof options that already carry signature material or another type", async () => {
+  it("refuses proof options that already carry signature material, another type, or a member the verifier refuses", async () => {
     const { vp, proofOptions } = await inputs();
     const wallet = new Wallet(throwawayKey(HOLDER_KEY_LABEL));
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
     for (const extra of [
       { proofValue: "0x00" },
       { eip712: {} },
       { type: "EcdsaSecp256k1RecoverySignature2020" },
+      { jws: "eyJhbGciOiJFUzI1NksifQ..c2ln" },
+      { canonicalizationHash: "0x00" },
+      { eip712Domain: { domain: {} } },
+      { nonce: "1" },
     ]) {
       await expect(
-        signEip712Proof(vp, { ...proofOptions, ...extra }, DOMAIN, PRIMARY, wallet)
-      ).rejects.toThrow(Eip712ProofError);
+        signEip712Proof(vp, { ...proofOptions, ...extra }, DOMAIN, PRIMARY, recording),
+        JSON.stringify(Object.keys(extra))
+      ).rejects.toThrow(expect.objectContaining({ code: "shape" }));
     }
+    expect(asked).toBe(false);
+    // Every member the verifier accepts, and nothing else, signs and verifies.
+    const signed = await signEip712Proof(vp, proofOptions, DOMAIN, PRIMARY, wallet);
+    expect(verifyEip712Proof(signed, DOMAIN, PRIMARY).signer).toBe(wallet.address);
   });
 
   it("refuses a signer whose answer does not recover its own address", async () => {
