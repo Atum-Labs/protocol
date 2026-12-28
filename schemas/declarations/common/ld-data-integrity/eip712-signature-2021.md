@@ -221,6 +221,11 @@ signing package's `ErrMalformedProof`.
   message.
 - **The holder is the signer.** The recovered signer must be the holder's account; a presentation
   whose signer is anyone else is refused, and no verifier reads chain state to decide it.
+- **One credential shape.** Every element of `verifiableCredential` generates the same struct types
+  (section 4, rule 5), so a typed session presentation carries credentials of one shape: in
+  practice the Known-to-Atum credential alone. A set mixing shapes cannot be typed; the signers
+  refuse it before the key is asked, and a verifier refuses it as `untypable`. The raw form has no
+  such limit.
 - **What it reports.** `Cryptosuite` / `cryptosuite` is `EthereumEip712Signature2021`;
   `ProofForm` / `proofForm` is `session_typed`.
 

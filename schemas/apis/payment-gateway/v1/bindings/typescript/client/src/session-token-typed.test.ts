@@ -128,6 +128,29 @@ describe('signSessionPresentation, typed form', () => {
     expect(message.proof).not.toHaveProperty('eip712');
   });
 
+  // An EIP-712 array holds one struct type, so a typed-data signer signs credentials of one shape: a
+  // set mixing shapes is refused, with a stable code, before the signer is asked.
+  it('refuses credentials of two shapes before the typed-data signer is asked', async () => {
+    let asked = false;
+    const other = credential(EOA);
+    (other.credentialSubject as Record<string, unknown>).verificationLevel = 'basic';
+    await expect(
+      signSessionPresentation({
+        credentials: [credential(EOA), other],
+        signer: {
+          getAddress: () => wallet.address,
+          signTypedData: (domain, types, message) => {
+            asked = true;
+            return wallet.signTypedData(domain, types, message);
+          },
+        },
+        nonce: NONCE,
+        created: CREATED,
+      }),
+    ).rejects.toThrow(expect.objectContaining({ code: 'untypable' }));
+    expect(asked).toBe(false);
+  });
+
   it('keeps the raw form for a digest signer, as before', async () => {
     const presentation = await signSessionPresentation({
       credentials: [credential(EOA)],

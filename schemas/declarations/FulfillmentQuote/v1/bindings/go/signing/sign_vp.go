@@ -171,7 +171,10 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 //
 // The signer must be the holder's key: VerifyVP binds the recovered signer to the holder, and
 // opts.VerificationMethod must be opts.Holder followed by #blockchainAccountId. A session
-// presentation declares no type, so opts.DeclarationType must be empty. opts.ExtraEnvelopeContexts
+// presentation declares no type, so opts.DeclarationType must be empty. Every credential in vcs must
+// have the same shape, since an EIP-712 array holds one struct type: a set mixing shapes is refused
+// before signer is asked (eip712.ErrUntypable). In practice the presentation carries the Known to
+// Atum credential alone. opts.ExtraEnvelopeContexts
 // is not read: no JSON-LD processing is involved in this signature.
 func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
 	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")

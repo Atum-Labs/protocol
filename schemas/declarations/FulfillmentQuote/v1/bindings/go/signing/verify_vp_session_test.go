@@ -453,6 +453,36 @@ func TestSignSessionPresentationTyped_RefusesAnotherEnvelopeContext(t *testing.T
 	}
 }
 
+// Every credential in a typed session presentation has the same shape, since an EIP-712 array holds
+// one struct type: a set mixing shapes is refused as untypable before the key is asked, and a
+// presentation carrying one is refused by the verifier for the same reason.
+func TestSessionTyped_CredentialsOfOneShape(t *testing.T) {
+	holder := sessionEOA(t)
+	vcs := typedPRECredentials(t, holder)
+	var other map[string]any
+	if err := json.Unmarshal(vcs[0], &other); err != nil {
+		t.Fatal(err)
+	}
+	other["credentialSubject"].(map[string]any)["verificationLevel"] = "basic"
+	otherRaw, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed := append(append([]json.RawMessage{}, vcs...), otherRaw)
+	signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+	_, err = SignSessionPresentationTypedWithCreatedString(mixed, signer, sessionSignOptions(holder), sessionCreated)
+	if !errors.Is(err, eip712.ErrUntypable) || signer.asked {
+		t.Fatalf("credentials of two shapes: err %v, key asked %v; want eip712.ErrUntypable before the key is asked", err, signer.asked)
+	}
+	signed := signTypedSession(t, holder, sessionSignOptions(holder))
+	carried := editSession(t, signed, func(vp, _ map[string]any) {
+		vp["verifiableCredential"] = append(vp["verifiableCredential"].([]any), other)
+	})
+	if _, err := VerifyVP(carried, sessionVerifyOptions(t, holder)); !errors.Is(err, eip712.ErrUntypable) {
+		t.Fatalf("presentation carrying credentials of two shapes: %v, want eip712.ErrUntypable", err)
+	}
+}
+
 // Verify refuses the new type on a quote: it is a presentation proof only.
 func TestSessionTyped_NotAQuoteProof(t *testing.T) {
 	holder := sessionEOA(t)

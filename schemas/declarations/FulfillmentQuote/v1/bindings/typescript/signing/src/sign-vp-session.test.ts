@@ -388,6 +388,27 @@ describe("session presentation, typed form", () => {
     ).resolves.toBeDefined();
   });
 
+  // Every credential in a typed session presentation has the same shape, since an EIP-712 array holds
+  // one struct type: a set mixing shapes is refused as untypable before the key is asked. Mirror of
+  // TestSessionTyped_CredentialsOfOneShape.
+  it("refuses credentials of two shapes before the key is asked", async () => {
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
+    const [kta] = credentials(EOA_HOLDER);
+    const other = JSON.parse(JSON.stringify(kta)) as Json;
+    (other.credentialSubject as Json).verificationLevel = "basic";
+    await expect(
+      signSessionPresentationWithTypedDataSigner([kta, other as unknown as VerifiableCredential], recording, signOptions(EOA_HOLDER))
+    ).rejects.toThrow(expect.objectContaining({ code: "untypable" }));
+    expect(asked).toBe(false);
+  });
+
   it("refuses to sign a declared envelope", async () => {
     await expect(
       signSessionPresentationWithTypedDataSigner(credentials(EOA_HOLDER), wallet, {

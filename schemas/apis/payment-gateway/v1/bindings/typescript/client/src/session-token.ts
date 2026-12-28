@@ -49,7 +49,8 @@ export type SessionSigner = DeclarationSigner | Ed25519EnvelopeSigner;
  * domain at version 2), so a policy can read and pin its `holder` and its proof's `domain` (the
  * environment), `proofPurpose` and `type`, and the key can be allowed to sign in for one holder in
  * one environment and nothing else. The types it is asked to sign are generated from the
- * presentation; sign them as given.
+ * presentation; sign them as given. Every credential in the presentation must have the same shape
+ * (see `SignSessionPresentationOptions.credentials`).
  */
 export interface SessionTypedDataSigner {
   /** The 0x address of the key that signs. */
@@ -110,7 +111,11 @@ export interface SignSessionPresentationOptions {
   /**
    * The holder's credentials. At least one must be the Known to Atum credential issued to the
    * holder during onboarding, and every credential must be issued to the same holder: the
-   * holder's `did:pkh` is read from their `credentialSubject.id`.
+   * holder's `did:pkh` is read from their `credentialSubject.id`. With a
+   * {@link SessionTypedDataSigner}, every credential must also have the same shape, since an
+   * EIP-712 array holds one struct type: present the Known to Atum credential alone. A set mixing
+   * shapes is refused before the signer is asked (an `Eip712ProofError` with code `untypable`). A
+   * digest signer has no such limit.
    */
   credentials: readonly unknown[];
   /**

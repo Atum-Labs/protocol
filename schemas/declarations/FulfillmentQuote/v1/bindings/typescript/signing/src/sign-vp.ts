@@ -259,7 +259,10 @@ export async function signVPWithTypedDataSigner(
  *
  * The signer must be the holder's key: verifyVP binds the recovered signer to the holder, and
  * `options.verificationMethod` must be `options.holder` followed by `#blockchainAccountId`. Its answer
- * must recover its own address. A session presentation declares no type, so
+ * must recover its own address. Every credential must have the same shape, since an EIP-712 array
+ * holds one struct type: a set mixing shapes is refused before the signer is asked
+ * (`Eip712ProofError`, code `untypable`). In practice the presentation carries the Known to Atum
+ * credential alone. A session presentation declares no type, so
  * `options.declarationType` must be unset, and `options.extraEnvelopeContexts` is not read: no
  * JSON-LD processing is involved in this signature. Mirrors the Go half's
  * SignSessionPresentationTyped, byte for byte.
