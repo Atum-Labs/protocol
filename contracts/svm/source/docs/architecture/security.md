@@ -2,14 +2,30 @@
 
 ## Protocol Roles
 
-| Program           | Role                   | Holder        | Capabilities                                      |
-| ----------------- | ---------------------- | ------------- | ------------------------------------------------- |
-| Escrow            | default_admin          | Multisig      | Rotate role keys, admin transfer, pause, unpause  |
-| Escrow            | token_config_authority | Multisig      | Mint allowlist, fee config                        |
-| Escrow            | treasurer              | Utila account | Fee recipient (no signing needed)                 |
-| Escrow            | pauser                 | Hypernative   | Pause escrow operations, cannot unpause           |
-| Fulfillment Proxy | default_admin          | Multisig      | Rotate pauser key, admin transfer, pause, unpause |
-| Fulfillment Proxy | pauser                 | Hypernative   | Pause fulfillment operations, cannot unpause      |
+What each role can do in the current source:
+
+| Program           | Role                   | Capabilities                                      |
+| ----------------- | ---------------------- | ------------------------------------------------- |
+| Escrow            | default_admin          | Rotate role keys, admin transfer, pause, unpause  |
+| Escrow            | token_config_authority | Mint allowlist, fee config                        |
+| Escrow            | treasurer              | Fee recipient (no signing needed)                 |
+| Escrow            | pauser                 | Pause escrow operations, cannot unpause           |
+| Fulfillment Proxy | default_admin          | Rotate pauser key, admin transfer, pause, unpause |
+| Fulfillment Proxy | pauser                 | Pause fulfillment operations, cannot unpause      |
+
+Who holds them on mainnet:
+
+| Deployment             | Roles                                   | Upgrade authority | Admin transfer delay |
+| ---------------------- | --------------------------------------- | ----------------- | -------------------- |
+| Escrow v4 and proxy v4 | Every role on one deployer key          | The same key      | 0                    |
+| Escrow v5 (target)     | Every role on the Squads multisig vault | The same vault    | 86400 (one day)      |
+
+The v4 row was read on chain on 2026-12-24 (slot 485502890). The key is
+`FVt14Ru5WvzRgy64qDBxCSPf815wUnrSsR4p58eaitBW`. The v5 row is where the deployment ends: the deployer
+holds the roles during setup and hands them to the vault as the last step (see the v5 checklist in
+`contracts/svm/deploy/README.md`). `default_admin` moves only once the vault can sign admin operations,
+and the vault keeps the upgrade authority, so upgrades need a vault proposal. Revoking it is
+irreversible and is a separate decision, not part of the deployment.
 
 Role keys stored in each program's `ProtocolConfig` PDA. Equality checks for O(1) verification.
 
@@ -61,6 +77,11 @@ The current admin can drop a pending nomination with `cancel_default_admin_trans
 delay drops it too, so a nomination made under a shorter delay cannot be accepted later. The deploy
 script sets a one day delay on both programs, `initialize_protocol` stores whatever it is given.
 
+The delay does not protect against someone who holds the admin key. `set_default_admin_delay_seconds`
+takes effect at once, so that holder can set the delay to 0, nominate a new admin and have it accept,
+all in one transaction. The delay guards against a mistaken nomination, which can be cancelled before
+it is accepted. On v5 the protection against a stolen key is the multisig, once it holds the role.
+
 ## Token Security
 
 | Check                      | Description                                                                                                                                        |
@@ -94,11 +115,18 @@ The depositor owns `depositor_ata` and can change its state after the destinatio
 
 | State                                                                        | Effect                                                                                                                                                              |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RequiredMemoTransfers`                                                      | Handled: the escrow sends a memo immediately before each credit to the depositor                                                                                    |
+| `RequiredMemoTransfers`                                                      | Handled for the depositor only: the escrow sends a memo immediately before each credit to the depositor. See "Accounts that require a memo" for every other account                                                                                    |
 | Confidential transfers with non-confidential credits disabled, or frozen     | `release` sends the surplus to the treasury instead, so the payout still lands. `refund` reverts until the depositor re-enables credits, since the funds are theirs |
 | Owner reassigned (classic SPL only, Token-2022 ATAs have an immutable owner) | Handled: `depositor_ata` is checked by address, not by token owner                                                                                                  |
 
 An extension list the program cannot read counts as refusing plain credits, so an unknown account extension sends the surplus to the treasury rather than risking a reverted release.
+
+### Accounts that require a memo
+
+Memos precede only depositor credits. There is none before the payout to the recipient, the fee or
+surplus sent to the treasury, or any payment by the fulfillment proxy. `release` reverts if the
+recipient's token account has `RequiredMemoTransfers` on, or if the treasury's does and a fee or surplus
+goes to it. The proxy cannot pay a recipient whose token account requires a memo.
 
 ### Issuer authorities
 
@@ -245,7 +273,7 @@ cannot close the record and leave the approval.
 | Fund lockup             | Settlement allowed after delegate expiry        |
 | Instruction confusion   | Cross-instruction Ed25519 references rejected   |
 | Protocol compromise     | Pause mechanism blocks operations               |
-| Admin key compromise    | Two-step transfer with delay                    |
+| Admin key compromise    | Role held by a multisig (v5 target). The delay does not stop a key holder |
 | Unsupported tokens      | Mint allowlist + nonzero transfer fee rejection |
 | Role abuse              | Separated roles with minimal capabilities       |
 

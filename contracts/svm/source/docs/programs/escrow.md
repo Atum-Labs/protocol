@@ -22,7 +22,7 @@ Creates the global `ProtocolConfig` PDA. Only callable by program upgrade author
 | Account           | Type    | Mut | Description                               |
 | ----------------- | ------- | --- | ----------------------------------------- |
 | `protocol_config` | PDA     | Yes | Created config account                    |
-| `authority`       | Signer  | Yes | Program upgrade authority (pays for rent) |
+| `authority`       | Signer  | Yes | Program upgrade authority. Pays the rent, so it must be a System account that holds SOL |
 | `program_data`    | Account |     | Program data account                      |
 | `escrow_program`  | Program |     | Escrow program (executable validation)    |
 | `system_program`  | Program |     | System program                            |
@@ -130,7 +130,7 @@ Adds a mint to the allowlist with zero fees and pins its permanent delegate. A d
 | `protocol_config`        | PDA     |     | Protocol config                                             |
 | `mint_fee_config`        | PDA     | Yes | Created fee config account                                  |
 | `mint_account`           | Mint    |     | Token mint to allow                                         |
-| `token_config_authority` | Signer  | Yes | Must match `protocol_config.token_config_authority` (payer) |
+| `token_config_authority` | Signer  | Yes | Must match `protocol_config.token_config_authority`. Pays the rent, so it must be a System account that holds SOL. A multisig vault needs SOL before this call |
 | `token_program`          | Program |     | SPL Token program                                           |
 | `system_program`         | Program |     | System program                                              |
 
@@ -189,6 +189,9 @@ Resets fee parameters to zero. Mint stays allowlisted.
 Creates an `EscrowDelegate` account and approves SPL token delegation to the delegate PDA. Applies the
 mint checks `deposit` applies, so it fails on a mint that no deposit could use.
 
+A token account holds one approval. `create_delegate` sets it without reading the current one, so it
+replaces an approval the owner gave any other program for that account.
+
 | Parameter            | Type     | Description                                      |
 | -------------------- | -------- | ------------------------------------------------ |
 | `delegate_signer`    | `Pubkey` | Off-chain keypair that will sign deposits        |
@@ -225,6 +228,12 @@ Allows the delegate signer to immediately disable the lane by setting `remaining
 Allows the authority to close the delegate account and refund its rent to `payer`. Once it is closed,
 no deposit can use the delegate.
 
+A signed deposit cannot be cancelled on its own. While the delegate is closed its signatures are
+refused, but creating a delegate again with the same signer makes them valid again if they are unused,
+not expired and within the new delegate's limits. A signature expires at its deadline, at most 128
+seconds after its `issued_at`. To end outstanding signatures for good, create the new delegate with
+another signer, or wait until 128 seconds after the last `issued_at`.
+
 It also clears the token approval when the token account is open, not frozen, still owned by the
 authority and approved to this delegate. Otherwise the approval stays as it is, including one the
 owner gave another program. An approval left to this delegate has no effect without the delegate
@@ -241,7 +250,7 @@ so either one closes the delegate account, and only the one that owned the mint 
 | `authority`       | Signer  |     | Must match delegate authority                                          |
 | `allowed_mint`    | Mint    |     | The delegate's mint, may be closed                                     |
 | `authority_ata`   | ATA     | Yes | Authority's token account address, may be frozen, closed or reassigned |
-| `payer`           | Signer  | Yes | Receives rent refund                                                   |
+| `payer`           | Signer  | Yes | Receives the rent, even when another account paid it                   |
 | `token_program`   | Program |     | The token program that owns the mint                                   |
 
 ## Escrow Instructions
@@ -413,7 +422,10 @@ Requires `protocol_config` (blocked when paused). Settlement is exact to `deposi
   memo so a depositor ATA that requires incoming memos still accepts it
 - if the depositor ATA cannot take a plain credit (frozen, or confidential transfers with
   non-confidential credits disabled), the surplus goes to the treasury instead and the program logs
-  it, so the payout never depends on the depositor's account
+  it, so the payout does not depend on those states of the depositor's account
+- that check covers only a frozen account, refused confidential credits and an extension list the
+  program cannot read. An active transfer hook can still refuse the surplus transfer, and the whole
+  release then reverts
 
 `depositor_ata` is checked by address against the depositor's canonical ATA for the mint and token
 program, not by its token owner. A classic SPL account's owner can be reassigned by the depositor,
@@ -446,12 +458,15 @@ returns a surplus can need more than the default 200,000.
 | `treasurer`                | UncheckedAccount |     | Treasury address                 |
 | `treasury_ata`             | ATA              | Yes | Treasury token account for fee   |
 | `mint`                     | Mint             |     | Token mint                       |
-| `payer`                    | Signer           | Yes | Receives rent refund             |
+| `payer`                    | Signer           | Yes | Receives the rent, see below     |
 | `token_program`            | Program          |     | SPL Token program                |
 | `associated_token_program` | Program          |     | Associated Token program         |
 | `system_program`           | Program          |     | System program                   |
 | `instructions`             | Sysvar           |     | For Ed25519 verification         |
 | `memo_program`             | Program          |     | SPL Memo before depositor credit |
+
+The rent of the deposit and its escrow token account goes to the `payer` of this transaction, even
+when another account paid it at `deposit`.
 
 **Payload:** `deposit_hash, quote_hash, recipient, amount`, with the `recipient` and `amount` stored on the deposit.
 
@@ -463,7 +478,8 @@ deducted), so extra donated tokens are drained back to the depositor instead of 
 A memo precedes the transfer, and `depositor_ata` is checked by address as in `release`. A missing
 account is created at the payer's cost only when the escrow holds a balance to return. A depositor
 ATA that refuses plain credits makes the refund revert until the depositor re-enables them, since
-the funds are the depositor's.
+the funds are the depositor's. An active transfer hook can also refuse the credit, and the refund then
+reverts.
 
 | Account                    | Type             | Mut | Description                   |
 | -------------------------- | ---------------- | --- | ----------------------------- |
@@ -473,12 +489,14 @@ the funds are the depositor's.
 | `depositor`                | UncheckedAccount |     | Depositor address             |
 | `depositor_ata`            | UncheckedAccount | Yes | Checked by address            |
 | `mint`                     | Mint             |     | Token mint                    |
-| `payer`                    | Signer           | Yes | Receives rent refund          |
+| `payer`                    | Signer           | Yes | Receives the rent, see below  |
 | `token_program`            | Program          |     | SPL Token program             |
 | `associated_token_program` | Program          |     | Associated Token program      |
 | `system_program`           | Program          |     | System program                |
 | `instructions`             | Sysvar           |     | For Ed25519 verification      |
 | `memo_program`             | Program          |     | SPL Memo before the credit    |
+
+The rent goes to the `payer` of this transaction, as in `release`.
 
 **Payload:** `deposit_hash, quote_hash`
 

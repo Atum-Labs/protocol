@@ -241,7 +241,9 @@ Checked in this order; the first failure is the result.
    envelope (v1, or v0 with a zero application domain), chosen per escrow. Both use the program's
    strict check (a
    canonical `S`, and neither the key nor `R` a point of small order); a `delegate_signer`, when
-   present, must equal it, and a separately approved delegate signer is not supported. On EVM and
+   present, must equal it. The escrow program itself accepts a delegate signer other than the depositor,
+   by design, but this check does not support one: a `delegate_signer` that differs from
+   `source.account` is refused as `signer_mismatch`. On EVM and
    Tron, Permit2 checks the signature on chain, for key accounts and for contract accounts
    (ERC-1271, such as a Safe) whose signature comes from an owner key; `RecoverAndVerify` also
    checks it off chain, for key accounts only. On Stellar the payer's delegate signer signs the escrow's deposit digest with

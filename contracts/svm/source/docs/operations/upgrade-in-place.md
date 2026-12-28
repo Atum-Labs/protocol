@@ -21,8 +21,10 @@ Review the following before choosing an in-place upgrade:
 - Identify every client using either program, including clients sharing a program across
   environments. Confirm capabilities, not only version labels or configuration values.
 - A client for the per-settler strict-fulfillment layout must derive
-  `[b"strict_fulfilled", quote_hash, settler]` and supply the additional read-only
-  `legacy_strict_fulfillment` account at `[b"strict_fulfilled", quote_hash]`. A marker-mode
+  `[b"strict_fulfilled", quote_hash, settler]` under the proxy itself. `strict_fulfill_v2` also takes
+  two read-only accounts: `legacy_strict_fulfillment` at `[b"strict_fulfilled", quote_hash]` and
+  `predecessor_strict_fulfillment` at `[b"strict_fulfilled", quote_hash, settler]`. Both derive under
+  the program in `protocol_config.predecessor_proxy`, not under the proxy being called. A marker-mode
   setting cannot add these capabilities to a client that lacks them.
 - Confirm release/refund clients supply the accounts required by the target IDL, including
   `memo_program` where required.

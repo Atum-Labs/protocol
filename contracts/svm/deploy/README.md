@@ -261,10 +261,10 @@ export MINT=<SPL mint to allowlist>       # per cluster; see "Which mint" below
 > 1. `initialize_protocol` with the **hot deployer** holding all four roles
 > 2. every step that needs a signature: token config, settler allowlist, ALT
 > 3. read the state back and verify it
-> 4. **only then** rotate the roles to the Squads vault, via `escrow-rotate-all-roles` and the `fp-*`
->    scripts, as the last action of the deploy. On mainnet, `default_admin` must stay on a key that
->    can sign until CORE-2121 (Squads signing path for mainnet admin operations) ships: only it can
->    unpause, so before that a pause would have no way back. Both `*-rotate-all-roles` scripts always
+> 4. **only then** hand the roles to the Squads vault, as the last action of the deploy (for the v5
+>    escrow, see step 12 of the checklist above). The rotate scripts need the new admin's keypair, so
+>    they cannot target a vault. On mainnet, `default_admin` must stay on a key that can sign until
+>    CORE-2121 (Squads signing path for mainnet admin operations) ships: only it can unpause, so before that a pause would have no way back. Both `*-rotate-all-roles` scripts always
 >    move `default_admin`, so on mainnet they wait for CORE-2121 too
 > 5. and separately, transfer the programs' **upgrade** authority (below) — a different thing from
 >    the roles
@@ -361,13 +361,20 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
     `key-management/providers/turnkey/typescript/scripts/svm/create-delegate.ts <v5 escrow id> <mint> <capacity>`
     for a wallet only after the gateway lists v5 (step 10) and the wallet has no open v4 payment
     for that mint. From then on it names the v5 escrow on every payment for that mint.
-12. **Upgrade authority.** The deploy keeps v5's upgrade authority on the deployer. Move it to the
-    cluster's Squads vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>`).
-    On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e, it
-    is the one chance), run `SOLANA_ESCROW_PROGRAM_ID=<v5 escrow id> CLUSTER=mainnet-beta ./pre-finalize.sh`
-    (it defaults to the v4 ids), and revoke through a vault proposal, since the vault holds the
-    authority. Devnet keeps its authority: it is where upgrades are tested, and `pre-finalize.sh`
-    refuses it. v4 stays frozen
+12. **Roles and upgrade authority, last.** The deploy leaves both on the deployer. Move every escrow
+    role to the cluster's Squads vault: `token_config_authority`, `treasurer`, `pauser` and, last,
+    `default_admin`. The deployer sends the `set_*` calls and the nomination. The vault accepts the
+    nomination through a proposal, from one day after it is made and within the 7 days after that.
+    `escrow-rotate-all-roles.ts` cannot do this, because it needs the new admin's keypair. On mainnet,
+    move `default_admin` only once the vault can sign admin operations (see "Do not hand the roles to
+    Squads at init" above), because only that role can unpause. Keep SOL in the vault: as
+    `token_config_authority` it pays the rent of every later `allow_mint`. Confirm the new holders with `read-state.ts`. Then move the upgrade authority to
+    the same vault (`solana program set-upgrade-authority <v5 escrow id> --new-upgrade-authority <vault>
+    --skip-new-upgrade-authority-signer-check`, since a vault cannot sign there). Check the vault address
+    twice: with that flag nothing proves that anyone controls it.
+    On mainnet, once the audit fixes for v5 are deployed, register the verified build (Step 6e). The
+    vault keeps the upgrade authority, so v5 stays upgradeable through a vault proposal. Revoking it is
+    not part of this checklist: it is irreversible and needs its own decision (Step 6e). v4 stays frozen
     by convention: `upgrade-verified.sh` refuses to apply to the v4 programs without
     `ALLOW_V4_UPGRADE=1`.
 
@@ -1631,15 +1638,18 @@ different hosts. There is no version to pin that makes them agree.
 
 ### ⚠️ If you revoke the upgrade authority, you get exactly ONE chance
 
-Revoking is the right end state — a program nobody can rewrite is the point. But revocation and
-verification interact, and the order is unforgiving:
+The v5 checklist does not revoke: on mainnet the Squads vault keeps the upgrade authority. Revoking is
+a separate, irreversible decision. If it is ever made, revocation and verification interact, and the
+order is unforgiving:
 
 > **A frozen program can never be re-deployed. If it was not built in the container, it can never be
 > verified. Not "later", not "when someone gets to it" — never.**
 
 So when the intent is to freeze (`REVOKE_UPGRADE_AUTHORITY=true`, or freezing later), the **initial
 deploy must use the container-built artifact**. Build with `solana-verify build`, deploy *that*
-artifact, register the verified build, confirm `is_verified`, and only then revoke.
+artifact, register the verified build, confirm `is_verified`, run `pre-finalize.sh` with
+`CLUSTER=mainnet-beta` and `SOLANA_ESCROW_PROGRAM_ID` set to the escrow (it defaults to the v4 ids), and
+only then revoke, through a vault proposal when the vault holds the authority.
 
 Deploying natively and planning to "fix verification afterwards" works only while the authority is
 still held. That is the position the v4 programs are in today: they are reproducible byte-for-byte
