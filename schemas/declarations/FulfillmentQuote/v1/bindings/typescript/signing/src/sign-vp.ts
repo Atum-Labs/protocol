@@ -39,6 +39,7 @@
 
 import { SigningKey, getBytes } from "ethers";
 import {
+  checkCanonicalizable,
   EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
   ETHEREUM_EIP712_SIGNATURE_2021,
   PAYMENT_REQUEST_ENVELOPE_TYPE,
@@ -262,7 +263,9 @@ export async function signVPWithTypedDataSigner(
  * must recover its own address. Every credential must have the same shape, since an EIP-712 array
  * holds one struct type: a set mixing shapes is refused before the signer is asked
  * (`Eip712ProofError`, code `untypable`). In practice the presentation carries the Known to Atum
- * credential alone. A session presentation declares no type, so
+ * credential alone. A presentation the canonicalization admission check refuses (an `@id` or other
+ * JSON-LD keyword as a member, a blank-node label, nesting past the depth budget) is refused too,
+ * before the signer is asked (`AdmissionError`), since verifyVP refuses it. A session presentation declares no type, so
  * `options.declarationType` must be unset, and `options.extraEnvelopeContexts` is not read: no
  * JSON-LD processing is involved in this signature. Mirrors the Go half's
  * SignSessionPresentationTyped, byte for byte.
@@ -309,6 +312,9 @@ export async function signSessionPresentationWithTypedDataSigner(
     holder: options.holder,
     verifiableCredential: credentials,
   };
+  // verifyVP runs the canonicalization admission check on the presentation without its proof, which
+  // is exactly body: refuse here what it would refuse, before the signer is asked.
+  checkCanonicalizable(body);
   const signed = await signEip712Proof(
     body as unknown as Record<string, unknown>,
     {

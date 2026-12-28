@@ -402,6 +402,35 @@ describe("session presentation, typed form", () => {
     }
   });
 
+  // The signer runs the admission check verifyVP runs: a credential the check refuses, though the
+  // EIP-712 type generation types it, is refused before the key is asked. Mirror of
+  // TestSignSessionPresentationTyped_RunsTheAdmissionCheck.
+  it("runs the admission check before the key is asked", async () => {
+    let asked = false;
+    const recording = {
+      getAddress: () => wallet.address,
+      signTypedData: (...args: Parameters<Wallet["signTypedData"]>) => {
+        asked = true;
+        return wallet.signTypedData(...args);
+      },
+    };
+    for (const [name, change] of [
+      ["an @id member", (subject: Json) => (subject["@id"] = "urn:uuid:1")],
+      ["a blank-node label", (subject: Json) => (subject.role = "_:b0")],
+    ] as const) {
+      const [vc] = credentials(EOA_HOLDER);
+      const edited = JSON.parse(JSON.stringify(vc)) as Json;
+      change(edited.credentialSubject as Json);
+      const err = await signSessionPresentationWithTypedDataSigner(
+        [edited as unknown as VerifiableCredential],
+        recording,
+        signOptions(EOA_HOLDER)
+      ).catch((e: unknown) => e);
+      expect(err, name).toBeInstanceOf(AdmissionError);
+    }
+    expect(asked).toBe(false);
+  });
+
   // A session presentation's @context is fixed, so the signer refuses another envelope context before
   // it asks the key, and takes FulfillmentQuoteEnvelope's when it is named.
   it("refuses to sign with another envelope context", async () => {

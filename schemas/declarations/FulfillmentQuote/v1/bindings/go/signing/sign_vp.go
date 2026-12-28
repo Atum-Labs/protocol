@@ -174,7 +174,9 @@ func SignVPTypedWithSignerAndCreatedString(vcs []json.RawMessage, signer lddatai
 // presentation declares no type, so opts.DeclarationType must be empty. Every credential in vcs must
 // have the same shape, since an EIP-712 array holds one struct type: a set mixing shapes is refused
 // before signer is asked (eip712.ErrUntypable). In practice the presentation carries the Known to
-// Atum credential alone. opts.ExtraEnvelopeContexts
+// Atum credential alone. A presentation the canonicalization admission check refuses (an @id or other
+// JSON-LD keyword as a member, a blank-node label, nesting past the depth budget) is refused too,
+// before signer is asked (lddataintegrity.ErrNotCanonicalizable), since VerifyVP refuses it. opts.ExtraEnvelopeContexts
 // is not read: no JSON-LD processing is involved in this signature.
 func SignSessionPresentationTyped(vcs []json.RawMessage, signer lddataintegrity.Secp256k1Signer, opts SignVPOptions) ([]byte, error) {
 	createdStr := opts.Created.UTC().Format("2006-01-02T15:04:05.000Z07:00")
@@ -205,6 +207,11 @@ func SignSessionPresentationTypedWithCreatedString(vcs []json.RawMessage, signer
 	body, err := sessionPresentationBody(vcs, opts.Holder, []any{w3cVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, eip712.SuiteContextURL})
 	if err != nil {
 		return nil, err
+	}
+	// VerifyVP runs the canonicalization admission check on the presentation without its proof, which
+	// is exactly body: refuse here what it would refuse, before the key is asked.
+	if err := lddataintegrity.CheckCanonicalizable(body); err != nil {
+		return nil, fmt.Errorf("SignVP: %w", err)
 	}
 	signed, err := eip712.Sign(body, map[string]any{
 		"type":               ProofTypeEthereumEip712Signature2021,

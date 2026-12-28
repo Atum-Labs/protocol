@@ -479,6 +479,31 @@ func TestSessionTyped_CredentialContextsMustResolve(t *testing.T) {
 	}
 }
 
+// The signers run the admission check VerifyVP runs: a credential the check refuses, though the
+// EIP-712 type generation types it, is refused before the key is asked.
+func TestSignSessionPresentationTyped_RunsTheAdmissionCheck(t *testing.T) {
+	holder := sessionEOA(t)
+	for name, change := range map[string]func(subject map[string]any){
+		"an @id member":      func(subject map[string]any) { subject["@id"] = "urn:uuid:1" },
+		"a blank-node label": func(subject map[string]any) { subject["role"] = "_:b0" },
+	} {
+		var vc map[string]any
+		if err := json.Unmarshal(typedPRECredentials(t, holder)[0], &vc); err != nil {
+			t.Fatal(err)
+		}
+		change(vc["credentialSubject"].(map[string]any))
+		raw, err := json.Marshal(vc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer := &recordingSigner{Secp256k1Signer: sessionSigner(t)}
+		_, err = SignSessionPresentationTypedWithCreatedString([]json.RawMessage{raw}, signer, sessionSignOptions(holder), sessionCreated)
+		if !errors.Is(err, lddataintegrity.ErrNotCanonicalizable) || signer.asked {
+			t.Errorf("credential with %s: err %v, key asked %v; want lddataintegrity.ErrNotCanonicalizable before the key is asked", name, err, signer.asked)
+		}
+	}
+}
+
 // A session presentation's @context is fixed, so the signer refuses another envelope context before
 // it asks the key, and takes FulfillmentQuoteEnvelope's when it is named.
 func TestSignSessionPresentationTyped_RefusesAnotherEnvelopeContext(t *testing.T) {

@@ -235,7 +235,9 @@ signing package's `ErrMalformedProof`.
 
 The signers (`SignSessionPresentationTyped`, `signSessionPresentationWithTypedDataSigner`) produce
 byte-identical output for the same inputs: Go's `encoding/json` and the TypeScript fixture writer
-both sort object members, and both sign with RFC 6979 nonces.
+both sort object members, and both sign with RFC 6979 nonces. Before they ask the key, they refuse
+what a verifier refuses from the presentation alone: another `@context`, another
+`verificationMethod`, credentials of two shapes, and a presentation the admission check refuses.
 
 ## 8. Interoperability notes
 
