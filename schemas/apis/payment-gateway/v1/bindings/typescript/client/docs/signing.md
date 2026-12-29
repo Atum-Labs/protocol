@@ -358,6 +358,78 @@ Three things the verifier enforces, so they are not optional:
 Sign the inner document with the **same key**: the gateway asserts the document's signer is
 the envelope's holder, and rejects the pair otherwise.
 
+### Having the gateway prepare the proofs
+
+You do not need this to pay: `signDeclaration` and `buildEnvelopeForAccount` build the same proofs on
+your side, with no call. A gateway can also prepare them (`POST /v1/payments/prepare/presentation`),
+for an EVM source and a holder whose key signs raw 32-byte digests. That is meant for callers that do
+not use this library. With it, call the gateway for two things only: to have a malformed credential,
+one of a type the gateway requires that is not valid now, or a passed deadline refused before you
+sign, and to date the proofs by the gateway's clock instead of yours. Then build both proofs here:
+
+```ts
+import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
+import {
+  buildEnvelopeForAccount,
+  computeRequestHash,
+  signDeclaration,
+  signerFromEthersWallet,
+} from '@atumlabs/payment-gateway-client/signing';
+
+const client = new PaymentGatewayClient({ BASE: gateway });
+
+// `authorized` is the request with its transfer signed, as `signPaymentRequest` returns it.
+const holderVCs = [knownToAtumCredential];
+const prepared = await client.payments.preparePresentation({
+  requestBody: { payment_request: authorized, verifiable_credentials: holderVCs },
+});
+const { created } = prepared.vp_signing;
+
+const signer = signerFromEthersWallet(wallet);
+const signed = await signDeclaration(authorized, signer, { chainId: 1, created });
+const presentation = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+  holderVCs,
+  signer,
+  challenge: await computeRequestHash(authorized),
+  // 'did:web:testnet.atum.network' on Testnet.
+  domain: 'did:web:atum.network',
+  created,
+});
+
+await client.payments.submitPayment({ requestBody: { ...signed, presentation } });
+```
+
+- **Sign the transfer first.** The request's proof covers `sender_auth`, so a request whose
+  `sender_auth` is unsigned is refused with `MISSING_SENDER_AUTH`.
+- **Do not sign the gateway's `signing_input` values.** A digest alone does not say what it
+  authorizes, and one from elsewhere could be a transfer. The code above signs only digests computed
+  here, from your request and your credentials. It takes nothing but `created` from the answer, which
+  should be a few seconds in the past.
+- **The holder is the payer unless you name another.** When the source account is a smart contract
+  account, pass the account whose key signs as `holder_account`, and build the envelope for it.
+  Without it the call is refused with `SOURCE_ACCOUNT_NOT_SIGNER`. For an account with no code, that
+  code means its `sender_auth` signature is wrong, so sign the transfer again. An account with an
+  EIP-7702 delegation that takes another signature format cannot use this call as its own holder:
+  keep the signed request, and build both proofs without the call.
+- **It all has to fit in the quote window.** Leave time for this call and the two signatures when you
+  choose `quoteDeadlineSeconds`. The settler is picked when the window closes, even if you submit
+  early, so make it only as long as this call, your signatures and the settlers' quoting need. Or
+  submit with `autoAccept: true` to award the first valid quote at or under `max_source_amount`,
+  which is faster but gives up competitive pricing.
+- **Once you have submitted the request**, send that same body again if a payment can exist for its
+  `request_id`: a submission was accepted, got an answer with a `payment_id`, or got no clear answer
+  (a timeout, a lost response, a `5xx`). Do not add or remove its proof, or sign that with another
+  key, even on a request you prepare and sign again: that can create a second payment. If that same
+  body is now refused with `QUOTE_DEADLINE_NOT_FUTURE`, prepare and sign the request again under the
+  same `request_id`, with the same proof signer as before, or none if there was none. Only when every
+  submission was refused with a `400`, `401`, `403` or `413` without a `payment_id` does no payment
+  exist: then you can also add the proofs.
+- **Not every gateway prepares them.** When the gateway prepared the request too,
+  `presentationEndpoint` on what `preparePaymentOnServer` returns says whether it does. Otherwise the
+  call answers `501`, or `404` from a gateway that does not know it. A direct deposit always gets the
+  `501`. After either, keep the request as it is and build both proofs as shown above, without the
+  call.
+
 ## Partner credentials
 
 A partner can issue a credential about your wallet, for example a card network attesting its

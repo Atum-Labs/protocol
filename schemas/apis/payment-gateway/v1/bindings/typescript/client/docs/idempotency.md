@@ -122,10 +122,16 @@ the request:
   can take longer than that to answer. An expired deadline on a re-submission is
   **not** an error; the request resolves onto what already exists, so nothing is
   scheduled against it.
-- **The signature.** Re-signing is fine. So is re-sending the original signature.
+- **The signature.** Re-signing `sender_auth` is fine. So is re-sending the original signature.
+
+One signature does identify the request: the signer of its own `proof`. A retry must keep the proof
+signer of the submission it retries, the same key if that one carried a proof and none if it had
+none. Adding or removing the proof, or signing it with another key, makes it a different request,
+and can create a second payment or open a second batch. An award has no such rule.
 
 Which means both retry styles work: keep the exact bytes from the first attempt,
-or rebuild and re-sign. What must not change is the `request_id`. A request that
+or rebuild and re-sign. What must not change is the `request_id` and, except on an
+award, the signer of the request's own `proof`. A request that
 declares a direct deposit is the exception: its deadlines are part of the deposit
 you fund, so a rebuilt request names a deposit you did not fund. Re-send the bytes
 you stored.

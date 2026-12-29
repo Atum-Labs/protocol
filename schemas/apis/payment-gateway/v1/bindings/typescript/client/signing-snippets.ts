@@ -25,6 +25,7 @@ import {
   signPaymentRequest,
   createSenderSigner,
   type PaymentRequest,
+  type VerifiableCredential,
 } from '@atumlabs/payment-gateway-client';
 import {
   signDeclaration,
@@ -50,7 +51,7 @@ import {
 const wallet = new Wallet('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
 const gateway = 'https://payment-gw.production-testnet.atum.xyz';
 declare const request: PaymentRequest;
-declare const knownToAtumCredential: unknown;
+declare const knownToAtumCredential: VerifiableCredential;
 declare const partnerCredential: unknown;
 declare const partnerContext: unknown;
 declare const payerAddress: string;
@@ -226,6 +227,29 @@ export async function signEd25519Declaration() {
   });
 
   return signed;
+}
+
+// --- Having the gateway prepare the proofs ------------------------------------------
+export async function presentAfterTheGatewayChecked(authorized: PaymentRequest) {
+  const client = new PaymentGatewayClient({ BASE: gateway });
+
+  const holderVCs = [knownToAtumCredential];
+  const prepared = await client.payments.preparePresentation({
+    requestBody: { payment_request: authorized, verifiable_credentials: holderVCs },
+  });
+  const { created } = prepared.vp_signing;
+
+  const signer = signerFromEthersWallet(wallet);
+  const signed = await signDeclaration(authorized, signer, { chainId: 1, created });
+  const presentation = await buildEnvelopeForAccount('eip155:1', wallet.address.toLowerCase(), {
+    holderVCs,
+    signer,
+    challenge: await computeRequestHash(authorized),
+    domain: 'did:web:atum.network',
+    created,
+  });
+
+  await client.payments.submitPayment({ requestBody: { ...signed, presentation } });
 }
 
 // --- Session tokens ---------------------------------------------------------------

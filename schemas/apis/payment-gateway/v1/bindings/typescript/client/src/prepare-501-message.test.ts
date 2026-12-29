@@ -61,6 +61,12 @@ describe('501 from a prepare endpoint', () => {
       (client) => client.payments.preparePayment({ requestBody: {} as never }),
     ],
     [
+      'POST /v1/payments/prepare/presentation',
+      'PREPARE_PRESENTATION_NOT_SUPPORTED',
+      'PaymentRequestEnvelope',
+      (client) => client.payments.preparePresentation({ requestBody: {} as never }),
+    ],
+    [
       'POST /v1/payments/quote-requests/prepare',
       'PREPARE_QUOTE_REQUEST_UNAVAILABLE_FOR_CHAIN',
       'CreateQuoteRequest',
@@ -76,13 +82,21 @@ describe('501 from a prepare endpoint', () => {
       expect(error.message).toContain(`\`${code}\``);
     });
 
-    // A gateway may answer the same 501 with NOT_IMPLEMENTED, whose own message says to contact
-    // support, so the text names that code too and the schema of the body to build instead.
-    it('names the NOT_IMPLEMENTED fallback and the schema to build', async () => {
+    it('names the schema to build', async () => {
       const error = await caught(call(respondWith('Not Implemented', 'text/plain')));
 
-      expect(error.message).toContain('`NOT_IMPLEMENTED`');
       expect(error.message).toContain(`\`${schema}\``);
+    });
+
+    // An older gateway may answer the first two prepare calls' 501 with NOT_IMPLEMENTED, whose own
+    // message says to contact support, so their text names that code too. No gateway that has the
+    // presentation call answers it that way.
+    it('names the NOT_IMPLEMENTED fallback only where a gateway may answer it', async () => {
+      const error = await caught(call(respondWith('Not Implemented', 'text/plain')));
+
+      expect(error.message.includes('`NOT_IMPLEMENTED`')).toBe(
+        code !== 'PREPARE_PRESENTATION_NOT_SUPPORTED',
+      );
     });
 
     it('names a catalog code whose status is 501', () => {
