@@ -15,6 +15,7 @@ import {
 import type { CreateQuoteRequest, PaymentRequest } from '../index';
 import {
   assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
   cliAwardOriginator,
   presentOnRequest,
   readCliIdentity,
@@ -82,6 +83,49 @@ describe('assertCliCanSignIdentity', () => {
     expect(() => assertCliCanSignIdentity('stellar', 'raw', 'request')).toThrow(
       'signDeclaration and buildEnvelopeForAccount',
     );
+  });
+});
+
+describe('assertCliIdentityPresentable', () => {
+  const account = wallet.address;
+  const holder = didForAccount('eip155:42161', account);
+
+  it.each<[string, string, string, boolean]>([
+    ['an EVM', 'eip155:42161', account, false],
+    ['a Solana', 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', bs58.encode(solana.publicKey), true],
+  ])(
+    'accepts credentials %s holder can present, signing nothing',
+    async (_l, chainId, acct, ed) => {
+      await expect(
+        assertCliIdentityPresentable(
+          {
+            credentials: [credentialFor(didForAccount(chainId, acct), ed)],
+            domain: ENVELOPE_DOMAIN,
+          },
+          chainId,
+          acct,
+        ),
+      ).resolves.toBeUndefined();
+    },
+  );
+
+  it('refuses a credential under a context this package does not bundle', async () => {
+    const credential = credentialFor(holder);
+    const partner = {
+      ...credential,
+      '@context': [
+        ...(credential['@context'] as string[]),
+        'https://partner.example/credentials/v1',
+      ],
+    };
+
+    await expect(
+      assertCliIdentityPresentable(
+        { credentials: [partner], domain: ENVELOPE_DOMAIN },
+        'eip155:42161',
+        account,
+      ),
+    ).rejects.toThrow('--credential: the credentials cannot be presented');
   });
 });
 

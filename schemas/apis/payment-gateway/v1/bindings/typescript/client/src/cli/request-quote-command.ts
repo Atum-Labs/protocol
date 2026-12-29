@@ -11,7 +11,12 @@ import { readFileSync } from 'fs';
 import type { PaymentGatewayClient } from '../index';
 import { assetChainId } from '../asset-identifier';
 import { createSenderSigner } from '../signers';
-import { assertCliCanSignIdentity, presentOnRequest, readCliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  presentOnRequest,
+  readCliIdentity,
+} from './award-originator';
 import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
 import { describeDelivery } from './quote-table';
@@ -66,6 +71,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   if (identity) {
     const sourceChainId = assetChainId(sourceAsset);
     assertCliCanSignIdentity(sourceChainId.split(':')[0], params.provider ?? 'raw', 'request');
+    await assertCliIdentityPresentable(identity, sourceChainId, sender);
     const readKey =
       // `||` not `??`: an empty PRIVATE_KEY="" should still prompt.
       params.readPrivateKey ?? (async () => process.env.PRIVATE_KEY || promptPrivateKey());

@@ -173,6 +173,23 @@ describe('request-quote --credential at a terminal', () => {
     expect(gateway.requests).toHaveLength(0);
   });
 
+  it('refuses a credential it cannot present before reading a key or calling the gateway', async () => {
+    const credential = credentialFor(HOLDER);
+    const partner = {
+      ...credential,
+      '@context': [
+        ...(credential['@context'] as string[]),
+        'https://partner.example/credentials/v1',
+      ],
+    };
+
+    await expect(
+      requestQuote({ ...withCredential, readFile: () => JSON.stringify(partner) }),
+    ).rejects.toThrow('--credential: the credentials cannot be presented');
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(0);
+  });
+
   it("refuses a key that is not the sender's before opening anything", async () => {
     const stranger = new ethers.Wallet(ethers.id('request-quote-command test stranger'));
 

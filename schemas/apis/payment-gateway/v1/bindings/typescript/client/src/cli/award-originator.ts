@@ -133,6 +133,39 @@ export function cliAwardOriginator(
   });
 }
 
+/**
+ * Refuses credentials the presentation cannot carry, such as one under a JSON-LD context this
+ * package does not bundle, before any key is read: it canonicalizes the presentation for `account`
+ * as signing does, under a placeholder challenge, and stops at the signer, a stand-in that throws
+ * once it is handed the bytes to sign. The same dry run as an award originator's `check`.
+ */
+export async function assertCliIdentityPresentable(
+  identity: CliIdentity,
+  chainId: string,
+  account: string,
+): Promise<void> {
+  const reached = new Error('reached the signer');
+  const stop = (): never => {
+    throw reached;
+  };
+  const ed25519 = chainId.split(':')[0] === 'solana';
+  try {
+    await buildEnvelope({
+      holderVCs: identity.credentials,
+      signer: ed25519 ? { keyType: 'ed25519', signMessage: stop } : { signDigest: stop },
+      holder: didForAccount(chainId, account),
+      verificationMethod: verificationMethodForAccount(chainId, account),
+      challenge: '0x' + '00'.repeat(32),
+      domain: identity.domain,
+    });
+  } catch (e) {
+    if (e === reached) return;
+    throw new Error(`--credential: the credentials cannot be presented: ${(e as Error).message}`, {
+      cause: e,
+    });
+  }
+}
+
 /** A request signed as a document by its source account, carrying that account's presentation. */
 export type PresentedRequest<R extends DeclarationRequest> = SignedDeclaration<R> & {
   presentation: PaymentRequestEnvelope;

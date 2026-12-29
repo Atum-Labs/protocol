@@ -35,7 +35,12 @@ import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
-import { assertCliCanSignIdentity, presentOnRequest, readCliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  presentOnRequest,
+  readCliIdentity,
+} from './award-originator';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -412,6 +417,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       const identity = readCliIdentity(options.credential, options.envelopeDomain);
       if (identity) {
         assertCliCanSignIdentity(sourceChainId.split(':')[0], options.provider, 'request');
+        await assertCliIdentityPresentable(identity, sourceChainId, sender);
       }
       if (options.serverPrepare) {
         assertServerPreparable(sourceAsset, {

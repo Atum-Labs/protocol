@@ -409,6 +409,35 @@ describe('argument handling, with no gateway reachable', () => {
       expect(result.stderr).not.toContain('Enter private key');
     });
 
+    it('send-payment refuses a credential it cannot present before a key is asked for', async () => {
+      const partnerFile = join(SCRATCH, 'partner-credential.json');
+      const credential = credentialFor(
+        didForAccount('eip155:42161', '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640'),
+      );
+      writeFileSync(
+        partnerFile,
+        JSON.stringify({
+          ...credential,
+          '@context': [
+            ...(credential['@context'] as string[]),
+            'https://partner.example/credentials/v1',
+          ],
+        }),
+      );
+
+      const result = await run(binPath('send-payment'), [
+        ...build,
+        '--credential',
+        partnerFile,
+        '--envelope-domain',
+        ENVELOPE_DOMAIN,
+      ]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--credential: the credentials cannot be presented');
+      expect(result.stderr).not.toContain('Enter private key');
+    });
+
     it('send-payment refuses --envelope-domain without --credential', async () => {
       const result = await run(binPath('send-payment'), [
         ...build,
