@@ -162,6 +162,17 @@ describe('request-quote --credential at a terminal', () => {
     expect(sent.body.presentation).toBeUndefined();
   });
 
+  it('refuses more credentials than a presentation carries before reading a key or calling the gateway', async () => {
+    await expect(
+      requestQuote({
+        ...withCredential,
+        readFile: () => JSON.stringify(Array.from({ length: 17 }, () => credentialFor(HOLDER))),
+      }),
+    ).rejects.toThrow('holds 17 credentials; a presentation carries at most 16');
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(0);
+  });
+
   it("refuses a key that is not the sender's before opening anything", async () => {
     const stranger = new ethers.Wallet(ethers.id('request-quote-command test stranger'));
 

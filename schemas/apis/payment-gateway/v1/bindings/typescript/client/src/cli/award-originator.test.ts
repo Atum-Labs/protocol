@@ -224,6 +224,15 @@ describe('readCliIdentity', () => {
     expect(read('[{"id":"a"},{"id":"b"}]')?.credentials).toHaveLength(2);
   });
 
+  it('refuses more credentials than a presentation carries', () => {
+    expect(read(JSON.stringify(Array.from({ length: 16 }, () => ({}))))?.credentials).toHaveLength(
+      16,
+    );
+    expect(() => read(JSON.stringify(Array.from({ length: 17 }, () => ({}))))).toThrow(
+      'c.json holds 17 credentials; a presentation carries at most 16',
+    );
+  });
+
   it.each(['5', '"x"', '[1]', '[[]]', 'null'])('refuses %s', (content) => {
     expect(() => read(content)).toThrow('c.json must hold a credential, or an array of them');
   });

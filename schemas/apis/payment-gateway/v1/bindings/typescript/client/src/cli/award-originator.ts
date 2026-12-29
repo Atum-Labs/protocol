@@ -23,6 +23,7 @@ import {
   buildEnvelope,
   didForAccount,
   ed25519SignerFromSecretKey,
+  MAX_HOLDER_VCS,
   verificationMethodForAccount,
   type Ed25519EnvelopeSigner,
 } from '../envelope-signing';
@@ -65,6 +66,14 @@ export function readCliIdentity(
     credentials.some((c) => typeof c !== 'object' || c === null || Array.isArray(c))
   ) {
     throw new Error(`${credential} must hold a credential, or an array of them`);
+  }
+  // The presentation carries at most this many, and refusing here is before any key is read or
+  // anything is signed or sent.
+  if (credentials.length > MAX_HOLDER_VCS) {
+    throw new Error(
+      `${credential} holds ${credentials.length} credentials; a presentation carries at most ` +
+        `${MAX_HOLDER_VCS}`,
+    );
   }
   return { credentials, domain: envelopeDomain };
 }

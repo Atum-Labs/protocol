@@ -247,9 +247,20 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    // A responder may answer asynchronously, so the handling runs as an async function; its own
-    // failures are answered, never thrown, as below.
-    req.on('end', () => void handle());
+    // A responder may answer asynchronously, so the handling runs as an async function, and a
+    // failure in it is answered with a 500.
+    req.on('end', () => {
+      handle().catch((error: unknown) => {
+        // A responder that fails is answered, so the client sees the failure instead of waiting on
+        // a connection that never completes.
+        if (!res.headersSent) {
+          send(res, 500, {
+            code: 'FAKE_GATEWAY_RESPONDER_FAILED',
+            message: `fake-gateway's responder failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      });
+    });
     const handle = async () => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       const recorded: RecordedRequest = {
