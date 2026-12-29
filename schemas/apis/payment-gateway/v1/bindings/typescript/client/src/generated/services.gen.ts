@@ -2,7 +2,7 @@
 
 import type { CancelablePromise } from './core/CancelablePromise';
 import type { BaseHttpRequest } from './core/BaseHttpRequest';
-import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareUnsignedQuoteRequestData, PrepareUnsignedQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
+import type { SubmitPaymentData, SubmitPaymentResponse, GetPaymentStatusData, GetPaymentStatusResponse2, ResolvePaymentData, ResolvePaymentResponse2, GetPaymentTimelineData, GetPaymentTimelineResponse, PreparePaymentData, PreparePaymentResponse2, PreparePresentationData, PreparePresentationResponse2, AuthorizePaymentData, AuthorizePaymentResponse, CreateQuoteRequestData, CreateQuoteRequestResponse, PrepareUnsignedQuoteRequestData, PrepareUnsignedQuoteRequestResponse, GetQuoteRequestStatusData, GetQuoteRequestStatusResponse, AwardQuoteData, AwardQuoteResponse, GetDefaultsData, GetDefaultsResponse, HealthCheckResponse } from './types.gen';
 
 export class PaymentsService {
     constructor(public readonly httpRequest: BaseHttpRequest) { }
@@ -36,6 +36,12 @@ export class PaymentsService {
      * you did not fund. If this `request_id` already holds a payment with otherwise the same
      * terms, that payment is returned: check that its `payment_id` is the id of the deposit
      * you funded before you act on it.
+     *
+     * A re-submission must keep the signer of the request's own `proof`: the same key if the
+     * first submission carried one, and no `proof` if it carried none. Adding, removing or
+     * re-signing it with another key makes it a different request, which can create a second
+     * payment, or for a direct deposit be refused after `quote_deadline` although its payment
+     * exists.
      *
      * What must NOT differ is the payment's economics — source account and asset,
      * destination accounts and assets, `fulfillment_amount`, and `max_source_amount` (the
@@ -233,6 +239,11 @@ on-chain outcome is not guaranteed either way, so reconcile before acting: read
      * check what you sign, sign it and submit it is described on the response,
      * `PreparePaymentResponse`.
      *
+     * To present credentials with the payment, a gateway that returns `presentation_endpoint` can
+     * also prepare the proofs that identify their holder: send it the signed request with
+     * `POST /v1/payments/prepare/presentation`. That call and its signatures have to fit in the
+     * quote window too, so set `quote_deadline_seconds` here to leave time for them.
+     *
      * @param data The data for the request.
      * @param data.requestBody
      * @returns PreparePaymentResponse Payment request prepared successfully
@@ -259,6 +270,133 @@ means build the request client-side.
 `,
                 503: `A dependency is temporarily unavailable. Nothing was prepared, so retry after a
 delay.
+`
+            }
+        });
+    }
+    
+    /**
+     * Prepare the unsigned identity proofs for a signed payment request
+     * Builds the two proofs that identify a payment request's holder, without the holder's key:
+     * the request's own `proof`, and the `presentation` that carries the holder's credentials.
+     * The holder signs one digest for each. It is for a holder that can sign a raw 32-byte
+     * digest, such as a local key, a KMS or a custodian. A wallet that signs only messages or
+     * typed data cannot use it. It takes a payment request only, not a quote request or an award.
+     * A direct deposit is not supported either: build its proofs client-side.
+     *
+     * 1. Prepare the request, with `POST /v1/payments/prepare` or client-side, and sign its
+     * `sender_auth`. The request's `proof` covers those signatures, so they come first.
+     * 2. Send the signed request here, with the holder's credentials.
+     * 3. Have the holder sign both digests. How to, how to recompute them first, and what you
+     * trust if you cannot recompute them, is described on the response, `PresentationSigning`.
+     * 4. Add the two proofs to the request and submit it to `POST /v1/payments`, within a few
+     * minutes and before its `quote_deadline`.
+     *
+     * All of it has to fit in the request's `quote_deadline`, and settlers quote in the time
+     * that is left, so set `quote_deadline_seconds` when you prepare the request rather than
+     * rely on its default.
+     *
+     * Nothing is stored, submitted or moved, so this can be called again at any time before the
+     * request is submitted.
+     *
+     * **Once you have submitted the request**, what to do depends on whether a payment can exist
+     * for its `request_id`:
+     *
+     * - It can if any submission of it was accepted, got an answer with a `payment_id`, or got no
+     * clear answer: a timeout, a lost response, a `5xx`. Then send that same body to
+     * `POST /v1/payments` again. If the payment exists you get it back, even after
+     * `quote_deadline`. Do not add or remove its `proof`, or sign that with another key, even on
+     * a request you prepare and sign again: that can create a second payment. If that same body
+     * is now refused with `QUOTE_DEADLINE_NOT_FUTURE`, prepare and sign the request again under
+     * the same `request_id`, with the same `proof` signer as before, or none if there was none.
+     * - It cannot if every submission of it was refused with a `400`, `401`, `403` or `413` that
+     * carries no `payment_id`: no payment exists. Then you can add the proofs, or prepare and
+     * sign the request again under the same `request_id`.
+     *
+     * A `409` with `IDEMPOTENCY_TERMS_MISMATCH` means the `request_id` already has a payment with
+     * other terms.
+     *
+     * The request is checked here, and refused if it can already be seen to fail when it is
+     * submitted: one that is malformed, not signed, past a deadline, or whose `sender_auth` signs
+     * for something else, and one whose required credential is about another account than the
+     * holder or is not valid now. The rest is decided when it is submitted, including whether the
+     * gateway serves its chain and tokens, whether its amounts are within limits, its receiver, a
+     * smart contract account's signature, and whether its credentials are genuine and accepted.
+     * An answer here does not mean the payment will be accepted.
+     *
+     * Not available on every gateway or every source chain; where it is not, this returns `501`.
+     * A gateway that does not know this call answers `404`. After either, build the proofs
+     * client-side. `POST /v1/payments/prepare` returns `presentation_endpoint` where it is
+     * available.
+     *
+     * @param data The data for the request.
+     * @param data.requestBody
+     * @returns PreparePresentationResponse Identity proofs prepared, ready for the holder to sign
+     * @throws ApiError
+     */
+    public preparePresentation(data: PreparePresentationData): CancelablePromise<PreparePresentationResponse2> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/v1/payments/prepare/presentation',
+            body: data.requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `The request was refused, and there is nothing to sign. A \`payment_request\` that
+\`POST /v1/payments\` would refuse as malformed gets the same \`code\` here, such as
+\`INVALID_REQUEST_ID\` or \`INVALID_FULFILLMENT_AMOUNT\`.
+
+- \`MALFORMED_REQUEST_BODY\`: the body, or a credential in it, does not match the
+  schema, or has content that cannot be put in the form that is signed, such as a tab
+  character. A credential is also refused when its \`@context\` lists a URL this gateway
+  does not know, or holds an inline context. You cannot edit a credential, so leave it
+  out or ask its issuer for another. A \`payment_request\` with an \`@context\` of its own
+  is refused too, unless it is the one its \`proof\` is signed under: leave it out.
+- \`CREDENTIAL_NOT_USABLE\`: a credential of a type this gateway requires is about another
+  account than the holder, or is not valid now. Send one that is about the holder, or
+  ask its issuer for a new one. If the key of the account it is about can sign, you can
+  name that account as \`holder_account\` instead, where this gateway accepts one.
+- \`MISSING_SENDER_AUTH\`: \`sender_auth\` is missing, or one of its signatures is still
+  empty. Sign it first.
+- \`QUOTE_DEADLINE_NOT_FUTURE\`, \`FULFILLMENT_DEADLINE_NOT_FUTURE\`: that deadline has
+  passed.
+- \`FULFILLMENT_DEADLINE_ORDER\`: \`fulfillment_deadline\` is not after \`quote_deadline\`.
+- \`INVALID_SOURCE_ACCOUNT\`: \`source.account\` is not a valid address on its chain.
+- \`SOURCE_ACCOUNT_NOT_SIGNER\`: the holder is \`source.account\`, left out or named, and
+  that account's own key did not sign \`sender_auth\`. What to do depends on the account.
+  For a smart contract account, name the account whose key will sign as
+  \`holder_account\`. For an account with no code, the signature is wrong: sign
+  \`sender_auth\` again. For an account with an EIP-7702 delegation that takes another
+  signature format, the signature can be right and this call still cannot use it: keep
+  the request as it is, and build both proofs client-side.
+- \`INVALID_REQUEST\`: \`holder_account\` is not a valid address, or it is another account
+  than \`source.account\` where this gateway accepts only \`source.account\` as the holder.
+
+To fix a deadline, or anything else \`sender_auth\` signs for, the request has to be
+prepared and signed again, with a larger \`quote_deadline_seconds\` if that one passed. If
+you ever submitted this request, a payment may exist for its \`request_id\`: first read
+"Once you have submitted the request" above.
+`,
+                401: `With \`code\` \`UNAUTHENTICATED\`, \`sender_auth\` does not sign for this request as sent (its
+\`request_id\`, destination, token, amount or another term it covers), its
+\`message_prehash\` is not what \`message\` is the hash of, or what it signs has expired. It
+is not about your credentials, an API key or a session.
+
+If you changed the request after signing it, send it as you signed it. Otherwise it has
+to be prepared and signed again. If you ever submitted this request, a payment may exist
+for its \`request_id\`: first read "Once you have submitted the request" above.
+`,
+                413: `With \`code\` \`PAYLOAD_TOO_LARGE\`, the body is over the size limit, or the payment
+request would be with its proofs added. Send fewer or smaller credentials.
+`,
+                500: `Internal server error. Nothing was prepared and there is nothing to sign.
+`,
+                501: `With \`code\` \`PREPARE_PRESENTATION_NOT_SUPPORTED\`, this gateway does not prepare
+presentations for this request. Keep the request as it is: build and sign its \`proof\` and
+its \`PaymentRequestEnvelope\` client-side, add both, and submit it to \`POST /v1/payments\`.
+
+A direct deposit, one you fund yourself, always gets this answer. Do not prepare it again
+or sign a \`sender_auth\` for it: if you have funded it, your deposit is still in the
+escrow, and it commits the request as it is.
 `
             }
         });
@@ -374,7 +512,9 @@ export class QuoteRequestsService {
      * Because a re-submission must be admissible on its own, some fields legitimately
      * differ between attempts and are excluded from the comparison: `quote_deadline` and
      * `fulfillment_deadline` (both must be in the future, so a later attempt has to move
-     * them) and the `proof` that covers them. An expired `quote_deadline` on a
+     * them) and the `proof` that covers them. A re-submission must keep the signer of the
+     * request's own `proof`, or have none if the first had none: otherwise it is a different
+     * request, which can open a second batch. An expired `quote_deadline` on a
      * re-submission is NOT an error — the request is resolved onto the batch that already
      * exists rather than used to open one. There is no `sender_auth` to re-sign here: this
      * endpoint rejects it, because the spend authorization belongs to the award call.
@@ -428,6 +568,11 @@ deadline is ignored, which is what makes a retry recoverable.
 \`MISSING_QUOTE_SELECTOR\`: the request names no \`quote_selector\`.
 
 \`QUOTE_SELECTOR_NOT_ALLOWED\`: \`quote_selector\` names the gateway's own selector.
+
+\`MALFORMED_REQUEST_BODY\`: the body does not match this endpoint's schema,
+\`destination\` names more than one asset, or another field is outside the limits in
+its description. Another check can answer first with a more specific code, such as
+\`INVALID_REQUEST_ID\` or \`INVALID_FULFILLMENT_AMOUNT\`.
 `,
                 409: `The \`request_id\` has already been used for a quote-request with different
 economics (\`IDEMPOTENCY_TERMS_MISMATCH\`). Re-submitting one \`request_id\` is how a
@@ -539,7 +684,7 @@ delay.
                 quoteRequestId: data.quoteRequestId
             },
             errors: {
-                404: 'Quote-request not found, or not owned by the caller.',
+                404: 'Quote-request not found.',
                 500: 'Internal server error'
             }
         });

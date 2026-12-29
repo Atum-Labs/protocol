@@ -2052,7 +2052,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * ```ts
    * import { verifyFulfillmentQuote } from '@atumlabs/payment-gateway-client/signing';
    *
-   * const quoteRequest = await client.prepareQuoteRequest({ ..., maxSourceAmount: '101000' });
+   * const quoteRequest = await client.prepareQuoteRequest({ depositor, ..., maxSourceAmount: '101000' });
    * const opened = await client.quoteRequests.createQuoteRequest({ requestBody: quoteRequest, wait: true });
    * // The cheapest quote signed by a settler you accept.
    * const trustedSettlers = new Set(['did:pkh:eip155:1:0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc']);
@@ -2069,7 +2069,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    *   quoteRequestId: opened.quote_request_id,
    *   quoteRequest,
    *   quote: chosen,
-   *   depositorSigner: createSenderSigner(chainId, { privateKey }),
+   *   depositorSigner: createSenderSigner(chainId, { privateKey, pinnedAddress: depositor }),
    * });
    * ```
    */
@@ -2255,6 +2255,11 @@ export interface AwardQuoteParams {
   /**
    * Signs `sender_auth`: the owner of the quote request's `source.account`. Required, except for a
    * direct deposit, which carries no `sender_auth`.
+   *
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is `source.account`, unless another key signs for it: then pin that
+   * key's own address, such as the owner's for a contract account that accepts the owner's signature
+   * under ERC-1271, or the delegate signer's on Stellar.
    */
   depositorSigner?: SenderSigner;
   /**
@@ -2267,6 +2272,10 @@ export interface AwardQuoteParams {
    * Signs `reserve_auth`: the quote request's `quote_selector`. Required when it names an account
    * other than `source.account`, or when you pass no `depositorSigner`; otherwise `depositorSigner`
    * signs the reserve.
+   *
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is the `quote_selector`, unless another key signs for it, as for
+   * `depositorSigner`.
    */
   selectorSigner?: SenderSigner;
   /**

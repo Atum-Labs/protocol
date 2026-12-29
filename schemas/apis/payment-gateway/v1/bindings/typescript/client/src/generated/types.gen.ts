@@ -75,21 +75,26 @@ export type PaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
      * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -213,21 +218,26 @@ export type SubmitPaymentRequest = {
      */
     version: string;
     /**
-     * Unique identifier for this payment request (used for idempotency)
+     * Unique identifier for this payment request (used for idempotency). `POST /v1/payments`
+     * accepts 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`.
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+     * `POST /v1/payments` accepts an amount greater than zero and at most 10^30; for a Solana
+     * destination it must also fit in 64 bits.
      */
     fulfillment_amount: string;
     /**
      * The maximum amount willing to be spent from the source (in the smallest unit).
+     * `POST /v1/payments` requires it, at most 2^256 - 1. For a signed payment it equals the
+     * amount authorized in `sender_auth`, written without leading zeros. For a direct deposit
+     * it is the amount deposited, greater than zero.
      */
     max_source_amount?: string;
     /**
@@ -706,8 +716,10 @@ export type PaymentResponse = {
      * error, because the request is resolved onto the payment that already exists rather than
      * used to create one.
      *
-     * Re-signing with fresh deadlines is equally fine and returns the same payment. What you
-     * must NOT change is the request_id, and what you must not change under it is the
+     * Re-signing with fresh deadlines is equally fine and returns the same payment. A
+     * re-submission must keep the signer of the request's own `proof`, though, or have none if
+     * the first had none: otherwise it is a different request. What you must NOT change is the
+     * request_id, and what you must not change under it is the
      * payment's economics — source, destination, fulfillment_amount, max_source_amount — which
      * are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH. Deadlines and the signature are
      * exempt precisely so that a re-attempt is possible.
@@ -780,8 +792,8 @@ export type PaymentResponse = {
     };
     /**
      * The winning settler, as it presented itself on its quote. Present when `status` is
-     * `completed` and the settler presented credentials the gateway verified; absent when it
-     * presented none. See `SettlerIdentity`.
+     * `completed`, and the gateway verified the settler's signed presentation and can return
+     * it; absent otherwise. See `SettlerIdentity`.
      *
      */
     settler_identity?: SettlerIdentity;
@@ -889,8 +901,8 @@ export type GetPaymentStatusResponse = {
     };
     /**
      * The winning settler, as it presented itself on its quote. Present once a quote has been
-     * awarded and the settler presented credentials the gateway verified; absent when it
-     * presented none. See `SettlerIdentity`.
+     * awarded, when the gateway verified the settler's signed presentation and can return it;
+     * absent otherwise. See `SettlerIdentity`.
      *
      */
     settler_identity?: SettlerIdentity;
@@ -947,7 +959,8 @@ export type GetPaymentStatusResponse = {
 };
 
 /**
- * Who settled the payment, as the winning settler presented itself on its quote.
+ * The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+ * winning settler.
  *
  * `did` is the holder whose signature over `presentation` the gateway verified when the
  * quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -956,28 +969,36 @@ export type GetPaymentStatusResponse = {
  * Atum credentials whose signature it verified and whose issuer it trusts. It is absent
  * when it vouches for none. `presentation` is the settler's signed presentation: its Known
  * to Atum credential and any other credentials the settler chose to present. The gateway
- * does not check those other credentials; verify them, and the presentation, yourself.
+ * does not check those other credentials, nor whether they are about this settler; verify
+ * them, and the presentation, yourself.
  *
  */
 export type SettlerIdentity = {
     /**
-     * The settler's DID, the presentation's verified holder.
+     * The settler's DID, the presentation's verified holder. The DID that signed the quote can
+     * name another chain for the same settler, so compare the account addresses, not the
+     * whole DIDs. An EVM address keeps the letter case the settler used, so ignore case when
+     * comparing it.
+     *
      */
     did: string;
     /**
-     * The Known to Atum roles the gateway vouches for, such as `settler`. Absent when it
-     * vouches for none.
+     * The Known to Atum roles the gateway vouches for, such as `settler`, as of when the
+     * quote arrived. A credential that expires or is withdrawn later does not change them.
+     * The gateway does not vouch for a Known to Atum credential in `presentation` whose role
+     * is not listed here. A listed role means at least one credential with that role checked,
+     * not that each one did. Absent when it vouches for none.
      *
      */
     roles?: Array<(string)>;
     /**
      * A W3C Verifiable Presentation of type `FulfillmentQuoteEnvelope`, as the settler signed
-     * it. Its `proof.challenge` is this payment's `quote_id`, and its `proof.domain` is the
+     * it. Its `proof.challenge` is the `quote_id` of its quote, and its `proof.domain` is the
      * settler domain of the network: `did:web:settler.atum.network` on mainnet and
      * `did:web:settler.testnet.atum.network` on testnet.
      *
-     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>` and `&`
-     * escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+     * Returned verbatim, except that JSON whitespace may be compacted and `<`, `>`, `&`,
+     * U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
      * unaffected by either. Never re-serialized through a typed representation.
      *
      */
@@ -1096,6 +1117,8 @@ export type PreparePaymentRequest = {
     /**
      * Unique identifier for tracking this payment request.
      * Used for idempotency and matching responses to requests.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -1278,6 +1301,15 @@ export type PreparePaymentResponse = {
     next_steps: Array<PrepareNextStep>;
     submit_endpoint: PrepareSubmitEndpoint;
     /**
+     * Where to have the gateway prepare the unsigned identity proofs for this request, once
+     * its `sender_auth` is signed: `POST /v1/payments/prepare/presentation`. It is optional,
+     * for a payer that presents credentials with the payment and has no other way to build
+     * the proofs, and it is not one of `next_steps`. Absent where this gateway does not
+     * prepare them.
+     *
+     */
+    presentation_endpoint?: PrepareSubmitEndpoint;
+    /**
      * Always `false`: preparing a request moves no funds. Funds move only after the signed
      * request is submitted.
      *
@@ -1308,6 +1340,166 @@ export type PrepareSubmitEndpoint = {
  * The HTTP method to submit a prepared request with.
  */
 export type PrepareSubmitMethod = 'POST';
+
+/**
+ * A signed payment request, and whose identity to present with it.
+ *
+ */
+export type PreparePresentationRequest = {
+    /**
+     * The payment request, with every `signature` in `sender_auth.signed_messages` filled
+     * in, exactly as it will be submitted. The proofs cover it as sent here, so changing it
+     * afterwards, other than by adding them, makes them invalid. A `proof` or `presentation`
+     * it already carries is ignored; the ones returned here replace them.
+     *
+     */
+    payment_request: PaymentRequest;
+    /**
+     * The account whose key will sign the two digests, and which the credentials are about,
+     * in the source chain's address format. Left out, it is the request's `source.account`,
+     * provided that account's own key signed `sender_auth`. A smart contract account has no
+     * key to sign with, so it must name an account here. An account with an EIP-7702
+     * delegation that takes another signature format cannot be the holder here. Some gateways accept only
+     * `source.account` as the holder, and there a smart contract account cannot present
+     * credentials.
+     *
+     */
+    holder_account?: string;
+    /**
+     * The holder's issuer-signed credentials, 1 to 16, exactly as their issuers signed them.
+     * Their format is checked here, and for a type this gateway requires, also the dates and
+     * the account it is about. Whether they are genuine and accepted is decided when the
+     * request is submitted.
+     *
+     */
+    verifiable_credentials: Array<VerifiableCredential>;
+};
+
+/**
+ * The identity proofs for a signed payment request, complete but for the holder's
+ * signatures. Nothing was stored or submitted.
+ *
+ */
+export type PreparePresentationResponse = {
+    vp_signing: PresentationSigning;
+};
+
+/**
+ * What the holder signs, and the documents its signatures complete.
+ *
+ * `payment_request.signing_input` and `presentation.signing_input` are bare digests: nothing
+ * in them says what they authorize, so a wrong one could be a transfer. By default the holder
+ * is `source.account`, whose key pays. Do not sign with it unless you have recomputed both
+ * digests. Without that check you are trusting this response, which is safe only with a key
+ * that holds no funds and can authorize nothing else. Where the gateway accepts another
+ * `holder_account`, that can be one the credentials are about.
+ *
+ * To recompute them, compute them from your own request and credentials, with the `created`
+ * given here, and compare. Atum's libraries do it: in Go, `PrepareProofs` in
+ * `schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing` of the `protocol`
+ * repository. The TypeScript client needs no comparison: `signDeclaration` and
+ * `buildEnvelopeForAccount` build both proofs, and each signs only digests it computed itself.
+ * Another JSON-LD library gives other digests, because the context documents these libraries
+ * use are not the ones the context URLs serve.
+ *
+ * To finish the request when `cryptosuite` is `EcdsaSecp256k1RecoverySignature2020`:
+ *
+ * 1. Sign each `signing_input` with the holder's key as it is, without hashing it again or
+ * adding a message prefix.
+ * 2. Write each signature as the 65 bytes `r`, `s` and `v`, with `v` 27 or 28 and `s` in the
+ * lower half of the curve order.
+ * 3. Encode those bytes as base64url without padding, and put `jws_prefix` in front. That is
+ * the proof's `jws`.
+ * 4. Add the first `jws` to `payment_request.unsigned_proof`, and set the result as the
+ * request's `proof`.
+ * 5. Add the second `jws` to the `proof` inside `presentation.unsigned_presentation`, and set
+ * the result as the request's `presentation`.
+ *
+ * Change nothing else in either document, the spelling of `created` included. More values of
+ * `cryptosuite` may be added, with their own way to sign: a client that meets one it does not
+ * know must not sign.
+ *
+ */
+export type PresentationSigning = {
+    /**
+     * did:pkh of the account that signs both digests, on the request's source chain.
+     *
+     */
+    holder: string;
+    /**
+     * DID URL of the holder's signing key, the `verificationMethod` of both proofs.
+     */
+    verification_method: string;
+    /**
+     * The `created` time of both proofs, as an ISO 8601 date-time a few seconds in the past.
+     * The proofs are accepted only for a few minutes from it. It is part of what is signed,
+     * so keep its spelling.
+     *
+     */
+    created: string;
+    /**
+     * How both proofs are signed, the `type` of each. `EcdsaSecp256k1RecoverySignature2020`
+     * for a secp256k1 holder.
+     *
+     */
+    cryptosuite: string;
+    /**
+     * The presentation's `challenge`: the request's `request_hash`. It is the hash
+     * `POST /v1/payments/prepare` returned, if you have changed none of the terms since.
+     *
+     */
+    challenge: string;
+    /**
+     * The presentation's `domain`: the one this gateway accepts presentations for, such as
+     * `did:web:atum.network` on Mainnet.
+     *
+     */
+    domain: string;
+    /**
+     * What every `jws` of this `cryptosuite` starts with: its encoded header and two dots.
+     * Present when the proofs carry a `jws`.
+     *
+     */
+    jws_prefix?: string;
+    payment_request: UnsignedPaymentRequestProof;
+    presentation: UnsignedPresentation;
+};
+
+/**
+ * The payment request's own proof, and what the holder signs for it.
+ */
+export type UnsignedPaymentRequestProof = {
+    /**
+     * What the holder signs, as `0x` and lowercase hex digits. For
+     * `EcdsaSecp256k1RecoverySignature2020` it is a 32-byte digest.
+     *
+     */
+    signing_input: string;
+    /**
+     * The request's `proof` without its signature. With `jws` added, set it as the request's
+     * `proof`.
+     *
+     */
+    unsigned_proof: DataIntegrityProof;
+};
+
+/**
+ * The holder's presentation, and what the holder signs for it.
+ */
+export type UnsignedPresentation = {
+    /**
+     * What the holder signs, as `0x` and lowercase hex digits. For
+     * `EcdsaSecp256k1RecoverySignature2020` it is a 32-byte digest.
+     *
+     */
+    signing_input: string;
+    /**
+     * The presentation, with the credentials you sent, whose `proof` has no signature yet.
+     * With `jws` added to that `proof`, set it as the request's `presentation`.
+     *
+     */
+    unsigned_presentation: PaymentRequestEnvelope;
+};
 
 /**
  * Human-readable parameters for building an unsigned quote request.
@@ -1620,24 +1812,28 @@ export type CreateQuoteRequest = {
     /**
      * Client-supplied idempotency key for this quote-request. The same request_id from the
      * same originator returns the same quote_request_id. Independent of the award-call request_id.
+     * 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused with
+     * `400` `INVALID_REQUEST_ID`, or `MALFORMED_REQUEST_BODY` on a direct deposit.
      *
      */
     request_id: string;
     source: OwnedAsset;
     /**
-     * Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-     * The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+     * Exactly one destination asset, as a one-element array. An otherwise valid request that
+     * names more than one is refused with `400` `MALFORMED_REQUEST_BODY`.
      *
      */
     destination: Array<OwnedAsset>;
     /**
      * The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+     * Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+     *
      */
     fulfillment_amount: string;
     /**
      * Optional cap on what the originator is willing to spend from source (smallest unit).
      * Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-     * string is refused.
+     * string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
      *
      */
     max_source_amount?: string;
@@ -1843,6 +2039,14 @@ export type Quote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when the
+     * gateway verified the settler's signed presentation and can return it; absent otherwise.
+     * Everyone who reads the quote request gets it for every quote, awarded or not. See
+     * `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
 };
 
 /**
@@ -1866,6 +2070,14 @@ export type AwardedQuote = {
     fulfillment_quote: {
         [key: string]: unknown;
     };
+    /**
+     * The settler that made this quote, as it presented itself when quoting. Present when the
+     * gateway verified the settler's signed presentation and can return it; absent otherwise.
+     * Everyone who reads the quote request gets it for every quote, awarded or not. See
+     * `SettlerIdentity`.
+     *
+     */
+    settler_identity?: SettlerIdentity;
     /**
      * payment_id if this quote was awarded; null otherwise. Under MVP single-award, at most
      * one quote per batch carries a non-null value.
@@ -1923,7 +2135,8 @@ export type QuoteRequestResponse = {
      * collection window and is short, so it will usually have expired by the time you
      * retry, and an expired deadline on a re-submission is not an error — the request is
      * resolved onto the batch that already exists rather than used to open one.
-     * Re-signing with fresh deadlines is equally fine and returns the same batch.
+     * Re-signing with fresh deadlines is equally fine and returns the same batch, as long as
+     * the request's own `proof` keeps its signer, or is absent if the first had none.
      *
      * The window is NOT extended either way: it belongs to the batch, and `quote_deadline`
      * in this response is the batch's own. `status` is the batch's state now.
@@ -2189,7 +2402,8 @@ export type AwardRequest = {
      * Idempotency key of this award call, scoped to the source account and originator. It
      * shares one namespace with the `request_id` of POST /v1/payments, so use a value not
      * used there. `sender_auth` commits to the quote request's `request_id`, not to this
-     * one.
+     * one. 1 to 128 characters, each a letter, a digit, `.`, `_` or `-`. Any other is refused
+     * with `400` `INVALID_REQUEST_ID`.
      *
      */
     request_id: string;
@@ -2554,6 +2768,12 @@ export type PreparePaymentData = {
 
 export type PreparePaymentResponse2 = PreparePaymentResponse;
 
+export type PreparePresentationData = {
+    requestBody: PreparePresentationRequest;
+};
+
+export type PreparePresentationResponse2 = PreparePresentationResponse;
+
 export type AuthorizePaymentData = {
     requestBody: PaymentRequest;
 };
@@ -2811,6 +3031,89 @@ export type $OpenApiTs = {
             };
         };
     };
+    '/v1/payments/prepare/presentation': {
+        post: {
+            req: PreparePresentationData;
+            res: {
+                /**
+                 * Identity proofs prepared, ready for the holder to sign
+                 */
+                200: PreparePresentationResponse;
+                /**
+                 * The request was refused, and there is nothing to sign. A `payment_request` that
+                 * `POST /v1/payments` would refuse as malformed gets the same `code` here, such as
+                 * `INVALID_REQUEST_ID` or `INVALID_FULFILLMENT_AMOUNT`.
+                 *
+                 * - `MALFORMED_REQUEST_BODY`: the body, or a credential in it, does not match the
+                 * schema, or has content that cannot be put in the form that is signed, such as a tab
+                 * character. A credential is also refused when its `@context` lists a URL this gateway
+                 * does not know, or holds an inline context. You cannot edit a credential, so leave it
+                 * out or ask its issuer for another. A `payment_request` with an `@context` of its own
+                 * is refused too, unless it is the one its `proof` is signed under: leave it out.
+                 * - `CREDENTIAL_NOT_USABLE`: a credential of a type this gateway requires is about another
+                 * account than the holder, or is not valid now. Send one that is about the holder, or
+                 * ask its issuer for a new one. If the key of the account it is about can sign, you can
+                 * name that account as `holder_account` instead, where this gateway accepts one.
+                 * - `MISSING_SENDER_AUTH`: `sender_auth` is missing, or one of its signatures is still
+                 * empty. Sign it first.
+                 * - `QUOTE_DEADLINE_NOT_FUTURE`, `FULFILLMENT_DEADLINE_NOT_FUTURE`: that deadline has
+                 * passed.
+                 * - `FULFILLMENT_DEADLINE_ORDER`: `fulfillment_deadline` is not after `quote_deadline`.
+                 * - `INVALID_SOURCE_ACCOUNT`: `source.account` is not a valid address on its chain.
+                 * - `SOURCE_ACCOUNT_NOT_SIGNER`: the holder is `source.account`, left out or named, and
+                 * that account's own key did not sign `sender_auth`. What to do depends on the account.
+                 * For a smart contract account, name the account whose key will sign as
+                 * `holder_account`. For an account with no code, the signature is wrong: sign
+                 * `sender_auth` again. For an account with an EIP-7702 delegation that takes another
+                 * signature format, the signature can be right and this call still cannot use it: keep
+                 * the request as it is, and build both proofs client-side.
+                 * - `INVALID_REQUEST`: `holder_account` is not a valid address, or it is another account
+                 * than `source.account` where this gateway accepts only `source.account` as the holder.
+                 *
+                 * To fix a deadline, or anything else `sender_auth` signs for, the request has to be
+                 * prepared and signed again, with a larger `quote_deadline_seconds` if that one passed. If
+                 * you ever submitted this request, a payment may exist for its `request_id`: first read
+                 * "Once you have submitted the request" above.
+                 *
+                 */
+                400: ErrorResponse;
+                /**
+                 * With `code` `UNAUTHENTICATED`, `sender_auth` does not sign for this request as sent (its
+                 * `request_id`, destination, token, amount or another term it covers), its
+                 * `message_prehash` is not what `message` is the hash of, or what it signs has expired. It
+                 * is not about your credentials, an API key or a session.
+                 *
+                 * If you changed the request after signing it, send it as you signed it. Otherwise it has
+                 * to be prepared and signed again. If you ever submitted this request, a payment may exist
+                 * for its `request_id`: first read "Once you have submitted the request" above.
+                 *
+                 */
+                401: ErrorResponse;
+                /**
+                 * With `code` `PAYLOAD_TOO_LARGE`, the body is over the size limit, or the payment
+                 * request would be with its proofs added. Send fewer or smaller credentials.
+                 *
+                 */
+                413: ErrorResponse;
+                /**
+                 * Internal server error. Nothing was prepared and there is nothing to sign.
+                 *
+                 */
+                500: ErrorResponse;
+                /**
+                 * With `code` `PREPARE_PRESENTATION_NOT_SUPPORTED`, this gateway does not prepare
+                 * presentations for this request. Keep the request as it is: build and sign its `proof` and
+                 * its `PaymentRequestEnvelope` client-side, add both, and submit it to `POST /v1/payments`.
+                 *
+                 * A direct deposit, one you fund yourself, always gets this answer. Do not prepare it again
+                 * or sign a `sender_auth` for it: if you have funded it, your deposit is still in the
+                 * escrow, and it commits the request as it is.
+                 *
+                 */
+                501: ErrorResponse;
+            };
+        };
+    };
     '/v1/payments/authorizations': {
         post: {
             req: AuthorizePaymentData;
@@ -2893,6 +3196,11 @@ export type $OpenApiTs = {
                  * `MISSING_QUOTE_SELECTOR`: the request names no `quote_selector`.
                  *
                  * `QUOTE_SELECTOR_NOT_ALLOWED`: `quote_selector` names the gateway's own selector.
+                 *
+                 * `MALFORMED_REQUEST_BODY`: the body does not match this endpoint's schema,
+                 * `destination` names more than one asset, or another field is outside the limits in
+                 * its description. Another check can answer first with a more specific code, such as
+                 * `INVALID_REQUEST_ID` or `INVALID_FULFILLMENT_AMOUNT`.
                  *
                  */
                 400: ErrorResponse;
@@ -2977,7 +3285,7 @@ export type $OpenApiTs = {
                  */
                 200: QuoteRequestStatusResponse;
                 /**
-                 * Quote-request not found, or not owned by the caller.
+                 * Quote-request not found.
                  */
                 404: ErrorResponse;
                 /**

@@ -34,7 +34,7 @@ import {
   sortQuotes,
 } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
-import { gatewayLine } from './gateway-line';
+import { confirmGatewayLine, gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
 import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
 import type { TokenInfos } from './token-amount';
@@ -220,6 +220,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     await assertAwardable();
 
     if (params.confirm) {
+      terminal.write(confirmGatewayLine(client));
       const answer = await terminal.ask(
         `${describePayment(quoteRequest, quote, now(), params.tokens)}? [y/N] `,
       );

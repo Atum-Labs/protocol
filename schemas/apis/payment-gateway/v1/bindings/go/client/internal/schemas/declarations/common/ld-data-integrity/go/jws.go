@@ -62,8 +62,14 @@ func BuildSecp256k1JWS(signature []byte) (string, error) {
 	if len(signature) != 65 {
 		return "", fmt.Errorf("%w: signature must be 65 bytes, got %d", ErrMalformedProof, len(signature))
 	}
-	return base64.RawURLEncoding.EncodeToString(es256KRHeaderJSON) + ".." +
-		base64.RawURLEncoding.EncodeToString(signature), nil
+	return Secp256k1JWSPrefix() + base64.RawURLEncoding.EncodeToString(signature), nil
+}
+
+// Secp256k1JWSPrefix is what every JWS BuildSecp256k1JWS returns starts with: the encoded header and
+// the two dots around the empty payload. A holder that signs elsewhere completes its proof by
+// appending its base64url signature.
+func Secp256k1JWSPrefix() string {
+	return base64.RawURLEncoding.EncodeToString(es256KRHeaderJSON) + ".."
 }
 
 // Secp256k1ProofJWS is BuildSecp256k1JWS for a signature made outside this library. Signers write

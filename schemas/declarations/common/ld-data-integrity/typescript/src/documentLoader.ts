@@ -1,7 +1,7 @@
 // Strict-no-network JSON-LD document loader. Mirror of the Go lib's
 // document_loader.go. Resolves the vendored generic contexts
 // (W3C VC v1 minimal twin, secp256k1recovery-2020-v2, ed25519-2020-v1,
-// known-to-atum-v1 and v2, kyc-v1, sender-compliance-v1) plus any
+// known-to-atum-v1 and v2, kyc-v1, sender-compliance-v1, eip712sig-2021-v1) plus any
 // schema-specific contexts the caller supplies via `extra`. Any URL not in the registered set throws
 // UnknownContextError — no network fetches, ever.
 //
@@ -58,6 +58,12 @@ export const KYC_V1_CONTEXT_URL =
   "https://schemas.atum.xyz/credentials/kyc/v1";
 export const SENDER_COMPLIANCE_V1_CONTEXT_URL =
   "https://schemas.atum.xyz/credentials/sender-compliance/v1";
+// The EthereumEip712Signature2021 suite context, vendored byte for byte from the pinned W3C CCG spec
+// commit. Its scoped context for the proof type does not define `challenge`, so JSON-LD expansion of
+// such a proof drops the challenge: nothing may read it through JSON-LD. Mirror of the Go lib's
+// Eip712Signature2021V1CtxURL.
+export const EIP712_SIGNATURE_2021_V1_CTX_URL =
+  "https://w3id.org/security/suites/eip712sig-2021/v1";
 
 // w3cVCv1MinimalTwin is the active resolver entry for the W3C VC v1
 // context URL. Mirror of the Go lib's w3cVCv1MinimalTwin. Drift
@@ -164,6 +170,7 @@ function genericContexts(): Record<string, JsonLdDocument> {
     [KNOWN_TO_ATUM_V2_CONTEXT_URL]: loadContext("known-to-atum-v2.jsonld"),
     [KYC_V1_CONTEXT_URL]: loadContext("kyc-v1.jsonld"),
     [SENDER_COMPLIANCE_V1_CONTEXT_URL]: loadContext("sender-compliance-v1.jsonld"),
+    [EIP712_SIGNATURE_2021_V1_CTX_URL]: loadContext("eip712sig-2021-v1.jsonld"),
   };
 }
 

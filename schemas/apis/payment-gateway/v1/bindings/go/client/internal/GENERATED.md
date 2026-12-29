@@ -25,3 +25,4 @@ Canonical sources:
 - `schemas/declarations/PaymentRequestEnvelope/v1/bindings/go`
 - `schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing`
 - `schemas/declarations/common/ld-data-integrity/go`
+- `schemas/declarations/common/ld-data-integrity/go/eip712`

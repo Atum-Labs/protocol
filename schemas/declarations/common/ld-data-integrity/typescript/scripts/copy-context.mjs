@@ -40,6 +40,7 @@ const SNAPSHOTS = [
   "known-to-atum-v2.jsonld",
   "kyc-v1.jsonld",
   "sender-compliance-v1.jsonld",
+  "eip712sig-2021-v1.jsonld",
 ];
 
 const DST_DIRS = [

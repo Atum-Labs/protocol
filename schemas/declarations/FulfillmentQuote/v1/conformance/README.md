@@ -243,7 +243,8 @@ only when all of these hold:
   presentation names, so a credential whose proof uses another suite is checked.
 - **Every `@context` it names is one the verifier knows.** That is a bundled
   context (W3C credentials v1, known-to-atum v1 and v2, kyc v1, sender-compliance
-  v1) or one the verifier's caller supplies as content it holds and pins. The
+  v1, the EthereumEip712Signature2021 suite v1) or one the verifier's caller
+  supplies as content it holds and pins. The
   loader never fetches a context: any other URL makes the whole presentation fail
   canonicalization. Contexts are named by URL only; an inline context object is
   refused. A supplied context can't replace a bundled one, and can't redefine one
@@ -325,45 +326,45 @@ Each language verifies the other's. The EIP-712 encoding is hand-written in Go a
 ## Typed session presentation fixtures
 
 The session presentation is the undeclared VerifiablePresentation an authorization service
-exchanges for a session token. Its typed form is the same `EcdsaSecp256k1RecoverySignature2020`
-proof, signed over the EIP-712 digest of `AtumSessionPresentation{domain, challenge, holder,
-proofHash, docHash}` under the chainless "Atum Session" domain (verifying contract
-`0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA`, the last 20 bytes of keccak256("atum.session.v1")).
-proofHash and docHash are the hashes the raw form signs; domain, challenge and holder repeat, in
-plaintext, values those hashes already bind, so a key's signing policy can pin the environment and
-the holder. A verifier rebuilds them from the presentation it verifies.
+exchanges for a session token. Its typed form is an `EthereumEip712Signature2021` proof: the
+presentation itself is the EIP-712 message, under the chainless "Atum Session" domain at version 2
+(verifying contract `0x98Cb538818A5cc04C5a14B66d3DeB9d768221EdA`, the last 20 bytes of
+keccak256("atum.session.v1")) with the primary type `VerifiablePresentation`. A wallet or a policy
+engine therefore reads the holder, the proof's `domain`, `challenge` and `proofPurpose`, and the
+credentials themselves, instead of two opaque hashes. The proof carries the signature as
+`proofValue` (0x, r || s || v, v 27 or 28) and `{domain, types, primaryType}` as `eip712`; the
+presentation's `@context` names the suite context `https://w3id.org/security/suites/eip712sig-2021/v1`.
+The profile, including the type-generation rules the W3C CCG draft lacks, is
+`schemas/declarations/common/ld-data-integrity/eip712-signature-2021.md`.
 
-The form is accepted only where the verifier opts in (`AcceptSessionPresentationTypedProof` /
-`acceptSessionPresentationTypedProof`), and only for an undeclared presentation: never for a
-PaymentRequestEnvelope or a FulfillmentQuoteEnvelope.
+Verifiers select the form by `proof.type`, never by trying digests. A proof of that type is
+verified only where the verifier opts in (`AcceptSessionPresentationTypedProof` /
+`acceptSessionPresentationTypedProof`), and only for an undeclared presentation: on a
+PaymentRequestEnvelope or a FulfillmentQuoteEnvelope, or where the verifier doesn't opt in, it is
+refused as an unsupported proof type. The verifier rebuilds the EIP-712 types from the presentation
+and refuses any difference from the types the proof embeds. The version 1 typed form (an
+`EcdsaSecp256k1RecoverySignature2020` proof over the EIP-712 digest of `AtumSessionPresentation`)
+is accepted nowhere.
 
-A contract wallet can be the holder. When no form's signer is the holder, a verifier that supplies
-`ContractHolderSignature` / `contractHolderSignature` asks whether the contract the holder names
-accepts the signature (EIP-1271), offering it the session typed digest and nothing else, and the
-signature with its `v` as 27 or 28, also where the proof carries 0 or 1. It asks last, once the
-presentation's credentials have passed issuer trust, their own proofs and the required types, so a
-presentation with no trusted credential never costs the verifier a contract call. The
-contract-holder fixtures name `did:pkh:eip155:1:0x000000000000000000000000000000000000c0de`, which
-no key derives to; the tests stand in for it with a verifier that accepts a signature by Hardhat #0.
-
-Only a `did:pkh:eip155:<chain id>:0x<40 hex digits>` holder, its chain id a decimal with no leading
-zero, is asked about: the shape a typed-data policy names a holder in. Any other holder, an eip155
-account written another way (`eip155:01`, `eip155:0x10b9`, an address without `0x` or with `0X`) or
-an account on another chain, is refused with exactly the error it gets with no contract verifier,
-and the contract is never asked. `contract-holder-vectors.json` lists these holders, which both
-suites sign for and verify with a contract verifier that accepts every signature. A contract
-verifier supplied without the session form accepted would never be asked, so both verifiers refuse
-that configuration for every presentation.
+In either form, the key that signs is the holder: the verifier binds the recovered signer to the
+holder's account and checks the presentation from its own contents, without reading chain state.
 
 | File | Holder | Signed by |
 |---|---|---|
-| `secp256k1-typed-go-session-vp.json` | Hardhat #0 | Go (`SignSessionPresentationTypedWithCreatedString`) |
-| `secp256k1-typed-ts-session-vp.json` | Hardhat #0 | TS (`signSessionPresentationWithTypedDataSigner`, ethers `Wallet.signTypedData`) |
-| `secp256k1-typed-go-session-vp-contract-holder.json` | contract wallet | Go, Hardhat #0 signing for it |
-| `secp256k1-typed-ts-session-vp-contract-holder.json` | contract wallet | TS, Hardhat #0 signing for it |
+| `eip712-go-session-vp.json` | Hardhat #0 | Go (`SignSessionPresentationTypedWithCreatedString`) |
+| `eip712-ts-session-vp.json` | Hardhat #0 | TS (`signSessionPresentationWithTypedDataSigner`, ethers `Wallet.signTypedData`) |
 
-Each language verifies the other's, and both pin the same digest vectors
-(`session_presentation_proof_test.go`, `session-presentation-proof.test.ts`).
+The EIP-712 digest is the same in both languages and both sign with RFC 6979 nonces, so the Go
+fixture is byte for byte its TypeScript twin, and both suites assert it. Each language also
+verifies the other's.
+
+The EIP-712 primitives have their own shared vectors,
+`schemas/declarations/common/ld-data-integrity/conformance/eip712-session-vectors.json`: one
+presentation with every intermediate value (types, encodeType, domain separator, struct hash,
+digest, signature), which the Go and TypeScript libraries each regenerate byte for byte, and 27
+negative vectors, each with the class of its refusal. Among them are two narrowed type sets that
+carry a genuine signature, which a verifier trusting the embedded types accepts. Both `VerifyVP`
+and `verifyVP` refuse every one of them for the reason its code names.
 
 ## Known-to-atum v2 credential fixtures
 

@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled payment-gateway client's descriptions of `destination`, `request_id`, `fulfillment_amount` and `max_source_amount` state the values the gateway accepts. Only descriptions changed, so payments made through this package are unchanged.
+- A Turnkey signer for a Tron source accepts its pinned address in hex as well as base58. A hex address was refused even for the right wallet.
+- The bundled payment gateway client's descriptions of `awardQuote` and its `depositorSigner` and `selectorSigner` recommend `pinnedAddress`. Only descriptions changed, and this package awards no quotes, so its payments are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.
 - The bundled payment-gateway client's `PreparePaymentRequest` schema has a 30-second default for `quote_deadline_seconds`, and its description changed. The client's own default is still 3 seconds, so payments made through this package are unchanged.
-- The bundled payment gateway client signs a session presentation as EIP-712 typed data for a signer whose policy refuses a raw digest, and for a contract-wallet (EIP-1271) holder. This package requests no session tokens, so its payments are unchanged.
+- The bundled payment gateway client signs a session presentation as an `EthereumEip712Signature2021` proof, the presentation itself as EIP-712 typed data, for a signer whose policy refuses a raw digest. This package requests no session tokens, so its payments are unchanged.
 - The bundled payment gateway client supports direct deposits for quote requests: `directDeposit` and `resolvedDefaults` on `prepareQuoteRequest`, the new `prepareQuoteDeposit`, and an `awardQuote` that signs only the reserve for such a quote. This package makes no quote requests, so its payments are unchanged.
 - The bundled payment-gateway client's `preparePayment` and `PreparePaymentResponse` descriptions changed. Only descriptions changed, so payments made through this package are unchanged.
 - The bundled payment-gateway client's `ErrorResponse` example and its `PreparePaymentRequest` deadline descriptions changed. Only descriptions and examples changed, so payments made through this package are unchanged.
@@ -27,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's `awardQuote` says what to do with a direct deposit when the quote's `award_deadline` has passed. This package awards no quotes and makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client signs and verifies a payment or quote request that carries a `presentation` or another credential member, which its proof does not cover. This package signs and verifies no such requests, so its payments are unchanged.
 - The bundled payment gateway client knows the `NO_SETTLER_FOR_VERIFIER` code, which a failed payment or a quote request with no quotes carries when the settlers that could serve it do not accept its `fulfillment_verifier`. This package makes no quote requests and reports a failed payment by its status, not by this code, so its payments are unchanged.
+- The bundled payment gateway client's `Quote` and `AwardedQuote` types gain an optional `settler_identity`, its `verifySettlerIdentity` result gains `credentialsNotAboutSettler`, and that function accepts a presentation dated up to a minute after `now`. This package makes no quote requests and checks no settler identities, so its payments are unchanged.
+- The bundled payment gateway client gains `preparePresentation` (`POST /v1/payments/prepare/presentation`), the `presentationEndpoint` that `preparePaymentOnServer` returns, and the error codes `PREPARE_PRESENTATION_NOT_SUPPORTED`, `SOURCE_ACCOUNT_NOT_SIGNER` and `CREDENTIAL_NOT_USABLE`. This package presents no credentials, so its payments are unchanged.
 
 ## [0.9.0] - 2026-12-15
 
