@@ -877,6 +877,15 @@ sends neither header. These headers are diagnostic only.
 
 `send-payment --server-prepare` does the same from the command line.
 
+To present credentials with a payment prepared this way, the gateway can also prepare the two
+proofs that identify the holder. You do not need it here: `signDeclaration` and
+`buildEnvelopeForAccount` build the same proofs, between `signPaymentRequest` and `submitPayment`.
+Where `prepared.presentationEndpoint` is set, you can also call `client.payments.preparePresentation`
+first, to have some mistakes, such as a malformed credential or a passed deadline, refused before you
+sign the proofs. That call and the two signatures come out of `quoteDeadlineSeconds` too, so pass
+more than the default 3 seconds, and raise `fulfillmentDeadlineSeconds` by the same amount. See
+[Having the gateway prepare the proofs](./docs/signing.md#having-the-gateway-prepare-the-proofs).
+
 ### Solana signing
 
 Solana signs with Ed25519, which does not let a verifier recover the signer's key from
@@ -1357,7 +1366,9 @@ covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
 - A genuinely new request needs a **new** `request_id`. Reusing one with different
   economics (a corrected amount, a different token) is rejected with `409`
   `IDEMPOTENCY_TERMS_MISMATCH` — one id identifies one payment, or one batch.
-- Deadlines and the signature are exempt, so a re-submission of the original
+- A retry of a payment or a quote request must keep the signer of the request's own `proof`,
+  or have none if the first submission had none. Otherwise it is a different request, and can create a second one.
+- Deadlines and the `sender_auth` signature are exempt, so a re-submission of the original
   bytes is fine even though its deadlines have expired by then. This is what makes
   a lost `createQuoteRequest` response recoverable: re-send it and you get your
   `quote_request_id` back.

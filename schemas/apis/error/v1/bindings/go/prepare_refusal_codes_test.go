@@ -77,6 +77,31 @@ func TestPrepareRefusalEntries(t *testing.T) {
 			class: NotRetryableFixRequest, reusable: &reusable,
 			message: "This gateway does not prepare quote requests for this source chain. Build the CreateQuoteRequest yourself and post it to POST /v1/payments/quote-requests. If the chain ID in source_asset is wrong, GET /v1/defaults lists the chains this gateway serves.",
 		},
+		// 501 from the presentation preparation endpoint, also for a direct deposit, which carries no
+		// signature but may already be funded. The request it is sent is already signed or funded, so
+		// unlike the two above the message must not send the caller back to build or sign the request
+		// again: only the two proofs are left. The chain is one cause and not the only one, so neither
+		// the code nor the message blames it alone.
+		{
+			key: "PREPARE_PRESENTATION_NOT_SUPPORTED", code: "PREPARE_PRESENTATION_NOT_SUPPORTED", status: 501,
+			class: NotRetryableFixRequest, reusable: &reusable,
+			message: "This gateway does not prepare presentations for this request. Keep the request as it is: build and sign its proof and its presentation yourself, add both, and submit it to POST /v1/payments.",
+		},
+		// Presentation preparation only: the holder is source.account, by default or by name, and that
+		// account's own key did not sign sender_auth. The gateway cannot tell a contract account, a key
+		// account and an EIP-7702 delegation apart, and each needs another fix, so the message gives all.
+		{
+			key: "SOURCE_ACCOUNT_NOT_SIGNER", code: "SOURCE_ACCOUNT_NOT_SIGNER", status: 400,
+			class: NotRetryableFixRequest, reusable: &reusable,
+			message: "The holder is source.account, but that account's own key did not sign sender_auth. If it is a smart contract account, set holder_account to the account whose key will sign the proofs. If it has no code, sign sender_auth again with its key. If it has an EIP-7702 delegation that takes another signature format, keep the request as it is, and build and sign its proof and its presentation yourself.",
+		},
+		// Presentation preparation only: a well-formed credential that would be refused with the
+		// presentation. Nothing is wrong with its format, so not MALFORMED_REQUEST_BODY.
+		{
+			key: "CREDENTIAL_NOT_USABLE", code: "CREDENTIAL_NOT_USABLE", status: 400,
+			class: NotRetryableFixRequest, reusable: &reusable,
+			message: "A credential in verifiable_credentials cannot be used for this request: it is about another account than the holder, or it is not valid now. Send one that is about the holder and valid now. If the key of the account it is about can sign, you can name that account as holder_account instead, where this gateway accepts one.",
+		},
 		// Prepare refusals whose entries this change keeps as they are.
 		{
 			key: "PAYLOAD_TOO_LARGE", code: "PAYLOAD_TOO_LARGE", status: 413,

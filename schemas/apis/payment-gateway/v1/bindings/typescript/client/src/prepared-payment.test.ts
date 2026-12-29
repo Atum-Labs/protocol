@@ -562,6 +562,47 @@ describe('verifyPreparedPayment', () => {
     expect(refusalOf(f, mutate)).toEqual(mismatch(field));
   });
 
+  const PRESENTATION_ENDPOINT = { method: 'POST', path: '/v1/payments/prepare/presentation' };
+
+  it('passes on where the gateway prepares the identity proofs', async () => {
+    const f = await fixtureCase('v2');
+    const response = {
+      ...f.response,
+      presentation_endpoint: PRESENTATION_ENDPOINT,
+    } as FixtureCase['response'];
+
+    expect(verifyPreparedPayment(response, expectationsOf(f)).presentationEndpoint).toEqual(
+      PRESENTATION_ENDPOINT,
+    );
+  });
+
+  it('leaves the presentation endpoint out when the gateway does', async () => {
+    const f = await fixtureCase('v2');
+
+    expect(verifyPreparedPayment(f.response, expectationsOf(f))).not.toHaveProperty(
+      'presentationEndpoint',
+    );
+  });
+
+  // The signed request and the credentials are sent there, so it is the one path and no other.
+  it.each([
+    ['another path', { method: 'POST', path: '/v1/payments/prepare/presentations' }],
+    [
+      'another host',
+      { method: 'POST', path: 'https://example.com/v1/payments/prepare/presentation' },
+    ],
+    ['another method', { method: 'GET', path: '/v1/payments/prepare/presentation' }],
+    ['no path', { method: 'POST' }],
+    ['null', null],
+  ])('refuses a presentation endpoint with %s', async (_name, endpoint) => {
+    const f = await fixtureCase('v2');
+    const response = { ...f.response, presentation_endpoint: endpoint } as never;
+
+    expect(() => verifyPreparedPayment(response, expectationsOf(f))).toThrow(
+      mismatch('presentation_endpoint'),
+    );
+  });
+
   it.each([null, 'prepared', []])('refuses a response that is %p', async (response) => {
     const f = await fixtureCase('v2');
     expect(() => verifyPreparedPayment(response as never, expectationsOf(f))).toThrow(

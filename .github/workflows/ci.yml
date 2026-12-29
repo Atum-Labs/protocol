@@ -95,6 +95,9 @@ jobs:
               # schemas/, so without this line the go lane is skipped on the cross-language drift
               # those guards exist to catch.
               - 'schemas/declarations/PaymentRequest/**'
+              # Same reason: the prepared proofs in the envelope signing module's testdata are pinned
+              # by its Go test, and the schema test in payment-gateway/v1/tests validates them too.
+              - 'schemas/declarations/PaymentRequestEnvelope/**'
               # Same reason: the FulfillmentAuthorization conformance fixtures and the embedded
               # schema.json are the oracle its Go tests read, and neither is a .go file. Adding a
               # member to a fixture fails `go test` while `pnpm test` stays green, so without this

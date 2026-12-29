@@ -964,8 +964,10 @@ submission for up to 30 seconds — and an expired deadline on a re-submission i
 error, because the request is resolved onto the payment that already exists rather than
 used to create one.
 
-Re-signing with fresh deadlines is equally fine and returns the same payment. What you
-must NOT change is the request_id, and what you must not change under it is the
+Re-signing with fresh deadlines is equally fine and returns the same payment. A
+re-submission must keep the signer of the request's own \`proof\`, though, or have none if
+the first had none: otherwise it is a different request. What you must NOT change is the
+request_id, and what you must not change under it is the
 payment's economics — source, destination, fulfillment_amount, max_source_amount — which
 are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH. Deadlines and the signature are
 exempt precisely so that a re-attempt is possible.
@@ -1631,6 +1633,23 @@ does not know must not submit the request.
         submit_endpoint: {
             '$ref': '#/components/schemas/PrepareSubmitEndpoint'
         },
+        presentation_endpoint: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/PrepareSubmitEndpoint'
+                }
+            ],
+            description: `Where to have the gateway prepare the unsigned identity proofs for this request, once
+its \`sender_auth\` is signed: \`POST /v1/payments/prepare/presentation\`. It is optional,
+for a payer that presents credentials with the payment and has no other way to build
+the proofs, and it is not one of \`next_steps\`. Absent where this gateway does not
+prepare them.
+`,
+            example: {
+                method: 'POST',
+                path: '/v1/payments/prepare/presentation'
+            }
+        },
         funds_moved: {
             type: 'boolean',
             description: `Always \`false\`: preparing a request moves no funds. Funds move only after the signed
@@ -1675,6 +1694,216 @@ export const $PrepareSubmitMethod = {
     description: 'The HTTP method to submit a prepared request with.',
     enum: ['POST'],
     'x-enum-varnames': ['PrepareSubmitMethodPost']
+} as const;
+
+export const $PreparePresentationRequest = {
+    type: 'object',
+    description: `A signed payment request, and whose identity to present with it.
+`,
+    additionalProperties: false,
+    required: ['payment_request', 'verifiable_credentials'],
+    properties: {
+        payment_request: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/PaymentRequest'
+                }
+            ],
+            description: `The payment request, with every \`signature\` in \`sender_auth.signed_messages\` filled
+in, exactly as it will be submitted. The proofs cover it as sent here, so changing it
+afterwards, other than by adding them, makes them invalid. A \`proof\` or \`presentation\`
+it already carries is ignored; the ones returned here replace them.
+`,
+            'x-go-type': 'json.RawMessage'
+        },
+        holder_account: {
+            type: 'string',
+            description: `The account whose key will sign the two digests, and which the credentials are about,
+in the source chain's address format. Left out, it is the request's \`source.account\`,
+provided that account's own key signed \`sender_auth\`. A smart contract account has no
+key to sign with, so it must name an account here. An account with an EIP-7702
+delegation that takes another signature format cannot be the holder here. Some gateways accept only
+\`source.account\` as the holder, and there a smart contract account cannot present
+credentials.
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        verifiable_credentials: {
+            type: 'array',
+            description: `The holder's issuer-signed credentials, 1 to 16, exactly as their issuers signed them.
+Their format is checked here, and for a type this gateway requires, also the dates and
+the account it is about. Whether they are genuine and accepted is decided when the
+request is submitted.
+`,
+            minItems: 1,
+            maxItems: 16,
+            items: {
+                '$ref': '#/components/schemas/VerifiableCredential'
+            },
+            'x-go-type': '[]json.RawMessage'
+        }
+    }
+} as const;
+
+export const $PreparePresentationResponse = {
+    type: 'object',
+    description: `The identity proofs for a signed payment request, complete but for the holder's
+signatures. Nothing was stored or submitted.
+`,
+    required: ['vp_signing'],
+    properties: {
+        vp_signing: {
+            '$ref': '#/components/schemas/PresentationSigning'
+        }
+    }
+} as const;
+
+export const $PresentationSigning = {
+    type: 'object',
+    description: `What the holder signs, and the documents its signatures complete.
+
+\`payment_request.signing_input\` and \`presentation.signing_input\` are bare digests: nothing
+in them says what they authorize, so a wrong one could be a transfer. By default the holder
+is \`source.account\`, whose key pays. Do not sign with it unless you have recomputed both
+digests. Without that check you are trusting this response, which is safe only with a key
+that holds no funds and can authorize nothing else. Where the gateway accepts another
+\`holder_account\`, that can be one the credentials are about.
+
+To recompute them, compute them from your own request and credentials, with the \`created\`
+given here, and compare. Atum's libraries do it: in Go, \`PrepareProofs\` in
+\`schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing\` of the \`protocol\`
+repository. The TypeScript client needs no comparison: \`signDeclaration\` and
+\`buildEnvelopeForAccount\` build both proofs, and each signs only digests it computed itself.
+Another JSON-LD library gives other digests, because the context documents these libraries
+use are not the ones the context URLs serve.
+
+To finish the request when \`cryptosuite\` is \`EcdsaSecp256k1RecoverySignature2020\`:
+
+1. Sign each \`signing_input\` with the holder's key as it is, without hashing it again or
+   adding a message prefix.
+2. Write each signature as the 65 bytes \`r\`, \`s\` and \`v\`, with \`v\` 27 or 28 and \`s\` in the
+   lower half of the curve order.
+3. Encode those bytes as base64url without padding, and put \`jws_prefix\` in front. That is
+   the proof's \`jws\`.
+4. Add the first \`jws\` to \`payment_request.unsigned_proof\`, and set the result as the
+   request's \`proof\`.
+5. Add the second \`jws\` to the \`proof\` inside \`presentation.unsigned_presentation\`, and set
+   the result as the request's \`presentation\`.
+
+Change nothing else in either document, the spelling of \`created\` included. More values of
+\`cryptosuite\` may be added, with their own way to sign: a client that meets one it does not
+know must not sign.
+`,
+    required: ['holder', 'verification_method', 'created', 'cryptosuite', 'challenge', 'domain', 'payment_request', 'presentation'],
+    properties: {
+        holder: {
+            type: 'string',
+            description: `did:pkh of the account that signs both digests, on the request's source chain.
+`,
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+        },
+        verification_method: {
+            type: 'string',
+            description: "DID URL of the holder's signing key, the `verificationMethod` of both proofs.",
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId'
+        },
+        created: {
+            type: 'string',
+            description: `The \`created\` time of both proofs, as an ISO 8601 date-time a few seconds in the past.
+The proofs are accepted only for a few minutes from it. It is part of what is signed,
+so keep its spelling.
+`,
+            example: '2026-12-03T10:15:30Z'
+        },
+        cryptosuite: {
+            type: 'string',
+            description: `How both proofs are signed, the \`type\` of each. \`EcdsaSecp256k1RecoverySignature2020\`
+for a secp256k1 holder.
+`,
+            example: 'EcdsaSecp256k1RecoverySignature2020'
+        },
+        challenge: {
+            type: 'string',
+            description: `The presentation's \`challenge\`: the request's \`request_hash\`. It is the hash
+\`POST /v1/payments/prepare\` returned, if you have changed none of the terms since.
+`,
+            example: '0xbfbc93b3e51eb4ad108b8dff22b6fcd2bf066679dd9a3a6a22cab920f7a335d0'
+        },
+        domain: {
+            type: 'string',
+            description: `The presentation's \`domain\`: the one this gateway accepts presentations for, such as
+\`did:web:atum.network\` on Mainnet.
+`,
+            example: 'did:web:atum.network'
+        },
+        jws_prefix: {
+            type: 'string',
+            description: `What every \`jws\` of this \`cryptosuite\` starts with: its encoded header and two dots.
+Present when the proofs carry a \`jws\`.
+`,
+            example: 'eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..'
+        },
+        payment_request: {
+            '$ref': '#/components/schemas/UnsignedPaymentRequestProof'
+        },
+        presentation: {
+            '$ref': '#/components/schemas/UnsignedPresentation'
+        }
+    }
+} as const;
+
+export const $UnsignedPaymentRequestProof = {
+    type: 'object',
+    description: "The payment request's own proof, and what the holder signs for it.",
+    required: ['signing_input', 'unsigned_proof'],
+    properties: {
+        signing_input: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]+$',
+            description: `What the holder signs, as \`0x\` and lowercase hex digits. For
+\`EcdsaSecp256k1RecoverySignature2020\` it is a 32-byte digest.
+`,
+            example: '0x5a1f0c3e7d9b2a4c6e8f1032547698badcfe0123456789abcdef0123456789ab'
+        },
+        unsigned_proof: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/DataIntegrityProof'
+                }
+            ],
+            description: `The request's \`proof\` without its signature. With \`jws\` added, set it as the request's
+\`proof\`.
+`,
+            'x-go-type': 'json.RawMessage'
+        }
+    }
+} as const;
+
+export const $UnsignedPresentation = {
+    type: 'object',
+    description: "The holder's presentation, and what the holder signs for it.",
+    required: ['signing_input', 'unsigned_presentation'],
+    properties: {
+        signing_input: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]+$',
+            description: `What the holder signs, as \`0x\` and lowercase hex digits. For
+\`EcdsaSecp256k1RecoverySignature2020\` it is a 32-byte digest.
+`,
+            example: '0x9c4e2b7a1d3f5068e7c9ab0d2f416385746a5b9c8d7e6f0123456789abcdef01'
+        },
+        unsigned_presentation: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/PaymentRequestEnvelope'
+                }
+            ],
+            description: `The presentation, with the credentials you sent, whose \`proof\` has no signature yet.
+With \`jws\` added to that \`proof\`, set it as the request's \`presentation\`.
+`,
+            'x-go-type': 'json.RawMessage'
+        }
+    }
 } as const;
 
 export const $PrepareQuoteRequestRequest = {
@@ -2541,7 +2770,8 @@ batch back. You may re-send the original bytes unchanged: \`quote_deadline\` bou
 collection window and is short, so it will usually have expired by the time you
 retry, and an expired deadline on a re-submission is not an error — the request is
 resolved onto the batch that already exists rather than used to open one.
-Re-signing with fresh deadlines is equally fine and returns the same batch.
+Re-signing with fresh deadlines is equally fine and returns the same batch, as long as
+the request's own \`proof\` keeps its signer, or is absent if the first had none.
 
 The window is NOT extended either way: it belongs to the batch, and \`quote_deadline\`
 in this response is the batch's own. \`status\` is the batch's state now.
