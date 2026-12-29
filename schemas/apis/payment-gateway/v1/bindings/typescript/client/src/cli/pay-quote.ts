@@ -426,7 +426,21 @@ export function batchQuoteRequest(
         `Award its quotes at a terminal with: award-quote ${qr}`,
     );
   }
-  return { ...sent, quote_deadline: quoteDeadline!, fulfillment_deadline: fulfillmentDeadline! };
+  // The reply's deadlines replace this run's, so a proof or presentation this run signed no longer
+  // covers the body. award-quote --from reads neither, so they are left out rather than printed
+  // as if they still held.
+  const {
+    proof: _proof,
+    presentation: _presentation,
+    ...unsigned
+  } = sent as CreateQuoteRequest & {
+    proof?: unknown;
+  };
+  return {
+    ...unsigned,
+    quote_deadline: quoteDeadline!,
+    fulfillment_deadline: fulfillmentDeadline!,
+  };
 }
 
 /**

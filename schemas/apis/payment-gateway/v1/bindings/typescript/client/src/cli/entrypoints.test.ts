@@ -14,7 +14,13 @@ import { join, resolve } from 'path';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
 import { Address } from '@atum-labs/stellar-escrow-encoding';
-import type { AwardedQuote, CreateQuoteRequest } from '../index';
+import type { AwardedQuote, CreateQuoteRequest, PaymentRequest } from '../index';
+import { computeRequestHash, didForAccount, verifyDeclaration } from '../signing';
+import {
+  credentialFor,
+  ENVELOPE_DOMAIN,
+  verifyRequestPresentation,
+} from '../test-support/credentials';
 import { startFakeGateway, type FakeGateway, type Responder } from '../test-support/fake-gateway';
 import { signedQuoteFor } from '../test-support/quotes';
 import {
@@ -155,6 +161,24 @@ beforeAll(() => {
 afterAll(() => {
   rmSync(SCRATCH, { recursive: true, force: true });
 });
+
+/**
+ * Checks that `request` is signed as a document by `account` and carries `holder`'s presentation
+ * bound to it, as the gateway checks them.
+ */
+async function expectPresentedBy(request: unknown, account: string, holder: string) {
+  const signed = request as PaymentRequest & { presentation?: unknown };
+  const { signer } = await verifyDeclaration(signed as never);
+  expect(signer.kind === 'recovered-secp256k1' ? signer.address.toLowerCase() : signer.kind).toBe(
+    account.toLowerCase(),
+  );
+  await expect(
+    verifyRequestPresentation(signed.presentation, {
+      holder,
+      challenge: await computeRequestHash(signed as never),
+    }),
+  ).resolves.toBeDefined();
+}
 
 describe('every shipped command-line tool', () => {
   it('is a file the manifest declares and this suite therefore covers', async () => {
@@ -309,6 +333,68 @@ describe('send-payment option groups', () => {
 describe('argument handling, with no gateway reachable', () => {
   // Nothing here should get as far as the network; if one of these starts hanging, that is the bug.
   const UNREACHABLE = 'http://127.0.0.1:1';
+
+  describe('--credential, refused before a key is asked for', () => {
+    const CREDENTIAL = join(SCRATCH, 'refused-credential.json');
+    const build = [
+      '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
+      '100000',
+      'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+      '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+      'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+      '--max-source-amount',
+      '103000',
+      '--gateway',
+      UNREACHABLE,
+    ];
+
+    beforeAll(() =>
+      writeFileSync(
+        CREDENTIAL,
+        JSON.stringify(
+          credentialFor(
+            didForAccount('eip155:42161', '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640'),
+          ),
+        ),
+      ),
+    );
+
+    it.each([
+      [
+        'without --envelope-domain',
+        ['--credential', CREDENTIAL],
+        '--credential needs --envelope-domain',
+      ],
+      [
+        'whose file does not exist',
+        ['--credential', join(SCRATCH, 'missing.json'), '--envelope-domain', ENVELOPE_DOMAIN],
+        'cannot read',
+      ],
+      [
+        'with --provider turnkey',
+        ['--credential', CREDENTIAL, '--envelope-domain', ENVELOPE_DOMAIN, '--provider', 'turnkey'],
+        'needs --provider raw',
+      ],
+    ])('send-payment refuses --credential %s', async (_label, flags, message) => {
+      const result = await run(binPath('send-payment'), [...build, ...flags]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).not.toContain('Enter private key');
+    });
+
+    it('send-payment refuses --envelope-domain without --credential', async () => {
+      const result = await run(binPath('send-payment'), [
+        ...build,
+        '--envelope-domain',
+        ENVELOPE_DOMAIN,
+      ]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--envelope-domain needs --credential');
+      expect(result.stderr).not.toContain('Enter private key');
+    });
+  });
 
   it('send-payment refuses a malformed CAIP-19 source asset before prompting for a key', async () => {
     const result = await run(binPath('send-payment'), [
@@ -1069,6 +1155,52 @@ describe('against a contract-driven gateway', () => {
     expect(result.status).toBe(2);
   });
 
+  describe('--credential', () => {
+    const HOLDER = didForAccount('eip155:42161', SENDER);
+    const CREDENTIAL = join(SCRATCH, 'send-payment-credential.json');
+    const identity = ['--credential', CREDENTIAL, '--envelope-domain', ENVELOPE_DOMAIN];
+
+    beforeAll(() => writeFileSync(CREDENTIAL, JSON.stringify(credentialFor(HOLDER))));
+
+    it('send-payment --credential signs the request as the sender and presents the credential bound to it', async () => {
+      const result = await sendPayment(identity);
+
+      const posted = gateway.received('POST', '/v1/payments');
+      expect(posted).toHaveLength(1);
+      expect(posted[0].violation).toBeUndefined();
+      await expectPresentedBy(posted[0].body, SENDER, HOLDER);
+      expect(result.status).toBe(2);
+    });
+
+    it('send-payment without --credential sends neither, so the case above is not vacuous', async () => {
+      await sendPayment([]);
+
+      const body = gateway.received('POST', '/v1/payments')[0].body as Record<string, unknown>;
+      expect(body.proof).toBeUndefined();
+      expect(body.presentation).toBeUndefined();
+    });
+
+    it('send-payment --prepare-only --credential writes both into the file, which --submit sends unchanged', async () => {
+      const prepared = await sendPayment([
+        ...identity,
+        '--prepare-only',
+        '--quote-deadline-seconds',
+        '30',
+      ]);
+
+      expect(prepared.status).toBe(0);
+      await expectPresentedBy(JSON.parse(prepared.stdout), SENDER, HOLDER);
+      expect(gateway.received('POST', '/v1/payments')).toHaveLength(0);
+
+      const file = join(SCRATCH, 'presented.json');
+      writeFileSync(file, prepared.stdout);
+      await run(binPath('send-payment'), ['--submit', file, '--gateway', gateway.url]);
+      const posted = gateway.received('POST', '/v1/payments');
+      expect(posted[0].violation).toBeUndefined();
+      expect(posted[0].body).toEqual(JSON.parse(prepared.stdout));
+    });
+  });
+
   it('the prepared request satisfies the contract, checked by the gateway on arrival', async () => {
     const prepared = await sendPayment(['--prepare-only', '--quote-deadline-seconds', '30']);
     const file = join(SCRATCH, 'prepared.json');
@@ -1411,19 +1543,27 @@ describe('awarding a quote, against a contract-driven gateway', () => {
     await gateway.close();
   });
 
-  function requestQuote(extra: string[] = [], receiver = RECEIVER): Promise<Ran> {
-    return run(binPath('request-quote'), [
-      depositor.address,
-      '98000',
-      SOURCE_ASSET,
-      receiver,
-      DEST_ASSET,
-      '--max-source-amount',
-      '100000',
-      '--gateway',
-      gateway.url,
-      ...extra,
-    ]);
+  function requestQuote(
+    extra: string[] = [],
+    receiver = RECEIVER,
+    env: NodeJS.ProcessEnv = {},
+  ): Promise<Ran> {
+    return run(
+      binPath('request-quote'),
+      [
+        depositor.address,
+        '98000',
+        SOURCE_ASSET,
+        receiver,
+        DEST_ASSET,
+        '--max-source-amount',
+        '100000',
+        '--gateway',
+        gateway.url,
+        ...extra,
+      ],
+      { env },
+    );
   }
 
   /** Opens a quote request as a script does, keeping its output, and lists a quote for it. */
@@ -1567,6 +1707,78 @@ describe('awarding a quote, against a contract-driven gateway', () => {
     expect(result.stderr).not.toContain('not for this quote request');
     expect(awarded()).toHaveLength(1);
     expect((awarded()[0].body as { quote_id: string }).quote_id).toBe(served.quote_id);
+  });
+
+  describe('request-quote --credential', () => {
+    const HOLDER = didForAccount('eip155:42161', depositor.address);
+    const CREDENTIAL = join(SCRATCH, 'request-quote-credential.json');
+    const identity = ['--credential', CREDENTIAL, '--envelope-domain', ENVELOPE_DOMAIN];
+
+    beforeAll(() => writeFileSync(CREDENTIAL, JSON.stringify(credentialFor(HOLDER))));
+
+    it('from a script signs the quote request as the depositor and presents the credential bound to it', async () => {
+      await startGateway();
+
+      const result = await requestQuote(identity, RECEIVER, { PRIVATE_KEY: depositor.privateKey });
+
+      expect(result.status).toBe(0);
+      const posted = gateway.received('POST', '/v1/payments/quote-requests');
+      expect(posted[0].violation).toBeUndefined();
+      await expectPresentedBy(posted[0].body, depositor.address, HOLDER);
+      expect(JSON.parse(result.stdout).quote_request).toEqual(posted[0].body);
+      // The award is judged on its own proof, so the script is told to present again.
+      expect(result.stderr).toContain(
+        `award-quote --from <file> --credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN}`,
+      );
+    });
+
+    it("refuses a key that is not the depositor's, and opens nothing", async () => {
+      await startGateway();
+
+      const result = await requestQuote(identity, RECEIVER, { PRIVATE_KEY: selector.privateKey });
+
+      expect(result.status).toBe(1);
+      expect(gateway.requests).toHaveLength(0);
+    });
+
+    it('re-run with the same --request-id prints the recovered batch without the proof and presentation it no longer covers', async () => {
+      let first: CreateQuoteRequest | undefined;
+      await startGateway({
+        'POST /v1/payments/quote-requests': (req) => {
+          const replay = first !== undefined;
+          first ??= req.body as CreateQuoteRequest;
+          return {
+            body: {
+              quote_request_id: 'qr_test',
+              status: 'ready',
+              idempotent_replay: replay,
+              quote_deadline: first.quote_deadline,
+              fulfillment_deadline: first.fulfillment_deadline,
+              quotes: [],
+            },
+          };
+        },
+      });
+      const env = { PRIVATE_KEY: depositor.privateKey };
+      const again = ['--request-id', 'quote-presented-again', ...identity];
+
+      expect((await requestQuote(again, RECEIVER, env)).status).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const rerun = await requestQuote(again, RECEIVER, env);
+
+      expect(rerun.status).toBe(0);
+      const resent = gateway.received('POST', '/v1/payments/quote-requests')[1].body as Record<
+        string,
+        unknown
+      >;
+      expect(resent.presentation).toBeDefined();
+      const { proof: _proof, presentation: _presentation, ...unsigned } = resent;
+      expect(JSON.parse(rerun.stdout).quote_request).toEqual({
+        ...unsigned,
+        quote_deadline: first!.quote_deadline,
+        fulfillment_deadline: first!.fulfillment_deadline,
+      });
+    });
   });
 
   it.each([

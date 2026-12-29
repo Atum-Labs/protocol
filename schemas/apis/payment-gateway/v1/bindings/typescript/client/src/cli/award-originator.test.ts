@@ -3,15 +3,22 @@
 import bs58 from 'bs58';
 import { ethers } from 'ethers';
 import nacl from 'tweetnacl';
-import { didForAccount } from '../signing';
+import { computeRequestHash, didForAccount, verifyDeclaration } from '../signing';
 import { SIGN_AWARD_PRESENTATION } from '../award-originator-key';
 import { tronBase58 } from '../test-support/quotes';
 import {
   credentialFor,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
+  verifyRequestPresentation,
 } from '../test-support/credentials';
-import { assertCliCanSignIdentity, cliAwardOriginator, readCliIdentity } from './award-originator';
+import type { CreateQuoteRequest, PaymentRequest } from '../index';
+import {
+  assertCliCanSignIdentity,
+  cliAwardOriginator,
+  presentOnRequest,
+  readCliIdentity,
+} from './award-originator';
 
 const CHALLENGE = '0x' + '5a'.repeat(32);
 const wallet = new ethers.Wallet(ethers.id('award-originator test key'));
@@ -66,6 +73,142 @@ describe('assertCliCanSignIdentity', () => {
     expect(() => assertCliCanSignIdentity('stellar', 'raw')).toThrow(
       '--credential is not available for a stellar source in this CLI',
     );
+  });
+
+  it('points a request command at the SDK calls that sign a request', () => {
+    expect(() => assertCliCanSignIdentity('eip155', 'turnkey', 'request')).toThrow(
+      'signDeclaration and buildEnvelopeForAccount',
+    );
+    expect(() => assertCliCanSignIdentity('stellar', 'raw', 'request')).toThrow(
+      'signDeclaration and buildEnvelopeForAccount',
+    );
+  });
+});
+
+// send-payment and request-quote: the request is signed as a document by its source account, and
+// presents that account's credentials bound to it, as the gateway checks them.
+describe('presentOnRequest', () => {
+  const SOLANA = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+
+  function requestFrom(account: string, sourceAsset: string, kind: 'payment' | 'quote') {
+    const base = {
+      version: '1.0',
+      request_id: `req-cli-identity-${kind}`,
+      source: { account, asset_identifier: sourceAsset },
+      destination: [
+        {
+          account: '0x0000000000000000000000000000000000000002',
+          asset_identifier: 'eip155:1/erc20:0xbbb',
+        },
+      ],
+      fulfillment_amount: '1000000',
+      quote_deadline: '2030-01-01T00:00:00Z',
+      fulfillment_deadline: '2030-01-02T00:00:00Z',
+      escrow_contract_address: '0x0000000000000000000000000000000000000003',
+      fulfillment_verifier: {
+        account: '0x0000000000000000000000000000000000000004',
+        endpoint: 'https://veri-fill.example.com',
+      },
+    };
+    return kind === 'payment'
+      ? ({
+          ...base,
+          sender_auth: {
+            message_scheme: 'EIP712',
+            signed_messages: [
+              { message: '0xdeadbeef', message_prehash: '{}', signature: '0xfeed' },
+            ],
+          },
+        } as unknown as PaymentRequest)
+      : ({ ...base, quote_selector: account } as unknown as CreateQuoteRequest);
+  }
+
+  it.each<[string, string, string, string, 'payment' | 'quote', boolean]>([
+    ['an EVM payment request', 'eip155:42161', wallet.address, wallet.privateKey, 'payment', false],
+    [
+      'an EVM quote request',
+      'eip155:42161',
+      wallet.address,
+      wallet.privateKey.slice(2),
+      'quote',
+      false,
+    ],
+    [
+      'a Tron payment request',
+      'tron:shasta',
+      tronBase58(wallet.address),
+      wallet.privateKey.slice(2),
+      'payment',
+      false,
+    ],
+    ['a Solana quote request', SOLANA, bs58.encode(solana.publicKey), seedHex, 'quote', true],
+  ])(
+    'signs %s as its source account and presents its credentials bound to it',
+    async (_label, chainId, account, key, kind, ed25519) => {
+      const holder = didForAccount(chainId, account);
+      const asset = {
+        eip155: `${chainId}/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831`,
+        tron: `${chainId}/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs`,
+        solana: `${chainId}/token:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`,
+      }[chainId.split(':')[0]]!;
+
+      const presented = await presentOnRequest(requestFrom(account, asset, kind), key, {
+        credentials: [credentialFor(holder, ed25519)],
+        domain: ENVELOPE_DOMAIN,
+      });
+
+      // The document's signer is the source account, as the gateway reads it.
+      const { signer } = await verifyDeclaration(presented);
+      if (signer.kind === 'recovered-secp256k1') {
+        expect(signer.address.toLowerCase()).toBe(wallet.address.toLowerCase());
+        expect(signer.did.toLowerCase()).toBe(holder.toLowerCase());
+      } else {
+        expect(bs58.encode(signer.publicKey)).toBe(account);
+        expect(signer.did).toBe(holder);
+      }
+      // The presentation is that account's, for this request and this environment.
+      await expect(
+        verifyRequestPresentation(presented.presentation, {
+          holder,
+          challenge: await computeRequestHash(presented),
+        }),
+      ).resolves.toBeDefined();
+    },
+  );
+
+  it('replaces the proof and presentation a request already carries', async () => {
+    const holder = didForAccount('eip155:42161', wallet.address);
+    const identity = { credentials: [credentialFor(holder)], domain: ENVELOPE_DOMAIN };
+    const asset = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+    const first = await presentOnRequest(
+      requestFrom(wallet.address, asset, 'quote'),
+      wallet.privateKey,
+      identity,
+    );
+    const changed = { ...first, fulfillment_amount: '2000000' };
+
+    const again = await presentOnRequest(changed, wallet.privateKey, identity);
+
+    await expect(verifyDeclaration(again)).resolves.toBeDefined();
+    await expect(
+      verifyRequestPresentation(again.presentation, {
+        holder,
+        challenge: await computeRequestHash(again),
+      }),
+    ).resolves.toBeDefined();
+    expect(again.presentation.proof).not.toEqual(first.presentation.proof);
+  });
+
+  it('refuses a Stellar source before signing anything', async () => {
+    const request = requestFrom(
+      'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H',
+      'stellar:testnet/sep41:CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+      'payment',
+    );
+
+    await expect(
+      presentOnRequest(request, seedHex, { credentials: [{}], domain: ENVELOPE_DOMAIN }),
+    ).rejects.toThrow('--credential is not available for a stellar source in this CLI');
   });
 });
 

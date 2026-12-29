@@ -1,0 +1,149 @@
+/**
+ * `request-quote`, run: open a quote request and collect quotes. Opening one signs nothing, unless
+ * `--credential` presents the originator's identity on it.
+ *
+ * At a terminal it lists the quotes, asks which to award, and pays it in the same run. From a
+ * script (stdout or stdin not a terminal) it prints the response JSON with the body it sent; the
+ * script awards with `award-quote --from`.
+ */
+
+import { readFileSync } from 'fs';
+import type { PaymentGatewayClient } from '../index';
+import { assetChainId } from '../asset-identifier';
+import { createSenderSigner } from '../signers';
+import { assertCliCanSignIdentity, presentOnRequest, readCliIdentity } from './award-originator';
+import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
+import { promptPrivateKey } from './prompt-private-key';
+import { describeDelivery } from './quote-table';
+import type { Terminal } from './terminal';
+import { tokenInfos } from './token-amount';
+
+export interface RequestQuoteCommandParams extends PayOptions {
+  client: PaymentGatewayClient;
+  terminal: Terminal;
+  sender: string;
+  amount: string;
+  sourceAsset: string;
+  receiver: string;
+  destinationAsset: string;
+  requestId?: string;
+  requestIdPrefix?: string;
+  maxSourceAmount?: string;
+  quoteDeadlineSeconds?: number;
+  fulfillmentDeadlineSeconds?: number;
+  /** Settler DIDs to take quotes from; empty takes any. */
+  allowSettlers?: string[];
+  /** `false` (`--no-wait`) returns before quotes are collected. */
+  collect?: boolean;
+  /** A file holding the originator's credential, or an array of them, to present. */
+  credential?: string;
+  /** The environment the presentation is for, e.g. `did:web:devnet.atum.network`. */
+  envelopeDomain?: string;
+  readFile?: (path: string) => string;
+  /** Where a script's notes go. Defaults to stderr. */
+  writeErr?: (line: string) => void;
+}
+
+/**
+ * Opens the quote request and, at a terminal, offers its quotes. Throws on a refusal before or at
+ * the gateway, for the caller to print.
+ *
+ * @returns the exit code: 0 for a script, else the payment's, or 0 when nothing was paid
+ */
+export async function runRequestQuote(params: RequestQuoteCommandParams): Promise<number> {
+  const { client, terminal, sender, sourceAsset, destinationAsset } = params;
+  const writeOut = params.writeOut ?? ((line: string) => console.log(line));
+  const writeErr = params.writeErr ?? ((line: string) => console.error(line));
+
+  // The credential is signed with PRIVATE_KEY as <sender>, so the file, the source chain, the
+  // signer and the key itself are all settled before the quote window starts at prepare.
+  const identity = readCliIdentity(
+    params.credential,
+    params.envelopeDomain,
+    params.readFile ?? ((path) => readFileSync(path, 'utf8')),
+  );
+  let privateKey: string | undefined;
+  if (identity) {
+    const sourceChainId = assetChainId(sourceAsset);
+    assertCliCanSignIdentity(sourceChainId.split(':')[0], params.provider ?? 'raw', 'request');
+    const readKey =
+      // `||` not `??`: an empty PRIVATE_KEY="" should still prompt.
+      params.readPrivateKey ?? (async () => process.env.PRIVATE_KEY || promptPrivateKey());
+    privateKey = await readKey();
+    // Pinned, so a key that is not <sender>'s fails here: the gateway checks that the quote
+    // request's signer is its source account.
+    createSenderSigner(sourceChainId, { provider: 'raw', privateKey, pinnedAddress: sender });
+  }
+
+  // request_id is required by the library (no silent auto-gen). A CLI invocation is a
+  // distinct one-shot request, so generate an id when --request-id isn't given; pass
+  // --request-id <id> to make a re-run recover the SAME quote request (idempotent).
+  const resolvedRequestId =
+    params.requestId ??
+    `${params.requestIdPrefix || 'quote-gw-cli'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const allowed = params.allowSettlers ?? [];
+
+  // Read before the quote request is prepared, whose quote window starts then.
+  const tokens = terminal.interactive
+    ? await tokenInfos(client, [sourceAsset, destinationAsset])
+    : undefined;
+  const prepared = await client.prepareQuoteRequest({
+    depositor: sender,
+    fulfillmentAmount: params.amount,
+    sourceAsset,
+    destinationAccount: params.receiver,
+    destinationAsset,
+    maxSourceAmount: params.maxSourceAmount,
+    requestId: resolvedRequestId,
+    quoteDeadlineSeconds: params.quoteDeadlineSeconds,
+    fulfillmentDeadlineSeconds: params.fulfillmentDeadlineSeconds,
+    settlerRequirements: allowed.length > 0 ? { whitelist: allowed } : undefined,
+  });
+  const quoteRequest =
+    identity && privateKey !== undefined
+      ? await presentOnRequest(prepared, privateKey, identity)
+      : prepared;
+
+  if (terminal.interactive) {
+    terminal.write(`Collecting quotes: ${describeDelivery(quoteRequest, tokens)} …`);
+  } else {
+    writeErr(JSON.stringify(quoteRequest, null, 2));
+    writeErr(
+      `request_id: ${resolvedRequestId}  (re-run with --request-id ${resolvedRequestId} to recover this same quote request)`,
+    );
+    if (identity) {
+      // The award is judged on its own proof, so it presents the credential again.
+      writeErr(
+        `award it with the same identity: award-quote --from <file> --credential ` +
+          `${params.credential} --envelope-domain ${identity.domain}`,
+      );
+    }
+  }
+
+  // --no-wait sets collect to false; --wait (paying) and the default both collect first.
+  const response = await client.quoteRequests.createQuoteRequest({
+    requestBody: quoteRequest,
+    wait: params.collect !== false,
+  });
+  const batchRequest = batchQuoteRequest(quoteRequest, response);
+  if (batchRequest !== quoteRequest) {
+    const note = `Recovered quote request ${response.quote_request_id}, opened earlier with this request_id.`;
+    if (terminal.interactive) terminal.write(note);
+    else writeErr(note);
+  }
+
+  if (!terminal.interactive) {
+    // award-quote --from signs this body: this run's fields, with the batch's own deadlines on a replay.
+    writeOut(JSON.stringify({ ...response, quote_request: batchRequest }, null, 2));
+    return 0;
+  }
+  return offerQuotes({
+    ...params,
+    quoteRequest: batchRequest,
+    response,
+    tokens,
+    // The award presents the same credential, signed with the key already read.
+    identity,
+    ...(privateKey !== undefined ? { readPrivateKey: async () => privateKey } : {}),
+  });
+}

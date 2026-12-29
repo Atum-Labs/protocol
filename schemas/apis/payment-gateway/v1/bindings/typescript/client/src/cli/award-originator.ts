@@ -1,19 +1,32 @@
 /**
- * `award-quote --credential`: the originator's identity on an award, signed with the same raw key
- * as the deposit. The holder is the quote request's `source.account`.
+ * `--credential`: the originator's identity, signed with the raw key of the account it names.
+ *
+ * `award-quote` presents it on an award, signed with the same key as the deposit, as the quote
+ * request's `source.account`. `send-payment` and `request-quote` sign the request they send as a
+ * document and attach a presentation bound to it, both with the key of its `source.account`.
  */
 
 import { readFileSync } from 'fs';
 import { ethers } from 'ethers';
+import { parseAssetIdentifier } from '../asset-identifier';
 import { createAwardOriginator, type AwardOriginator } from '../award-envelope';
 import { secretKeyFromPrivate } from '../chain-adapters/solana';
-import { signerFromEthersWallet } from '../declaration-signing';
 import {
+  computeRequestHash,
+  signDeclaration,
+  signerFromEthersWallet,
+  type DeclarationRequest,
+  type DeclarationSigner,
+  type SignedDeclaration,
+} from '../declaration-signing';
+import {
+  buildEnvelope,
   didForAccount,
   ed25519SignerFromSecretKey,
   verificationMethodForAccount,
-  type HolderSigner,
+  type Ed25519EnvelopeSigner,
 } from '../envelope-signing';
+import type { PaymentRequestEnvelope } from '../generated/types.gen';
 
 /** What `--credential` and `--envelope-domain` name. */
 export interface CliIdentity {
@@ -56,20 +69,42 @@ export function readCliIdentity(
   return { credentials, domain: envelopeDomain };
 }
 
+/** What a command does with `--credential`, for a refusal to point at the SDK call that does it. */
+const SDK_ROUTE = {
+  award: 'award with the SDK: awardQuote with createAwardOriginator',
+  request: 'sign with the SDK: signDeclaration and buildEnvelopeForAccount',
+} as const;
+
 /** Refuses an identity this CLI cannot sign, before a key is read. */
-export function assertCliCanSignIdentity(namespace: string, provider: string): void {
+export function assertCliCanSignIdentity(
+  namespace: string,
+  provider: string,
+  use: keyof typeof SDK_ROUTE = 'award',
+): void {
   if (provider !== 'raw') {
     throw new Error(
       '--credential signs the presentation with PRIVATE_KEY, so it needs --provider raw. With ' +
-        'another signer, award with the SDK: awardQuote with createAwardOriginator',
+        `another signer, ${SDK_ROUTE[use]}`,
     );
   }
   if (!['eip155', 'tron', 'solana'].includes(namespace)) {
     throw new Error(
-      `--credential is not available for a ${namespace} source in this CLI. Award with the SDK: ` +
-        'awardQuote with createAwardOriginator',
+      `--credential is not available for a ${namespace} source in this CLI. To present it, ` +
+        SDK_ROUTE[use],
     );
   }
+}
+
+/** The raw key's signer for a holder on `namespace`: ed25519 on Solana, secp256k1 otherwise. */
+function cliHolderSigner(
+  namespace: string,
+  privateKey: string,
+): DeclarationSigner | Ed25519EnvelopeSigner {
+  return namespace === 'solana'
+    ? ed25519SignerFromSecretKey(secretKeyFromPrivate(privateKey.replace(/^0x/, '')))
+    : signerFromEthersWallet(
+        new ethers.Wallet(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`),
+      );
 }
 
 /** The award originator for `account`, signing with its raw key. */
@@ -80,17 +115,58 @@ export function cliAwardOriginator(
   privateKey: string,
   identity: CliIdentity,
 ): AwardOriginator {
-  const signer: HolderSigner =
-    namespace === 'solana'
-      ? ed25519SignerFromSecretKey(secretKeyFromPrivate(privateKey.replace(/^0x/, '')))
-      : signerFromEthersWallet(
-          new ethers.Wallet(privateKey.startsWith('0x') ? privateKey : `0x${privateKey}`),
-        );
   return createAwardOriginator({
     holderVCs: identity.credentials,
-    signer,
+    signer: cliHolderSigner(namespace, privateKey),
     holder: didForAccount(chainId, account),
     verificationMethod: verificationMethodForAccount(chainId, account),
     domain: identity.domain,
   });
+}
+
+/** A request signed as a document by its source account, carrying that account's presentation. */
+export type PresentedRequest<R extends DeclarationRequest> = SignedDeclaration<R> & {
+  presentation: PaymentRequestEnvelope;
+};
+
+/**
+ * `send-payment --credential` and `request-quote --credential`: signs `request` as a document with
+ * the raw key of its `source.account`, and attaches a presentation of the credentials signed with
+ * the same key and bound to the request's `request_hash`. The gateway checks that the document's
+ * signer is the presentation's holder, which is why the one key signs both. A proof or presentation
+ * the request already carries is replaced.
+ *
+ * The key must be the source account's; the caller checks that before signing anything.
+ */
+export async function presentOnRequest<R extends DeclarationRequest>(
+  request: R,
+  privateKey: string,
+  identity: CliIdentity,
+): Promise<PresentedRequest<R>> {
+  const { chainId, namespace } = parseAssetIdentifier(request.source.asset_identifier);
+  assertCliCanSignIdentity(namespace, 'raw', 'request');
+  const account = request.source.account;
+  const signer = cliHolderSigner(namespace, privateKey);
+  const verificationMethod = verificationMethodForAccount(chainId, account);
+  const {
+    proof: _proof,
+    presentation: _presentation,
+    ...unsigned
+  } = request as R & { proof?: unknown; presentation?: unknown };
+  // An EVM signer's verification method comes from its address and chain id; a Tron or Solana one
+  // names the account, since the key alone doesn't say which chain's account it signs as.
+  const signed = await signDeclaration(
+    unsigned as R,
+    signer,
+    namespace === 'eip155' ? { chainId: Number(chainId.split(':')[1]) } : { verificationMethod },
+  );
+  const presentation = await buildEnvelope({
+    holderVCs: identity.credentials,
+    signer,
+    holder: didForAccount(chainId, account),
+    verificationMethod,
+    challenge: await computeRequestHash(signed),
+    domain: identity.domain,
+  });
+  return { ...signed, presentation } as PresentedRequest<R>;
 }

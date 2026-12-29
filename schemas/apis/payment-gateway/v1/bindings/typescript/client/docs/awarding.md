@@ -480,7 +480,10 @@ for another account, use `awardQuote` with a `selectorSigner`.
 `--credential <file>` adds your identity: the file holds your credential, or an array of them, and
 `--envelope-domain` names the environment the presentation is for. The presentation is signed with
 `PRIVATE_KEY` as `source.account`, for an EVM, Tron or Solana source. With `--provider turnkey`, or
-for a Stellar source, award with `awardQuote` and `createAwardOriginator`.
+for a Stellar source, award with `awardQuote` and `createAwardOriginator`. `request-quote` takes the
+same two options: the quote request is then signed and presents your credentials too, and an award
+it makes at a terminal presents them. An award is judged on its own presentation, so from a script
+pass them to `award-quote --from` as well.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see

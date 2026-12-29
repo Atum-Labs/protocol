@@ -179,6 +179,7 @@ send-payment --submit <file> [options]
 - `--request-id-prefix <prefix>` - Prefix for the auto-generated request id (default: `pmt-gw-cli`)
 - `--max-source-amount <amount>` - Required to build a payment: the most the payer authorizes from source, in the source token's smallest units, signed into the Permit2. Never derived for you; the quoted `source_amount` from `request-quote` plus a slippage margin is the usual basis (the SDK's `capFromQuote` computes it). Not accepted with `--submit`
 - `--allow-settler <did>` - Only take quotes from this settler DID; repeat it to allow several. `--whitelistSettler` still works
+- `--credential <file> --envelope-domain <did>` - Add your identity: the request is also signed as a document and carries a presentation of the credentials in the file (one, or an array), both with `PRIVATE_KEY` as `<sender>` and bound to this request, for the environment `<did>` names, e.g. `did:web:devnet.atum.network`. EVM, Tron and Solana sources, with the raw key only. With `--prepare-only` the file carries both; the gateway refuses a presentation signed too long ago, so send it promptly. Not accepted with `--submit`
 - `--prepare-only` - Build and sign the request, print it to stdout, and stop without submitting. For inspecting an authorization, or for review before paying; send it later with `--submit` (see [Preparing a payment for review](#preparing-a-payment-for-review)). Cannot be combined with `--wait`, `--wait-for`, `--wait-seconds` or `--auto-accept`
 - `--server-prepare` - Have the gateway prepare the request instead of building it here, and check it before signing (see [Having the gateway prepare a payment](#having-the-gateway-prepare-a-payment)). EVM sources only. Cannot be combined with `--allow-settler`, `--solana-rpc-url`, `--stellar-rpc-url`, `--stellar-delegate-epoch`, `--delegate-signer` or `--submit`
 - `--submit <file>` - Send a request built earlier by `--prepare-only`, instead of building one. Signs nothing and needs no private key; `-` reads stdin. Takes no corridor arguments
@@ -412,7 +413,11 @@ npm install -g tronweb
 
 ### Paying with quotes from the CLI
 
-`request-quote` asks settlers for quotes. Opening a quote request signs nothing.
+`request-quote` asks settlers for quotes. Opening a quote request signs nothing, unless
+`--credential <file> --envelope-domain <did>` adds your identity: the quote request is then signed
+as a document and carries a presentation of your credentials, both with `PRIVATE_KEY` as
+`<sender>`, so opening it needs the key. An award made at a terminal presents them too; from a
+script, award with the same two options on `award-quote --from`.
 
 At a terminal, it lists the quotes cheapest first. You pick one with ↑/↓ and Enter while each
 quote's award window counts down, it shows the gateway, what you pay, the escrow that takes the

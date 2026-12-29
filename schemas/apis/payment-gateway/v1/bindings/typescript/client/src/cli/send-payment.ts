@@ -35,6 +35,7 @@ import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
+import { assertCliCanSignIdentity, presentOnRequest, readCliIdentity } from './award-originator';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -115,6 +116,14 @@ program
   )
   .addOption(new Option('--whitelistSettler <did>').argParser(collect).default([]).hideHelp())
   .option('--provider <raw|turnkey>', 'Sender signing provider', 'raw')
+  .option(
+    '--credential <file>',
+    'A JSON file holding your credential, or an array of them. The request is also signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana). Needs --envelope-domain',
+  )
+  .option(
+    '--envelope-domain <did>',
+    'The environment the presentation is for, e.g. did:web:devnet.atum.network',
+  )
   .option(
     '--auto-accept',
     'Award the first valid quote at or under max_source_amount instead of waiting for quote_deadline; faster, but gives up competitive pricing',
@@ -219,6 +228,13 @@ Signing (default --provider raw):
   Turnkey:     --provider turnkey, with TURNKEY_ORGANIZATION_ID, TURNKEY_WALLET_ID,
                TURNKEY_API_PUBLIC_KEY, TURNKEY_API_PRIVATE_KEY.
                The <sender> arg is verified against the Turnkey wallet address.
+
+Identity (optional):
+  --credential cred.json --envelope-domain did:web:<env>.atum.network
+               the request also carries your credentials: it is signed as a document and
+               presents them, both with PRIVATE_KEY as <sender> and bound to this request.
+               With --prepare-only the file carries both; the presentation is dated when it
+               is signed and the gateway refuses an old one, so send it promptly.
 
 Output:
   PaymentRequest JSON  → stderr (for debugging/logging)
@@ -390,6 +406,13 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // Detect chain type from the CAIP-19 source asset. Parsing it here names a malformed
       // identifier before any key prompt or network call.
       const sourceChainId = assetChainId(sourceAsset);
+      // The credential file, the domain and what can sign them are all checked before the key is
+      // asked for. The presentation is signed with PRIVATE_KEY as <sender>, so it needs the raw
+      // key, and a Stellar source (whose key may be a delegate's) is refused.
+      const identity = readCliIdentity(options.credential, options.envelopeDomain);
+      if (identity) {
+        assertCliCanSignIdentity(sourceChainId.split(':')[0], options.provider, 'request');
+      }
       if (options.serverPrepare) {
         assertServerPreparable(sourceAsset, {
           quoteDeadlineSeconds:
@@ -465,7 +488,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
           })
         : undefined;
-      const paymentRequest = serverPrepared
+      let paymentRequest = serverPrepared
         ? serverPrepared.paymentRequest
         : await client.preparePaymentRequest({
             depositor: sender,
@@ -502,6 +525,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           delegate_signer: delegateSigner,
         };
       }
+      // After sender_auth, so the document proof covers the request as it is sent. The raw key is
+      // <sender>'s: createSenderSigner above pinned it.
+      if (identity) paymentRequest = await presentOnRequest(paymentRequest, privateKey, identity);
 
       // --prepare-only stops here. The signed request is the result in this mode, so it goes to
       // stdout — where the stderr echo below would leave it unpipeable — and nothing is submitted.
