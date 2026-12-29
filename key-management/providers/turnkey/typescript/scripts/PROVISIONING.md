@@ -959,8 +959,22 @@ So the signer switches when the service it signs in to switches, not before:
 3. To roll back while both allows are held, move the signer back to the previous release. A service
    rolled back to before the new form refuses it, so the signer goes back with it; the version 1
    allow is still in place for it.
-4. Only once the switch is confirmed, remove the deprecated `sessionPresentation` block, if the
-   sub-org carries one, and re-apply with `--prune`.
+4. Only once the switch is confirmed, and a rollback of the authorization service to before the new
+   form is no longer expected, remove the deprecated `sessionPresentation` block, if the sub-org
+   carries one, and re-apply with `--prune`. Then run the session rows again with the agent key:
+   with only `sessionPresentationEip712` configured, the positive control must allow, and the
+   version 1 typed-form row, which the matrix skips while `sessionPresentation` is configured, must
+   now run and deny. The switch is done only then: a prune applied to another sub-org, or an apply
+   without `--prune`, leaves the version 1 allow in place and passes every earlier row.
+5. To roll back after step 4, restore the version 1 allow before the signer moves back: the
+   previous release can only sign the version 1 form, and the pruned key no longer allows it. Add
+   the `sessionPresentation` block back next to `sessionPresentationEip712` (the builder still
+   emits it, deprecated, until the next major version; after that, apply it from a release that
+   has it) and apply without `--prune`. Run the session rows with the agent key: the version 1 rows
+   run while that block is configured, and their positive control must allow and their deny rows
+   deny. Then move the signer back to the previous release together with the service's rollback,
+   and confirm a sign-in with the version 1 form before calling the rollback done. Remove
+   `sessionPresentationEip712` only if the switch is abandoned.
 
 ---
 
