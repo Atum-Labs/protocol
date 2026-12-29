@@ -35,6 +35,7 @@ import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
+import { generatedRequestId } from './request-id';
 import {
   assertCliCanSignIdentity,
   assertCliIdentityPresentable,
@@ -468,8 +469,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // one-shot payment, so generate an id when --request-id isn't given; pass --request-id <id>
       // to make a retry reproduce the SAME payment (idempotent).
       const resolvedRequestId =
-        options.requestId ??
-        `${options.requestIdPrefix || 'pmt-gw-cli'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        options.requestId ?? generatedRequestId(options.requestIdPrefix || 'pmt-gw-cli');
       requestId = resolvedRequestId;
 
       // The G strkey of the Stellar key that will sign, so the build can refuse a payer whose escrow

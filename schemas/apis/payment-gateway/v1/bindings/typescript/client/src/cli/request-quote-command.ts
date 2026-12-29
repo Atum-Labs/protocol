@@ -20,6 +20,7 @@ import {
 import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
 import { describeDelivery } from './quote-table';
+import { generatedRequestId } from './request-id';
 import type { Terminal } from './terminal';
 import { tokenInfos } from './token-amount';
 
@@ -85,8 +86,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   // distinct one-shot request, so generate an id when --request-id isn't given; pass
   // --request-id <id> to make a re-run recover the SAME quote request (idempotent).
   const resolvedRequestId =
-    params.requestId ??
-    `${params.requestIdPrefix || 'quote-gw-cli'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    params.requestId ?? generatedRequestId(params.requestIdPrefix || 'quote-gw-cli');
   const allowed = params.allowSettlers ?? [];
 
   // Read before the quote request is prepared, whose quote window starts then.
