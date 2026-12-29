@@ -883,8 +883,11 @@ proofs that identify the holder. You do not need it here: `signDeclaration` and
 Where `prepared.presentationEndpoint` is set, you can also call `client.payments.preparePresentation`
 first, to have some mistakes, such as a malformed credential or a passed deadline, refused before you
 sign the proofs. That call and the two signatures come out of `quoteDeadlineSeconds` too, so pass
-more than the default 3 seconds, and raise `fulfillmentDeadlineSeconds` by the same amount. See
-[Having the gateway prepare the proofs](./docs/signing.md#having-the-gateway-prepare-the-proofs).
+more than the default 3 seconds, and raise `fulfillmentDeadlineSeconds` by the same amount. The
+settler is picked when the window closes, even if you submit early, so make it only as long as that
+call, your signatures and the settlers' quoting need. Or submit with `autoAccept: true` to award the
+first valid quote at or under `max_source_amount`, which is faster but gives up competitive pricing.
+See [Having the gateway prepare the proofs](./docs/signing.md#having-the-gateway-prepare-the-proofs).
 
 ### Solana signing
 

@@ -391,6 +391,7 @@ const presentation = await buildEnvelopeForAccount('eip155:1', wallet.address.to
   holderVCs,
   signer,
   challenge: await computeRequestHash(authorized),
+  // 'did:web:testnet.atum.network' on Testnet.
   domain: 'did:web:atum.network',
   created,
 });
@@ -411,7 +412,10 @@ await client.payments.submitPayment({ requestBody: { ...signed, presentation } }
   EIP-7702 delegation that takes another signature format cannot use this call as its own holder:
   keep the signed request, and build both proofs without the call.
 - **It all has to fit in the quote window.** Leave time for this call and the two signatures when you
-  choose `quoteDeadlineSeconds`.
+  choose `quoteDeadlineSeconds`. The settler is picked when the window closes, even if you submit
+  early, so make it only as long as this call, your signatures and the settlers' quoting need. Or
+  submit with `autoAccept: true` to award the first valid quote at or under `max_source_amount`,
+  which is faster but gives up competitive pricing.
 - **Once you have submitted the request**, send that same body again if a payment can exist for its
   `request_id`: a submission was accepted, got an answer with a `payment_id`, or got no clear answer
   (a timeout, a lost response, a `5xx`). Do not add or remove its proof, or sign that with another
