@@ -27,12 +27,13 @@ type preparedProofsVector struct {
 }
 
 // The payment gateway client builds the same proofs, and its prepared-proofs.test.ts reads the same
-// file, so a change to either implementation that the other doesn't follow fails one of the two. To
-// rewrite vp_signing:
+// file, so a change to either implementation that the other doesn't follow fails one of the two. The
+// file is in the payment gateway's testdata because the schemas module, which checks it against the
+// published schema, has to pass its tests on its own. To rewrite vp_signing:
 //
 //	go test ./... -run TestPrepareProofs_MatchesTheVectorTheClientBuilds -update-golden
 func TestPrepareProofs_MatchesTheVectorTheClientBuilds(t *testing.T) {
-	path := filepath.Join("testdata", "prepared-proofs.json")
+	path := filepath.Join("..", "..", "..", "..", "..", "..", "apis", "payment-gateway", "v1", "tests", "testdata", "prepared-proofs.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var v preparedProofsVector

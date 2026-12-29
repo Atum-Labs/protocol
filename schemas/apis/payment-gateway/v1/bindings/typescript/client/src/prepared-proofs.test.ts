@@ -11,10 +11,7 @@ import type { PaymentRequest, PreparePresentationResponse } from './generated/ty
 import { FIXTURE_DEPOSITOR_KEY } from './test-support/server-prepare-fixtures';
 
 // Proofs the Go library prepared, written by its tests.
-const GO_VECTOR = resolve(
-  __dirname,
-  '../../../../../../../declarations/PaymentRequestEnvelope/v1/bindings/go/signing/testdata/prepared-proofs.json',
-);
+const GO_VECTOR = resolve(__dirname, '../../../../tests/testdata/prepared-proofs.json');
 interface GoVector {
   chain_id: string;
   holder_account: string;

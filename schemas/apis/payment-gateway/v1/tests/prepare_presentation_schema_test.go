@@ -208,7 +208,7 @@ func TestPreparedProofsVectorPassesThePublishedSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	published := map[string]any{"components": spec["components"]}
-	raw, err = os.ReadFile(filepath.Join("..", "..", "..", "..", "declarations", "PaymentRequestEnvelope", "v1", "bindings", "go", "signing", "testdata", "prepared-proofs.json"))
+	raw, err = os.ReadFile(filepath.Join("testdata", "prepared-proofs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
