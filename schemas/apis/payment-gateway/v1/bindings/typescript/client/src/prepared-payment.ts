@@ -55,7 +55,8 @@ export interface VerifiedPreparedPayment {
   submitEndpoint: PreparePaymentResponse['submit_endpoint'];
   /**
    * Where the gateway prepares the identity proofs for this request, once its `sender_auth` is
-   * signed: `PaymentsService.preparePresentation` calls it. Absent where the gateway does not.
+   * signed: `PaymentsService.preparePresentation` calls it. Absent where the gateway does not, or
+   * where it names an endpoint this version does not know.
    * `signDeclaration` and `buildEnvelopeForAccount` from `@atumlabs/payment-gateway-client/signing`
    * build the same proofs without it.
    */
@@ -126,9 +127,6 @@ function checkEnvelope(response: PreparePaymentResponse): void {
   }
   requireEqual('next_steps', JSON.stringify(NEXT_STEPS), JSON.stringify(response.next_steps));
   requireEndpoint('submit_endpoint', SUBMIT_ENDPOINT, response.submit_endpoint);
-  if (response.presentation_endpoint !== undefined) {
-    requireEndpoint('presentation_endpoint', PRESENTATION_ENDPOINT, response.presentation_endpoint);
-  }
   requireEqual('funds_moved', 'false', JSON.stringify(response.funds_moved));
   if (typeof response.request_hash !== 'string' || !REQUEST_HASH.test(response.request_hash)) {
     throw new PreparedPaymentMismatchError(
@@ -149,6 +147,12 @@ const PRESENTATION_ENDPOINT: Endpoint = {
   method: 'POST',
   path: '/v1/payments/prepare/presentation',
 };
+
+/** Whether `actual` is the presentation endpoint this version calls. */
+function isPresentationEndpoint(actual: unknown): boolean {
+  const { method, path } = objectOr(actual);
+  return method === PRESENTATION_ENDPOINT.method && path === PRESENTATION_ENDPOINT.path;
+}
 
 /** Refuses unless `actual` is `expected`: the signed request is sent there. */
 export function requireEndpoint(field: string, expected: Endpoint, actual: unknown): void {
@@ -599,7 +603,9 @@ export function verifyPreparedPayment(
     paymentRequest: response.payment_request,
     nextSteps: response.next_steps,
     submitEndpoint: response.submit_endpoint,
-    ...(response.presentation_endpoint && { presentationEndpoint: response.presentation_endpoint }),
+    ...(isPresentationEndpoint(response.presentation_endpoint) && {
+      presentationEndpoint: response.presentation_endpoint,
+    }),
     depositRequestHashVersion: version,
   };
 }

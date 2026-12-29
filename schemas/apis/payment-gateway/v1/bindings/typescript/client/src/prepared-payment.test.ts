@@ -584,7 +584,8 @@ describe('verifyPreparedPayment', () => {
     );
   });
 
-  // The signed request and the credentials are sent there, so it is the one path and no other.
+  // The call is optional, so an endpoint this version does not know costs the caller only that call,
+  // not the prepared payment.
   it.each([
     ['another path', { method: 'POST', path: '/v1/payments/prepare/presentations' }],
     [
@@ -594,13 +595,14 @@ describe('verifyPreparedPayment', () => {
     ['another method', { method: 'GET', path: '/v1/payments/prepare/presentation' }],
     ['no path', { method: 'POST' }],
     ['null', null],
-  ])('refuses a presentation endpoint with %s', async (_name, endpoint) => {
+  ])('leaves out a presentation endpoint with %s', async (_name, endpoint) => {
     const f = await fixtureCase('v2');
     const response = { ...f.response, presentation_endpoint: endpoint } as never;
 
-    expect(() => verifyPreparedPayment(response, expectationsOf(f))).toThrow(
-      mismatch('presentation_endpoint'),
-    );
+    const verified = verifyPreparedPayment(response, expectationsOf(f));
+
+    expect(verified.paymentRequest).toEqual(f.response.payment_request);
+    expect(verified).not.toHaveProperty('presentationEndpoint');
   });
 
   it.each([null, 'prepared', []])('refuses a response that is %p', async (response) => {
