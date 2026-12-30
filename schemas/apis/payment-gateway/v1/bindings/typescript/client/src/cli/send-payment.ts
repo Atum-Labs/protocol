@@ -37,7 +37,7 @@ import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
 import { generatedRequestId } from './request-id';
-import { credentialFlags, keepProofNote, type CredentialOptions } from './shell-arg';
+import { credentialFlags, keepProofNote, shellArg, type CredentialOptions } from './shell-arg';
 import {
   assertCliCanSignIdentity,
   assertCliIdentityPresentable,
@@ -605,8 +605,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // Output PaymentRequest to stderr as JSON
       console.error(JSON.stringify(paymentRequest, null, 2));
       console.error(
-        `request_id: ${requestId}  (re-run with --request-id ${requestId}${credentialFlags(credentialOptions)} ` +
-          `to retry this same payment${keepProofNote(credentialOptions)})`,
+        `request_id: ${requestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
+          `${credentialFlags(credentialOptions)} to retry this same payment` +
+          `${keepProofNote(credentialOptions)})`,
       );
 
       if (options.serverPrepare) serverPrepareStage = 'submit';
@@ -664,7 +665,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `sending it again is the first thing to try)`
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
-                `--request-id ${requestId}` +
+                `--request-id ${shellArg(requestId)}` +
                 // The file's own proof is part of what identifies it, so the fresh request needs one
                 // by the same key, or none.
                 (submittedRequest !== undefined && 'proof' in submittedRequest
@@ -673,10 +674,11 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `: that targets this same payment, so it cannot pay twice)`
             : serverPrepareStage === 'submit'
               ? // The gateway that prepared it is the one that has to prepare it again.
-                `request_id: ${requestId}  (re-run with --request-id ${requestId} --server-prepare ` +
-                `--gateway ${client.request.config.BASE}${credentialFlags(credentialOptions)} to retry ` +
+                `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)} ` +
+                `--server-prepare --gateway ${shellArg(client.request.config.BASE)}` +
+                `${credentialFlags(credentialOptions)} to retry ` +
                 `this same payment${keepProofNote(credentialOptions)})`
-              : `request_id: ${requestId}  (re-run with --request-id ${requestId}` +
+              : `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)}` +
                 `${credentialFlags(credentialOptions)} to retry this same payment` +
                 `${keepProofNote(credentialOptions)})`,
         );

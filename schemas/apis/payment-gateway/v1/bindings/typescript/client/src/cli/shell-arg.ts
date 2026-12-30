@@ -1,6 +1,22 @@
-/** A path as a shell reads it back as one argument. */
+/**
+ * A value as a shell reads it back as one argument. Plain values stay as they are, others are
+ * single-quoted, and one holding a control character is written in `$'...'` form with each such
+ * character escaped, so a printed command can neither run a second command nor move the cursor
+ * over what it shows.
+ */
 export function shellArg(value: string): string {
-  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+  if (/^[\w@%+=:,./-]+$/.test(value)) return value;
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  const control = /[\u0000-\u001f\u007f-\u009f]/g;
+  // eslint-disable-next-line no-control-regex -- as above
+  if (!/[\u0000-\u001f\u007f-\u009f]/.test(value)) return `'${value.replace(/'/g, `'\\''`)}'`;
+  const escaped = value
+    .replace(/[\\']/g, (c) => `\\${c}`)
+    // Byte by byte in UTF-8, so the shell reads back the same text whatever its locale.
+    .replace(control, (c) =>
+      [...Buffer.from(c, 'utf8')].map((b) => `\\x${b.toString(16).padStart(2, '0')}`).join(''),
+    );
+  return `$'${escaped}'`;
 }
 
 /** What `--credential` and `--envelope-domain` were given as, when they were. */

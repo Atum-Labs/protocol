@@ -7,6 +7,7 @@ import type {
 } from '../generated/types.gen';
 import { formatAmount, type TokenInfos } from './token-amount';
 import { printable } from './terminal';
+import { shellArg } from './shell-arg';
 
 export type ListedQuote = Quote | AwardedQuote;
 
@@ -188,6 +189,6 @@ export function formatQuoteStatus(
   if (batch.error) lines.push(batch.error.message);
   if (!quotes.length) return lines;
   lines.push('', formatQuoteTable(quotes, now, tokens));
-  if (!award) lines.push('', `Award one with: award-quote ${quoteRequestId}`);
+  if (!award) lines.push('', `Award one with: award-quote ${shellArg(quoteRequestId)}`);
   return lines;
 }

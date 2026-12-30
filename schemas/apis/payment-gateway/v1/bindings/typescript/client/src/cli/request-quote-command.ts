@@ -22,7 +22,7 @@ import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
 import { describeDelivery } from './quote-table';
 import { generatedRequestId } from './request-id';
-import { credentialFlags, keepProofNote, type CredentialOptions } from './shell-arg';
+import { credentialFlags, keepProofNote, shellArg, type CredentialOptions } from './shell-arg';
 import type { Terminal } from './terminal';
 import { tokenInfos } from './token-amount';
 
@@ -137,7 +137,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   } else {
     writeErr(JSON.stringify(quoteRequest, null, 2));
     writeErr(
-      `request_id: ${resolvedRequestId}  (re-run with --request-id ${resolvedRequestId}` +
+      `request_id: ${resolvedRequestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
         `${credentialFlags(options)} to recover this same quote request${keepProofNote(options)})`,
     );
     if (options) {

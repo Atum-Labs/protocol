@@ -43,6 +43,7 @@ import {
   type CliIdentity,
 } from './award-originator';
 import type { TokenInfos } from './token-amount';
+import { shellArg } from './shell-arg';
 
 /** How the depositor signs and how long to follow the payment: the same options as send-payment. */
 export interface PayOptions {
@@ -345,10 +346,12 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       terminal.write(await alreadyAwardedAdvice(client, quoteRequestId));
     } else if (sent && code !== 'QUOTES_EXPIRED') {
       const flag =
-        requestId === defaultAwardRequestId(quote.quote_id) ? '' : ` --request-id ${requestId}`;
+        requestId === defaultAwardRequestId(quote.quote_id)
+          ? ''
+          : ` --request-id ${shellArg(requestId)}`;
       const command =
         params.retryCommand ??
-        `award-quote ${quoteRequestId} ${quote.quote_id}${params.identityFlags ?? ''}`;
+        `award-quote ${shellArg(quoteRequestId)} ${shellArg(quote.quote_id)}${params.identityFlags ?? ''}`;
       terminal.write(`Retry this same award with: ${command}${flag}`);
     }
     return EXIT_ERROR;
@@ -362,7 +365,7 @@ export function expiredAdvice(
 ): string {
   if (!depositsAsOriginator(quoteRequest?.executor)) return 'Open a new quote request.';
   return (
-    `If you funded the deposit, do not fund again. Run \`quote-status ${quoteRequestId}\`: if no ` +
+    `If you funded the deposit, do not fund again. Run \`quote-status ${shellArg(quoteRequestId)}\`: if no ` +
     'quote was awarded, award another open quote with the source_amount you funded, if the quote ' +
     "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
     'refundUnreserved. A new quote request needs a new deposit_nonce.'
@@ -465,7 +468,7 @@ export function batchQuoteRequest(
   if (problem !== undefined) {
     throw new Error(
       `request_id ${sent.request_id} already opened quote request ${qr}, and ${problem}. ` +
-        `Award its quotes at a terminal with: award-quote ${qr}${awardFlags}`,
+        `Award its quotes at a terminal with: award-quote ${shellArg(qr)}${awardFlags}`,
     );
   }
   return { ...sent, quote_deadline: quoteDeadline!, fulfillment_deadline: fulfillmentDeadline! };
@@ -499,10 +502,10 @@ export async function offerQuotes(
       terminal.write(
         `Quote request ${quoteRequestId} is already awarded, to payment ${award.paymentId}. See it with:`,
       );
-      terminal.write(`  payment-status ${award.paymentId}`);
+      terminal.write(`  payment-status ${shellArg(award.paymentId)}`);
     } else {
       terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
-      terminal.write(`  quote-status ${quoteRequestId}`);
+      terminal.write(`  quote-status ${shellArg(quoteRequestId)}`);
     }
     return 0;
   }
@@ -518,7 +521,7 @@ export async function offerQuotes(
         ? `Still collecting quotes (${quoteRequestId}). List them with:`
         : `Collection is over for ${quoteRequestId}. List the quotes with:`,
     );
-    terminal.write(`  quote-status ${quoteRequestId}`);
+    terminal.write(`  quote-status ${shellArg(quoteRequestId)}`);
     return 0;
   }
   if (quotes.length === 0) {
@@ -578,7 +581,7 @@ export async function offerQuotes(
     terminal.write(
       expired
         ? 'Request new quotes to pay.'
-        : `${nothingSigned(pay.quoteRequestSigned)} Award later with: award-quote ${quoteRequestId}${pay.identityFlags ?? ''}`,
+        : `${nothingSigned(pay.quoteRequestSigned)} Award later with: award-quote ${shellArg(quoteRequestId)}${pay.identityFlags ?? ''}`,
     );
     return 0;
   }

@@ -269,6 +269,27 @@ describe('request-quote --credential at a terminal', () => {
     );
   });
 
+  it("quotes the gateway's quote request id in a replay's recovery command", async () => {
+    await start(
+      {
+        // A gateway answering a replay with shell syntax in its id, and no deadlines to use.
+        'POST /v1/payments/quote-requests': () => ({
+          body: {
+            quote_request_id: 'qr_1; touch pwned #',
+            status: 'ready',
+            idempotent_replay: true,
+            quotes: [],
+          },
+        }),
+      },
+      true,
+    );
+
+    await expect(requestQuote(withCredential)).rejects.toThrow(
+      "Award its quotes at a terminal with: award-quote 'qr_1; touch pwned #' --credential",
+    );
+  });
+
   it.each<[string, Partial<RequestQuoteCommandParams>, string]>([
     ['--provider turnkey', { provider: 'turnkey' }, 'needs --provider raw'],
     [

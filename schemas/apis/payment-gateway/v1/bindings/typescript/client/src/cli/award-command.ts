@@ -355,7 +355,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     retryCommand:
       (from !== undefined
         ? `award-quote --from ${shellArg(from)} ${quote.quote_id}`
-        : `award-quote ${quoteRequestId} ${quote.quote_id}`) +
+        : `award-quote ${shellArg(quoteRequestId)} ${shellArg(quote.quote_id)}`) +
       credentialFlags(
         credential !== undefined ? { credential, envelopeDomain: envelopeDomain! } : undefined,
       ),
