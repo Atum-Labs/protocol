@@ -46,6 +46,15 @@ describe('the gateway a printed command names', () => {
     expect(gatewayFlag(undefined)).toBe('');
   });
 
+  it('never carries a login or a query from the URL', () => {
+    const named = chosenGateway(undefined, 'https://ops:s3cret@gateway.example:8443/v1?token=t0k', {
+      GATEWAY_URL: 'set',
+    });
+
+    expect(named).toBe('https://<login>@gateway.example:8443/v1?<query>');
+    expect(gatewayFlag(named)).not.toMatch(/s3cret|t0k|ops/);
+  });
+
   it('is quoted for the shell', () => {
     expect(gatewayFlag('http://host:8080/a b')).toBe(" --gateway 'http://host:8080/a b'");
   });

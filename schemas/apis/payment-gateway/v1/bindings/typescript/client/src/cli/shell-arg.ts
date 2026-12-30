@@ -49,7 +49,9 @@ export function keepProofNote(options: CredentialOptions | undefined): string {
 /**
  * The gateway a command was pointed at, when `--gateway` or `GATEWAY_URL` chose one, or `undefined`
  * when it runs against the built-in default. A printed follow-up command names a chosen gateway, so
- * running it from another shell reaches the gateway that holds the request.
+ * running it from another shell reaches the gateway that holds the request. A login or a query in
+ * the URL is replaced by a placeholder: hints are printed on ordinary runs, and a secret kept in
+ * `GATEWAY_URL` must not reach a log through them.
  *
  * @param flag - the `--gateway` option as given
  * @param resolved - the URL the client resolved, `client.request.config.BASE`
@@ -59,7 +61,16 @@ export function chosenGateway(
   resolved: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  return flag || env.GATEWAY_URL ? resolved : undefined;
+  if (!flag && !env.GATEWAY_URL) return undefined;
+  let url: URL;
+  try {
+    url = new URL(resolved);
+  } catch {
+    return resolved;
+  }
+  if (!url.username && !url.password && !url.search) return resolved;
+  const login = url.username || url.password ? '<login>@' : '';
+  return `${url.protocol}//${login}${url.host}${url.pathname}${url.search ? '?<query>' : ''}`;
 }
 
 /** ` --gateway <url>`, quoted for the shell, or nothing for the default gateway. */

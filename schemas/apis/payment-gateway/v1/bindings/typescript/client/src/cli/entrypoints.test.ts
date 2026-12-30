@@ -1628,6 +1628,18 @@ describe('against a contract-driven gateway', () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toContain(`--gateway ${gateway.url} to recover this same quote request`);
   });
+
+  it('keeps a login in GATEWAY_URL out of the commands it prints', async () => {
+    const withLogin = gateway.url.replace('http://', 'http://ops:s3cret@');
+
+    const result = await run(binPath('request-quote'), corridor(), {
+      env: { GATEWAY_URL: withLogin },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain('s3cret');
+    expect(result.stderr).toContain(`--gateway 'http://<login>@${new URL(gateway.url).host}/'`);
+  });
 });
 
 describe('awarding a quote, against a contract-driven gateway', () => {
