@@ -9,7 +9,7 @@ import { runAwardQuote } from './award-command';
 import { processTerminal } from './terminal';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
-import { chosenGateway } from './shell-arg';
+import { chosenGateway, gatewayLeftOutNote } from './shell-arg';
 import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
@@ -131,6 +131,8 @@ makes it if not.`,
   .action(async (ids: string[], options) => {
     const terminal = processTerminal();
     const client = new PaymentGatewayClient({ BASE: options.gateway });
+    const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+    if (gatewayNote) console.error(gatewayNote);
     return exitAfterFlush(
       await runAwardQuote({
         client,

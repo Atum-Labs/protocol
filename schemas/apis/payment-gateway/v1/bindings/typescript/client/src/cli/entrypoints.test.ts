@@ -1629,7 +1629,7 @@ describe('against a contract-driven gateway', () => {
     expect(result.stderr).toContain(`--gateway ${gateway.url} to recover this same quote request`);
   });
 
-  it('keeps a login in GATEWAY_URL out of the commands it prints', async () => {
+  it('keeps a login in GATEWAY_URL out of the commands it prints, and says to keep it', async () => {
     const withLogin = gateway.url.replace('http://', 'http://ops:s3cret@');
 
     const result = await run(binPath('request-quote'), corridor(), {
@@ -1638,7 +1638,33 @@ describe('against a contract-driven gateway', () => {
 
     expect(result.status).toBe(0);
     expect(result.stderr).not.toContain('s3cret');
-    expect(result.stderr).toContain(`--gateway 'http://<login>@${new URL(gateway.url).host}/'`);
+    expect(result.stderr).toContain('run them with the same GATEWAY_URL as this run');
+    // No --gateway at all: a placeholder there would override GATEWAY_URL and reach nothing.
+    expect(result.stderr).toMatch(
+      /re-run with --request-id \S+ to recover this same quote request/,
+    );
+  });
+
+  it('keeps a login in GATEWAY_URL out of the gateway line a 404 prints', async () => {
+    const missing = await startFakeGateway({
+      allowInvalidResponses: true,
+      responders: {
+        'GET /v1/payments/{paymentId}/status': () => ({
+          status: 404,
+          body: { code: 'PAYMENT_NOT_FOUND', message: 'no such payment' },
+        }),
+      },
+    });
+    try {
+      const result = await run(binPath('payment-status'), ['0xnot-a-payment'], {
+        env: { GATEWAY_URL: missing.url.replace('http://', 'http://ops:s3cret@') },
+      });
+
+      expect(result.stderr).toContain(`Gateway: http://<login>@${new URL(missing.url).host}/`);
+      expect(result.stderr).not.toContain('s3cret');
+    } finally {
+      await missing.close();
+    }
   });
 });
 
@@ -2483,6 +2509,28 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
       `re-run with --request-id sdk-fixture-server-prepare-v1 --server-prepare --gateway ${gateway.url}`,
+    );
+  });
+
+  it('keeps a login in GATEWAY_URL out of the retry hint when a server-prepared submit fails', async () => {
+    await startPreparingGateway(
+      {
+        'POST /v1/payments': () => ({
+          status: 503,
+          body: { code: 'UNAVAILABLE', message: 'try again' },
+        }),
+      },
+      true,
+    );
+
+    const result = await run(binPath('send-payment'), PAYMENT, {
+      env: { PRIVATE_KEY, GATEWAY_URL: gateway.url.replace('http://', 'http://ops:s3cret@') },
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain('s3cret');
+    expect(result.stderr).toContain(
+      're-run with --request-id sdk-fixture-server-prepare-v1 --server-prepare to retry',
     );
   });
 

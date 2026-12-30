@@ -51,6 +51,12 @@ describe('gatewayLine', () => {
     );
   });
 
+  it('prints a login as <login> and a query as <query>, never the secret', () => {
+    expect(
+      gatewayLine(new PaymentGatewayClient({ BASE: 'https://ops:s3cret@gw.example/v1?token=t0k' })),
+    ).toBe('Gateway: https://<login>@gw.example/v1?<query>');
+  });
+
   it('names an empty URL as the same origin, as a timeout does', () => {
     expect(gatewayLine(new PaymentGatewayClient({ BASE: '' }))).toBe('Gateway: (same origin)');
   });
@@ -90,7 +96,8 @@ describe('confirmGatewayLine', () => {
     ['an Atum host as a subdomain', `${mainnet}.other.example`, `${mainnet}.other.example`],
     ['an Atum host as the user name', `${mainnet}@other.example`, 'https://other.example'],
     ['an empty URL', '', '(same origin)'],
-    ['text that is no URL', 'not a url', 'not a url'],
+    // Text that is no URL is never printed as given: a secret in it could not be found to redact.
+    ['text that is no URL', 'not a url', '(a gateway URL that is not printed)'],
     ['a host and port without a scheme', 'gw.example:8080', 'gw.example:8080'],
   ])('warns about any other gateway: %s', (_name, base, shown) => {
     expect(line(base)).toBe(

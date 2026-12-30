@@ -1,3 +1,5 @@
+import { gatewayHoldsSecret } from './gateway-line';
+
 /**
  * A value as a shell reads it back as one argument. Plain values stay as they are, others are
  * single-quoted, and one holding a control character is written in `$'...'` form with each such
@@ -47,11 +49,10 @@ export function keepProofNote(options: CredentialOptions | undefined): string {
 }
 
 /**
- * The gateway a command was pointed at, when `--gateway` or `GATEWAY_URL` chose one, or `undefined`
- * when it runs against the built-in default. A printed follow-up command names a chosen gateway, so
- * running it from another shell reaches the gateway that holds the request. A login or a query in
- * the URL is replaced by a placeholder: hints are printed on ordinary runs, and a secret kept in
- * `GATEWAY_URL` must not reach a log through them.
+ * The gateway a printed follow-up command names: the URL `--gateway` or `GATEWAY_URL` chose, so the
+ * command reaches the gateway that holds the request from another shell. `undefined` for the
+ * built-in default, and for a URL holding a login or a query: hints are printed on ordinary runs, so
+ * such a URL is left out of them rather than leaked, and `gatewayLeftOutNote` says why.
  *
  * @param flag - the `--gateway` option as given
  * @param resolved - the URL the client resolved, `client.request.config.BASE`
@@ -62,15 +63,24 @@ export function chosenGateway(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (!flag && !env.GATEWAY_URL) return undefined;
-  let url: URL;
-  try {
-    url = new URL(resolved);
-  } catch {
-    return resolved;
-  }
-  if (!url.username && !url.password && !url.search) return resolved;
-  const login = url.username || url.password ? '<login>@' : '';
-  return `${url.protocol}//${login}${url.host}${url.pathname}${url.search ? '?<query>' : ''}`;
+  return gatewayHoldsSecret(resolved) ? undefined : resolved;
+}
+
+/**
+ * What a command says once when its printed commands leave out a chosen gateway because the URL
+ * holds a login or a query, or `undefined` when they don't.
+ */
+export function gatewayLeftOutNote(
+  flag: string | undefined,
+  resolved: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (!flag && !env.GATEWAY_URL) return undefined;
+  if (!gatewayHoldsSecret(resolved)) return undefined;
+  return (
+    'note: the gateway URL holds a login or a query, so the commands printed below leave out ' +
+    `--gateway: run them with the same ${flag ? '--gateway' : 'GATEWAY_URL'} as this run`
+  );
 }
 
 /** ` --gateway <url>`, quoted for the shell, or nothing for the default gateway. */

@@ -1,7 +1,7 @@
 // A value printed into a command for the person to run: one argument when a shell reads it back,
 // whatever it holds, and nothing that runs a second command or moves the cursor.
 import { execFileSync } from 'child_process';
-import { chosenGateway, gatewayFlag, shellArg } from './shell-arg';
+import { chosenGateway, gatewayFlag, gatewayLeftOutNote, shellArg } from './shell-arg';
 
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -46,13 +46,20 @@ describe('the gateway a printed command names', () => {
     expect(gatewayFlag(undefined)).toBe('');
   });
 
-  it('never carries a login or a query from the URL', () => {
-    const named = chosenGateway(undefined, 'https://ops:s3cret@gateway.example:8443/v1?token=t0k', {
-      GATEWAY_URL: 'set',
-    });
+  it('is left out, with a note saying why, when the URL holds a login or a query', () => {
+    const withLogin = 'https://ops:s3cret@gateway.example:8443/v1';
+    const withQuery = 'https://gateway.example/v1?token=t0k';
 
-    expect(named).toBe('https://<login>@gateway.example:8443/v1?<query>');
-    expect(gatewayFlag(named)).not.toMatch(/s3cret|t0k|ops/);
+    // Neither a placeholder that could not reach the gateway, nor the secret itself.
+    expect(chosenGateway(undefined, withLogin, { GATEWAY_URL: withLogin })).toBeUndefined();
+    expect(chosenGateway(withQuery, withQuery, {})).toBeUndefined();
+    expect(gatewayLeftOutNote(undefined, withLogin, { GATEWAY_URL: withLogin })).toContain(
+      'run them with the same GATEWAY_URL as this run',
+    );
+    expect(gatewayLeftOutNote(withQuery, withQuery, {})).toContain('the same --gateway');
+    expect(gatewayLeftOutNote('https://gateway.example', 'https://gateway.example', {})).toBe(
+      undefined,
+    );
   });
 
   it('is quoted for the shell', () => {

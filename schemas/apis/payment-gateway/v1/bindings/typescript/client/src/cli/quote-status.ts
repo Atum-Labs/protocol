@@ -7,7 +7,7 @@ import { formatQuoteStatus, quotesCarryCredentialsWarning } from './quote-table'
 import { tokenInfos } from './token-amount';
 import { printCliError, processTerminal } from './terminal';
 import { gatewayLine } from './gateway-line';
-import { chosenGateway } from './shell-arg';
+import { chosenGateway, gatewayLeftOutNote } from './shell-arg';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 import { exitAfterFlush } from './exit-after-flush';
@@ -63,6 +63,8 @@ Output:
         [...new Set(sources)].filter((id): id is string => typeof id === 'string'),
       );
       const gateway = chosenGateway(options.gateway, client.request.config.BASE);
+      const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+      if (gatewayNote) terminal.write(gatewayNote);
       for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens, gateway)) {
         terminal.write(line);
       }

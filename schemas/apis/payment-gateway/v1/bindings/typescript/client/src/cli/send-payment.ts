@@ -41,6 +41,7 @@ import {
   chosenGateway,
   credentialFlags,
   gatewayFlag,
+  gatewayLeftOutNote,
   keepProofNote,
   shellArg,
   type CredentialOptions,
@@ -337,8 +338,11 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       options.credential !== undefined && options.envelopeDomain
         ? { credential: options.credential, envelopeDomain: options.envelopeDomain }
         : undefined;
-    // A printed command names the gateway this run was pointed at, so it reaches it from any shell.
+    // A printed command names the gateway this run was pointed at, so it reaches it from any shell,
+    // unless its URL holds a login or a query, which is never printed.
     const gateway = gatewayFlag(chosenGateway(options.gateway, client.request.config.BASE));
+    const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+    if (gatewayNote) console.error(gatewayNote);
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -697,8 +701,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             : serverPrepareStage === 'submit'
               ? // The gateway that prepared it is the one that has to prepare it again.
                 `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)} ` +
-                `--server-prepare --gateway ${shellArg(client.request.config.BASE)}` +
-                `${credentialFlags(credentialOptions)} to retry ` +
+                `--server-prepare${gateway}${credentialFlags(credentialOptions)} to retry ` +
                 `this same payment${keepProofNote(credentialOptions)})`
               : `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)}` +
                 `${credentialFlags(credentialOptions)}${gateway} to retry this same payment` +
