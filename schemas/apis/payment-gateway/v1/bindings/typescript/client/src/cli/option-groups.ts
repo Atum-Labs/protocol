@@ -31,6 +31,8 @@ export const BUILD_ONLY_OPTIONS = [
   '--stellar-delegate-epoch',
   '--delegate-signer',
   '--server-prepare',
+  '--credential',
+  '--envelope-domain',
 ] as const;
 
 /** Old spellings, accepted but left out of the help, refused with --submit like what they alias. */

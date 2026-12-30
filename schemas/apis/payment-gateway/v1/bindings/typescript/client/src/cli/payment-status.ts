@@ -8,6 +8,7 @@ import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 import { describePaymentOutcome } from './payment-outcome';
 import { gatewayLine, isNotFound } from './gateway-line';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -74,7 +75,7 @@ outcome — read \`status\` for that, or use send-payment's exit code.`,
         }).summary,
       );
 
-      process.exit(0);
+      return exitAfterFlush(0);
     } catch (error) {
       if (error instanceof ApiError && error.body) {
         console.log(JSON.stringify(error.body, null, 2));
@@ -82,7 +83,7 @@ outcome — read \`status\` for that, or use send-payment's exit code.`,
         console.error('\n❌ Error:', error instanceof Error ? error.message : String(error));
       }
       if (isNotFound(error)) console.error(gatewayLine(client));
-      process.exit(1);
+      return exitAfterFlush(1);
     }
   });
 

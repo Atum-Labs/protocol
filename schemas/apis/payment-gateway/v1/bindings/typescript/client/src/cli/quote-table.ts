@@ -7,6 +7,7 @@ import type {
 } from '../generated/types.gen';
 import { formatAmount, type TokenInfos } from './token-amount';
 import { printable } from './terminal';
+import { gatewayFlag, shellArg } from './shell-arg';
 
 export type ListedQuote = Quote | AwardedQuote;
 
@@ -171,12 +172,51 @@ export function awardOf(
     : undefined;
 }
 
+/** Whether a quote's copy of the quote request (`payment_request_json`) holds one of `members`. */
+function quotedRequestHolds(
+  quotes: readonly { fulfillment_quote?: unknown }[],
+  members: string[],
+): boolean {
+  return quotes.some((quote) => {
+    const json = (quote.fulfillment_quote as { payment_request_json?: unknown } | null)
+      ?.payment_request_json;
+    if (typeof json !== 'string') return false;
+    try {
+      const body: unknown = JSON.parse(json);
+      return typeof body === 'object' && body !== null && members.some((member) => member in body);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Whether a quote's copy of the quote request carries the proof or presentation it was opened with. */
+function quotedRequestPresented(quotes: readonly { fulfillment_quote?: unknown }[]): boolean {
+  return quotedRequestHolds(quotes, ['proof', 'presentation']);
+}
+
+/**
+ * The warning for output that prints the quotes, when one's copy of the quote request holds the
+ * originator's presentation, or `undefined`. The settler signed that copy, so it cannot be left out
+ * of the quote; the person is told instead that the output holds the credentials.
+ */
+export function quotesCarryCredentialsWarning(
+  quotes: readonly { fulfillment_quote?: unknown }[] | undefined,
+): string | undefined {
+  return quotes && quotedRequestHolds(quotes, ['presentation'])
+    ? "warning: the quotes' copy of the quote request (payment_request_json) holds the " +
+        'presentation of your credentials, so the JSON on stdout does too: keep it out of shared logs'
+    : undefined;
+}
+
 /** What `quote-status` shows a person: a header, the quotes cheapest first, and how to award. */
 export function formatQuoteStatus(
   quoteRequestId: string,
   batch: QuoteRequestStatusResponse,
   now: number,
   tokens?: TokenInfos,
+  /** The gateway, when one was chosen (`chosenGateway`), for the award command. */
+  gateway?: string,
 ): string[] {
   const quotes = sortQuotes(batch.quotes ?? []);
   const award = awardOf(batch);
@@ -188,6 +228,24 @@ export function formatQuoteStatus(
   if (batch.error) lines.push(batch.error.message);
   if (!quotes.length) return lines;
   lines.push('', formatQuoteTable(quotes, now, tokens));
-  if (!award) lines.push('', `Award one with: award-quote ${quoteRequestId}`);
+  if (!award) {
+    const command = `award-quote ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}`;
+    // The award presents the originator's credentials again when the quote request did, which the
+    // quotes' copy of it shows when it kept the proof. This command never saw the credential file.
+    if (quotedRequestPresented(quotes)) {
+      lines.push(
+        '',
+        `Award one with: ${command} --credential <file> --envelope-domain <did>, the ones the ` +
+          'quote request was opened with',
+      );
+    } else {
+      lines.push(
+        '',
+        `Award one with: ${command}`,
+        'If the quote request was opened with --credential, add the same --credential and ' +
+          '--envelope-domain.',
+      );
+    }
+  }
   return lines;
 }

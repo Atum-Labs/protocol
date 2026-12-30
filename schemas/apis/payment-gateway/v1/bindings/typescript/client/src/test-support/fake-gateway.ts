@@ -147,12 +147,18 @@ export interface RecordedRequest {
   violation?: string;
 }
 
-/** How the fake should answer one route, with any response headers besides the content type. */
-export type Responder = (req: RecordedRequest) => {
+/** What the fake answers one request with, and any response headers besides the content type. */
+export interface ResponderAnswer {
   status?: number;
   body: unknown;
   headers?: Record<string, string>;
-};
+}
+
+/**
+ * How the fake should answer one route. It may answer asynchronously, for example with a quote
+ * signed for the body it received.
+ */
+export type Responder = (req: RecordedRequest) => ResponderAnswer | Promise<ResponderAnswer>;
 
 export interface FakeGatewayOptions {
   /** Per-route overrides, keyed by `"<METHOD> <spec path>"`, e.g. `"POST /v1/payments"`. */
@@ -241,7 +247,21 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    // A responder may answer asynchronously, so the handling runs as an async function, and a
+    // failure in it is answered with a 500.
     req.on('end', () => {
+      handle().catch((error: unknown) => {
+        // A responder that fails is answered, so the client sees the failure instead of waiting on
+        // a connection that never completes.
+        if (!res.headersSent) {
+          send(res, 500, {
+            code: 'FAKE_GATEWAY_RESPONDER_FAILED',
+            message: `fake-gateway's responder failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      });
+    });
+    const handle = async () => {
       const url = new URL(req.url ?? '/', 'http://localhost');
       const recorded: RecordedRequest = {
         method: req.method ?? 'GET',
@@ -295,7 +315,7 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
         status = 200,
         body,
         headers,
-      } = responders[`${match.route.method} ${match.route.path}`](recorded);
+      } = await responders[`${match.route.method} ${match.route.path}`](recorded);
 
       // And on the way out, so a canned response cannot describe a gateway the contract forbids.
       // Answered rather than thrown: throwing here would leave the client waiting on a connection
@@ -317,7 +337,7 @@ export async function startFakeGateway(options: FakeGatewayOptions = {}): Promis
         }
       }
       send(res, status, body, headers);
-    });
+    };
   });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

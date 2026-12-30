@@ -175,10 +175,11 @@ send-payment --submit <file> [options]
 
 - `-V, --version` - Output the version number
 - `--gateway <url>` - Payment gateway URL (default: testnet)
-- `--request-id <id>` - Idempotency key; seeds the on-chain deposit nonce. Re-run with the same id to re-attempt one payment. Omitted, an id is generated and printed, which makes every bare re-run a separate payment (see [Idempotency and retries](#idempotency-and-retries))
+- `--request-id <id>` - Idempotency key; seeds the on-chain deposit nonce. Re-run with the same id to re-attempt one payment, keeping `--credential` and `--envelope-domain` as in the first run (with another proof, or none, it's a different request). Omitted, an id is generated and printed, which makes every bare re-run a separate payment (see [Idempotency and retries](#idempotency-and-retries))
 - `--request-id-prefix <prefix>` - Prefix for the auto-generated request id (default: `pmt-gw-cli`)
 - `--max-source-amount <amount>` - Required to build a payment: the most the payer authorizes from source, in the source token's smallest units, signed into the Permit2. Never derived for you; the quoted `source_amount` from `request-quote` plus a slippage margin is the usual basis (the SDK's `capFromQuote` computes it). Not accepted with `--submit`
 - `--allow-settler <did>` - Only take quotes from this settler DID; repeat it to allow several. `--whitelistSettler` still works
+- `--credential <file> --envelope-domain <did>` - Add your identity: the request is also signed as a document and carries a presentation of the credentials in the file (one, or an array), both with `PRIVATE_KEY` as `<sender>` and bound to this request, for the environment `<did>` names, e.g. `did:web:devnet.atum.network`. EVM, Tron and Solana sources, with the raw key only. With `--prepare-only` the file carries both; the gateway refuses a presentation signed too long ago, so send it promptly. Not accepted with `--submit`
 - `--prepare-only` - Build and sign the request, print it to stdout, and stop without submitting. For inspecting an authorization, or for review before paying; send it later with `--submit` (see [Preparing a payment for review](#preparing-a-payment-for-review)). Cannot be combined with `--wait`, `--wait-for`, `--wait-seconds` or `--auto-accept`
 - `--server-prepare` - Have the gateway prepare the request instead of building it here, and check it before signing (see [Having the gateway prepare a payment](#having-the-gateway-prepare-a-payment)). EVM sources only. Cannot be combined with `--allow-settler`, `--solana-rpc-url`, `--stellar-rpc-url`, `--stellar-delegate-epoch`, `--delegate-signer` or `--submit`
 - `--submit <file>` - Send a request built earlier by `--prepare-only`, instead of building one. Signs nothing and needs no private key; `-` reads stdin. Takes no corridor arguments
@@ -212,9 +213,12 @@ lookup.
 
 `1` is the case that reverses that order. It means the outcome is **unknown**, not
 that nothing happened: a request that timed out may still have been accepted, and
-you may not have a `payment_id` to look up. Re-run with the same `--request-id`,
-which resolves to the payment if one was created and creates it if not. The id is
-printed on failure for exactly this.
+you may not have a `payment_id` to look up. Re-run with the same `--request-id`, and
+the same `--credential`, `--envelope-domain` and key if the first run had them (without
+`--credential` if it had none), which resolves to the payment if one was created and
+creates it if not. A retry with another proof, or none, is a different request. The id is
+printed on failure for exactly this, in a command that keeps those options and names the
+`--gateway` you chose.
 
 `payment-status` is a lookup, so its exit code reports whether the lookup worked
 (`0`) or not (`1`), never the payment's outcome — read `status` for that.
@@ -292,7 +296,7 @@ environment.
 
 ### Output
 
-- **PaymentRequest JSON** → `stderr` (for debugging/logging)
+- **PaymentRequest JSON** → `stderr` (for debugging/logging). With `--credential` it includes your credentials, as `request-quote`'s and `award-quote`'s request JSON does, so keep `stderr` out of shared logs
 - **PaymentResponse JSON** → `stdout` (for parsing/automation)
 
 Under `--prepare-only` there is no response, and the signed request is the result, so
@@ -369,7 +373,9 @@ Re-preparing with the same `--request-id` targets the **same payment** — the d
 is derived from the id, so it cannot pay twice — but it does not reproduce the same bytes.
 The deadlines are stamped from the clock on each run and the signature covers them, so two
 prepared documents for one payment always differ in `quote_deadline`,
-`fulfillment_deadline` and the signature.
+`fulfillment_deadline` and the signature. Keep `--credential` and `--envelope-domain` as in
+the first run, or leave `--credential` out if it had none: a request with another proof, or
+none, is a different request.
 
 ### Approving the source token from the CLI
 
@@ -412,7 +418,11 @@ npm install -g tronweb
 
 ### Paying with quotes from the CLI
 
-`request-quote` asks settlers for quotes. Opening a quote request signs nothing.
+`request-quote` asks settlers for quotes. Opening a quote request signs nothing, unless
+`--credential <file> --envelope-domain <did>` adds your identity: the quote request is then signed
+as a document and carries a presentation of your credentials, both with `PRIVATE_KEY` as
+`<sender>`, so opening it needs the key. An award made at a terminal presents them too; from a
+script, award with the same two options on `award-quote --from`.
 
 At a terminal, it lists the quotes cheapest first. You pick one with ↑/↓ and Enter while each
 quote's award window counts down, it shows the gateway, what you pay, the escrow that takes the
@@ -454,13 +464,21 @@ gateway's `/v1/defaults` names the fulfillment verifier, whose signature release
 known escrow address is not enough on its own. You can still answer `y`; check first that you trust
 that gateway.
 
-`q` stops without signing anything. `quote-status <quote_request_id>` shows the quotes again, and
-`award-quote <quote_request_id>` lets you pick and pay one later, with the same table and the same
-`Gateway:` and `Pay …? [y/N]` lines. Quotes whose settler signature does not verify, or whose signer
+`q` stops without signing anything more. Without `--credential` nothing was signed; with it, the
+quote request was already signed and sent with your credentials. `quote-status <quote_request_id>`
+shows the quotes again, and `award-quote <quote_request_id>` lets you pick and pay one later, with
+the same table and the same `Gateway:` and `Pay …? [y/N]` lines. After `request-quote --credential`,
+pass the same `--credential` and `--envelope-domain` to that `award-quote`, by id too: an award is
+judged on its own presentation. The command `request-quote` prints for it carries both. Quotes whose settler signature does not verify, or whose signer
 the quote request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
 
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
-and the quote request it sent as JSON, and signs nothing. `award-quote --from` pays from that
+and the quote request it sent as JSON, and signs nothing unless `--credential` is given. The quote
+request on `stdout` is printed without the proof and presentation `--credential` adds, which
+`award-quote --from` does not need. The quotes printed beside it carry each settler's copy of the
+quote request, which the settler signed and so cannot be trimmed; when one holds your presentation,
+`request-quote` (and `quote-status`) warns on `stderr`, and the saved file then needs the care
+`stderr` does. `award-quote --from` pays from that
 output without asking: the cheapest quote, or the `quote_id` you name. Awarding the cheapest without
 naming it needs `--max-source-amount` on `request-quote`, so the price is bounded when no one is
 asked.
@@ -1362,8 +1380,9 @@ covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
   deterministically from it, so retries line up on their own.
 - On the CLIs, `--request-id` is optional; when omitted an id is generated and
   printed, so you can re-run with `--request-id <id>` to re-attempt the same
-  payment or recover the same batch. A bare re-run, with no `--request-id`, is a
-  **separate** payment or batch.
+  payment or recover the same batch, keeping `--credential` and `--envelope-domain`
+  as in the first run (a retry with another proof, or none, is a different request).
+  A bare re-run, with no `--request-id`, is a **separate** payment or batch.
 - Re-sending an id returns what it created the first time — the original payment,
   or the original quote-request batch — and creates nothing new.
 - A genuinely new request needs a **new** `request_id`. Reusing one with different

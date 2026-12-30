@@ -56,6 +56,46 @@ export function credentialFor(holder: string, ed25519 = false): Record<string, u
 }
 
 /**
+ * Two credentials about `holder` that differ only in their ids, so a test can tell whether every
+ * credential in a file reached a presentation, in order.
+ */
+export function twoCredentialsFor(holder: string): Record<string, unknown>[] {
+  const second = credentialFor(holder);
+  return [
+    credentialFor(holder),
+    {
+      ...second,
+      id: 'urn:uuid:1f1c1b3a-0000-4000-8000-00000000b0b0',
+      // A proof of its own: two identical proofs are blank nodes canonicalization cannot tell apart.
+      proof: { ...(second.proof as Record<string, unknown>), created: '2026-04-02T00:00:00.000Z' },
+    },
+  ];
+}
+
+/** The ids of the credentials a presentation carries, in order. */
+export function presentedCredentialIds(presentation: unknown): unknown[] {
+  const vcs = (presentation as { verifiableCredential?: unknown } | null)?.verifiableCredential;
+  return (Array.isArray(vcs) ? vcs : [vcs]).map((vc) => (vc as { id?: unknown } | null)?.id);
+}
+
+export const TWO_CREDENTIAL_IDS = [
+  'urn:uuid:1f1c1b3a-0000-4000-8000-00000000a0a0',
+  'urn:uuid:1f1c1b3a-0000-4000-8000-00000000b0b0',
+];
+
+/**
+ * A credential about `holder` under a JSON-LD context this package does not bundle, which a
+ * presentation cannot carry: canonicalizing it fails with an unknown context.
+ */
+export function credentialUnderUnbundledContext(holder: string): Record<string, unknown> {
+  const credential = credentialFor(holder);
+  return {
+    ...credential,
+    '@context': [...(credential['@context'] as string[]), 'https://partner.example/credentials/v1'],
+  };
+}
+
+/**
  * A credential as Atum ID issues it: the Known to Atum v2 context and a secp256k1 issuer proof,
  * whatever key the holder signs with.
  */
