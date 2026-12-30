@@ -140,17 +140,22 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
 
   // What a printed follow-up command needs besides its ids: the same identity and gateway.
   const followUp = `${credentialFlags(options)}${gatewayFlag(params.gateway)}`;
+  // Printed before the quote request is sent, so a reply lost on the way back still leaves the id
+  // that recovers it, at a terminal as from a script.
+  const recover =
+    `request_id: ${resolvedRequestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
+    `${followUp} to recover this same quote request${keepProofNote(options)})`;
   if (terminal.interactive) {
+    terminal.write(recover);
     terminal.write(`Collecting quotes: ${describeDelivery(quoteRequest, tokens)} …`);
   } else {
     writeErr(JSON.stringify(quoteRequest, null, 2));
-    writeErr(
-      `request_id: ${resolvedRequestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
-        `${followUp} to recover this same quote request${keepProofNote(options)})`,
-    );
+    writeErr(recover);
     if (options) {
-      // The award is judged on its own proof, so it presents the credential again.
-      writeErr(`award it with the same identity: award-quote --from <file>${followUp}`);
+      // The award is judged on its own proof, so it presents the credential again. Without a cap a
+      // script names the quote to award, since nothing else bounds what it pays.
+      const quoteId = quoteRequest.max_source_amount === undefined ? ' <quote_id>' : '';
+      writeErr(`award it with the same identity: award-quote --from <file>${quoteId}${followUp}`);
     }
   }
 

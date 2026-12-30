@@ -267,6 +267,52 @@ describe('request-quote --credential at a terminal', () => {
     },
   );
 
+  it('prints the generated request id at a terminal before sending, so a lost reply can be recovered', async () => {
+    await start(
+      {
+        'POST /v1/payments/quote-requests': () => ({
+          status: 504,
+          body: { code: 'GATEWAY_TIMEOUT', message: 'no reply in time' },
+        }),
+      },
+      true,
+    );
+
+    await expect(requestQuote({ ...withCredential, requestId: undefined })).rejects.toThrow();
+
+    const posted = gateway!.received('POST', '/v1/payments/quote-requests')[0].body as {
+      request_id: string;
+    };
+    expect(posted.request_id).toMatch(/^quote-gw-cli-/);
+    expect(lines).toContain(
+      `request_id: ${posted.request_id}  (re-run with --request-id ${posted.request_id} ` +
+        `--credential credential.json --envelope-domain ${ENVELOPE_DOMAIN} to recover this same ` +
+        'quote request; keep --credential and --envelope-domain as in this run, since a retry ' +
+        'with another proof, or none, is a different request)',
+    );
+  });
+
+  it.each([
+    [
+      'without a cap names the quote to award',
+      undefined,
+      'award-quote --from <file> <quote_id> --credential',
+    ],
+    ['with a cap awards the cheapest', '100000', 'award-quote --from <file> --credential'],
+  ])('from a script, the award command %s', async (_l, maxSourceAmount, command) => {
+    const notes: string[] = [];
+
+    const code = await requestQuote({
+      ...withCredential,
+      maxSourceAmount,
+      terminal: { interactive: false, write: (l) => notes.push(l), ask: async () => '' },
+      writeErr: (l) => notes.push(l),
+    });
+
+    expect(code).toBe(0);
+    expect(notes.join('\n')).toContain(`award it with the same identity: ${command}`);
+  });
+
   it('names the gateway this run was pointed at in the commands it prints', async () => {
     await requestQuote({ ...withCredential, gateway: 'http://gateway.example:8080/a b' }, ['quit']);
 
