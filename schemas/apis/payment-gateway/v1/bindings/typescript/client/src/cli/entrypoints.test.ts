@@ -715,12 +715,12 @@ describe('argument handling, with no gateway reachable', () => {
     expect(result.stderr).not.toContain('quote window');
   });
 
-  it("--submit quotes the file's request id in the command it advises", async () => {
+  it('--submit refuses a request id the gateway cannot read, printing no terminal escape', async () => {
     const file = join(SCRATCH, 'recovery-hostile-id.json');
     writeFileSync(
       file,
       JSON.stringify({
-        request_id: 'pay-1; touch pwned #',
+        request_id: 'pay-1\u001b[2J; touch pwned #',
         quote_deadline: '2020-01-01T00:00:00.000Z',
         sender_auth: { signed_messages: [{ message: '0x1', signature: '0xab' }] },
       }),
@@ -729,7 +729,9 @@ describe('argument handling, with no gateway reachable', () => {
     const result = await run(binPath('send-payment'), ['--submit', file, '--gateway', UNREACHABLE]);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("--request-id 'pay-1; touch pwned #'");
+    expect(result.stderr).toContain('does not match');
+    expect(result.stderr).not.toContain('\u001b');
+    expect(result.stderr).not.toContain('submitting request_id');
   });
 
   it('--submit refuses a request that was never signed', async () => {

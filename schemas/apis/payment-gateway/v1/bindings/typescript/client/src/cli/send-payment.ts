@@ -14,7 +14,7 @@ import { parseSeconds } from './parse-seconds';
 import { runCli } from './run-cli';
 import { ApiError } from '../generated/core/ApiError';
 import { PACKAGE_VERSION } from '../version';
-import { checkPaymentRequestInputs } from '../request-inputs';
+import { assertRequestId, checkPaymentRequestInputs } from '../request-inputs';
 import type { PaymentRequest } from '../generated';
 import { EXIT_COMPLETED, EXIT_ERROR } from './payment-outcome';
 import { DEFAULT_WAIT_SECONDS } from '../payment-tracking';
@@ -767,6 +767,9 @@ async function readPaymentRequest(file: string): Promise<PaymentRequest> {
       'this does not look like a PaymentRequest: no request_id. Produce one with `send-payment --prepare-only`',
     );
   }
+  // The gateway reads only ids of REQUEST_ID_PATTERN. Refusing another here, before the file is
+  // sent, also keeps a hostile id (shell syntax, terminal escapes) out of every line printed below.
+  assertRequestId(request.request_id, '');
 
   // The whole point of this command is that the authorization is already in the file. Submitting an
   // unsigned request would be rejected remotely for a reason that reads like a gateway problem.
