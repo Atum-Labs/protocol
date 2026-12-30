@@ -77,6 +77,7 @@ const (
 	CodeNotFound                                Code = "NOT_FOUND"
 	CodeNotYetImplemented                       Code = "NOT_YET_IMPLEMENTED"
 	CodeNoSettlerForCorridor                    Code = "NO_SETTLER_FOR_CORRIDOR"
+	CodeNoSettlerForVerifier                    Code = "NO_SETTLER_FOR_VERIFIER"
 	CodePayloadTooLarge                         Code = "PAYLOAD_TOO_LARGE"
 	CodePaymentExpired                          Code = "PAYMENT_EXPIRED"
 	CodePaymentIdDerivationFailed               Code = "PAYMENT_ID_DERIVATION_FAILED"

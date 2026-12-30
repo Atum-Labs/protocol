@@ -52,6 +52,9 @@ func TestOnlyAsyncReachableMessagesCarryRetryGuidance(t *testing.T) {
 		// The same call site as QUOTE_DEADLINE_EXPIRED, chosen instead of it when the
 		// auction reached nobody, so it rides the same asynchronous path.
 		"NO_SETTLER_FOR_CORRIDOR": "payment-gw deadline scheduler",
+		// The same call site again, when only the request's fulfillment verifier kept the
+		// auction from reaching anyone.
+		"NO_SETTLER_FOR_VERIFIER": "payment-gw deadline scheduler",
 		"QUOTE_SELECTION_FAILED":  "payment-gw deadline scheduler",
 		// Persisted as a finalized_reason by the settler report consumer and rendered
 		// on the status and timeline endpoints.
@@ -146,5 +149,35 @@ func TestQuoteRequestReachableMessagesDoNotNameAPayment(t *testing.T) {
 		if hit := payment.FindString(e.PublicMessage); hit != "" {
 			t.Errorf("%s: public_message says %q, which is wrong on a quote request.\n   %s", code, hit, e.PublicMessage)
 		}
+	}
+}
+
+// The two reasons an auction reaches nobody have opposite fixes. A caller that reads the
+// verifier code must be sent to the verifier, and the pair must be cleared of blame.
+func TestNoSettlerForVerifierSendsTheCallerToTheVerifier(t *testing.T) {
+	verifier, ok := catalog.Entries["NO_SETTLER_FOR_VERIFIER"]
+	if !ok {
+		t.Fatal("NO_SETTLER_FOR_VERIFIER: no such catalog entry")
+	}
+	for _, want := range []string{
+		"fulfillment_verifier",
+		"Change the verifier, not the source and destination pair",
+		"/v1/defaults serves for the source chain",
+		"If the request already names that one, contact support",
+	} {
+		if !strings.Contains(verifier.PublicMessage, want) {
+			t.Errorf("NO_SETTLER_FOR_VERIFIER: public_message lacks %q.\n   %s", want, verifier.PublicMessage)
+		}
+	}
+	corridor := catalog.Entries["NO_SETTLER_FOR_CORRIDOR"]
+	if strings.Contains(strings.ToLower(corridor.PublicMessage), "verifier") {
+		t.Errorf("NO_SETTLER_FOR_CORRIDOR: public_message blames the verifier.\n   %s", corridor.PublicMessage)
+	}
+	if verifier.HTTPStatus != corridor.HTTPStatus || verifier.RetryClassification != corridor.RetryClassification {
+		t.Errorf("both codes mean fix the request and send a new one, got %d %q and %d %q",
+			verifier.HTTPStatus, verifier.RetryClassification, corridor.HTTPStatus, corridor.RetryClassification)
+	}
+	if verifier.RequestIdReusable == nil || *verifier.RequestIdReusable {
+		t.Error("NO_SETTLER_FOR_VERIFIER ends an existing payment or quote request, so the id is spent")
 	}
 }
