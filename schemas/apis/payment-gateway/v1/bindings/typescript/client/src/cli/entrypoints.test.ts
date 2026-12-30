@@ -1769,7 +1769,16 @@ describe('awarding a quote, against a contract-driven gateway', () => {
       const posted = gateway.received('POST', '/v1/payments/quote-requests');
       expect(posted[0].violation).toBeUndefined();
       await expectPresentedBy(posted[0].body, depositor.address, HOLDER);
-      expect(JSON.parse(result.stdout).quote_request).toEqual(posted[0].body);
+      // stdout, which a script saves, carries the body without the proof and presentation, so the
+      // credentials stay on stderr alone. award-quote --from needs neither (next test).
+      const {
+        proof: _proof,
+        presentation: _presentation,
+        '@context': _context,
+        ...unsigned
+      } = posted[0].body as Record<string, unknown>;
+      expect(JSON.parse(result.stdout).quote_request).toEqual(unsigned);
+      expect(result.stdout).not.toContain('KnownToAtumVerifiableCredential');
       // A re-run must keep the proof as it was, so the recover hint carries both options.
       expect(result.stderr).toContain(
         `--credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} to recover this same ` +

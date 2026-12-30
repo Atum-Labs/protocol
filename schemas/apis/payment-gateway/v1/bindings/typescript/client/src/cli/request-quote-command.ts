@@ -3,8 +3,8 @@
  * `--credential` presents the originator's identity on it.
  *
  * At a terminal it lists the quotes, asks which to award, and pays it in the same run. From a
- * script (stdout or stdin not a terminal) it prints the response JSON with the body it sent; the
- * script awards with `award-quote --from`.
+ * script (stdout or stdin not a terminal) it prints the response JSON with the body it sent, without
+ * the proof and presentation `--credential` adds; the script awards with `award-quote --from`.
  */
 
 import { readFileSync } from 'fs';
@@ -149,8 +149,11 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   }
 
   if (!terminal.interactive) {
-    // award-quote --from signs this body: this run's fields, with the batch's own deadlines on a replay.
-    writeOut(JSON.stringify({ ...response, quote_request: batchRequest }, null, 2));
+    // award-quote --from signs this body: this run's fields, with the batch's own deadlines on a
+    // replay. Unsigned: a quote binds to the quote request by its payment terms (depositRequestHash
+    // v2), which no proof, presentation or @context changes, so the credentials stay off stdout and
+    // out of the file a script saves it to.
+    writeOut(JSON.stringify({ ...response, quote_request: recovered }, null, 2));
     return 0;
   }
   // Only the paying options: the quote request's own (its request id above all) would otherwise

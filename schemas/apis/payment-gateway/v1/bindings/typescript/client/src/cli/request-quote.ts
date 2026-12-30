@@ -43,7 +43,8 @@ program
       '  unless --credential presents your identity on it.',
       '',
       '  At a terminal it lists the quotes, asks which to award, and pays it in the same run.',
-      '  From a script it prints the quotes and the quote request it sent as JSON, and stops;',
+      '  From a script it prints the quotes and the quote request it sent as JSON (without the',
+      '  proof and presentation --credential adds), and stops;',
       '  award one with award-quote --from.',
     ].join('\n'),
   )
@@ -140,10 +141,11 @@ and pay it in one run. Signing as send-payment: PRIVATE_KEY (or prompted securel
 
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> --wait
 
-From a script: the response JSON on stdout, plus quote_request, the body it sent. Nothing is
+From a script: the response JSON on stdout, plus quote_request, the body it sent without the
+proof and presentation --credential adds, which award-quote --from does not need. Nothing is
 signed, unless --credential is given; then the request JSON on stderr includes your credentials,
-so keep stderr out of shared logs. Award the cheapest quote (this needs --max-source-amount), or
-one quote_id, from that output:
+so keep stderr out of shared logs (stdout does not carry them). Award the cheapest quote (this
+needs --max-source-amount), or one quote_id, from that output:
 
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> > quotes.json
   award-quote --from quotes.json [quote_id]
