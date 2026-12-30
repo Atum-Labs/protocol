@@ -9,6 +9,7 @@ import { runAwardQuote } from './award-command';
 import { processTerminal } from './terminal';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
+import { chosenGateway } from './shell-arg';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -128,10 +129,12 @@ makes it if not.`,
   )
   .action(async (ids: string[], options) => {
     const terminal = processTerminal();
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
     process.exit(
       await runAwardQuote({
-        client: new PaymentGatewayClient({ BASE: options.gateway }),
+        client,
         terminal,
+        gateway: chosenGateway(options.gateway, client.request.config.BASE),
         args: ids,
         from: options.from,
         requestId: options.requestId,

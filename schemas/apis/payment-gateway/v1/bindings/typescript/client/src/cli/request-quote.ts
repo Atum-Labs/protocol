@@ -13,6 +13,7 @@ import { attributeNameOf } from './option-groups';
 import { runRequestQuote } from './request-quote-command';
 import { printCliError, processTerminal } from './terminal';
 import { gatewayLine } from './gateway-line';
+import { chosenGateway } from './shell-arg';
 import { runCli } from './run-cli';
 import { PACKAGE_VERSION } from '../version';
 import { loadCliEnv } from './load-env';
@@ -198,6 +199,7 @@ amounts are also shown as tokens (0.1 USDC) where the gateway lists the token.`,
           envelopeDomain: options.envelopeDomain,
           provider: options.provider,
           solanaRpcUrl: options.solanaRpcUrl,
+          gateway: chosenGateway(options.gateway, client.request.config.BASE),
           wait: options.wait === true,
           waitFor: options.waitFor,
           waitSeconds: options.waitSeconds,

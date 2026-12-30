@@ -37,7 +37,14 @@ import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
 import { generatedRequestId } from './request-id';
-import { credentialFlags, keepProofNote, shellArg, type CredentialOptions } from './shell-arg';
+import {
+  chosenGateway,
+  credentialFlags,
+  gatewayFlag,
+  keepProofNote,
+  shellArg,
+  type CredentialOptions,
+} from './shell-arg';
 import {
   assertCliCanSignIdentity,
   assertCliIdentityPresentable,
@@ -329,6 +336,8 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       options.credential !== undefined && options.envelopeDomain
         ? { credential: options.credential, envelopeDomain: options.envelopeDomain }
         : undefined;
+    // A printed command names the gateway this run was pointed at, so it reaches it from any shell.
+    const gateway = gatewayFlag(chosenGateway(options.gateway, client.request.config.BASE));
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -572,7 +581,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // dedups on it. Claiming "same document" would invite a byte comparison that fails on every
         // honest run, and teach the reader to ignore the difference.
         console.error(
-          `request_id: ${requestId}  (re-preparing with this id${credentialFlags(credentialOptions)} ` +
+          `request_id: ${requestId}  (re-preparing with this id${credentialFlags(credentialOptions)}${gateway} ` +
             'targets the same payment, but stamps fresh deadlines and a fresh signature, so the ' +
             `document itself will differ${keepProofNote(credentialOptions)})`,
         );
@@ -589,8 +598,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
               v2 === undefined ? '' : ` ${v2 ?? 'none'}`
             }`
           : 'send-payment --submit <file>';
+        const submitWhere = `${submitCommand}${gateway}`;
         console.error(
-          `prepared: nothing was submitted and no payment exists. Send it with \`${submitCommand}\`.`,
+          `prepared: nothing was submitted and no payment exists. Send it with \`${submitWhere}\`.`,
         );
         // The file is the authorization, not a draft of one. Said at the moment it lands on disk,
         // because that is when it starts being something worth protecting.
@@ -606,7 +616,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       console.error(JSON.stringify(paymentRequest, null, 2));
       console.error(
         `request_id: ${requestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
-          `${credentialFlags(credentialOptions)} to retry this same payment` +
+          `${credentialFlags(credentialOptions)}${gateway} to retry this same payment` +
           `${keepProofNote(credentialOptions)})`,
       );
 
@@ -665,7 +675,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `sending it again is the first thing to try)`
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
-                `--request-id ${shellArg(requestId)}` +
+                `--request-id ${shellArg(requestId)}${gateway}` +
                 // The file's own proof is part of what identifies it, so the fresh request needs one
                 // by the same key, or none.
                 (submittedRequest !== undefined && 'proof' in submittedRequest
@@ -679,7 +689,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `${credentialFlags(credentialOptions)} to retry ` +
                 `this same payment${keepProofNote(credentialOptions)})`
               : `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)}` +
-                `${credentialFlags(credentialOptions)} to retry this same payment` +
+                `${credentialFlags(credentialOptions)}${gateway} to retry this same payment` +
                 `${keepProofNote(credentialOptions)})`,
         );
       }

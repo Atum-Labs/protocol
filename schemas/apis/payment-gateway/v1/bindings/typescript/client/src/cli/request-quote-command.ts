@@ -22,7 +22,13 @@ import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
 import { describeDelivery } from './quote-table';
 import { generatedRequestId } from './request-id';
-import { credentialFlags, keepProofNote, shellArg, type CredentialOptions } from './shell-arg';
+import {
+  credentialFlags,
+  gatewayFlag,
+  keepProofNote,
+  shellArg,
+  type CredentialOptions,
+} from './shell-arg';
 import type { Terminal } from './terminal';
 import { tokenInfos } from './token-amount';
 
@@ -132,19 +138,19 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
       ? { credential: params.credential, envelopeDomain: identity.domain }
       : undefined;
 
+  // What a printed follow-up command needs besides its ids: the same identity and gateway.
+  const followUp = `${credentialFlags(options)}${gatewayFlag(params.gateway)}`;
   if (terminal.interactive) {
     terminal.write(`Collecting quotes: ${describeDelivery(quoteRequest, tokens)} …`);
   } else {
     writeErr(JSON.stringify(quoteRequest, null, 2));
     writeErr(
       `request_id: ${resolvedRequestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
-        `${credentialFlags(options)} to recover this same quote request${keepProofNote(options)})`,
+        `${followUp} to recover this same quote request${keepProofNote(options)})`,
     );
     if (options) {
       // The award is judged on its own proof, so it presents the credential again.
-      writeErr(
-        `award it with the same identity: award-quote --from <file>${credentialFlags(options)}`,
-      );
+      writeErr(`award it with the same identity: award-quote --from <file>${followUp}`);
     }
   }
 
@@ -156,7 +162,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   // On a replay the reply's deadlines replace this run's, so the body is rebuilt from the unsigned
   // one: a proof, presentation or @context this run signed would not cover it. award-quote --from
   // reads none of them.
-  const recovered = batchQuoteRequest(prepared, response, credentialFlags(options));
+  const recovered = batchQuoteRequest(prepared, response, followUp);
   const batchRequest = recovered === prepared ? quoteRequest : recovered;
   if (batchRequest !== quoteRequest) {
     const note = `Recovered quote request ${response.quote_request_id}, opened earlier with this request_id.`;
@@ -192,6 +198,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     identity,
     identityFlags: credentialFlags(options),
     quoteRequestSigned: options !== undefined,
+    gateway: params.gateway,
     readPrivateKey: privateKey !== undefined ? async () => privateKey : params.readPrivateKey,
   });
 }

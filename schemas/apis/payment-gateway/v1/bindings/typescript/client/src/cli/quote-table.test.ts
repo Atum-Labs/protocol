@@ -101,6 +101,20 @@ describe('quote-status at a terminal', () => {
     expect(lines.at(-1)).toBe('Award one with: award-quote qr_test');
   });
 
+  it('names the gateway it read from in the award command, when one was chosen', () => {
+    const lines = formatQuoteStatus(
+      'qr_test',
+      { quote_request_id: 'qr_test', status: 'ready', quotes: [quote('cc', '100150', 60)] },
+      NOW,
+      undefined,
+      'http://127.0.0.1:8080',
+    );
+
+    expect(lines.join('\n')).toContain(
+      'Award one with: award-quote qr_test --gateway http://127.0.0.1:8080',
+    );
+  });
+
   it('names the payment of an awarded quote request and offers no award', () => {
     const paid = '0x' + '77'.repeat(32);
     const lines = formatQuoteStatus(

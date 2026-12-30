@@ -7,7 +7,7 @@ import type {
 } from '../generated/types.gen';
 import { formatAmount, type TokenInfos } from './token-amount';
 import { printable } from './terminal';
-import { shellArg } from './shell-arg';
+import { gatewayFlag, shellArg } from './shell-arg';
 
 export type ListedQuote = Quote | AwardedQuote;
 
@@ -178,6 +178,8 @@ export function formatQuoteStatus(
   batch: QuoteRequestStatusResponse,
   now: number,
   tokens?: TokenInfos,
+  /** The gateway, when one was chosen (`chosenGateway`), for the award command. */
+  gateway?: string,
 ): string[] {
   const quotes = sortQuotes(batch.quotes ?? []);
   const award = awardOf(batch);
@@ -189,6 +191,11 @@ export function formatQuoteStatus(
   if (batch.error) lines.push(batch.error.message);
   if (!quotes.length) return lines;
   lines.push('', formatQuoteTable(quotes, now, tokens));
-  if (!award) lines.push('', `Award one with: award-quote ${shellArg(quoteRequestId)}`);
+  if (!award) {
+    lines.push(
+      '',
+      `Award one with: award-quote ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}`,
+    );
+  }
   return lines;
 }

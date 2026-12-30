@@ -45,3 +45,24 @@ export function keepProofNote(options: CredentialOptions | undefined): string {
     ? '; keep --credential and --envelope-domain as in this run, since a retry with another proof, or none, is a different request'
     : '; leave out --credential, as this run did, since a retry that adds a proof is a different request';
 }
+
+/**
+ * The gateway a command was pointed at, when `--gateway` or `GATEWAY_URL` chose one, or `undefined`
+ * when it runs against the built-in default. A printed follow-up command names a chosen gateway, so
+ * running it from another shell reaches the gateway that holds the request.
+ *
+ * @param flag - the `--gateway` option as given
+ * @param resolved - the URL the client resolved, `client.request.config.BASE`
+ */
+export function chosenGateway(
+  flag: string | undefined,
+  resolved: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  return flag || env.GATEWAY_URL ? resolved : undefined;
+}
+
+/** ` --gateway <url>`, quoted for the shell, or nothing for the default gateway. */
+export function gatewayFlag(gateway: string | undefined): string {
+  return gateway ? ` --gateway ${shellArg(gateway)}` : '';
+}

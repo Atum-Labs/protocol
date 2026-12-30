@@ -30,7 +30,7 @@ import {
   assertCliProviderSignsIdentity,
   readCliIdentity,
 } from './award-originator';
-import { credentialFlags, shellArg } from './shell-arg';
+import { credentialFlags, gatewayFlag, shellArg } from './shell-arg';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -267,7 +267,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)` +
         batchError +
         leftOut.map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`).join('') +
-        (expired ? `\n${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
+        (expired ? `\n${expiredAdvice(quoteRequestId, quoteRequest, params.gateway)}` : ''),
     );
   };
 
@@ -325,7 +325,9 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       const picked = await pickQuote(terminal, awardable, now, tokens);
       if (!picked.quote) {
         terminal.write(
-          picked.expired ? expiredAdvice(quoteRequestId, quoteRequest) : 'Nothing signed.',
+          picked.expired
+            ? expiredAdvice(quoteRequestId, quoteRequest, params.gateway)
+            : 'Nothing signed.',
         );
         return EXIT_ERROR;
       }
@@ -358,7 +360,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
         : `award-quote ${shellArg(quoteRequestId)} ${shellArg(quote.quote_id)}`) +
       credentialFlags(
         credential !== undefined ? { credential, envelopeDomain: envelopeDomain! } : undefined,
-      ),
+      ) +
+      gatewayFlag(params.gateway),
   });
   // Declining at the prompt did nothing, which is exit 1 for a command that pays.
   return code ?? EXIT_ERROR;

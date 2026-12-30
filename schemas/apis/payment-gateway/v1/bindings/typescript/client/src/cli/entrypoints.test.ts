@@ -1224,7 +1224,8 @@ describe('against a contract-driven gateway', () => {
       expect(result.status).toBe(2);
       // A retry must keep the proof as it was, so the hint carries both options.
       expect(result.stderr).toContain(
-        `--credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} to retry this same ` +
+        `--credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} --gateway ${gateway.url} ` +
+          'to retry this same ' +
           'payment; keep --credential and --envelope-domain as in this run',
       );
     });
@@ -1562,6 +1563,15 @@ describe('against a contract-driven gateway', () => {
     expect(result.status).toBe(0);
     expect(gateway.received('GET', '/v1/payments/{paymentId}/status')).toHaveLength(1);
   });
+
+  it('names a gateway GATEWAY_URL chose in the commands it prints, for a run from another shell', async () => {
+    const result = await run(binPath('request-quote'), corridor(), {
+      env: { GATEWAY_URL: gateway.url },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`--gateway ${gateway.url} to recover this same quote request`);
+  });
 });
 
 describe('awarding a quote, against a contract-driven gateway', () => {
@@ -1823,14 +1833,16 @@ describe('awarding a quote, against a contract-driven gateway', () => {
       } = posted[0].body as Record<string, unknown>;
       expect(JSON.parse(result.stdout).quote_request).toEqual(unsigned);
       expect(result.stdout).not.toContain('KnownToAtumVerifiableCredential');
-      // A re-run must keep the proof as it was, so the recover hint carries both options.
+      // A re-run must keep the proof as it was, so the recover hint carries both options, and
+      // the gateway this run was pointed at, which holds the quote request.
       expect(result.stderr).toContain(
-        `--credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} to recover this same ` +
-          'quote request; keep --credential and --envelope-domain as in this run',
+        `--credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} --gateway ${gateway.url} ` +
+          'to recover this same quote request; keep --credential and --envelope-domain as in this run',
       );
       // The award is judged on its own proof, so the script is told to present again.
       expect(result.stderr).toContain(
-        `award-quote --from <file> --credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN}`,
+        `award-quote --from <file> --credential ${CREDENTIAL} --envelope-domain ${ENVELOPE_DOMAIN} ` +
+          `--gateway ${gateway.url}`,
       );
     });
 
@@ -2469,7 +2481,9 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
       'POST /v1/payments/prepare': () => ({ body: freshPreparedResponse(Date.now()) }),
     });
     const prepared = await sendPayment(['--prepare-only']);
-    expect(prepared.stderr).toContain('send-payment --submit <file> --server-prepared none`');
+    expect(prepared.stderr).toContain(
+      `send-payment --submit <file> --server-prepared none --gateway ${gateway.url}\``,
+    );
     const file = join(SCRATCH, 'server-prepared-no-v2.json');
     writeFileSync(file, prepared.stdout);
 

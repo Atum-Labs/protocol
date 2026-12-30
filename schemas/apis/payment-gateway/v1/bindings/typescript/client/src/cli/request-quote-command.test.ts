@@ -242,6 +242,16 @@ describe('request-quote --credential at a terminal', () => {
     );
   });
 
+  it('names the gateway this run was pointed at in the commands it prints', async () => {
+    await requestQuote({ ...withCredential, gateway: 'http://gateway.example:8080/a b' }, ['quit']);
+
+    expect(lines).toContain(
+      'No award signed (the quote request was already signed and sent with your credentials). ' +
+        `Award later with: award-quote qr_test --credential credential.json --envelope-domain ` +
+        `${ENVELOPE_DOMAIN} --gateway 'http://gateway.example:8080/a b'`,
+    );
+  });
+
   it("names both options in a replay's recovery command when the batch's deadlines can't be used", async () => {
     let first: { quote_deadline: string; fulfillment_deadline: string } | undefined;
     await start({

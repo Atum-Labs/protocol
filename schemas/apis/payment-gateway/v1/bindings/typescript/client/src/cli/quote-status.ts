@@ -7,6 +7,7 @@ import { formatQuoteStatus } from './quote-table';
 import { tokenInfos } from './token-amount';
 import { printCliError, processTerminal } from './terminal';
 import { gatewayLine } from './gateway-line';
+import { chosenGateway } from './shell-arg';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 
@@ -58,7 +59,8 @@ Output:
         client,
         [...new Set(sources)].filter((id): id is string => typeof id === 'string'),
       );
-      for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens)) {
+      const gateway = chosenGateway(options.gateway, client.request.config.BASE);
+      for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens, gateway)) {
         terminal.write(line);
       }
       process.exit(0);

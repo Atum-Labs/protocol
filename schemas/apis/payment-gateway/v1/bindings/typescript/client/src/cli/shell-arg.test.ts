@@ -1,7 +1,7 @@
 // A value printed into a command for the person to run: one argument when a shell reads it back,
 // whatever it holds, and nothing that runs a second command or moves the cursor.
 import { execFileSync } from 'child_process';
-import { shellArg } from './shell-arg';
+import { chosenGateway, gatewayFlag, shellArg } from './shell-arg';
 
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -30,5 +30,23 @@ describe('shellArg', () => {
 
   it('leaves a plain value as it is', () => {
     expect(shellArg('did:web:devnet.atum.network')).toBe('did:web:devnet.atum.network');
+  });
+});
+
+describe('the gateway a printed command names', () => {
+  const resolved = 'https://gateway.example';
+
+  it('is the resolved URL when --gateway or GATEWAY_URL chose it', () => {
+    expect(chosenGateway('https://flag.example', resolved, {})).toBe(resolved);
+    expect(chosenGateway(undefined, resolved, { GATEWAY_URL: resolved })).toBe(resolved);
+  });
+
+  it('is left out for the built-in default', () => {
+    expect(chosenGateway(undefined, resolved, {})).toBeUndefined();
+    expect(gatewayFlag(undefined)).toBe('');
+  });
+
+  it('is quoted for the shell', () => {
+    expect(gatewayFlag('http://host:8080/a b')).toBe(" --gateway 'http://host:8080/a b'");
   });
 });
