@@ -36,6 +36,7 @@ import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
 import { generatedRequestId } from './request-id';
+import { credentialFlags, keepProofNote, type CredentialOptions } from './shell-arg';
 import {
   assertCliCanSignIdentity,
   assertCliIdentityPresentable,
@@ -97,7 +98,7 @@ program
   )
   .option(
     '--request-id <id>',
-    'Idempotency key; seeds the on-chain deposit nonce. Re-run with the SAME id to re-attempt one payment — it resolves to the original instead of paying twice. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE payment (a second charge).',
+    'Idempotency key; seeds the on-chain deposit nonce. Re-run with the SAME id to re-attempt one payment — it resolves to the original instead of paying twice. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE payment (a second charge). Keep --credential and --envelope-domain as in the first run: with another proof, or none, it is a different request.',
   )
   .option('--request-id-prefix <prefix>', 'Custom request ID prefix (default: pmt-gw-cli)')
   .option(
@@ -124,7 +125,7 @@ program
   .option('--provider <raw|turnkey>', 'Sender signing provider', 'raw')
   .option(
     '--credential <file>',
-    'A JSON file holding your credential, or an array of them. The request is also signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana). Needs --envelope-domain',
+    'A JSON file holding your credential, or an array of them. The request is also signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana). Needs --envelope-domain. A retry with the same --request-id must keep both options as in the first run',
   )
   .option(
     '--envelope-domain <did>',
@@ -243,7 +244,8 @@ Identity (optional):
                is signed and the gateway refuses an old one, so send it promptly.
 
 Output:
-  PaymentRequest JSON  → stderr (for debugging/logging)
+  PaymentRequest JSON  → stderr (for debugging/logging); with --credential it includes your
+                         credentials, so keep stderr out of shared logs
   PaymentResponse JSON → stdout (for parsing/automation)
   Outcome summary      → stderr
 
@@ -267,7 +269,9 @@ as of the last check rather than as of the submit.
 
   Re-preparing with the same --request-id targets the same payment: the deposit nonce
   comes from the id, so it cannot pay twice. It does not reproduce the same bytes —
-  the deadlines are stamped from the clock and the signature covers them.
+  the deadlines are stamped from the clock and the signature covers them. Keep
+  --credential and --envelope-domain as in the first run: a request with another
+  proof, or none, is a different request.
 
   Intending to submit later? The document is only submittable while its quote
   window is open, and the default is ${DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS}s, so widen it with
@@ -300,7 +304,8 @@ was paid. Do not chain a payment-conditional step off a --prepare-only run.
 
 Exit 1 means unknown, not "nothing happened" — a request that timed out may still
 have been accepted, and you may have no payment_id to look up. Re-run with the same
---request-id, which resolves to the payment if one was created and creates it if not.
+--request-id, and the same --credential and --envelope-domain if the first run had them,
+which resolves to the payment if one was created and creates it if not.
 
 After submission, you can check payment status at eg http://PAYMENT_GW/v1/payments/PAYMENT_ID/status
 
@@ -318,6 +323,11 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
     // Which call a --server-prepare failure came from, so the catch can say what to do next.
     let serverPrepareStage: 'prepare' | 'submit' | undefined;
     const client = new PaymentGatewayClient({ BASE: options.gateway });
+    // How a retry has to be run: with the same --credential and --envelope-domain, or without them.
+    const credentialOptions: CredentialOptions | undefined =
+      options.credential !== undefined && options.envelopeDomain
+        ? { credential: options.credential, envelopeDomain: options.envelopeDomain }
+        : undefined;
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -545,8 +555,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // dedups on it. Claiming "same document" would invite a byte comparison that fails on every
         // honest run, and teach the reader to ignore the difference.
         console.error(
-          `request_id: ${requestId}  (re-preparing with this id targets the same payment, but stamps ` +
-            'fresh deadlines and a fresh signature, so the document itself will differ)',
+          `request_id: ${requestId}  (re-preparing with this id${credentialFlags(credentialOptions)} ` +
+            'targets the same payment, but stamps fresh deadlines and a fresh signature, so the ' +
+            `document itself will differ${keepProofNote(credentialOptions)})`,
         );
         // The window is the thing that catches people out: the gateway refuses a request whose
         // quote deadline has passed, and the default is measured in seconds. Print the actual
@@ -577,7 +588,8 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // Output PaymentRequest to stderr as JSON
       console.error(JSON.stringify(paymentRequest, null, 2));
       console.error(
-        `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
+        `request_id: ${requestId}  (re-run with --request-id ${requestId}${credentialFlags(credentialOptions)} ` +
+          `to retry this same payment${keepProofNote(credentialOptions)})`,
       );
 
       if (options.serverPrepare) serverPrepareStage = 'submit';
@@ -635,12 +647,21 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `sending it again is the first thing to try)`
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
-                `--request-id ${requestId}: that targets this same payment, so it cannot pay twice)`
+                `--request-id ${requestId}` +
+                // The file's own proof is part of what identifies it, so the fresh request needs one
+                // by the same key, or none.
+                (submittedRequest !== undefined && 'proof' in submittedRequest
+                  ? `, the same --credential and --envelope-domain, and the same key`
+                  : `, without --credential`) +
+                `: that targets this same payment, so it cannot pay twice)`
             : serverPrepareStage === 'submit'
               ? // The gateway that prepared it is the one that has to prepare it again.
                 `request_id: ${requestId}  (re-run with --request-id ${requestId} --server-prepare ` +
-                `--gateway ${client.request.config.BASE} to retry this same payment)`
-              : `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
+                `--gateway ${client.request.config.BASE}${credentialFlags(credentialOptions)} to retry ` +
+                `this same payment${keepProofNote(credentialOptions)})`
+              : `request_id: ${requestId}  (re-run with --request-id ${requestId}` +
+                `${credentialFlags(credentialOptions)} to retry this same payment` +
+                `${keepProofNote(credentialOptions)})`,
         );
       }
 

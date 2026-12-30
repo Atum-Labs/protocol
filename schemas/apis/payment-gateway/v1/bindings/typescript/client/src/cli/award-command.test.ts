@@ -586,7 +586,9 @@ describe('award-quote --credential', () => {
     });
 
     expect(code).toBe(EXIT_ERROR);
-    expect(lines.join('\n')).toContain("the originator's credentials cannot be presented");
+    // Refused by the dry run before the key is read, not only before the award is sent.
+    expect(lines.join('\n')).toContain('--credential: the credentials cannot be presented');
+    expect(keysRead).toBe(0);
     expect(lines.join('\n')).not.toContain('Retry this same award');
     expect(awards()).toHaveLength(0);
   });

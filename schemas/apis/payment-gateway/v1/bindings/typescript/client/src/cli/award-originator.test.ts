@@ -8,6 +8,7 @@ import { SIGN_AWARD_PRESENTATION } from '../award-originator-key';
 import { tronBase58 } from '../test-support/quotes';
 import {
   credentialFor,
+  credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
   verifyRequestPresentation,
@@ -109,15 +110,26 @@ describe('assertCliIdentityPresentable', () => {
     },
   );
 
-  it('refuses a credential under a context this package does not bundle', async () => {
-    const credential = credentialFor(holder);
-    const partner = {
-      ...credential,
-      '@context': [
-        ...(credential['@context'] as string[]),
-        'https://partner.example/credentials/v1',
-      ],
+  it('refuses a Tron sender spelled in hex, and accepts its base58 address', async () => {
+    const tronAccount = tronBase58(wallet.address);
+    const identity = {
+      credentials: [credentialFor(didForAccount('tron:shasta', tronAccount))],
+      domain: ENVELOPE_DOMAIN,
     };
+
+    await expect(
+      assertCliIdentityPresentable(identity, 'tron:shasta', '41' + wallet.address.slice(2)),
+    ).rejects.toThrow('needs the Tron sender as its base58 address (T...)');
+    await expect(
+      assertCliIdentityPresentable(identity, 'tron:shasta', wallet.address),
+    ).rejects.toThrow('needs the Tron sender as its base58 address (T...)');
+    await expect(
+      assertCliIdentityPresentable(identity, 'tron:shasta', tronAccount),
+    ).resolves.toBeUndefined();
+  });
+
+  it('refuses a credential under a context this package does not bundle', async () => {
+    const partner = credentialUnderUnbundledContext(holder);
 
     await expect(
       assertCliIdentityPresentable(

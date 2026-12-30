@@ -9,7 +9,7 @@
 import { readFileSync } from 'fs';
 import { ethers } from 'ethers';
 import { parseAssetIdentifier } from '../asset-identifier';
-import { createAwardOriginator, type AwardOriginator } from '../award-envelope';
+import { createAwardOriginator, dryRun, type AwardOriginator } from '../award-envelope';
 import { secretKeyFromPrivate } from '../chain-adapters/solana';
 import {
   computeRequestHash,
@@ -144,27 +144,30 @@ export async function assertCliIdentityPresentable(
   chainId: string,
   account: string,
 ): Promise<void> {
-  const reached = new Error('reached the signer');
-  const stop = (): never => {
-    throw reached;
-  };
-  const ed25519 = chainId.split(':')[0] === 'solana';
-  try {
-    await buildEnvelope({
-      holderVCs: identity.credentials,
-      signer: ed25519 ? { keyType: 'ed25519', signMessage: stop } : { signDigest: stop },
-      holder: didForAccount(chainId, account),
-      verificationMethod: verificationMethodForAccount(chainId, account),
-      challenge: '0x' + '00'.repeat(32),
-      domain: identity.domain,
-    });
-  } catch (e) {
-    if (e === reached) return;
-    throw new Error(`--credential: the credentials cannot be presented: ${(e as Error).message}`, {
-      cause: e,
-    });
+  // A Tron account signs as its base58 address, and the gateway compares the proof's signer with
+  // source.account in that form, so a hex spelling would only fail once the key was read.
+  if (chainId.split(':')[0] === 'tron' && !TRON_BASE58.test(account)) {
+    throw new Error(
+      `--credential needs the Tron sender as its base58 address (T...), not ${account}: the ` +
+        "gateway compares the proof's signer with source.account in that form",
+    );
   }
+  await dryRun(
+    (signer, challenge) =>
+      buildEnvelope({
+        holderVCs: identity.credentials,
+        signer,
+        holder: didForAccount(chainId, account),
+        verificationMethod: verificationMethodForAccount(chainId, account),
+        challenge,
+        domain: identity.domain,
+      }),
+    chainId.split(':')[0] === 'solana',
+    '--credential: the credentials cannot be presented',
+  );
 }
+
+const TRON_BASE58 = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 
 /** A request signed as a document by its source account, carrying that account's presentation. */
 export type PresentedRequest<R extends DeclarationRequest> = SignedDeclaration<R> & {

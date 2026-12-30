@@ -12,10 +12,13 @@ import { signedQuoteFor } from '../test-support/quotes';
 import { scriptedChoose } from '../test-support/terminal';
 import {
   credentialFor,
+  credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
   verifyRequestPresentation,
 } from '../test-support/credentials';
+import type { SelectorKey } from './quote-selector';
+import type { Responder } from '../test-support/fake-gateway';
 import { EXIT_PENDING } from './payment-outcome';
 import { runRequestQuote, type RequestQuoteCommandParams } from './request-quote-command';
 import type { Terminal } from './terminal';
@@ -26,16 +29,25 @@ const SOURCE_ASSET = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5
 const DEST_ASSET = 'eip155:8453/erc20:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const RECEIVER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
 
-let gateway: FakeGateway;
+let gateway: FakeGateway | undefined;
 let served: AwardedQuote | undefined;
 let keysRead: number;
 let asked: string[];
+let lines: string[];
 
 beforeEach(async () => {
   served = undefined;
   keysRead = 0;
   asked = [];
+  lines = [];
+  await start();
+});
+
+async function start(extra: Record<string, Responder> = {}, lax = false) {
+  await gateway?.close();
+  gateway = undefined;
   gateway = await startFakeGateway({
+    allowInvalidResponses: lax,
     responders: {
       // Quotes signed for the body it received, as settlers answer the quote request.
       'POST /v1/payments/quote-requests': async (req) => {
@@ -55,20 +67,22 @@ beforeEach(async () => {
       'GET /v1/payments/quote-requests/{quoteRequestId}': () => ({
         body: { quote_request_id: 'qr_test', status: 'ready', quotes: served ? [served] : [] },
       }),
+      ...extra,
     },
   });
-});
+}
 
 afterEach(async () => {
-  await gateway.close();
+  await gateway?.close();
+  gateway = undefined;
 });
 
-/** A person at a terminal who picks the first quote and answers yes. */
-function terminal(): Terminal {
+/** A person at a terminal who presses `keys` (the first quote by default) and answers yes. */
+function terminal(keys: SelectorKey[] = ['enter']): Terminal {
   return {
-    choose: scriptedChoose(['enter']),
+    choose: scriptedChoose(keys),
     interactive: true,
-    write: () => undefined,
+    write: (line) => lines.push(line),
     ask: async (question) => {
       asked.push(question);
       return 'y';
@@ -76,10 +90,10 @@ function terminal(): Terminal {
   };
 }
 
-function requestQuote(extra: Partial<RequestQuoteCommandParams> = {}) {
+function requestQuote(extra: Partial<RequestQuoteCommandParams> = {}, keys?: SelectorKey[]) {
   return runRequestQuote({
-    client: new PaymentGatewayClient({ BASE: gateway.url }),
-    terminal: terminal(),
+    client: new PaymentGatewayClient({ BASE: gateway!.url }),
+    terminal: terminal(keys),
     sender: depositor.address,
     amount: '98000',
     sourceAsset: SOURCE_ASSET,
@@ -104,6 +118,7 @@ const withCredential = {
 
 type Award = {
   body: {
+    request_id: string;
     presentation?: unknown;
     sender_auth: { signed_messages: { signature: string; message_prehash: string }[] };
   };
@@ -118,7 +133,7 @@ describe('request-quote --credential at a terminal', () => {
     expect(keysRead).toBe(1);
     expect(asked).toHaveLength(1);
 
-    const [opened] = gateway.received('POST', '/v1/payments/quote-requests');
+    const [opened] = gateway!.received('POST', '/v1/payments/quote-requests');
     expect(opened.violation).toBeUndefined();
     const { signer } = await verifyDeclaration(opened.body as never);
     expect(signer.kind === 'recovered-secp256k1' && signer.address.toLowerCase()).toBe(
@@ -131,8 +146,10 @@ describe('request-quote --credential at a terminal', () => {
       }),
     ).resolves.toBeDefined();
 
-    const [sent] = gateway.received('POST', '/v1/payments/awards') as Award[];
+    const [sent] = gateway!.received('POST', '/v1/payments/awards') as Award[];
     expect(sent.violation).toBeUndefined();
+    // The award keeps its own key, not the quote request's --request-id.
+    expect(sent.body.request_id).toBe(`award-${served!.quote_id.slice(2).toLowerCase()}`);
     const deposit = sent.body.sender_auth.signed_messages[0];
     const nonce = (JSON.parse(deposit.message_prehash) as { message: { nonce: string } }).message
       .nonce;
@@ -152,14 +169,15 @@ describe('request-quote --credential at a terminal', () => {
     const code = await requestQuote();
 
     expect(code).toBe(EXIT_PENDING);
-    const opened = gateway.received('POST', '/v1/payments/quote-requests')[0].body as Record<
+    const opened = gateway!.received('POST', '/v1/payments/quote-requests')[0].body as Record<
       string,
       unknown
     >;
     expect(opened.proof).toBeUndefined();
     expect(opened.presentation).toBeUndefined();
-    const [sent] = gateway.received('POST', '/v1/payments/awards') as Award[];
+    const [sent] = gateway!.received('POST', '/v1/payments/awards') as Award[];
     expect(sent.body.presentation).toBeUndefined();
+    expect(sent.body.request_id).toBe(`award-${served!.quote_id.slice(2).toLowerCase()}`);
   });
 
   it('refuses more credentials than a presentation carries before reading a key or calling the gateway', async () => {
@@ -170,24 +188,66 @@ describe('request-quote --credential at a terminal', () => {
       }),
     ).rejects.toThrow('holds 17 credentials; a presentation carries at most 16');
     expect(keysRead).toBe(0);
-    expect(gateway.requests).toHaveLength(0);
+    expect(gateway!.requests).toHaveLength(0);
   });
 
   it('refuses a credential it cannot present before reading a key or calling the gateway', async () => {
-    const credential = credentialFor(HOLDER);
-    const partner = {
-      ...credential,
-      '@context': [
-        ...(credential['@context'] as string[]),
-        'https://partner.example/credentials/v1',
-      ],
-    };
+    const partner = credentialUnderUnbundledContext(HOLDER);
 
     await expect(
       requestQuote({ ...withCredential, readFile: () => JSON.stringify(partner) }),
     ).rejects.toThrow('--credential: the credentials cannot be presented');
     expect(keysRead).toBe(0);
-    expect(gateway.requests).toHaveLength(0);
+    expect(gateway!.requests).toHaveLength(0);
+  });
+
+  it('prints the award-later and retry commands with both options', async () => {
+    // Leaving the picker: the command to award later must present the credential too.
+    await requestQuote({ ...withCredential, credential: 'my id.json' }, ['quit']);
+    expect(lines).toContain(
+      `Nothing signed. Award later with: award-quote qr_test --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+    );
+
+    // A failed award: the command to retry it carries both options.
+    lines = [];
+    await start(
+      {
+        'POST /v1/payments/awards': () => ({
+          status: 503,
+          body: { code: 'SERVICE_UNAVAILABLE', message: 'try again' },
+        }),
+      },
+      true,
+    );
+    await requestQuote({ ...withCredential, credential: 'my id.json' });
+    expect(lines).toContain(
+      `Retry this same award with: award-quote qr_test ${served!.quote_id} --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+    );
+  });
+
+  it.each<[string, Partial<RequestQuoteCommandParams>, string]>([
+    ['--provider turnkey', { provider: 'turnkey' }, 'needs --provider raw'],
+    [
+      'a Stellar source',
+      {
+        sender: 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H',
+        sourceAsset:
+          'stellar:testnet/sep41:CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+      },
+      '--credential is not available for a stellar source in this CLI',
+    ],
+    [
+      'a Tron sender spelled in hex',
+      {
+        sender: '41' + depositor.address.slice(2).toLowerCase(),
+        sourceAsset: 'tron:shasta/trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs',
+      },
+      'needs the Tron sender as its base58 address',
+    ],
+  ])('refuses %s before reading a key or calling the gateway', async (_l, extra, message) => {
+    await expect(requestQuote({ ...withCredential, ...extra })).rejects.toThrow(message);
+    expect(keysRead).toBe(0);
+    expect(gateway!.requests).toHaveLength(0);
   });
 
   it("refuses a key that is not the sender's before opening anything", async () => {
@@ -196,6 +256,6 @@ describe('request-quote --credential at a terminal', () => {
     await expect(
       requestQuote({ ...withCredential, readPrivateKey: async () => stranger.privateKey }),
     ).rejects.toThrow();
-    expect(gateway.received('POST', '/v1/payments/quote-requests')).toHaveLength(0);
+    expect(gateway!.received('POST', '/v1/payments/quote-requests')).toHaveLength(0);
   });
 });

@@ -25,6 +25,7 @@ import { awardDeadlineOf, awardOf, shortAccount } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
 import { gatewayLine } from './gateway-line';
 import { readCliIdentity } from './award-originator';
+import { credentialFlags, shellArg } from './shell-arg';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -159,11 +160,6 @@ export function contractsProblem(
     destination,
   );
   return differs.length ? `its ${differs.join('; its ')}` : undefined;
-}
-
-/** A path as a shell reads it back as one argument. */
-function shellArg(value: string): string {
-  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 function readableQuoteRequestOf(fulfillmentQuote: unknown): CreateQuoteRequest | undefined {
@@ -340,9 +336,9 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       (from !== undefined
         ? `award-quote --from ${shellArg(from)} ${quote.quote_id}`
         : `award-quote ${quoteRequestId} ${quote.quote_id}`) +
-      (credential !== undefined
-        ? ` --credential ${shellArg(credential)} --envelope-domain ${shellArg(envelopeDomain!)}`
-        : ''),
+      credentialFlags(
+        credential !== undefined ? { credential, envelopeDomain: envelopeDomain! } : undefined,
+      ),
   });
   // Declining at the prompt did nothing, which is exit 1 for a command that pays.
   return code ?? EXIT_ERROR;

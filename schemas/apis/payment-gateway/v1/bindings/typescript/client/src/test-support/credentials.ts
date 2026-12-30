@@ -56,6 +56,18 @@ export function credentialFor(holder: string, ed25519 = false): Record<string, u
 }
 
 /**
+ * A credential about `holder` under a JSON-LD context this package does not bundle, which a
+ * presentation cannot carry: canonicalizing it fails with an unknown context.
+ */
+export function credentialUnderUnbundledContext(holder: string): Record<string, unknown> {
+  const credential = credentialFor(holder);
+  return {
+    ...credential,
+    '@context': [...(credential['@context'] as string[]), 'https://partner.example/credentials/v1'],
+  };
+}
+
+/**
  * A credential as Atum ID issues it: the Known to Atum v2 context and a secp256k1 issuer proof,
  * whatever key the holder signs with.
  */

@@ -36,7 +36,12 @@ import {
 import { printCliError, type Terminal } from './terminal';
 import { confirmGatewayLine, gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
-import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  cliAwardOriginator,
+  type CliIdentity,
+} from './award-originator';
 import type { TokenInfos } from './token-amount';
 
 /** How the depositor signs and how long to follow the payment: the same options as send-payment. */
@@ -55,6 +60,11 @@ export interface PayOptions {
   now?: () => number;
   /** The originator's credentials the award presents, signed with the raw key. */
   identity?: CliIdentity;
+  /**
+   * The `--credential` and `--envelope-domain` options as a command line reads them back
+   * (`credentialFlags`), for the hints that print a command to award with later or again.
+   */
+  identityFlags?: string;
 }
 
 export interface PayQuoteParams extends PayOptions {
@@ -206,7 +216,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
     const depositor = quoteRequest.source.account;
     assertSelfSelected(quoteRequest);
-    if (params.identity) assertCliCanSignIdentity(namespace, provider);
+    if (params.identity) {
+      assertCliCanSignIdentity(namespace, provider);
+      // Credentials the presentation cannot carry are refused before the key is read.
+      await assertCliIdentityPresentable(params.identity, chainId, depositor);
+    }
     // Every check that needs no key runs before the person is asked for one.
     const assertAwardable = async () => {
       const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
@@ -312,7 +326,9 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     } else if (sent && code !== 'QUOTES_EXPIRED') {
       const flag =
         requestId === defaultAwardRequestId(quote.quote_id) ? '' : ` --request-id ${requestId}`;
-      const command = params.retryCommand ?? `award-quote ${quoteRequestId} ${quote.quote_id}`;
+      const command =
+        params.retryCommand ??
+        `award-quote ${quoteRequestId} ${quote.quote_id}${params.identityFlags ?? ''}`;
       terminal.write(`Retry this same award with: ${command}${flag}`);
     }
     return EXIT_ERROR;
@@ -426,21 +442,7 @@ export function batchQuoteRequest(
         `Award its quotes at a terminal with: award-quote ${qr}`,
     );
   }
-  // The reply's deadlines replace this run's, so a proof or presentation this run signed no longer
-  // covers the body. award-quote --from reads neither, so they are left out rather than printed
-  // as if they still held.
-  const {
-    proof: _proof,
-    presentation: _presentation,
-    ...unsigned
-  } = sent as CreateQuoteRequest & {
-    proof?: unknown;
-  };
-  return {
-    ...unsigned,
-    quote_deadline: quoteDeadline!,
-    fulfillment_deadline: fulfillmentDeadline!,
-  };
+  return { ...sent, quote_deadline: quoteDeadline!, fulfillment_deadline: fulfillmentDeadline! };
 }
 
 /**
@@ -535,7 +537,7 @@ export async function offerQuotes(
     terminal.write(
       expired
         ? 'Request new quotes to pay.'
-        : `Nothing signed. Award later with: award-quote ${quoteRequestId}`,
+        : `Nothing signed. Award later with: award-quote ${quoteRequestId}${pay.identityFlags ?? ''}`,
     );
     return 0;
   }

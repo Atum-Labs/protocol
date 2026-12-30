@@ -175,7 +175,7 @@ send-payment --submit <file> [options]
 
 - `-V, --version` - Output the version number
 - `--gateway <url>` - Payment gateway URL (default: testnet)
-- `--request-id <id>` - Idempotency key; seeds the on-chain deposit nonce. Re-run with the same id to re-attempt one payment. Omitted, an id is generated and printed, which makes every bare re-run a separate payment (see [Idempotency and retries](#idempotency-and-retries))
+- `--request-id <id>` - Idempotency key; seeds the on-chain deposit nonce. Re-run with the same id to re-attempt one payment, keeping `--credential` and `--envelope-domain` as in the first run (with another proof, or none, it's a different request). Omitted, an id is generated and printed, which makes every bare re-run a separate payment (see [Idempotency and retries](#idempotency-and-retries))
 - `--request-id-prefix <prefix>` - Prefix for the auto-generated request id (default: `pmt-gw-cli`)
 - `--max-source-amount <amount>` - Required to build a payment: the most the payer authorizes from source, in the source token's smallest units, signed into the Permit2. Never derived for you; the quoted `source_amount` from `request-quote` plus a slippage margin is the usual basis (the SDK's `capFromQuote` computes it). Not accepted with `--submit`
 - `--allow-settler <did>` - Only take quotes from this settler DID; repeat it to allow several. `--whitelistSettler` still works
@@ -293,7 +293,7 @@ environment.
 
 ### Output
 
-- **PaymentRequest JSON** → `stderr` (for debugging/logging)
+- **PaymentRequest JSON** → `stderr` (for debugging/logging). With `--credential` it includes your credentials, as `request-quote`'s and `award-quote`'s request JSON does, so keep `stderr` out of shared logs
 - **PaymentResponse JSON** → `stdout` (for parsing/automation)
 
 Under `--prepare-only` there is no response, and the signed request is the result, so
@@ -465,7 +465,7 @@ that gateway.
 the quote request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
 
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
-and the quote request it sent as JSON, and signs nothing. `award-quote --from` pays from that
+and the quote request it sent as JSON, and signs nothing unless `--credential` is given. `award-quote --from` pays from that
 output without asking: the cheapest quote, or the `quote_id` you name. Awarding the cheapest without
 naming it needs `--max-source-amount` on `request-quote`, so the price is bounded when no one is
 asked.

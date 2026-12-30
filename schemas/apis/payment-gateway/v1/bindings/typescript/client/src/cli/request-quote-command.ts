@@ -21,6 +21,7 @@ import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
 import { describeDelivery } from './quote-table';
 import { generatedRequestId } from './request-id';
+import { credentialFlags, keepProofNote, type CredentialOptions } from './shell-arg';
 import type { Terminal } from './terminal';
 import { tokenInfos } from './token-amount';
 
@@ -109,19 +110,24 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     identity && privateKey !== undefined
       ? await presentOnRequest(prepared, privateKey, identity)
       : prepared;
+  // How a retry or a later award has to be run: with the same two options, or without them.
+  const options: CredentialOptions | undefined =
+    identity && params.credential !== undefined
+      ? { credential: params.credential, envelopeDomain: identity.domain }
+      : undefined;
 
   if (terminal.interactive) {
     terminal.write(`Collecting quotes: ${describeDelivery(quoteRequest, tokens)} …`);
   } else {
     writeErr(JSON.stringify(quoteRequest, null, 2));
     writeErr(
-      `request_id: ${resolvedRequestId}  (re-run with --request-id ${resolvedRequestId} to recover this same quote request)`,
+      `request_id: ${resolvedRequestId}  (re-run with --request-id ${resolvedRequestId}` +
+        `${credentialFlags(options)} to recover this same quote request${keepProofNote(options)})`,
     );
-    if (identity) {
+    if (options) {
       // The award is judged on its own proof, so it presents the credential again.
       writeErr(
-        `award it with the same identity: award-quote --from <file> --credential ` +
-          `${params.credential} --envelope-domain ${identity.domain}`,
+        `award it with the same identity: award-quote --from <file>${credentialFlags(options)}`,
       );
     }
   }
@@ -131,7 +137,11 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     requestBody: quoteRequest,
     wait: params.collect !== false,
   });
-  const batchRequest = batchQuoteRequest(quoteRequest, response);
+  // On a replay the reply's deadlines replace this run's, so the body is rebuilt from the unsigned
+  // one: a proof, presentation or @context this run signed would not cover it. award-quote --from
+  // reads none of them.
+  const recovered = batchQuoteRequest(prepared, response);
+  const batchRequest = recovered === prepared ? quoteRequest : recovered;
   if (batchRequest !== quoteRequest) {
     const note = `Recovered quote request ${response.quote_request_id}, opened earlier with this request_id.`;
     if (terminal.interactive) terminal.write(note);
@@ -143,13 +153,25 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     writeOut(JSON.stringify({ ...response, quote_request: batchRequest }, null, 2));
     return 0;
   }
+  // Only the paying options: the quote request's own (its request id above all) would otherwise
+  // become the award's, and a later award-quote would then miss the award this run made.
   return offerQuotes({
-    ...params,
+    client,
+    terminal,
     quoteRequest: batchRequest,
     response,
     tokens,
+    provider: params.provider,
+    solanaRpcUrl: params.solanaRpcUrl,
+    wait: params.wait,
+    waitFor: params.waitFor,
+    waitSeconds: params.waitSeconds,
+    pollIntervalMs: params.pollIntervalMs,
+    writeOut: params.writeOut,
+    now: params.now,
     // The award presents the same credential, signed with the key already read.
     identity,
-    ...(privateKey !== undefined ? { readPrivateKey: async () => privateKey } : {}),
+    identityFlags: credentialFlags(options),
+    readPrivateKey: privateKey !== undefined ? async () => privateKey : params.readPrivateKey,
   });
 }

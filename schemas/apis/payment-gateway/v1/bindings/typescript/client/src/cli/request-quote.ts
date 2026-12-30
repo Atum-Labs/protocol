@@ -62,7 +62,7 @@ program
   )
   .option(
     '--request-id <id>',
-    'Idempotency key. Re-run with the SAME id to recover one quote request — it resolves to the original instead of opening a second. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE quote request.',
+    'Idempotency key. Re-run with the SAME id to recover one quote request — it resolves to the original instead of opening a second. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE quote request. Keep --credential and --envelope-domain as in the first run: with another proof, or none, it is a different request.',
   )
   .option('--request-id-prefix <prefix>', 'Custom request ID prefix (default: quote-gw-cli)')
   .option(
@@ -120,7 +120,7 @@ program
   )
   .option(
     '--credential <file>',
-    'A JSON file holding your credential, or an array of them. The quote request is signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana); an award made at a terminal presents them too. Needs --envelope-domain',
+    'A JSON file holding your credential, or an array of them. The quote request is signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana); an award made at a terminal presents them too. Needs --envelope-domain. A retry with the same --request-id must keep both options as in the first run',
   )
   .option(
     '--envelope-domain <did>',
@@ -141,8 +141,9 @@ and pay it in one run. Signing as send-payment: PRIVATE_KEY (or prompted securel
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> --wait
 
 From a script: the response JSON on stdout, plus quote_request, the body it sent. Nothing is
-signed. Award the cheapest quote (this needs --max-source-amount), or one quote_id, from that
-output:
+signed, unless --credential is given; then the request JSON on stderr includes your credentials,
+so keep stderr out of shared logs. Award the cheapest quote (this needs --max-source-amount), or
+one quote_id, from that output:
 
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> > quotes.json
   award-quote --from quotes.json [quote_id]
