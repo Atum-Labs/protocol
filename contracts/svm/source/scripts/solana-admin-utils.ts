@@ -4,7 +4,12 @@ import path from "node:path";
 import { gunzipSync, inflateSync } from "node:zlib";
 
 import * as anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import {
+  type AccountInfo,
+  Connection,
+  PublicKey,
+  SystemProgram,
+} from "@solana/web3.js";
 
 export type SolanaProgramName = "escrow" | "fulfillment_proxy";
 
@@ -39,6 +44,18 @@ export type VerifiedProgramInfo = {
   // The IDL stored with the deployed program, which describes what the live program accepts.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onchainIdl: any;
+  // The account that served `onchainIdl` and the key that can rewrite it.
+  idlAccount: IdlAccount;
+};
+
+export type IdlAccount = {
+  address: PublicKey;
+  kind: "program-metadata" | "anchor-idl";
+  // program-metadata: the delegated authority, null when only the upgrade authority can write.
+  // anchor-idl: the only key that can write it, independent of the upgrade authority.
+  authority: PublicKey | null;
+  // Nobody can write it: an immutable metadata account, or an erased anchor-idl authority.
+  frozen: boolean;
 };
 
 function inferClusterHintFromRpcUrl(rpcUrl: string): string | null {
@@ -161,18 +178,44 @@ export function idlMetadataAddress(programId: PublicKey): PublicKey {
   )[0];
 }
 
+/** Where Anchor 0.32.1 and older store a program's IDL. */
+export async function legacyIdlAddress(
+  programId: PublicKey
+): Promise<PublicKey> {
+  const [base] = PublicKey.findProgramAddressSync([], programId);
+  return PublicKey.createWithSeed(base, "anchor:idl", programId);
+}
+
+/**
+ * Anyone can send lamports to an address before its program creates the account there, which
+ * leaves it System owned and empty. Such an account counts as absent.
+ */
+function isUnclaimed(account: AccountInfo<Buffer> | null): boolean {
+  return (
+    account === null ||
+    (account.owner.equals(SystemProgram.programId) && account.data.length === 0)
+  );
+}
+
 /** The IDL in a Program Metadata account, or null when the program has no such account. */
 export async function fetchMetadataIdl(
   connection: Connection,
   programId: PublicKey
 ): Promise<unknown> {
+  return (await readMetadataIdl(connection, programId))?.idl ?? null;
+}
+
+async function readMetadataIdl(
+  connection: Connection,
+  programId: PublicKey
+): Promise<{ idl: unknown; idlAccount: IdlAccount } | null> {
   const address = idlMetadataAddress(programId);
   const account = await connection.getAccountInfo(address, "finalized");
-  if (!account) return null;
-  const { data } = account;
+  if (isUnclaimed(account)) return null;
+  const { data, owner } = account!;
   const fail = (reason: string) =>
     new Error(`IDL metadata account ${address.toBase58()} ${reason}`);
-  if (!account.owner.equals(PROGRAM_METADATA_ID)) {
+  if (!owner.equals(PROGRAM_METADATA_ID)) {
     throw fail("is not owned by the Program Metadata program");
   }
   if (
@@ -192,31 +235,68 @@ export async function fetchMetadataIdl(
   if (end > data.length) throw fail("is truncated");
   const packed = data.subarray(METADATA_HEADER_LENGTH, end);
   const unpack = [(raw: Buffer) => raw, gunzipSync, inflateSync][compression!]!;
-  return JSON.parse(unpack(packed).toString("utf-8"));
+  // Header bytes 33 to 64: the authority, all zero when none is set. 65: whether it can change.
+  return {
+    idl: JSON.parse(unpack(packed).toString("utf-8")),
+    idlAccount: {
+      address,
+      kind: "program-metadata",
+      authority: optionalKey(data.subarray(33, 65)),
+      frozen: data[65] === 0,
+    },
+  };
 }
+
+const optionalKey = (bytes: Buffer): PublicKey | null =>
+  bytes.equals(Buffer.alloc(32)) ? null : new PublicKey(bytes);
 
 async function fetchOnchainIdl(
   connection: Connection,
   programId: PublicKey,
   programName: SolanaProgramName
-): Promise<unknown> {
-  const provider = new anchor.AnchorProvider(
-    connection,
-    new anchor.Wallet(Keypair.generate()),
-    { commitment: "finalized" }
-  );
+): Promise<{ idl: unknown; idlAccount: IdlAccount }> {
   // The metadata account wins: the older `anchor:idl` account stays behind, frozen, after an upgrade.
-  const idl =
-    (await fetchMetadataIdl(connection, programId)) ??
-    (await anchor.Program.fetchIdl(programId, provider));
-  if (!idl) {
+  const fromMetadata = await readMetadataIdl(connection, programId);
+  if (fromMetadata) return fromMetadata;
+  // One read, so the IDL and its authority come from the same state.
+  const address = await legacyIdlAddress(programId);
+  const account = await connection.getAccountInfo(address, "finalized");
+  if (!account) {
     throw new Error(
       `${
         PROGRAM_LABELS[programName]
       } on-chain IDL is not available for ${programId.toBase58()}`
     );
   }
-  return idl;
+  // Bytes 0 to 7: discriminator. 8 to 39: the authority, all zero once erased. 40 to 43: the
+  // length of the zlib data that follows.
+  const { data } = account;
+  const packed = data.subarray(44, 44 + data.readUInt32LE(40));
+  const authority = optionalKey(data.subarray(8, 40));
+  return {
+    idl: JSON.parse(inflateSync(packed).toString("utf-8")),
+    idlAccount: {
+      address,
+      kind: "anchor-idl",
+      authority,
+      frozen: authority === null,
+    },
+  };
+}
+
+/** Who can rewrite the on-chain IDL, for operators to compare with the expected key. */
+export function formatIdlAuthority({
+  address,
+  kind,
+  authority,
+  frozen,
+}: IdlAccount): string {
+  const writer = frozen
+    ? "nobody, frozen"
+    : kind === "program-metadata"
+    ? `upgrade authority${authority ? ` and ${authority.toBase58()}` : " only"}`
+    : authority!.toBase58();
+  return `${writer} (${kind} account ${address.toBase58()})`;
 }
 
 export function getProtocolConfigAddress(programId: PublicKey): PublicKey {
@@ -281,7 +361,11 @@ export async function loadVerifiedProgramInfo(args: {
     );
   }
 
-  const onchainIdl = await fetchOnchainIdl(connection, programId, programName);
+  const { idl: onchainIdl, idlAccount } = await fetchOnchainIdl(
+    connection,
+    programId,
+    programName
+  );
   const onchainIdlAddress = idlAddress(
     onchainIdl,
     `${PROGRAM_LABELS[programName]} on-chain`
@@ -308,6 +392,7 @@ export async function loadVerifiedProgramInfo(args: {
     protocolConfig: getProtocolConfigAddress(programId),
     idl,
     onchainIdl,
+    idlAccount,
   };
 }
 
@@ -321,13 +406,9 @@ export async function isPdaInitialized(
   programId: PublicKey,
   accountName: "ProtocolConfig" | "MintFeeConfig"
 ): Promise<boolean> {
-  const account = await connection.getAccountInfo(pda);
-  if (
-    account === null ||
-    (account.owner.equals(SystemProgram.programId) && account.data.length === 0)
-  ) {
-    return false;
-  }
+  const fetched = await connection.getAccountInfo(pda);
+  if (isUnclaimed(fetched)) return false;
+  const account = fetched!;
   const discriminator = createHash("sha256")
     .update(`account:${accountName}`)
     .digest()

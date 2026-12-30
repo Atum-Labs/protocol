@@ -431,6 +431,9 @@ served as the escrow's on-chain one.
 | 19.5 | Only the escrow `deployments-v4.json` records is compared as v4 |
 | 19.6 | The older IDL account is read when there is no metadata account |
 | 19.7 | Metadata account: each compression is read, a bad header is refused |
+| 19.8 | A metadata address that only holds lamports falls back to the older IDL account, whose erased authority reads as frozen |
+| 19.9 | The IDL writer is named, the upgrade authority alone when none is delegated |
+| 19.10 | `read-state.ts` decodes `MintFeeConfig` with the repo IDL only when the on-chain IDL matches |
 
 ## Writing New Tests
 

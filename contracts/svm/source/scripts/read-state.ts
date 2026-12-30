@@ -18,8 +18,10 @@ import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { getPermanentDelegate, unpackMint } from "@solana/spl-token";
+import { verifiedRepoEscrowIdl } from "./escrow-idl-check.ts";
 import {
   fetchProtocolConfig,
+  formatIdlAuthority,
   formatNullablePubkey,
   loadVerifiedProgramInfo,
 } from "./solana-admin-utils.ts";
@@ -27,6 +29,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
+const SVM_ROOT = path.resolve(REPO_ROOT, "..");
 
 function parseArgs(): { rpcUrl: string; mint: PublicKey | null } {
   const args = process.argv.slice(2);
@@ -71,6 +74,7 @@ async function main(): Promise<void> {
   console.log("=== ESCROW ===");
   console.log(`Cluster:        ${escrowInfo.cluster}`);
   console.log(`Program:        ${escrowInfo.programId.toBase58()}`);
+  console.log(`IDL authority:  ${formatIdlAuthority(escrowInfo.idlAccount)}`);
   console.log(`ProtocolConfig: ${escrowInfo.protocolConfig.toBase58()}`);
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,11 +112,6 @@ async function main(): Promise<void> {
   }
 
   if (mint) {
-    // The deployed program's IDL, so the account layout matches what is live.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const liveIdl = escrowInfo.onchainIdl as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const liveAccounts = new Program(liveIdl, escrowProvider).account as any;
     const [mintFeeConfig] = PublicKey.findProgramAddressSync(
       [Buffer.from("mint_fee_config"), mint.toBuffer()],
       escrowInfo.programId
@@ -121,7 +120,15 @@ async function main(): Promise<void> {
       `MintFeeConfig:  ${mintFeeConfig.toBase58()} (mint ${mint.toBase58()})`
     );
     try {
-      const config = await liveAccounts.mintFeeConfig.fetchNullable(
+      // The repo IDL of the deployed version, used only once the on-chain IDL matches it.
+      const { idl } = await verifiedRepoEscrowIdl(
+        connection,
+        SVM_ROOT,
+        escrowInfo
+      );
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const accounts = new Program(idl as any, escrowProvider).account as any;
+      const config = await accounts.mintFeeConfig.fetchNullable(
         mintFeeConfig,
         "finalized"
       );
@@ -170,6 +177,7 @@ async function main(): Promise<void> {
   console.log(`\n=== FULFILLMENT PROXY ===`);
   console.log(`Cluster:        ${fpInfo.cluster}`);
   console.log(`Program:        ${fpInfo.programId.toBase58()}`);
+  console.log(`IDL authority:  ${formatIdlAuthority(fpInfo.idlAccount)}`);
   console.log(`ProtocolConfig: ${fpInfo.protocolConfig.toBase58()}`);
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -324,9 +324,11 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    cluster, and without v5's `protocol_config` and `mint_fee_config` in it a v0 deposit plus reserve
    overruns 1232 B. The script tables v5's `event_authority` too: without it 8 bytes stay free, and a
    recipient that is not the payer does not fit.
-5. **Allow the mints.** First confirm who can change the escrow's on-chain IDL. That is the
-   program's upgrade authority, so `solana program show <v5 escrow id> --url "$SOLANA_RPC_URL"` must
-   print the expected key. Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
+5. **Allow the mints.** First confirm who can change the escrow's on-chain IDL.
+   `solana program show <v5 escrow id> --url "$SOLANA_RPC_URL"` must print the expected upgrade
+   authority. `read-state.ts --rpc "$SOLANA_RPC_URL"` prints the IDL account's own writer as
+   `IDL authority`. It must read `upgrade authority only`, or name a key that was delegated on
+   purpose. Any other key can rewrite the IDL, so stop until it is removed. Per mint, `allow_mint` and `set_mint_fee_config` with the v4 fees
    (Step 6c, `configure-token.ts`). For a Token-2022 mint with a permanent delegate, review the key
    and pass it as `--permanent-delegate`. Rerunning with a new reviewed key re-pins it.
 6. **Turnkey program allowlists.** Add the v5 program id beside v4 to `allowedPrograms` in each
