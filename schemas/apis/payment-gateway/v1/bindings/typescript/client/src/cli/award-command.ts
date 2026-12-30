@@ -208,6 +208,15 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
   const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
   // Known before the source is: refused before the gateway is asked for the batch.
   if (identity) assertCliProviderSignsIdentity(params.provider ?? 'raw');
+  // The rest is judged against the quote request's source as soon as that is known: with --from,
+  // from the saved file before the gateway is asked anything; by ids, once the batch names it,
+  // before any other request or the picker. payQuote checks again before the key is read.
+  const checkIdentity = async (body: CreateQuoteRequest) => {
+    if (!identity) return;
+    const { chainId, namespace } = parseAssetIdentifier(body.source.asset_identifier);
+    assertCliCanSignIdentity(namespace, params.provider ?? 'raw');
+    await assertCliIdentityPresentable(identity, chainId, body.source.account);
+  };
 
   let quoteRequestId: string;
   let quoteRequest: CreateQuoteRequest | undefined;
@@ -219,14 +228,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     ({ quoteRequestId, quoteRequest } = readRequestQuoteOutput(from, params.readFile));
     assertSelfSelected(quoteRequest);
     quoteId = args[0];
-    // The saved quote request names the source, so the credential is checked against it here,
-    // before the gateway is asked for anything. Without --from the source is known only once the
-    // batch is read, and payQuote checks it then, still before the key is read.
-    if (identity) {
-      const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
-      assertCliCanSignIdentity(namespace, params.provider ?? 'raw');
-      await assertCliIdentityPresentable(identity, chainId, quoteRequest.source.account);
-    }
+    await checkIdentity(quoteRequest);
   } else {
     if (!terminal.interactive) throw new Error(SCRIPT_NEEDS_FROM);
     if (args.length < 1 || args.length > 2) {
@@ -280,6 +282,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
         .find((body) => body !== undefined);
       if (quoteRequest === undefined) throw nothingToAward();
     }
+    await checkIdentity(quoteRequest);
     const [sourceDefaults, destinationDefaults] = await Promise.all(
       [quoteRequest.source.asset_identifier, quoteRequest.destination[0]?.asset_identifier].map(
         (asset) => client.fetchChainDefaults(parseAssetIdentifier(asset).chainId),

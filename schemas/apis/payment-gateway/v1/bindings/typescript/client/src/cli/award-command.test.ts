@@ -17,6 +17,7 @@ import { computePaymentId as computeTronPaymentId } from '@atum-labs/tvm-escrow-
 import { didForAccount } from '../signing';
 import {
   credentialFor,
+  credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
 } from '../test-support/credentials';
@@ -624,6 +625,45 @@ describe('award-quote --credential', () => {
     expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
   });
+
+  it.each<[string, () => unknown, string]>([
+    [
+      'a credential it cannot present',
+      () => credentialUnderUnbundledContext(HOLDER),
+      '--credential: the credentials cannot be presented',
+    ],
+    [
+      "another subject's credential",
+      () => credentialFor(didForAccount('eip155:42161', STRANGER)),
+      '--credential: credential 0 is about another subject',
+    ],
+  ])(
+    'an award by id refuses %s once the batch is read, before anything else is asked',
+    async (_l, credentialOf, message) => {
+      await start();
+      const body = await quoteRequest();
+      listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+      const sentBefore = gateway.requests.length;
+
+      const code = await award(['qr_test'], {
+        interactive: true,
+        keys: ['enter'],
+        credential: CREDENTIAL,
+        credentialFile: JSON.stringify(credentialOf()),
+        envelopeDomain: ENVELOPE_DOMAIN,
+      });
+
+      expect(code).toBe(EXIT_ERROR);
+      expect(lines.join('\n')).toContain(message);
+      // The batch alone: no defaults or token reads, and no picker or question.
+      expect(gateway.requests.slice(sentBefore).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'GET /v1/payments/quote-requests/qr_test',
+      ]);
+      expect(screens).toHaveLength(0);
+      expect(asked).toHaveLength(0);
+      expect(keysRead).toBe(0);
+    },
+  );
 
   it('refuses --provider turnkey for an award by id before asking the gateway for the batch', async () => {
     await start();
