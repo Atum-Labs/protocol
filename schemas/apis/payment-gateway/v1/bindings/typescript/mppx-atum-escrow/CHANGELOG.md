@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bundled payment gateway client's `awardQuote` says what to do with a direct deposit when the quote's `award_deadline` has passed. This package awards no quotes and makes no direct deposits, so its payments are unchanged.
 - The bundled payment gateway client signs and verifies a payment or quote request that carries a `presentation` or another credential member, which its proof does not cover. This package signs and verifies no such requests, so its payments are unchanged.
 - The bundled payment gateway client's `Quote` and `AwardedQuote` types gain an optional `settler_identity`, its `verifySettlerIdentity` result gains `credentialsNotAboutSettler`, and that function accepts a presentation dated up to a minute after `now`. This package makes no quote requests and checks no settler identities, so its payments are unchanged.
-- The bundled payment gateway client gains `preparePresentation` (`POST /v1/payments/prepare/presentation`), the `presentationEndpoint` that `preparePaymentOnServer` returns, and the error codes `PREPARE_PRESENTATION_NOT_SUPPORTED`, `SOURCE_ACCOUNT_NOT_SIGNER` and `CREDENTIAL_NOT_USABLE`. This package presents no credentials, so its payments are unchanged.
+- The bundled payment gateway client gains `preparePresentation` (`POST /v1/payments/prepare/presentation`), the `presentationEndpoint` that `preparePaymentOnServer` returns, and the error codes `PREPARE_PRESENTATION_NOT_SUPPORTED`, `SOURCE_ACCOUNT_NOT_SIGNER` and `CREDENTIAL_NOT_USABLE`, whose message covers a missing required credential and one that is also a `SenderComplianceCredential`. This package presents no credentials, so its payments are unchanged.
 
 ## [0.9.0] - 2026-12-15
 

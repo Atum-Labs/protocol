@@ -142,6 +142,9 @@ func TestPreparePresentation_SaysWhatToDoOnARefusal(t *testing.T) {
 	)
 	requireText(t, "payment_request", mustSchema(t, loadSpecSchemas(t), "PreparePresentationRequest").Properties["payment_request"].Description,
 		"A `proof` or `presentation` it already carries is ignored")
+	requireText(t, "verifiable_credentials", mustSchema(t, loadSpecSchemas(t), "PreparePresentationRequest").Properties["verifiable_credentials"].Description,
+		"for example `KnownToAtumVerifiableCredential`, one credential must have them all",
+		"valid now, about the holder, and not also a `SenderComplianceCredential`")
 	const paymentMayExist = "If you ever submitted this request, a payment may exist for its `request_id`: first read \"Once you have submitted the request\""
 	requireText(t, "the 400", op.Responses["400"].Description,
 		"`MALFORMED_REQUEST_BODY`", "`INVALID_SOURCE_ACCOUNT`",
@@ -150,7 +153,8 @@ func TestPreparePresentation_SaysWhatToDoOnARefusal(t *testing.T) {
 		"`QUOTE_DEADLINE_NOT_FUTURE`, `FULFILLMENT_DEADLINE_NOT_FUTURE`: that deadline has passed",
 		"`FULFILLMENT_DEADLINE_ORDER`: `fulfillment_deadline` is not after `quote_deadline`",
 		"content that cannot be put in the form that is signed",
-		"`CREDENTIAL_NOT_USABLE`: a credential of a type this gateway requires is about another account than the holder, or is not valid now",
+		"`CREDENTIAL_NOT_USABLE`: no credential has every type this gateway requires, or one of a required type is about another account than the holder, is not valid now, or is also a `SenderComplianceCredential`",
+		"Leave out any credential of a required type that is refused for one of these reasons, even if you also send a good one",
 		"`SOURCE_ACCOUNT_NOT_SIGNER`: the holder is `source.account`",
 		"EIP-7702",
 		"`INVALID_REQUEST`: `holder_account` is not a valid address",
@@ -159,13 +163,13 @@ func TestPreparePresentation_SaysWhatToDoOnARefusal(t *testing.T) {
 	)
 	requireText(t, "the 401", op.Responses["401"].Description,
 		"`UNAUTHENTICATED`", "`request_id`", "`message_prehash`", "has expired",
-		"It is not about your credentials", paymentMayExist)
+		"It is not about your credentials", "a later one is signed by another key: sign them all with the key of `source.account`", paymentMayExist)
 	unsupported := op.Responses["501"].Description
 	requireText(t, "the 501", unsupported,
 		"`PREPARE_PRESENTATION_NOT_SUPPORTED`",
-		"direct deposit",
+		"A well-formed direct deposit, one you fund yourself, always gets this answer, even if a deadline has passed",
 		"your deposit is still in the escrow",
-		"Do not prepare it again",
+		"Do not prepare it again or sign a `sender_auth` for it because of this answer",
 	)
 	// The two older prepare calls once answered NOT_IMPLEMENTED. This one never has.
 	if strings.Contains(unsupported, "NOT_IMPLEMENTED") {

@@ -316,13 +316,15 @@ delay.
      * A `409` with `IDEMPOTENCY_TERMS_MISMATCH` means the `request_id` already has a payment with
      * other terms.
      *
-     * The request is checked here, and refused if it can already be seen to fail when it is
-     * submitted: one that is malformed, not signed, past a deadline, or whose `sender_auth` signs
-     * for something else, and one whose required credential is about another account than the
-     * holder or is not valid now. The rest is decided when it is submitted, including whether the
-     * gateway serves its chain and tokens, whether its amounts are within limits, its receiver, a
-     * smart contract account's signature, and whether its credentials are genuine and accepted.
-     * An answer here does not mean the payment will be accepted.
+     * The request is checked here, and refused if it, or the check of its credentials, can already
+     * be seen to fail when it is submitted: one that is malformed, not signed, past a deadline, or
+     * whose `sender_auth` signs for something else, one where no credential has every type this
+     * gateway requires, and one where a credential of a required type is about another account than
+     * the holder, is not valid now, or is also a `SenderComplianceCredential`. The rest is decided
+     * when it is submitted, including whether the gateway serves its chain and tokens, whether its
+     * amounts are within limits, its receiver, a smart contract account's signature, and whether
+     * its credentials are genuine and accepted. An answer here does not mean the payment will be
+     * accepted.
      *
      * Not available on every gateway or every source chain; where it is not, this returns `501`.
      * A gateway that does not know this call answers `404`. After either, build the proofs
@@ -351,10 +353,14 @@ delay.
   does not know, or holds an inline context. You cannot edit a credential, so leave it
   out or ask its issuer for another. A \`payment_request\` with an \`@context\` of its own
   is refused too, unless it is the one its \`proof\` is signed under: leave it out.
-- \`CREDENTIAL_NOT_USABLE\`: a credential of a type this gateway requires is about another
-  account than the holder, or is not valid now. Send one that is about the holder, or
-  ask its issuer for a new one. If the key of the account it is about can sign, you can
-  name that account as \`holder_account\` instead, where this gateway accepts one.
+- \`CREDENTIAL_NOT_USABLE\`: no credential has every type this gateway requires, or one of
+  a required type is about another account than the holder, is not valid now, or is also
+  a \`SenderComplianceCredential\`, which cannot be combined with another type. Leave out
+  any credential of a required type that is refused for one of these reasons, even if
+  you also send a good one, and send one of the required type that is about the holder,
+  valid now and not a \`SenderComplianceCredential\`, or ask its issuer for a new one. If
+  the key of the account it is about can sign, you can name that account as
+  \`holder_account\` instead, where this gateway accepts one.
 - \`MISSING_SENDER_AUTH\`: \`sender_auth\` is missing, or one of its signatures is still
   empty. Sign it first.
 - \`QUOTE_DEADLINE_NOT_FUTURE\`, \`FULFILLMENT_DEADLINE_NOT_FUTURE\`: that deadline has
@@ -378,8 +384,10 @@ you ever submitted this request, a payment may exist for its \`request_id\`: fir
 `,
                 401: `With \`code\` \`UNAUTHENTICATED\`, \`sender_auth\` does not sign for this request as sent (its
 \`request_id\`, destination, token, amount or another term it covers), its
-\`message_prehash\` is not what \`message\` is the hash of, or what it signs has expired. It
-is not about your credentials, an API key or a session.
+\`message_prehash\` is not what \`message\` is the hash of, or what it signs has expired. When
+the key of \`source.account\` signed the first of its \`signed_messages\`, it can also mean
+that a later one is signed by another key: sign them all with the key of
+\`source.account\`. It is not about your credentials, an API key or a session.
 
 If you changed the request after signing it, send it as you signed it. Otherwise it has
 to be prepared and signed again. If you ever submitted this request, a payment may exist
@@ -394,9 +402,10 @@ request would be with its proofs added. Send fewer or smaller credentials.
 presentations for this request. Keep the request as it is: build and sign its \`proof\` and
 its \`PaymentRequestEnvelope\` client-side, add both, and submit it to \`POST /v1/payments\`.
 
-A direct deposit, one you fund yourself, always gets this answer. Do not prepare it again
-or sign a \`sender_auth\` for it: if you have funded it, your deposit is still in the
-escrow, and it commits the request as it is.
+A well-formed direct deposit, one you fund yourself, always gets this answer, even if a
+deadline has passed. Do not prepare it again or sign a \`sender_auth\` for it because of
+this answer: if you have funded it, your deposit is still in the escrow, and it commits
+the request as it is.
 `
             }
         });

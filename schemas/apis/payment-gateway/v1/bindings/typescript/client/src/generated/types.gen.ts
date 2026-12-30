@@ -1366,8 +1366,10 @@ export type PreparePresentationRequest = {
     holder_account?: string;
     /**
      * The holder's issuer-signed credentials, 1 to 16, exactly as their issuers signed them.
-     * Their format is checked here, and for a type this gateway requires, also the dates and
-     * the account it is about. Whether they are genuine and accepted is decided when the
+     * Their format is checked here. If this gateway requires credential types, for example
+     * `KnownToAtumVerifiableCredential`, one credential must have them all, and each credential
+     * of a required type must be valid now, about the holder, and not also a
+     * `SenderComplianceCredential`. Whether they are genuine and accepted is decided when the
      * request is submitted.
      *
      */
@@ -3046,10 +3048,14 @@ export type $OpenApiTs = {
                  * does not know, or holds an inline context. You cannot edit a credential, so leave it
                  * out or ask its issuer for another. A `payment_request` with an `@context` of its own
                  * is refused too, unless it is the one its `proof` is signed under: leave it out.
-                 * - `CREDENTIAL_NOT_USABLE`: a credential of a type this gateway requires is about another
-                 * account than the holder, or is not valid now. Send one that is about the holder, or
-                 * ask its issuer for a new one. If the key of the account it is about can sign, you can
-                 * name that account as `holder_account` instead, where this gateway accepts one.
+                 * - `CREDENTIAL_NOT_USABLE`: no credential has every type this gateway requires, or one of
+                 * a required type is about another account than the holder, is not valid now, or is also
+                 * a `SenderComplianceCredential`, which cannot be combined with another type. Leave out
+                 * any credential of a required type that is refused for one of these reasons, even if
+                 * you also send a good one, and send one of the required type that is about the holder,
+                 * valid now and not a `SenderComplianceCredential`, or ask its issuer for a new one. If
+                 * the key of the account it is about can sign, you can name that account as
+                 * `holder_account` instead, where this gateway accepts one.
                  * - `MISSING_SENDER_AUTH`: `sender_auth` is missing, or one of its signatures is still
                  * empty. Sign it first.
                  * - `QUOTE_DEADLINE_NOT_FUTURE`, `FULFILLMENT_DEADLINE_NOT_FUTURE`: that deadline has
@@ -3076,8 +3082,10 @@ export type $OpenApiTs = {
                 /**
                  * With `code` `UNAUTHENTICATED`, `sender_auth` does not sign for this request as sent (its
                  * `request_id`, destination, token, amount or another term it covers), its
-                 * `message_prehash` is not what `message` is the hash of, or what it signs has expired. It
-                 * is not about your credentials, an API key or a session.
+                 * `message_prehash` is not what `message` is the hash of, or what it signs has expired. When
+                 * the key of `source.account` signed the first of its `signed_messages`, it can also mean
+                 * that a later one is signed by another key: sign them all with the key of
+                 * `source.account`. It is not about your credentials, an API key or a session.
                  *
                  * If you changed the request after signing it, send it as you signed it. Otherwise it has
                  * to be prepared and signed again. If you ever submitted this request, a payment may exist
@@ -3101,9 +3109,10 @@ export type $OpenApiTs = {
                  * presentations for this request. Keep the request as it is: build and sign its `proof` and
                  * its `PaymentRequestEnvelope` client-side, add both, and submit it to `POST /v1/payments`.
                  *
-                 * A direct deposit, one you fund yourself, always gets this answer. Do not prepare it again
-                 * or sign a `sender_auth` for it: if you have funded it, your deposit is still in the
-                 * escrow, and it commits the request as it is.
+                 * A well-formed direct deposit, one you fund yourself, always gets this answer, even if a
+                 * deadline has passed. Do not prepare it again or sign a `sender_auth` for it because of
+                 * this answer: if you have funded it, your deposit is still in the escrow, and it commits
+                 * the request as it is.
                  *
                  */
                 501: ErrorResponse;

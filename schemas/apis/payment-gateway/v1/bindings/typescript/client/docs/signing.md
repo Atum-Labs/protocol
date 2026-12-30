@@ -363,9 +363,10 @@ the envelope's holder, and rejects the pair otherwise.
 You do not need this to pay: `signDeclaration` and `buildEnvelopeForAccount` build the same proofs on
 your side, with no call. A gateway can also prepare them (`POST /v1/payments/prepare/presentation`),
 for an EVM source and a holder whose key signs raw 32-byte digests. That is meant for callers that do
-not use this library. With it, call the gateway for two things only: to have a malformed credential,
-one of a type the gateway requires that is not valid now, or a passed deadline refused before you
-sign, and to date the proofs by the gateway's clock instead of yours. Then build both proofs here:
+not use this library. With it, call the gateway for two things only: to learn before you sign that a
+credential is malformed, that one of a type the gateway requires is missing or cannot be used, or
+that a deadline has passed, and to date the proofs by the gateway's clock instead of yours. Then
+build both proofs here:
 
 ```ts
 import { PaymentGatewayClient } from '@atumlabs/payment-gateway-client';
@@ -426,8 +427,8 @@ await client.payments.submitPayment({ requestBody: { ...signed, presentation } }
   exist: then you can also add the proofs.
 - **Not every gateway prepares them.** When the gateway prepared the request too,
   `presentationEndpoint` on what `preparePaymentOnServer` returns says whether it does. Otherwise the
-  call answers `501`, or `404` from a gateway that does not know it. A direct deposit always gets the
-  `501`. After either, keep the request as it is and build both proofs as shown above, without the
+  call answers `501`, or `404` from a gateway that does not know it. A well-formed direct deposit always
+  gets the `501`. After either, keep the request as it is and build both proofs as shown above, without the
   call.
 
 ## Partner credentials
