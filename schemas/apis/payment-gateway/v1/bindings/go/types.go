@@ -1694,8 +1694,10 @@ type PreparePresentationRequest struct {
 	PaymentRequest json.RawMessage `json:"payment_request"`
 
 	// VerifiableCredentials The holder's issuer-signed credentials, 1 to 16, exactly as their issuers signed them.
-	// Their format is checked here, and for a type this gateway requires, also the dates and
-	// the account it is about. Whether they are genuine and accepted is decided when the
+	// Their format is checked here. If this gateway requires credential types, for example
+	// `KnownToAtumVerifiableCredential`, one credential must have them all, and each credential
+	// of a required type must be valid now, about the holder, and not also a
+	// `SenderComplianceCredential`. Whether they are genuine and accepted is decided when the
 	// request is submitted.
 	VerifiableCredentials []json.RawMessage `json:"verifiable_credentials"`
 }

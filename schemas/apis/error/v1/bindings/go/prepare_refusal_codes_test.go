@@ -100,7 +100,7 @@ func TestPrepareRefusalEntries(t *testing.T) {
 		{
 			key: "CREDENTIAL_NOT_USABLE", code: "CREDENTIAL_NOT_USABLE", status: 400,
 			class: NotRetryableFixRequest, reusable: &reusable,
-			message: "A credential in verifiable_credentials cannot be used for this request: it is about another account than the holder, or it is not valid now. Send one that is about the holder and valid now. If the key of the account it is about can sign, you can name that account as holder_account instead, where this gateway accepts one.",
+			message: "No credential in verifiable_credentials has every type this gateway requires, or one of a required type is about another account than the holder, is not valid now, or is also a SenderComplianceCredential, which cannot be combined with another type. Send one of the required type that is about the holder, valid now and not a SenderComplianceCredential. If the key of the account it is about can sign, you can name that account as holder_account instead, where this gateway accepts one.",
 		},
 		// Prepare refusals whose entries this change keeps as they are.
 		{
