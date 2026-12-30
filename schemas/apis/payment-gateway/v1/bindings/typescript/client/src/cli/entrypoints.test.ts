@@ -703,6 +703,32 @@ describe('argument handling, with no gateway reachable', () => {
     });
   });
 
+  it('asks for a fresh request from the gateway that prepared a closed --server-prepared file', async () => {
+    const file = join(SCRATCH, 'recovery-server-prepared.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        request_id: 'recovery-server-prepared',
+        quote_deadline: '2020-01-01T00:00:00.000Z',
+        sender_auth: { signed_messages: [{ message: '0x1', signature: '0xab' }] },
+      }),
+    );
+
+    const result = await run(binPath('send-payment'), [
+      '--submit',
+      file,
+      '--server-prepared',
+      'none',
+      '--gateway',
+      UNREACHABLE,
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `--request-id recovery-server-prepared --server-prepare --gateway ${UNREACHABLE}`,
+    );
+  });
+
   it('offers no window advice at all when the file could not be read', async () => {
     // requestId and the parsed document are assigned together, so a file that never parsed leaves
     // both undefined and the advice is skipped rather than guessing about a document nobody has.
@@ -2504,6 +2530,24 @@ describe('send-payment --server-prepare, against a gateway that prepares', () =>
     const [submit] = gateway.received('POST', '/v1/payments');
     expect(submit!.headers['x-atum-producer']).toBe('prepare');
     expect(submit!.headers['x-atum-deposit-request-hash-v2']).toBe(sent);
+  });
+
+  it('leaves a v2 header that is not a v2 out of the command it prints', async () => {
+    await startPreparingGateway({
+      'POST /v1/payments/prepare': () => ({
+        body: freshPreparedResponse(Date.now()),
+        headers: { 'X-Atum-Deposit-Request-Hash-V2': '0x1; touch pwned #' },
+      }),
+    });
+
+    const prepared = await sendPayment(['--prepare-only']);
+
+    expect(prepared.status).toBe(0);
+    expect(prepared.stderr).toContain('is not a deposit-request-hash-v2');
+    expect(prepared.stderr).toContain(
+      `send-payment --submit <file> --server-prepared --gateway ${gateway.url}\``,
+    );
+    expect(prepared.stderr).not.toContain('touch pwned');
   });
 
   it('says --server-prepared none for a response without the v2, which sends the producer alone', async () => {

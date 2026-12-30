@@ -361,7 +361,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       if (
         typeof options.serverPrepared === 'string' &&
         options.serverPrepared !== 'none' &&
-        !/^0x[0-9a-f]{64}$/.test(options.serverPrepared)
+        !V2_HASH.test(options.serverPrepared)
       ) {
         throw new Error(
           '--server-prepared takes what --prepare-only printed: the deposit-request-hash-v2, 0x and ' +
@@ -591,11 +591,20 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         console.error(
           `quote_deadline: ${paymentRequest.quote_deadline}  (the gateway refuses this document after that instant; pass --quote-deadline-seconds to widen it)`,
         );
-        // A request the gateway prepared is sent back as such, with the v2 its response carried.
-        const v2 = serverPrepared?.depositRequestHashV2;
+        // A request the gateway prepared is sent back as such, with the v2 its response carried. A
+        // header that is not a v2 is left out of the command, which --submit would refuse anyway,
+        // and the gateway chose it, so it never reaches a line the person pastes unchecked.
+        const sentV2 = serverPrepared?.depositRequestHashV2;
+        const v2 = typeof sentV2 === 'string' && !V2_HASH.test(sentV2) ? undefined : sentV2;
+        if (v2 !== sentV2) {
+          console.error(
+            "warning: the gateway's X-Atum-Deposit-Request-Hash-V2 is not a deposit-request-hash-v2 " +
+              '(0x and 64 lowercase hex digits), so the command below leaves it out',
+          );
+        }
         const submitCommand = serverPrepared
           ? `send-payment --submit <file> --server-prepared${
-              v2 === undefined ? '' : ` ${v2 ?? 'none'}`
+              v2 === undefined ? '' : ` ${shellArg(v2 ?? 'none')}`
             }`
           : 'send-payment --submit <file>';
         const submitWhere = `${submitCommand}${gateway}`;
@@ -675,7 +684,10 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `sending it again is the first thing to try)`
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
-                `--request-id ${shellArg(requestId)}${gateway}` +
+                `--request-id ${shellArg(requestId)}` +
+                // A file the gateway prepared is prepared there again.
+                (options.serverPrepared !== undefined ? ' --server-prepare' : '') +
+                gateway +
                 // The file's own proof is part of what identifies it, so the fresh request needs one
                 // by the same key, or none.
                 (submittedRequest !== undefined && 'proof' in submittedRequest
@@ -697,6 +709,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       return exitAfterFlush(EXIT_ERROR);
     }
   });
+
+/** A deposit-request-hash-v2 as --server-prepared takes it: 0x and 64 lowercase hex digits. */
+const V2_HASH = /^0x[0-9a-f]{64}$/;
 
 /**
  * What to do after a failed --server-prepare call, or undefined for a failure with nothing

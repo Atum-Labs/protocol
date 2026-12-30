@@ -156,6 +156,7 @@ function award(
     credentialFile?: string;
     envelopeDomain?: string;
     requestId?: string;
+    gateway?: string;
   } = {},
 ) {
   return runAwardQuote({
@@ -164,6 +165,7 @@ function award(
     args,
     from: options.from,
     requestId: options.requestId,
+    gateway: options.gateway,
     provider: options.provider,
     credential: options.credential,
     envelopeDomain: options.envelopeDomain,
@@ -1029,6 +1031,22 @@ describe('award-quote when no quote can be awarded', () => {
       'no quote of qr_test can be awarded (status ready, 2 quotes)',
     );
     expect(lines.join('\n')).not.toContain('Open a new quote request');
+  });
+
+  it('names the chosen gateway in the command that lists the quotes when the named one is missing', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award(['qr_test', QUOTE_ID], {
+      interactive: true,
+      gateway: 'http://gateway.example:8080',
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      '`quote-status qr_test --gateway http://gateway.example:8080` lists them.',
+    );
   });
 
   it.each<[string, (body: CreateQuoteRequest) => Parameters<typeof award>]>([

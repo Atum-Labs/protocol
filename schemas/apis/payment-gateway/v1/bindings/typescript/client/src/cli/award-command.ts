@@ -258,7 +258,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
         ? alreadyAwardedMessage(quoteRequestId, award)
         : `quote request ${quoteRequestId} holds no quote ${wanted} (status ${batch.status}, ` +
             `${quotes.length} quotes)` +
-            (batchError || `. \`quote-status ${quoteRequestId}\` lists them.`),
+            (batchError ||
+              `. \`quote-status ${shellArg(quoteRequestId)}${gatewayFlag(params.gateway)}\` lists them.`),
     );
   }
   if (quote && award && award.quoteId.toLowerCase() !== quote.quote_id.toLowerCase()) {
