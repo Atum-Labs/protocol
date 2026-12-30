@@ -167,9 +167,9 @@ func TestPreparePresentation_SaysWhatToDoOnARefusal(t *testing.T) {
 	unsupported := op.Responses["501"].Description
 	requireText(t, "the 501", unsupported,
 		"`PREPARE_PRESENTATION_NOT_SUPPORTED`",
-		"A well-formed direct deposit, one you fund yourself, always gets this answer",
+		"A well-formed direct deposit, one you fund yourself, always gets this answer, even if a deadline has passed",
 		"your deposit is still in the escrow",
-		"Do not prepare it again",
+		"Do not prepare it again or sign a `sender_auth` for it because of this answer",
 	)
 	// The two older prepare calls once answered NOT_IMPLEMENTED. This one never has.
 	if strings.Contains(unsupported, "NOT_IMPLEMENTED") {

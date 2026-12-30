@@ -617,9 +617,10 @@ paths:
             presentations for this request. Keep the request as it is: build and sign its `proof` and
             its `PaymentRequestEnvelope` client-side, add both, and submit it to `POST /v1/payments`.
 
-            A well-formed direct deposit, one you fund yourself, always gets this answer. Do not
-            prepare it again or sign a `sender_auth` for it: if you have funded it, your deposit is
-            still in the escrow, and it commits the request as it is.
+            A well-formed direct deposit, one you fund yourself, always gets this answer, even if a
+            deadline has passed. Do not prepare it again or sign a `sender_auth` for it because of
+            this answer: if you have funded it, your deposit is still in the escrow, and it commits
+            the request as it is.
           content:
             application/json:
               schema:
