@@ -409,6 +409,19 @@ describe('argument handling, with no gateway reachable', () => {
         ['--credential', STRANGERS, '--envelope-domain', ENVELOPE_DOMAIN],
         '--credential: credential 0 is about another subject',
       ],
+      // What the builder refuses without the network is refused before the key too, with the
+      // credential or without it.
+      [
+        'a request id with a space',
+        ['--credential', CREDENTIAL, '--envelope-domain', ENVELOPE_DOMAIN, '--request-id', 'a b'],
+        'requestId "a b" does not match',
+      ],
+      [
+        'a quote window as long as the fulfillment window',
+        ['--quote-deadline-seconds', '600', '--fulfillment-deadline-seconds', '600'],
+        'must be strictly less than fulfillmentDeadlineSeconds',
+      ],
+      ['--delegate-signer for an EVM source', ['--delegate-signer'], 'applies only to a stellar:'],
     ])('send-payment refuses %s', async (_label, flags, message) => {
       const result = await run(binPath('send-payment'), [...build, ...flags]);
 

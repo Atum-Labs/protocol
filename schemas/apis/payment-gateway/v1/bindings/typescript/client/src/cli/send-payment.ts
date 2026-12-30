@@ -14,6 +14,7 @@ import { parseSeconds } from './parse-seconds';
 import { runCli } from './run-cli';
 import { ApiError } from '../generated/core/ApiError';
 import { PACKAGE_VERSION } from '../version';
+import { checkPaymentRequestInputs } from '../request-inputs';
 import type { PaymentRequest } from '../generated';
 import { EXIT_COMPLETED, EXIT_ERROR } from './payment-outcome';
 import { DEFAULT_WAIT_SECONDS } from '../payment-tracking';
@@ -430,6 +431,29 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         assertCliCanSignIdentity(sourceChainId.split(':')[0], options.provider, 'request');
         await assertCliIdentityPresentable(identity, sourceChainId, sender);
       }
+      if (options.delegateSigner && !sourceChainId.startsWith('stellar:')) {
+        throw new Error('--delegate-signer applies only to a stellar: source asset');
+      }
+      // request_id is required by the library (no silent auto-gen). A CLI invocation is a distinct
+      // one-shot payment, so generate an id when --request-id isn't given; pass --request-id <id>
+      // to make a retry reproduce the SAME payment (idempotent).
+      const resolvedRequestId =
+        options.requestId ?? generatedRequestId(options.requestIdPrefix || 'pmt-gw-cli');
+      // What the builder would refuse without the network, refused before the key is asked for.
+      checkPaymentRequestInputs(
+        {
+          sourceAsset,
+          destinationAsset,
+          destinationAccount: receiver,
+          requestId: resolvedRequestId,
+          maxSourceAmount: options.maxSourceAmount,
+          fulfillmentAmount: amount,
+          quoteDeadlineSeconds: options.quoteDeadlineSeconds,
+          fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
+        },
+        DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
+        options.serverPrepare === true,
+      );
       if (options.serverPrepare) {
         assertServerPreparable(sourceAsset, {
           quoteDeadlineSeconds:
@@ -462,10 +486,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // Pin <sender> to the key so a wrong key/sender pair fails fast, matching
         // the Turnkey path above. A Stellar payer may sign with a separate delegate key, which
         // does not derive the sender, so that case is declared with --delegate-signer
-        // and the pin is left off for it alone.
-        if (options.delegateSigner && !sourceChainId.startsWith('stellar:')) {
-          throw new Error('--delegate-signer applies only to a stellar: source asset');
-        }
+        // and the pin is left off for it alone (checked to be a Stellar source above).
         signer = createSenderSigner(sourceChainId, {
           provider: 'raw',
           privateKey,
@@ -475,11 +496,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         throw new Error(`Unknown --provider '${options.provider}' (expected 'raw' or 'turnkey')`);
       }
 
-      // request_id is required by the library (no silent auto-gen). A CLI invocation is a distinct
-      // one-shot payment, so generate an id when --request-id isn't given; pass --request-id <id>
-      // to make a retry reproduce the SAME payment (idempotent).
-      const resolvedRequestId =
-        options.requestId ?? generatedRequestId(options.requestIdPrefix || 'pmt-gw-cli');
+      // Set once the key is read, so a refusal before it prints no retry advice.
       requestId = resolvedRequestId;
 
       // The G strkey of the Stellar key that will sign, so the build can refuse a payer whose escrow

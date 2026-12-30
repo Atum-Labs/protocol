@@ -8,8 +8,9 @@
  */
 
 import { readFileSync } from 'fs';
-import type { PaymentGatewayClient } from '../index';
+import { DEFAULT_QUOTE_DEADLINE_SECONDS, type PaymentGatewayClient } from '../index';
 import { assetChainId } from '../asset-identifier';
+import { checkQuoteRequestInputs } from '../request-inputs';
 import { createSenderSigner } from '../signers';
 import {
   assertCliCanSignIdentity,
@@ -62,6 +63,26 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   const writeOut = params.writeOut ?? ((line: string) => console.log(line));
   const writeErr = params.writeErr ?? ((line: string) => console.error(line));
 
+  // request_id is required by the library (no silent auto-gen). A CLI invocation is a
+  // distinct one-shot request, so generate an id when --request-id isn't given; pass
+  // --request-id <id> to make a re-run recover the SAME quote request (idempotent).
+  const resolvedRequestId =
+    params.requestId ?? generatedRequestId(params.requestIdPrefix || 'quote-gw-cli');
+  // What prepare would refuse without the network, refused first: before a key is read or the
+  // gateway is asked anything, so a bad argument never costs the user a secret.
+  checkQuoteRequestInputs(
+    {
+      sourceAsset,
+      destinationAsset,
+      destinationAccount: params.receiver,
+      requestId: resolvedRequestId,
+      maxSourceAmount: params.maxSourceAmount,
+      quoteDeadlineSeconds: params.quoteDeadlineSeconds,
+      fulfillmentDeadlineSeconds: params.fulfillmentDeadlineSeconds,
+    },
+    DEFAULT_QUOTE_DEADLINE_SECONDS,
+  );
+
   // The credential is signed with PRIVATE_KEY as <sender>, so the file, the source chain, the
   // signer and the key itself are all settled before the quote window starts at prepare.
   const identity = readCliIdentity(
@@ -83,11 +104,6 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     createSenderSigner(sourceChainId, { provider: 'raw', privateKey, pinnedAddress: sender });
   }
 
-  // request_id is required by the library (no silent auto-gen). A CLI invocation is a
-  // distinct one-shot request, so generate an id when --request-id isn't given; pass
-  // --request-id <id> to make a re-run recover the SAME quote request (idempotent).
-  const resolvedRequestId =
-    params.requestId ?? generatedRequestId(params.requestIdPrefix || 'quote-gw-cli');
   const allowed = params.allowSettlers ?? [];
 
   // Read before the quote request is prepared, whose quote window starts then.

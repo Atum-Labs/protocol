@@ -280,6 +280,18 @@ describe('request-quote --credential at a terminal', () => {
       },
       '--credential is not available for a stellar source in this CLI',
     ],
+    ['a receiver its chain cannot pay', { receiver: 'not-an-address' }, 'not a valid address'],
+    ['a cap of 0', { maxSourceAmount: '0' }, 'maxSourceAmount must be a positive base-10 integer'],
+    [
+      'a request id with a space',
+      { requestId: 'has space' },
+      'requestId "has space" does not match',
+    ],
+    [
+      'a quote window as long as the fulfillment window',
+      { quoteDeadlineSeconds: 600, fulfillmentDeadlineSeconds: 600 },
+      'must be strictly less than fulfillmentDeadlineSeconds',
+    ],
     [
       'a credential about another subject, second in the file',
       {
