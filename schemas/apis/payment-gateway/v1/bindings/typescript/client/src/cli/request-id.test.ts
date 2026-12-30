@@ -1,4 +1,11 @@
+import { randomInt } from 'crypto';
 import { generatedRequestId } from './request-id';
+
+// The real randomInt, observed: a test can then pin what it returns.
+jest.mock('crypto', () => {
+  const actual = jest.requireActual<typeof import('crypto')>('crypto');
+  return { ...actual, randomInt: jest.fn(actual.randomInt) };
+});
 
 describe('generatedRequestId', () => {
   it('is the prefix, the time in ms and seven base-36 characters', () => {
@@ -16,5 +23,19 @@ describe('generatedRequestId', () => {
     );
 
     expect(suffixes.size).toBeGreaterThan(45);
+  });
+
+  it('takes the suffix from crypto.randomInt over all 36^7 values, zero-padded', () => {
+    const draw = randomInt as unknown as jest.Mock;
+    draw.mockClear();
+    draw
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(36 ** 7 - 1)
+      .mockReturnValueOnce(35);
+
+    expect(generatedRequestId('p').split('-').pop()).toBe('0000000');
+    expect(generatedRequestId('p').split('-').pop()).toBe('zzzzzzz');
+    expect(generatedRequestId('p').split('-').pop()).toBe('000000z');
+    expect(draw.mock.calls).toEqual([[36 ** 7], [36 ** 7], [36 ** 7]]);
   });
 });

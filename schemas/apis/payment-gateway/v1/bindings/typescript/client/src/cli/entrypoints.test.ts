@@ -20,6 +20,9 @@ import {
   credentialFor,
   credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
+  presentedCredentialIds,
+  TWO_CREDENTIAL_IDS,
+  twoCredentialsFor,
   verifyAwardPresentation,
   verifyRequestPresentation,
 } from '../test-support/credentials';
@@ -1212,7 +1215,8 @@ describe('against a contract-driven gateway', () => {
     const CREDENTIAL = join(SCRATCH, 'send-payment-credential.json');
     const identity = ['--credential', CREDENTIAL, '--envelope-domain', ENVELOPE_DOMAIN];
 
-    beforeAll(() => writeFileSync(CREDENTIAL, JSON.stringify(credentialFor(HOLDER))));
+    // Two credentials, so a run that dropped one would show.
+    beforeAll(() => writeFileSync(CREDENTIAL, JSON.stringify(twoCredentialsFor(HOLDER))));
 
     it('send-payment --credential signs the request as the sender and presents the credential bound to it', async () => {
       const result = await sendPayment(identity);
@@ -1221,6 +1225,9 @@ describe('against a contract-driven gateway', () => {
       expect(posted).toHaveLength(1);
       expect(posted[0].violation).toBeUndefined();
       await expectPresentedBy(posted[0].body, SENDER, HOLDER);
+      expect(
+        presentedCredentialIds((posted[0].body as { presentation: unknown }).presentation),
+      ).toEqual(TWO_CREDENTIAL_IDS);
       expect(result.status).toBe(2);
       // A retry must keep the proof as it was, so the hint carries both options.
       expect(result.stderr).toContain(
@@ -1262,6 +1269,9 @@ describe('against a contract-driven gateway', () => {
       const posted = gateway.received('POST', '/v1/payments');
       expect(posted[0].violation).toBeUndefined();
       expect(posted[0].body).toEqual(JSON.parse(prepared.stdout));
+      expect(
+        presentedCredentialIds((posted[0].body as { presentation: unknown }).presentation),
+      ).toEqual(TWO_CREDENTIAL_IDS);
     });
   });
 

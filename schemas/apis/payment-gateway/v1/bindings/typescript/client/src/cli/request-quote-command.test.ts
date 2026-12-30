@@ -14,6 +14,9 @@ import {
   credentialFor,
   credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
+  presentedCredentialIds,
+  TWO_CREDENTIAL_IDS,
+  twoCredentialsFor,
   verifyAwardPresentation,
   verifyRequestPresentation,
 } from '../test-support/credentials';
@@ -114,10 +117,11 @@ function requestQuote(
   });
 }
 
+// Two credentials, so a run that dropped one would show.
 const withCredential = {
   credential: 'credential.json',
   envelopeDomain: ENVELOPE_DOMAIN,
-  readFile: () => JSON.stringify(credentialFor(HOLDER)),
+  readFile: () => JSON.stringify(twoCredentialsFor(HOLDER)),
 };
 
 type Award = {
@@ -149,9 +153,14 @@ describe('request-quote --credential at a terminal', () => {
         challenge: await computeRequestHash(opened.body as never),
       }),
     ).resolves.toBeDefined();
+    // Every credential in the file, in order, on the quote request and on the award.
+    expect(presentedCredentialIds((opened.body as { presentation: unknown }).presentation)).toEqual(
+      TWO_CREDENTIAL_IDS,
+    );
 
     const [sent] = gateway!.received('POST', '/v1/payments/awards') as Award[];
     expect(sent.violation).toBeUndefined();
+    expect(presentedCredentialIds(sent.body.presentation)).toEqual(TWO_CREDENTIAL_IDS);
     // The award keeps its own key, not the quote request's --request-id.
     expect(sent.body.request_id).toBe(`award-${served!.quote_id.slice(2).toLowerCase()}`);
     const deposit = sent.body.sender_auth.signed_messages[0];
