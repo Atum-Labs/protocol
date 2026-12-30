@@ -109,7 +109,7 @@ describe("non-EOA signatures are refused by default", () => {
 
   for (const [name, signature, allowedUnderOption] of cases) {
     it(`refuses ${name}`, async () => {
-      const doc = settlerSigned();
+      const doc = eoaSettlerSigned();
       doc.authorization.signature = signature;
       const text = JSON.stringify(doc);
       await expect(validateFulfillmentAuthorizationJSON(text)).rejects.toThrow();
@@ -160,7 +160,7 @@ describe("SOROBAN-AUTH scheme is named but not implemented", () => {
 // do: the schema refuses that before the scheme lookup, and never reaches the rules.)
 describe("a rule failure of an implemented scheme is not SchemeNotImplementedError", () => {
   it("refuses a re-signed amount mismatch as a plain FulfillmentAuthorizationError", async () => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     const typed = typedData(doc);
     typed.message.value = "99999";
     resign(doc, typed);
@@ -209,7 +209,7 @@ describe("validateFulfillmentAuthorization EIP-3009 rules", () => {
 
   for (const [name, edit, wantErr] of cases) {
     it(`rejects ${name}`, async () => {
-      const doc = settlerSigned();
+      const doc = eoaSettlerSigned();
       const typed = typedData(doc);
       edit(doc, typed);
       resign(doc, typed);
@@ -222,14 +222,14 @@ describe("validateFulfillmentAuthorization EIP-3009 rules", () => {
   // rule, in both languages. (Tab, CR and LF padding never gets this far: the quote's
   // canonicalizer refuses them first.)
   it.each([" ", "   "])("accepts a destination padded with %j", async (pad) => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     padDestination(doc, pad, pad);
     resign(doc, typedData(doc));
     await expect(validateFulfillmentAuthorization(doc)).resolves.toBeUndefined();
   });
 
   it("rejects a high-s signature", async () => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     const sig = Signature.from(doc.authorization.signature);
     const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
     const highS = (n - BigInt(sig.s)).toString(16).padStart(64, "0");
@@ -239,7 +239,7 @@ describe("validateFulfillmentAuthorization EIP-3009 rules", () => {
   });
 
   it("accepts the unchanged typed data re-signed", async () => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     resign(doc, typedData(doc));
     await expect(validateFulfillmentAuthorization(doc)).resolves.toBeUndefined();
   });
@@ -387,7 +387,7 @@ describe("signatureChecker", () => {
     ["64 bytes", `0x${"ab".repeat(64)}`],
     ["100 bytes", `0x${"cd".repeat(100)}`],
   ])("refuses %s that the wallet rejects, though allowContractSignature admits it", async (_name, signature) => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     doc.authorization.signature = signature;
     const text = JSON.stringify(doc);
     await expect(validateFulfillmentAuthorizationJSON(text, { allowContractSignature: true })).resolves.toBeUndefined();
@@ -407,7 +407,7 @@ describe("signatureChecker", () => {
       },
       isValidSignatureFrom: async () => ({ reverted: true }),
     };
-    const error = await validateFulfillmentAuthorizationJSON(readText("settler-signed.json"), { signatureChecker: checker }).then(
+    const error = await validateFulfillmentAuthorizationJSON(readText("eoa-settler-signed.json"), { signatureChecker: checker }).then(
       () => undefined,
       (err: Error) => err,
     );
@@ -421,7 +421,7 @@ describe("signatureChecker", () => {
     ["odd length", `0x${"ab".repeat(32)}a`],
     ["too long", `0x${"ab".repeat(32768)}`],
   ])("refuses a signature that is %s before reading the chain", async (_name, signature) => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     doc.authorization.signature = signature;
     const { checker, hasCode } = contractWallet(() => ({ reverted: false, returnData: MAGIC }));
     await expect(validateFulfillmentAuthorizationJSON(JSON.stringify(doc), { signatureChecker: checker })).rejects.toThrow();
@@ -431,7 +431,7 @@ describe("signatureChecker", () => {
   // Every failure of the reader is a refusal. Nothing a reader can fail with passes, and a failure
   // the settler can steer a wallet into (out of gas, an invalid opcode) is one of them, so a caller
   // that gates on the pass is shut by it.
-  it.each(["signature-not-from.json", "settler-signed.json"])("never passes an unverifiable document (%s)", async (file) => {
+  it.each(["signature-not-from.json", "eoa-settler-signed.json"])("never passes an unverifiable document (%s)", async (file) => {
     const boom = new Error("evm: invalid opcode: opcode 0xfe not defined");
     const readers: Record<string, SettlerSignatureChecker> = {
       "code read fails": {
@@ -466,7 +466,7 @@ describe("signatureChecker", () => {
 
   it("asks the document's network", async () => {
     const { checker, hasCode } = contractWallet(() => ({ reverted: false, returnData: MAGIC }));
-    await validateFulfillmentAuthorizationJSON(readText("settler-signed.json"), { signatureChecker: checker });
+    await validateFulfillmentAuthorizationJSON(readText("eoa-settler-signed.json"), { signatureChecker: checker });
     expect(hasCode).toEqual([`eip155:84532/${SETTLER_ADDRESS}`]);
   });
 
@@ -492,7 +492,7 @@ describe("signatureChecker", () => {
   });
 
   it("reads the chain last: an edited amount is refused without a read", async () => {
-    const doc = settlerSigned();
+    const doc = eoaSettlerSigned();
     const typed = typedData(doc);
     typed.message.value = "99999";
     resign(doc, typed);
@@ -504,6 +504,11 @@ describe("signatureChecker", () => {
 
 function settlerSigned(): Json {
   return readJson("settler-signed.json");
+}
+
+/** Plaintext signature and settler fulfill, for tests that mutate or verify signature bytes. */
+function eoaSettlerSigned(): Json {
+  return readJson("eoa-settler-signed.json");
 }
 
 // Wraps the quote's destination id in the given prefix and suffix.

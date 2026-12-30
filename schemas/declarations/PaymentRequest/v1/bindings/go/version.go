@@ -11,4 +11,4 @@ package paymentrequest
 //
 // The make verify-version target in schemas/Makefile asserts at CI time
 // that this constant matches the schema's `version` regex.
-const Version = "1.3"
+const Version = "1.4"

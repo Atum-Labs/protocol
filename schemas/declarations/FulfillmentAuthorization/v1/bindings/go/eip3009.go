@@ -22,9 +22,10 @@ const schemeEIP3009 = "EIP-3009"
 // allowlist, not just a payload refusal: anything else is a member no signature covers and no rule
 // reads, so a reader could take meaning from it that the settler never gave.
 var eip3009AuthorizationMembers = map[string]struct{}{
-	"message":         {},
-	"message_prehash": {},
-	"signature":       {},
+	"message":              {},
+	"message_prehash":      {},
+	"signature":            {},
+	"encrypted_signature":  {},
 }
 
 // An EIP-3009 authorization carries its typed data as a JSON string in
@@ -103,6 +104,12 @@ func parseEIP3009(authorization generated.SignedMessage, rawMembers map[string]j
 	if !bytes32Pattern.MatchString(authorization.Message) || !bytes.Equal(common.FromHex(authorization.Message), digest) {
 		return authorizedTransfer{}, fmt.Errorf("authorization.message %s is not the EIP-712 digest of message_prehash (0x%x)", authorization.Message, digest)
 	}
+	if _, ok := rawMembers["encrypted_signature"]; ok {
+		if err := requireDomainBinding(decoded.chainID, decoded.verifyingContract, destination); err != nil {
+			return authorizedTransfer{}, err
+		}
+		return transfer, nil
+	}
 	// The settler's signature has three outcomes, by who can prove it:
 	//
 	//   - ValidateWithChain: the chain is read, and the signature is proved by the rule the token
@@ -118,23 +125,24 @@ func parseEIP3009(authorization generated.SignedMessage, rawMembers map[string]j
 	// SignatureChecker.isValidSignatureNow, which sends an EOA signer to ECRecover and a signer WITH
 	// CODE to its ERC-1271 isValidSignature — USDC's FiatTokenV2_2, PYUSD, USDT0's
 	// ArbitrumExtensionV2, TetherTokenCeloExtension and USAT's TetherTokenOFTExtension and CeloOFTExtension all do.
+	sig := signatureString(authorization.Signature)
 	var verifySignature func() error
 	switch {
 	case opts.chain != nil:
-		if err := requireSignatureHex(authorization.Signature); err != nil {
+		if err := requireSignatureHex(sig); err != nil {
 			return authorizedTransfer{}, err
 		}
 		verifySignature = func() error {
-			return opts.chain.verify(transfer.From, decoded.chainID, decoded.verifyingContract, digest, authorization.Signature)
+			return opts.chain.verify(transfer.From, decoded.chainID, decoded.verifyingContract, digest, sig)
 		}
-	case isEOASignature(authorization.Signature):
-		if err := requireEOASigner(digest, authorization.Signature, transfer.From); err != nil {
+	case isEOASignature(sig):
+		if err := requireEOASigner(digest, sig, transfer.From); err != nil {
 			return authorizedTransfer{}, err
 		}
 	case !opts.allowContractSignature:
-		return authorizedTransfer{}, errNotEOASignature(authorization.Signature)
+		return authorizedTransfer{}, errNotEOASignature(sig)
 	default:
-		if err := requireSignatureBytes(authorization.Signature); err != nil {
+		if err := requireSignatureBytes(sig); err != nil {
 			return authorizedTransfer{}, err
 		}
 	}

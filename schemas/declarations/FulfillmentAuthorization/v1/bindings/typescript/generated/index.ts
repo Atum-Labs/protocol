@@ -49,9 +49,13 @@ export interface SignedMessage {
    */
   message_prehash?: string;
   /**
-   * The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not.
+   * The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not. Absent when encrypted_signature carries the settler's authorization for originator fulfill.
    */
-  signature: string;
+  signature?: string;
+  /**
+   * JWE compact serialization (ECDH-ES+A256KW, A256GCM) of the settler's EIP-3009 signature, encrypted to the payment request's fulfillment_recipient_key. Required when the embedded payment request fulfills as originator; must be absent when signature is present.
+   */
+  encrypted_signature?: string;
   /**
    * Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
    */
@@ -61,7 +65,7 @@ export interface SignedMessage {
   [k: string]: unknown;
 }
 /**
- * A message that has been cryptographically signed to prove authorization. The signature proves you control the wallet that's sending funds.
+ * A message that has been cryptographically signed to prove authorization. The signature proves you control the wallet that's sending funds. When the payment request fulfills as originator, the settler's signature is carried in encrypted_signature instead.
  *
  * This interface was referenced by `FulfillmentAuthorization`'s JSON-Schema
  * via the `definition` "SignedMessage".
@@ -79,9 +83,13 @@ export interface SignedMessage1 {
    */
   message_prehash?: string;
   /**
-   * The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not.
+   * The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not. Absent when encrypted_signature carries the settler's authorization for originator fulfill.
    */
-  signature: string;
+  signature?: string;
+  /**
+   * JWE compact serialization (ECDH-ES+A256KW, A256GCM) of the settler's EIP-3009 signature, encrypted to the payment request's fulfillment_recipient_key. Required when the embedded payment request fulfills as originator; must be absent when signature is present.
+   */
+  encrypted_signature?: string;
   /**
    * Optional chain-specific payload containing additional signing context (e.g., delegate_signer for Solana). Preserved through the pipeline for downstream consumers.
    */

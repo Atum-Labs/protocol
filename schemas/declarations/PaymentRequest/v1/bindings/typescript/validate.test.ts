@@ -4,9 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { fulfillsAsOriginator } from './eip3009.js';
 import {
   DIRECT_DEPOSIT_MAX_DESTINATION_BYTES,
   DirectDepositRuleError,
+  MissingFulfillmentRecipientKeyError,
   PaymentRequestError,
   UnsupportedDestinationAssetError,
   validatePaymentRequest,
@@ -50,6 +52,8 @@ const vectors = JSON.parse(
  * The smallest document the rule reads: the executor and the destinations. The rules do not run
  * the schema, so the other required members are beside the point here.
  */
+const CONFORMANCE_RECIPIENT_KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+
 function vectorRequest(executor: unknown, destinations: string[]): Record<string, unknown> {
   const document: Record<string, unknown> = {
     destination: destinations.map((assetIdentifier) => ({
@@ -58,6 +62,9 @@ function vectorRequest(executor: unknown, destinations: string[]): Record<string
     })),
   };
   if (executor !== null) document.executor = executor;
+  if (fulfillsAsOriginator(executor)) {
+    document.fulfillment_recipient_key = CONFORMANCE_RECIPIENT_KEY;
+  }
   return document;
 }
 
@@ -174,6 +181,7 @@ describe('validatePaymentRequest: documents the rule does not judge', () => {
     expect(() =>
       validatePaymentRequest({
         executor: { deposit: 'settler', reserve: 'settler', fulfill: 'originator' },
+        fulfillment_recipient_key: CONFORMANCE_RECIPIENT_KEY,
       }),
     ).not.toThrow();
   });
@@ -268,6 +276,58 @@ describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
       rule: 'max_source_amount',
     });
   });
+});
+
+interface FulfillmentRecipientVector {
+  name: string;
+  executor: unknown;
+  fulfillment_recipient_key: string | null;
+  destinations?: string[];
+  wantErr: boolean;
+  wantMissing: boolean;
+}
+
+const fulfillmentRecipientVectors = JSON.parse(
+  readFileSync(join(here, '../../conformance/payment-request-fulfillment-recipient-vectors.json'), 'utf8'),
+) as { fulfillmentRecipientKey: FulfillmentRecipientVector[] };
+
+function vectorWithRecipientKey(
+  executor: unknown,
+  key: string | null,
+  destinations?: string[],
+): Record<string, unknown> {
+  const legs = (destinations ?? ['eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831']).map(
+    (assetIdentifier) => ({
+      asset_identifier: assetIdentifier,
+      account: '0x1234567890123456789012345678901234567890',
+    }),
+  );
+  const document: Record<string, unknown> = { destination: legs };
+  if (executor !== null) document.executor = executor;
+  if (key !== null) document.fulfillment_recipient_key = key;
+  return document;
+}
+
+describe('validatePaymentRequest: fulfillment_recipient_key', () => {
+  for (const vector of fulfillmentRecipientVectors.fulfillmentRecipientKey) {
+    it(vector.name, () => {
+      const document = vectorWithRecipientKey(
+        vector.executor,
+        vector.fulfillment_recipient_key,
+        vector.destinations,
+      );
+      if (!vector.wantErr) {
+        expect(() => validatePaymentRequest(document)).not.toThrow();
+        return;
+      }
+      if (vector.wantMissing) {
+        expect(() => validatePaymentRequest(document)).toThrow(MissingFulfillmentRecipientKeyError);
+        return;
+      }
+      expect(() => validatePaymentRequest(document)).toThrow(PaymentRequestError);
+      expect(() => validatePaymentRequest(document)).not.toThrow(MissingFulfillmentRecipientKeyError);
+    });
+  }
 });
 
 describe('DIRECT_DEPOSIT_MAX_DESTINATION_BYTES', () => {

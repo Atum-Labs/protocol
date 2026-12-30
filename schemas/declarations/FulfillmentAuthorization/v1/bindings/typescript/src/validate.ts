@@ -12,6 +12,8 @@ import { computeQuoteHash } from "../../../../../FulfillmentQuote/v1/bindings/ty
 import schemaJson from "../../../schema.json" with { type: "json" };
 import fulfillmentQuoteSchema from "../../../../../FulfillmentQuote/v1/schema.json" with { type: "json" };
 import paymentRequestSchema from "../../../../../PaymentRequest/v1/schema.json" with { type: "json" };
+import { fulfillsAsOriginator } from "../../../../../PaymentRequest/v1/bindings/typescript/eip3009.js";
+import { validateEncryptedSignatureProfile } from "./jweprofile.js";
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -318,6 +320,7 @@ export async function validateFulfillmentAuthorization(document: Json, options: 
   if (!parse) {
     throw new SchemeNotImplementedError(scheme);
   }
+  validateBuyerAuthorizationForm(authorization, paymentRequest);
   const destination = asRecord(quote.destination, "fulfillment_quote.destination");
   const transfer = parse(authorization, String(destination.id), options);
   // fulfillment_quote_json stays the original string so the quote hash uses those bytes.
@@ -389,7 +392,7 @@ function validateExpiry(transfer: AuthorizedTransfer, paymentRequest: Json): voi
 // authorization.message, and the settler's signature over the digest in
 // authorization.signature. It has no payload.
 const EIP3009_PRIMARY_TYPE = "TransferWithAuthorization";
-const EIP3009_AUTHORIZATION_MEMBERS = ["message", "message_prehash", "signature"];
+const EIP3009_AUTHORIZATION_MEMBERS = ["message", "message_prehash", "signature", "encrypted_signature"];
 const EIP3009_TYPES = {
   TransferWithAuthorization: [
     { name: "from", type: "address" },
@@ -406,6 +409,41 @@ const MESSAGE_KEYS = ["from", "to", "value", "validAfter", "validBefore", "nonce
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 const MAX_UINT256 = (1n << 256n) - 1n;
+
+function validateBuyerAuthorizationForm(authorization: Json, paymentRequest: Json): void {
+  const originatorFulfill = fulfillsAsOriginator(
+    Object.hasOwn(paymentRequest, "executor") ? paymentRequest.executor : undefined,
+  );
+  const encrypted =
+    typeof authorization.encrypted_signature === "string" ? authorization.encrypted_signature : "";
+  const signature = typeof authorization.signature === "string" ? authorization.signature.trim() : "";
+  if (originatorFulfill) {
+    if (encrypted === "") {
+      throw new FulfillmentAuthorizationError(
+        "fulfillment authorization: originator fulfill requires encrypted_signature",
+      );
+    }
+    if (signature !== "") {
+      throw new FulfillmentAuthorizationError(
+        "fulfillment authorization: originator fulfill must not carry plaintext signature",
+      );
+    }
+    try {
+      validateEncryptedSignatureProfile(encrypted);
+    } catch (err) {
+      throw new FulfillmentAuthorizationError(`fulfillment authorization: encrypted_signature: ${(err as Error).message}`);
+    }
+    return;
+  }
+  if (encrypted !== "") {
+    throw new FulfillmentAuthorizationError(
+      "fulfillment authorization: encrypted_signature is only for originator fulfill",
+    );
+  }
+  if (signature === "") {
+    throw new FulfillmentAuthorizationError("fulfillment authorization: authorization requires signature");
+  }
+}
 
 function parseEIP3009(authorization: Json, destination: string, options: ValidateOptions): AuthorizedTransfer {
   if (authorization.payload !== undefined) {
@@ -430,6 +468,10 @@ function parseEIP3009(authorization: Json, destination: string, options: Validat
   const message = authorization.message;
   if (typeof message !== "string" || !isHexString(message, 32) || message.toLowerCase() !== digest.toLowerCase()) {
     throw new FulfillmentAuthorizationError(`authorization.message ${String(message)} is not the EIP-712 digest of message_prehash (${digest})`);
+  }
+  if (typeof authorization.encrypted_signature === "string" && authorization.encrypted_signature !== "") {
+    requireDomainBinding(chainId, verifyingContract, destination);
+    return transfer;
   }
   // The settler's signature has three outcomes, by who can prove it:
   //

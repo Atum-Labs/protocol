@@ -11,7 +11,7 @@
       "type": "string",
       "description": "Semver-shaped declaration version (MAJOR.MINOR). The major component is locked to this schema's parent directory (v1 → major must be 1).",
       "pattern": "^1\\.[0-9]+$",
-      "examples": ["1.0"]
+      "examples": ["1.1"]
     },
     "scheme": {
       "type": "string",
@@ -47,10 +47,9 @@
   "$defs": {
     "SignedMessage": {
       "type": "object",
-      "description": "A message that has been cryptographically signed to prove authorization. The signature proves you control the wallet that's sending funds.",
+      "description": "A message that has been cryptographically signed to prove authorization. The signature proves you control the wallet that's sending funds. When the payment request fulfills as originator, the settler's signature is carried in encrypted_signature instead.",
       "required": [
-        "message",
-        "signature"
+        "message"
       ],
       "properties": {
         "message": {
@@ -63,7 +62,11 @@
         },
         "signature": {
           "type": "string",
-          "description": "The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not."
+          "description": "The cryptographic signature proving you authorized this message. Hex-encoded with a 0x prefix on every supported chain. The signer's own public key is base58 on Solana, but the signature itself is not. Absent when encrypted_signature carries the settler's authorization for originator fulfill."
+        },
+        "encrypted_signature": {
+          "type": "string",
+          "description": "JWE compact serialization (ECDH-ES+A256KW, A256GCM) of the settler's EIP-3009 signature, encrypted to the payment request's fulfillment_recipient_key. Required when the embedded payment request fulfills as originator; must be absent when signature is present."
         },
         "payload": {
           "type": "object",

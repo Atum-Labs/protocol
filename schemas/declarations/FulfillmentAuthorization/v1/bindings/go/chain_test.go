@@ -102,7 +102,7 @@ func contractChain(t *testing.T) *fakeChain {
 // withSignature replaces the signature of the conformance document, which the settler's key signed.
 func withSignature(t *testing.T, signature string) []byte {
 	t.Helper()
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	doc["authorization"].(map[string]any)["signature"] = signature
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -115,7 +115,7 @@ func withSignature(t *testing.T, signature string) []byte {
 // what a contract-wallet settler publishes. Nothing about it recovers to message.from.
 func ownerSigned(t *testing.T) []byte {
 	t.Helper()
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	authorization := doc["authorization"].(map[string]any)
 	key, err := crypto.HexToECDSA(ownerKey)
 	if err != nil {
@@ -184,7 +184,7 @@ func TestValidateWithChainProvesContractSignature(t *testing.T) {
 
 	t.Run("an account with no code is held to its key", func(t *testing.T) {
 		chain := &fakeChain{hasCode: map[string]bool{}}
-		if err := ValidateWithChain(context.Background(), readConformance(t, "settler-signed.json"), chain); err != nil {
+		if err := ValidateWithChain(context.Background(), readConformance(t, "eoa-settler-signed.json"), chain); err != nil {
 			t.Fatalf("an EOA settler's authorization should still pass: %v", err)
 		}
 		if len(chain.hasCodeCalls) != 1 || len(chain.isValidCalls) != 0 {
@@ -295,7 +295,7 @@ func TestValidateWithChainNoCodeRefusals(t *testing.T) {
 // The chain is read last: a document one offline rule refuses costs no read, and an account the
 // quote does not name is never asked about.
 func TestValidateWithChainReadsTheChainLast(t *testing.T) {
-	doc := settlerSigned(t)
+	doc := eoaSettlerSigned(t)
 	typed := typedData(t, doc)
 	message(typed)["value"] = "99999"
 	resign(t, doc, typed)
@@ -484,7 +484,7 @@ func TestValidateWithChainNeverPassesAnUnverifiableDocument(t *testing.T) {
 	for name, chain := range cases {
 		t.Run(name, func(t *testing.T) {
 			// Both documents a pass would gate: a contract wallet's and an EOA's.
-			for _, file := range []string{"signature-not-from.json", "settler-signed.json"} {
+			for _, file := range []string{"signature-not-from.json", "eoa-settler-signed.json"} {
 				err := ValidateWithChain(context.Background(), readConformance(t, file), chain)
 				if err == nil {
 					t.Fatalf("%s: an unreadable chain passed", file)
