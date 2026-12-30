@@ -172,21 +172,41 @@ export function awardOf(
     : undefined;
 }
 
-/** Whether a quote's copy of the quote request carries the proof or presentation it was opened with. */
-function quotedRequestPresented(quotes: readonly { fulfillment_quote?: unknown }[]): boolean {
+/** Whether a quote's copy of the quote request (`payment_request_json`) holds one of `members`. */
+function quotedRequestHolds(
+  quotes: readonly { fulfillment_quote?: unknown }[],
+  members: string[],
+): boolean {
   return quotes.some((quote) => {
     const json = (quote.fulfillment_quote as { payment_request_json?: unknown } | null)
       ?.payment_request_json;
     if (typeof json !== 'string') return false;
     try {
       const body: unknown = JSON.parse(json);
-      return (
-        typeof body === 'object' && body !== null && ('proof' in body || 'presentation' in body)
-      );
+      return typeof body === 'object' && body !== null && members.some((member) => member in body);
     } catch {
       return false;
     }
   });
+}
+
+/** Whether a quote's copy of the quote request carries the proof or presentation it was opened with. */
+function quotedRequestPresented(quotes: readonly { fulfillment_quote?: unknown }[]): boolean {
+  return quotedRequestHolds(quotes, ['proof', 'presentation']);
+}
+
+/**
+ * The warning for output that prints the quotes, when one's copy of the quote request holds the
+ * originator's presentation, or `undefined`. The settler signed that copy, so it cannot be left out
+ * of the quote; the person is told instead that the output holds the credentials.
+ */
+export function quotesCarryCredentialsWarning(
+  quotes: readonly { fulfillment_quote?: unknown }[] | undefined,
+): string | undefined {
+  return quotes && quotedRequestHolds(quotes, ['presentation'])
+    ? "warning: the quotes' copy of the quote request (payment_request_json) holds the " +
+        'presentation of your credentials, so the JSON on stdout does too: keep it out of shared logs'
+    : undefined;
 }
 
 /** What `quote-status` shows a person: a header, the quotes cheapest first, and how to award. */

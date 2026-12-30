@@ -475,7 +475,10 @@ the quote request's `settler_requirements` (`--allow-settler`) do not admit, are
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
 and the quote request it sent as JSON, and signs nothing unless `--credential` is given. The quote
 request on `stdout` is printed without the proof and presentation `--credential` adds, which
-`award-quote --from` does not need, so the file you save holds no credentials. `award-quote --from` pays from that
+`award-quote --from` does not need. The quotes printed beside it carry each settler's copy of the
+quote request, which the settler signed and so cannot be trimmed; when one holds your presentation,
+`request-quote` (and `quote-status`) warns on `stderr`, and the saved file then needs the care
+`stderr` does. `award-quote --from` pays from that
 output without asking: the cheapest quote, or the `quote_id` you name. Awarding the cheapest without
 naming it needs `--max-source-amount` on `request-quote`, so the price is bounded when no one is
 asked.

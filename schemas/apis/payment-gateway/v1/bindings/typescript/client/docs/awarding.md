@@ -484,8 +484,9 @@ for a Stellar source, award with `awardQuote` and `createAwardOriginator`. `requ
 same two options: the quote request is then signed and presents your credentials too, and an award
 it makes at a terminal presents them. An award is judged on its own presentation, so pass them to a
 later `award-quote` as well: `--from` from a script, `<quote_request_id>` at a terminal. Each
-credential must be about the presenting account (its `credentialSubject.id` that account's
-`did:pkh`, as the verifier compares them); one that is not is refused before the key is read.
+credential must be about the presenting account: its `credentialSubject` one object whose `id` is
+that account's `did:pkh`, as the verifier compares them. One that is not is refused before the key
+is read.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see

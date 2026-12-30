@@ -3,7 +3,7 @@
 import { Command } from 'commander';
 import { PaymentGatewayClient } from '../index';
 import { PACKAGE_VERSION } from '../version';
-import { formatQuoteStatus } from './quote-table';
+import { formatQuoteStatus, quotesCarryCredentialsWarning } from './quote-table';
 import { tokenInfos } from './token-amount';
 import { printCliError, processTerminal } from './terminal';
 import { gatewayLine } from './gateway-line';
@@ -51,6 +51,8 @@ Output:
 
       if (!terminal.interactive) {
         console.log(JSON.stringify(response, null, 2));
+        const warning = quotesCarryCredentialsWarning(response.quotes);
+        if (warning) console.error(warning);
         return exitAfterFlush(0);
       }
       const sources = (response.quotes ?? []).map(

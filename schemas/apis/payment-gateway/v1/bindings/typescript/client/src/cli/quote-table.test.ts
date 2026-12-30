@@ -1,5 +1,11 @@
 import type { AwardedQuote, CreateQuoteRequest } from '../generated/types.gen';
-import { describePayment, formatQuoteStatus, formatQuoteTable, sortQuotes } from './quote-table';
+import {
+  describePayment,
+  formatQuoteStatus,
+  formatQuoteTable,
+  quotesCarryCredentialsWarning,
+  sortQuotes,
+} from './quote-table';
 import { tokenKey } from './token-amount';
 
 const NOW = Date.parse('2026-11-09T12:00:00Z');
@@ -137,6 +143,20 @@ describe('quote-status at a terminal', () => {
     expect(lines.join('\n')).toContain(
       'Award one with: award-quote qr_test --gateway http://127.0.0.1:8080',
     );
+  });
+
+  it("warns when a quote's copy of the quote request holds a presentation, and only then", () => {
+    const withCopy = (copy: Record<string, unknown>) => {
+      const q = quote('cc', '100150', 60);
+      (q.fulfillment_quote as Record<string, unknown>).payment_request_json = JSON.stringify(copy);
+      return q;
+    };
+
+    expect(quotesCarryCredentialsWarning([withCopy({ presentation: {} })])).toContain(
+      'holds the presentation of your credentials',
+    );
+    expect(quotesCarryCredentialsWarning([withCopy({ proof: {} })])).toBeUndefined();
+    expect(quotesCarryCredentialsWarning([quote('dd', '100150', 60)])).toBeUndefined();
   });
 
   it('names the payment of an awarded quote request and offers no award', () => {

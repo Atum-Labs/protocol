@@ -322,6 +322,25 @@ describe('request-quote --credential at a terminal', () => {
     expect(notes.join('\n')).toContain(`award it with the same identity: ${command}`);
   });
 
+  it.each([
+    ['warns', withCredential, true],
+    ['says nothing', {}, false],
+  ])(
+    "from a script, %s when the listed quotes' copy of the quote request holds the presentation",
+    async (_l, extra, warns) => {
+      const notes: string[] = [];
+
+      await requestQuote({
+        ...extra,
+        terminal: { interactive: false, write: (l) => notes.push(l), ask: async () => '' },
+        writeErr: (l) => notes.push(l),
+      });
+
+      // The fake settler quotes the body it received, presentation and all, as its copy.
+      expect(notes.join('\n').includes('holds the presentation of your credentials')).toBe(warns);
+    },
+  );
+
   it('names the gateway this run was pointed at in the commands it prints', async () => {
     await requestQuote({ ...withCredential, gateway: 'http://gateway.example:8080/a b' }, ['quit']);
 

@@ -146,7 +146,8 @@ and pay it in one run. Signing as send-payment: PRIVATE_KEY (or prompted securel
 From a script: the response JSON on stdout, plus quote_request, the body it sent without the
 proof and presentation --credential adds, which award-quote --from does not need. Nothing is
 signed, unless --credential is given; then the request JSON on stderr includes your credentials,
-so keep stderr out of shared logs (stdout does not carry them). Award the cheapest quote (this
+so keep stderr out of shared logs. quote_request on stdout carries none, but a listed quote's own
+copy of the quote request can, and a warning on stderr says so. Award the cheapest quote (this
 needs --max-source-amount), or one quote_id, from that output:
 
   request-quote <sender> <amount> <sourceAsset> <receiver> <destinationAsset> --max-source-amount <cap> > quotes.json

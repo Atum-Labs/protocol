@@ -20,7 +20,7 @@ import {
 } from './award-originator';
 import { batchQuoteRequest, offerQuotes, type PayOptions } from './pay-quote';
 import { promptPrivateKey } from './prompt-private-key';
-import { describeDelivery } from './quote-table';
+import { describeDelivery, quotesCarryCredentialsWarning } from './quote-table';
 import { generatedRequestId } from './request-id';
 import {
   credentialFlags,
@@ -182,6 +182,12 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     // v2), which no proof, presentation or @context changes, so the credentials stay off stdout and
     // out of the file a script saves it to.
     writeOut(JSON.stringify({ ...response, quote_request: recovered }, null, 2));
+    // The quotes listed beside it carry each settler's copy of the quote request, which the
+    // settler signed and so cannot be trimmed; say so when one holds the presentation.
+    const warning = quotesCarryCredentialsWarning(
+      'quotes' in response ? response.quotes : undefined,
+    );
+    if (warning) writeErr(warning);
     return 0;
   }
   // Only the paying options: the quote request's own (its request id above all) would otherwise
