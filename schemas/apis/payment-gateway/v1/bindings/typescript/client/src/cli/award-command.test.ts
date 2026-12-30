@@ -8,7 +8,7 @@ import { signedQuoteFor, tronBase58 } from '../test-support/quotes';
 import { contractsProblem, runAwardQuote, SCRIPT_NEEDS_FROM } from './award-command';
 import { EXIT_ERROR, EXIT_PENDING } from './payment-outcome';
 import type { SelectorKey } from './quote-selector';
-import type { Terminal } from './terminal';
+import { AnswerCancelled, type Terminal } from './terminal';
 import * as turnkeyEnv from './turnkey-env';
 import { scriptedChoose } from '../test-support/terminal';
 import { computeAwardHash } from '@atum-labs/award-hash';
@@ -69,7 +69,11 @@ afterEach(async () => {
 /** What the person saw when the selector opened, one entry per selector. */
 let screens: string[][];
 
-function terminal(interactive: boolean, answers: string[] = [], keys?: SelectorKey[]): Terminal {
+function terminal(
+  interactive: boolean,
+  answers: (string | Error)[] = [],
+  keys?: SelectorKey[],
+): Terminal {
   return {
     ...(keys ? { choose: scriptedChoose(keys, screens) } : {}),
     interactive,
@@ -78,6 +82,7 @@ function terminal(interactive: boolean, answers: string[] = [], keys?: SelectorK
       asked.push(question);
       const answer = answers.shift();
       if (answer === undefined) throw new Error(`unexpected question: ${question}`);
+      if (answer instanceof Error) throw answer;
       return answer;
     },
   };
@@ -143,7 +148,7 @@ function award(
     from?: string;
     file?: string;
     interactive?: boolean;
-    answers?: string[];
+    answers?: (string | Error)[];
     keys?: SelectorKey[];
     provider?: string;
     credential?: string;
@@ -1054,6 +1059,20 @@ describe('award-quote when no quote can be awarded', () => {
     expect(code).toBe(EXIT_ERROR);
     expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
     expect(lines.join('\n')).not.toContain('Open a new quote request');
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('a question cancelled at the numbered picker says nothing was signed', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award(['qr_test'], { interactive: true, answers: [new AnswerCancelled()] });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('cancelled before an answer');
+    expect(lines).toContain('Nothing signed.');
+    expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
   });
 

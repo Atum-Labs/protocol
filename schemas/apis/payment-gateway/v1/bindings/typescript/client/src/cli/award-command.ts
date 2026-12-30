@@ -22,7 +22,7 @@ import {
   type PayOptions,
 } from './pay-quote';
 import { awardDeadlineOf, awardOf, shortAccount } from './quote-table';
-import { printCliError, type Terminal } from './terminal';
+import { AnswerCancelled, printCliError, type Terminal } from './terminal';
 import { gatewayLine } from './gateway-line';
 import {
   assertCliCanSignIdentity,
@@ -187,6 +187,8 @@ export async function runAwardQuote(params: AwardCommandParams): Promise<number>
     return await awardQuoteFromArgs(params);
   } catch (error) {
     printCliError(error, params.terminal, gatewayLine(params.client));
+    // A question cancelled at the picker: award-quote signs nothing before the award.
+    if (error instanceof AnswerCancelled) params.terminal.write('Nothing signed.');
     return EXIT_ERROR;
   }
 }

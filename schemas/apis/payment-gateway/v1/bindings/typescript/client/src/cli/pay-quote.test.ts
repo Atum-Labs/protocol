@@ -12,9 +12,10 @@ import {
   payQuote,
   quoteProblem,
   settlerProblem,
+  type PayOptions,
 } from './pay-quote';
 import type { SelectorKey } from './quote-selector';
-import type { Terminal } from './terminal';
+import { AnswerCancelled, type Terminal } from './terminal';
 import { tokenKey, type TokenInfos } from './token-amount';
 import { scriptedChoose } from '../test-support/terminal';
 
@@ -101,9 +102,11 @@ describe('paying a quote at a terminal', () => {
     answers: (string | Error)[],
     response = collected(),
     picker: { keys?: SelectorKey[]; screens?: string[][]; tokens?: TokenInfos } = {},
+    pay: PayOptions = {},
   ) {
     const { terminal, events } = scriptedTerminal(answers, picker.keys, picker.screens);
     const run = offerQuotes({
+      ...pay,
       client,
       terminal,
       quoteRequest: body,
@@ -262,17 +265,61 @@ describe('paying a quote at a terminal', () => {
   it('a question cancelled by a closed stdin or Ctrl-C signs nothing', async () => {
     await start();
     const body = await quoteRequest();
-    const cancelled = () => new Error('cancelled before an answer: nothing signed');
+    const cancelled = () => new AnswerCancelled();
 
     const atPick = offer(body, [cancelled()]);
-    await expect(atPick.run).rejects.toThrow('nothing signed');
+    await expect(atPick.run).resolves.toBe(EXIT_ERROR);
+    expect(written(atPick.events)).toContain('cancelled before an answer');
+    expect(written(atPick.events)).toContain('Nothing signed.');
 
     const atConfirm = offer(body, ['', cancelled()]);
     await expect(atConfirm.run).resolves.toBe(EXIT_ERROR);
+    expect(written(atConfirm.events)).toContain('Nothing signed.');
     expect(written(atConfirm.events)).not.toContain('Retry');
 
     expect(awards()).toHaveLength(0);
     expect([...atPick.events, ...atConfirm.events]).not.toContainEqual({ key: true });
+  });
+
+  describe('after request-quote --credential signed and sent the quote request', () => {
+    const SIGNED =
+      'No award signed (the quote request was already signed and sent with your credentials).';
+
+    it('every quote expiring in the picker does not say nothing was signed', async () => {
+      await start();
+      const body = await quoteRequest();
+      const soon = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: 1 });
+      const { terminal, events } = scriptedTerminal([]);
+      terminal.choose = async (selector) => selector.tick(Date.now() + 2_000);
+
+      const code = await offerQuotes({
+        client,
+        terminal,
+        quoteRequest: body,
+        response: collected([soon]),
+        quoteRequestSigned: true,
+      });
+
+      expect(code).toBe(0);
+      expect(written(events)).toContain(`All quotes expired. ${SIGNED}`);
+      expect(written(events)).not.toMatch(/nothing signed/i);
+    });
+
+    it.each([
+      ['at the numbered picker', [new AnswerCancelled()]],
+      ['at the confirmation', ['', new AnswerCancelled()]],
+    ])('a question cancelled %s does not say nothing was signed', async (_l, answers) => {
+      await start();
+      const body = await quoteRequest();
+
+      const { run, events } = offer(body, answers, collected(), {}, { quoteRequestSigned: true });
+
+      await expect(run).resolves.toBe(EXIT_ERROR);
+      expect(written(events)).toContain(SIGNED);
+      expect(written(events)).not.toMatch(/nothing signed/i);
+      expect(events).not.toContainEqual({ key: true });
+      expect(awards()).toHaveLength(0);
+    });
   });
 
   it('leaves out a quote whose settler signature does not verify', async () => {

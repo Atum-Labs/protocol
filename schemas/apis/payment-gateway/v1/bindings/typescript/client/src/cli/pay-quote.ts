@@ -33,7 +33,7 @@ import {
   shortAccount,
   sortQuotes,
 } from './quote-table';
-import { printCliError, type Terminal } from './terminal';
+import { AnswerCancelled, printCliError, type Terminal } from './terminal';
 import { confirmGatewayLine, gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
 import {
@@ -93,7 +93,7 @@ export interface PayQuoteParams extends PayOptions {
  * What a cancelled award says. After request-quote --credential the quote request, with the
  * originator's credentials, was already signed and sent, so "nothing signed" would be wrong.
  */
-function nothingSigned(quoteRequestSigned: boolean | undefined): string {
+export function nothingSigned(quoteRequestSigned: boolean | undefined): string {
   return quoteRequestSigned
     ? 'No award signed (the quote request was already signed and sent with your credentials).'
     : 'Nothing signed.';
@@ -334,6 +334,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     });
   } catch (error) {
     printCliError(error, terminal, gatewayLine(client));
+    // A question cancelled at the confirmation comes before any key or signature.
+    if (error instanceof AnswerCancelled) {
+      terminal.write(nothingSigned(params.quoteRequestSigned));
+      return EXIT_ERROR;
+    }
     const code = getErrorResponse(error)?.code;
     if (code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
       // Retrying cannot help: the quote request is spent.
@@ -400,18 +405,22 @@ export function quoteHeader(
 /**
  * Shows `quotes` and lets the person pick one: with the arrow keys where the terminal reads keys
  * one at a time, else by number. No `quote` means the person quit, or every quote expired first.
+ *
+ * @param outcome - what the run has signed when every quote expires: "Nothing signed." unless the
+ *   caller already signed the quote request
  */
 export async function pickQuote<T extends Quote | AwardedQuote>(
   terminal: Terminal,
   quotes: readonly T[],
   now: () => number,
   tokens?: TokenInfos,
+  outcome = nothingSigned(false),
 ): Promise<{ quote?: T; expired: boolean }> {
   if (terminal.choose) {
     const selector = createQuoteSelector(quotes, now(), tokens);
     await terminal.choose(selector);
     const expired = selector.state === 'all-expired';
-    if (expired) terminal.write('All quotes expired. Nothing signed.');
+    if (expired) terminal.write(`All quotes expired. ${outcome}`);
     return { quote: selector.chosen, expired };
   }
   terminal.write(formatQuoteTable(quotes, now(), tokens));
@@ -549,7 +558,22 @@ export async function offerQuotes(
   }
   terminal.write(quoteHeader(listed.length, quoteRequestId, quoteRequest, params.tokens));
   terminal.write('');
-  const { quote: chosen, expired } = await pickQuote(terminal, listed, now, params.tokens);
+  let picked: { quote?: AwardedQuote | Quote; expired: boolean };
+  try {
+    picked = await pickQuote(
+      terminal,
+      listed,
+      now,
+      params.tokens,
+      nothingSigned(pay.quoteRequestSigned),
+    );
+  } catch (error) {
+    if (!(error instanceof AnswerCancelled)) throw error;
+    printCliError(error, terminal);
+    terminal.write(nothingSigned(pay.quoteRequestSigned));
+    return EXIT_ERROR;
+  }
+  const { quote: chosen, expired } = picked;
   if (!chosen) {
     terminal.write(
       expired
