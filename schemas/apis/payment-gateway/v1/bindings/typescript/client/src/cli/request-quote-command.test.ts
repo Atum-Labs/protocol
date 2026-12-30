@@ -77,23 +77,27 @@ afterEach(async () => {
   gateway = undefined;
 });
 
-/** A person at a terminal who presses `keys` (the first quote by default) and answers yes. */
-function terminal(keys: SelectorKey[] = ['enter']): Terminal {
+/** A person at a terminal who presses `keys` (the first quote by default) and answers `answer`. */
+function terminal(keys: SelectorKey[] = ['enter'], answer = 'y'): Terminal {
   return {
     choose: scriptedChoose(keys),
     interactive: true,
     write: (line) => lines.push(line),
     ask: async (question) => {
       asked.push(question);
-      return 'y';
+      return answer;
     },
   };
 }
 
-function requestQuote(extra: Partial<RequestQuoteCommandParams> = {}, keys?: SelectorKey[]) {
+function requestQuote(
+  extra: Partial<RequestQuoteCommandParams> = {},
+  keys?: SelectorKey[],
+  answer?: string,
+) {
   return runRequestQuote({
     client: new PaymentGatewayClient({ BASE: gateway!.url }),
-    terminal: terminal(keys),
+    terminal: terminal(keys, answer),
     sender: depositor.address,
     amount: '98000',
     sourceAsset: SOURCE_ASSET,
@@ -205,8 +209,21 @@ describe('request-quote --credential at a terminal', () => {
     // Leaving the picker: the command to award later must present the credential too.
     await requestQuote({ ...withCredential, credential: 'my id.json' }, ['quit']);
     expect(lines).toContain(
-      `Nothing signed. Award later with: award-quote qr_test --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+      'No award signed (the quote request was already signed and sent with your credentials). ' +
+        `Award later with: award-quote qr_test --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
     );
+
+    // Declining at the confirmation says the same.
+    lines = [];
+    await requestQuote(withCredential, undefined, 'n');
+    expect(lines).toContain(
+      'No award signed (the quote request was already signed and sent with your credentials).',
+    );
+
+    // Without the option nothing was signed, and the old wording stays.
+    lines = [];
+    await requestQuote({}, ['quit']);
+    expect(lines).toContain('Nothing signed. Award later with: award-quote qr_test');
 
     // A failed award: the command to retry it carries both options.
     lines = [];
@@ -222,6 +239,33 @@ describe('request-quote --credential at a terminal', () => {
     await requestQuote({ ...withCredential, credential: 'my id.json' });
     expect(lines).toContain(
       `Retry this same award with: award-quote qr_test ${served!.quote_id} --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
+    );
+  });
+
+  it("names both options in a replay's recovery command when the batch's deadlines can't be used", async () => {
+    let first: { quote_deadline: string; fulfillment_deadline: string } | undefined;
+    await start({
+      // A re-sent request_id whose batch reports deadlines later than this run would set.
+      'POST /v1/payments/quote-requests': (req) => {
+        const body = req.body as { quote_deadline: string; fulfillment_deadline: string };
+        first ??= body;
+        return {
+          body: {
+            quote_request_id: 'qr_test',
+            status: 'ready',
+            idempotent_replay: true,
+            quote_deadline: new Date(Date.parse(body.quote_deadline) + 60_000).toISOString(),
+            fulfillment_deadline: new Date(
+              Date.parse(body.fulfillment_deadline) + 60_000,
+            ).toISOString(),
+            quotes: [],
+          },
+        };
+      },
+    });
+
+    await expect(requestQuote({ ...withCredential, credential: 'my id.json' })).rejects.toThrow(
+      `Award its quotes at a terminal with: award-quote qr_test --credential 'my id.json' --envelope-domain ${ENVELOPE_DOMAIN}`,
     );
   });
 

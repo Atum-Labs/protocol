@@ -140,7 +140,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
   // On a replay the reply's deadlines replace this run's, so the body is rebuilt from the unsigned
   // one: a proof, presentation or @context this run signed would not cover it. award-quote --from
   // reads none of them.
-  const recovered = batchQuoteRequest(prepared, response);
+  const recovered = batchQuoteRequest(prepared, response, credentialFlags(options));
   const batchRequest = recovered === prepared ? quoteRequest : recovered;
   if (batchRequest !== quoteRequest) {
     const note = `Recovered quote request ${response.quote_request_id}, opened earlier with this request_id.`;
@@ -172,6 +172,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
     // The award presents the same credential, signed with the key already read.
     identity,
     identityFlags: credentialFlags(options),
+    quoteRequestSigned: options !== undefined,
     readPrivateKey: privateKey !== undefined ? async () => privateKey : params.readPrivateKey,
   });
 }

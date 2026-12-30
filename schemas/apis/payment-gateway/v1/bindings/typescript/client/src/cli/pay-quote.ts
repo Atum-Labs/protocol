@@ -65,6 +65,11 @@ export interface PayOptions {
    * (`credentialFlags`), for the hints that print a command to award with later or again.
    */
   identityFlags?: string;
+  /**
+   * Set when this run already signed and sent the quote request with the originator's credentials
+   * (`request-quote --credential`), so a cancelled award doesn't say nothing was signed.
+   */
+  quoteRequestSigned?: boolean;
 }
 
 export interface PayQuoteParams extends PayOptions {
@@ -82,6 +87,16 @@ export interface PayQuoteParams extends PayOptions {
   retryCommand?: string;
   /** The listed tokens, so amounts read as tokens. */
   tokens?: TokenInfos;
+}
+
+/**
+ * What a cancelled award says. After request-quote --credential the quote request, with the
+ * originator's credentials, was already signed and sent, so "nothing signed" would be wrong.
+ */
+function nothingSigned(quoteRequestSigned: boolean | undefined): string {
+  return quoteRequestSigned
+    ? 'No award signed (the quote request was already signed and sent with your credentials).'
+    : 'Nothing signed.';
 }
 
 /** The award default key: one quote, one award, so re-running the same award replays it. */
@@ -239,7 +254,7 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
         `${describePayment(quoteRequest, quote, now(), params.tokens)}? [y/N] `,
       );
       if (!['y', 'yes'].includes(answer.toLowerCase())) {
-        terminal.write('Nothing signed.');
+        terminal.write(nothingSigned(params.quoteRequestSigned));
         return undefined;
       }
     }
@@ -421,6 +436,8 @@ export async function pickQuote<T extends Quote | AwardedQuote>(
 export function batchQuoteRequest(
   sent: CreateQuoteRequest,
   response: CreateQuoteRequestResponse,
+  /** The `--credential` options the recovery command needs (`credentialFlags`), if any. */
+  awardFlags = '',
 ): CreateQuoteRequest {
   if (response.idempotent_replay !== true) return sent;
   const qr = response.quote_request_id;
@@ -439,7 +456,7 @@ export function batchQuoteRequest(
   if (problem !== undefined) {
     throw new Error(
       `request_id ${sent.request_id} already opened quote request ${qr}, and ${problem}. ` +
-        `Award its quotes at a terminal with: award-quote ${qr}`,
+        `Award its quotes at a terminal with: award-quote ${qr}${awardFlags}`,
     );
   }
   return { ...sent, quote_deadline: quoteDeadline!, fulfillment_deadline: fulfillmentDeadline! };
@@ -537,7 +554,7 @@ export async function offerQuotes(
     terminal.write(
       expired
         ? 'Request new quotes to pay.'
-        : `Nothing signed. Award later with: award-quote ${quoteRequestId}${pay.identityFlags ?? ''}`,
+        : `${nothingSigned(pay.quoteRequestSigned)} Award later with: award-quote ${quoteRequestId}${pay.identityFlags ?? ''}`,
     );
     return 0;
   }

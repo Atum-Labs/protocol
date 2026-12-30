@@ -24,7 +24,11 @@ import {
 import { awardDeadlineOf, awardOf, shortAccount } from './quote-table';
 import { printCliError, type Terminal } from './terminal';
 import { gatewayLine } from './gateway-line';
-import { readCliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  readCliIdentity,
+} from './award-originator';
 import { credentialFlags, shellArg } from './shell-arg';
 import { tokenInfos } from './token-amount';
 
@@ -210,6 +214,14 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     ({ quoteRequestId, quoteRequest } = readRequestQuoteOutput(from, params.readFile));
     assertSelfSelected(quoteRequest);
     quoteId = args[0];
+    // The saved quote request names the source, so the credential is checked against it here,
+    // before the gateway is asked for anything. Without --from the source is known only once the
+    // batch is read, and payQuote checks it then, still before the key is read.
+    if (identity) {
+      const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
+      assertCliCanSignIdentity(namespace, params.provider ?? 'raw');
+      await assertCliIdentityPresentable(identity, chainId, quoteRequest.source.account);
+    }
   } else {
     if (!terminal.interactive) throw new Error(SCRIPT_NEEDS_FROM);
     if (args.length < 1 || args.length > 2) {

@@ -573,6 +573,7 @@ describe('award-quote --credential', () => {
     await start();
     const body = await quoteRequest();
     listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+    const sentBefore = gateway.requests.length;
 
     const code = await award([], {
       from: FILE,
@@ -586,6 +587,8 @@ describe('award-quote --credential', () => {
     });
 
     expect(code).toBe(EXIT_ERROR);
+    // With --from the saved quote request names the source, so nothing reaches the gateway.
+    expect(gateway.requests).toHaveLength(sentBefore);
     // Refused by the dry run before the key is read, not only before the award is sent.
     expect(lines.join('\n')).toContain('--credential: the credentials cannot be presented');
     expect(keysRead).toBe(0);
