@@ -10,6 +10,7 @@ import { gatewayLine } from './gateway-line';
 import { chosenGateway } from './shell-arg';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -50,7 +51,7 @@ Output:
 
       if (!terminal.interactive) {
         console.log(JSON.stringify(response, null, 2));
-        process.exit(0);
+        return exitAfterFlush(0);
       }
       const sources = (response.quotes ?? []).map(
         (q) => (q.fulfillment_quote as { source?: { id?: unknown } } | null)?.source?.id,
@@ -63,10 +64,10 @@ Output:
       for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens, gateway)) {
         terminal.write(line);
       }
-      process.exit(0);
+      return exitAfterFlush(0);
     } catch (error) {
       printCliError(error, terminal, gatewayLine(client));
-      process.exit(1);
+      return exitAfterFlush(1);
     }
   });
 

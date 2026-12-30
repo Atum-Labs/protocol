@@ -51,6 +51,7 @@ import {
   presentOnRequest,
   readCliIdentity,
 } from './award-originator';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -422,7 +423,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           waitFor: options.waitFor,
           waitSeconds: options.waitSeconds,
         });
-        process.exit(submittedCode);
+        return exitAfterFlush(submittedCode);
       }
 
       // Both checks run before the key prompt below, in the order the arguments appear. Asking for
@@ -609,7 +610,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             'holding it can send it, with no key. Delete it once the payment is sent or the request ' +
             'is abandoned.',
         );
-        process.exit(EXIT_COMPLETED);
+        return exitAfterFlush(EXIT_COMPLETED);
       }
 
       // Output PaymentRequest to stderr as JSON
@@ -632,7 +633,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         waitFor: options.waitFor,
         waitSeconds: options.waitSeconds,
       });
-      process.exit(exitCode);
+      return exitAfterFlush(exitCode);
     } catch (error) {
       // If this is an API error, we have a JSON response - output it to stdout
       if (error instanceof ApiError && error.body) {
@@ -649,7 +650,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         const hint = serverPrepareFailureHint(error, assetChainId(sourceAsset));
         if (hint) {
           console.error(hint);
-          process.exit(EXIT_ERROR);
+          return exitAfterFlush(EXIT_ERROR);
         }
       }
 
@@ -694,7 +695,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         );
       }
 
-      process.exit(EXIT_ERROR);
+      return exitAfterFlush(EXIT_ERROR);
     }
   });
 

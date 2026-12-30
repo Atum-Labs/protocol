@@ -10,6 +10,7 @@ import { processTerminal } from './terminal';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
 import { chosenGateway } from './shell-arg';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -130,7 +131,7 @@ makes it if not.`,
   .action(async (ids: string[], options) => {
     const terminal = processTerminal();
     const client = new PaymentGatewayClient({ BASE: options.gateway });
-    process.exit(
+    return exitAfterFlush(
       await runAwardQuote({
         client,
         terminal,
