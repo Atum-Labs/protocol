@@ -434,6 +434,24 @@ describe('argument handling, with no gateway reachable', () => {
     });
   });
 
+  it('send-payment refuses an amount in tokens rather than smallest units before prompting for a key', async () => {
+    const result = await run(binPath('send-payment'), [
+      '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
+      '1.5',
+      'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+      '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+      'eip155:42220/erc20:0xcebA9300f2b948710d2653dD7B07f33A8B32118C',
+      '--max-source-amount',
+      '103000',
+      '--gateway',
+      UNREACHABLE,
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('fulfillmentAmount must be a positive whole number');
+    expect(result.stderr).not.toContain('Enter private key');
+  });
+
   it('send-payment refuses a malformed CAIP-19 source asset before prompting for a key', async () => {
     const result = await run(binPath('send-payment'), [
       '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',

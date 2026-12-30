@@ -115,29 +115,31 @@ export interface RequestInputs {
 }
 
 /**
- * What `prepareQuoteRequest` refuses before its first network read: the receiver, the request id,
- * the cap and the deadline windows.
+ * What `prepareQuoteRequest` refuses before its first network read (the receiver, the request id,
+ * the cap and the deadline windows), with both asset identifiers and the fulfillment amount, which
+ * the gateway refuses unless it is a positive whole number of the token's smallest units.
  *
  * @param defaultQuoteSeconds - the builder's default quote window, `DEFAULT_QUOTE_DEADLINE_SECONDS`
  */
 export function checkQuoteRequestInputs(params: RequestInputs, defaultQuoteSeconds: number): void {
+  assetChainId(params.sourceAsset);
   assertPayableAccount(params.destinationAsset, params.destinationAccount);
   assertRequestId(params.requestId, ' -- it is the idempotency key');
   resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
   resolveDeadlineWindows(params, defaultQuoteSeconds);
+  assertFulfillmentAmount(params.fulfillmentAmount);
 }
 
 /**
- * What `preparePaymentRequest`, or `preparePaymentOnServer` with `serverPrepare`, refuses before its
- * first network read: the receiver, the deadline windows, the cap, both asset identifiers and the
- * request id, and for the gateway's prepare the fulfillment amount.
+ * What `preparePaymentRequest` and `preparePaymentOnServer` refuse before their first network read:
+ * the receiver, the deadline windows, the cap, both asset identifiers, the request id and the
+ * fulfillment amount (which the gateway refuses unless it is a positive whole number).
  *
  * @param defaultQuoteSeconds - `DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS`
  */
 export function checkPaymentRequestInputs(
   params: RequestInputs,
   defaultQuoteSeconds: number,
-  serverPrepare = false,
 ): void {
   assertPayableAccount(params.destinationAsset, params.destinationAccount);
   resolveDeadlineWindows(params, defaultQuoteSeconds);
@@ -148,5 +150,5 @@ export function checkPaymentRequestInputs(
   assetChainId(params.sourceAsset);
   assetChainId(params.destinationAsset);
   assertRequestId(params.requestId, ' -- it is the idempotency key');
-  if (serverPrepare) assertFulfillmentAmount(params.fulfillmentAmount);
+  assertFulfillmentAmount(params.fulfillmentAmount);
 }

@@ -155,6 +155,7 @@ function award(
     credential?: string;
     credentialFile?: string;
     envelopeDomain?: string;
+    requestId?: string;
   } = {},
 ) {
   return runAwardQuote({
@@ -162,6 +163,7 @@ function award(
     terminal: terminal(options.interactive ?? false, options.answers, options.keys),
     args,
     from: options.from,
+    requestId: options.requestId,
     provider: options.provider,
     credential: options.credential,
     envelopeDomain: options.envelopeDomain,
@@ -660,6 +662,31 @@ describe('award-quote --credential', () => {
         'GET /v1/payments/quote-requests/qr_test',
       ]);
       expect(screens).toHaveLength(0);
+      expect(asked).toHaveLength(0);
+      expect(keysRead).toBe(0);
+    },
+  );
+
+  it.each([
+    ['by id', ['qr_test'], { interactive: true }],
+    ['with --from', [], { from: FILE }],
+  ])(
+    'refuses a --request-id the gateway cannot read, %s, before reading anything',
+    async (_l, args, extra) => {
+      await start();
+      const body = await quoteRequest();
+      listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+      const sentBefore = gateway.requests.length;
+
+      const code = await award(args, {
+        ...extra,
+        file: requestQuoteOutput(body),
+        requestId: 'award with spaces',
+      });
+
+      expect(code).toBe(EXIT_ERROR);
+      expect(lines.join('\n')).toContain('requestId "award with spaces" does not match');
+      expect(gateway.requests).toHaveLength(sentBefore);
       expect(asked).toHaveLength(0);
       expect(keysRead).toBe(0);
     },

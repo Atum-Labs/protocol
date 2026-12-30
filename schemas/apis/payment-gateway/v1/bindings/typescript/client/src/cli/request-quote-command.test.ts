@@ -393,6 +393,9 @@ describe('request-quote --credential at a terminal', () => {
     ],
     ['a receiver its chain cannot pay', { receiver: 'not-an-address' }, 'not a valid address'],
     ['a cap of 0', { maxSourceAmount: '0' }, 'maxSourceAmount must be a positive base-10 integer'],
+    ['an amount in tokens', { amount: '1.5' }, 'fulfillmentAmount must be a positive whole number'],
+    ['an amount of 0', { amount: '0' }, 'fulfillmentAmount must be a positive whole number'],
+    ['an amount that is not a number', { amount: 'abc' }, 'fulfillmentAmount must be a positive'],
     [
       'a request id with a space',
       { requestId: 'has space' },
@@ -425,6 +428,11 @@ describe('request-quote --credential at a terminal', () => {
   ])('refuses %s before reading a key or calling the gateway', async (_l, extra, message) => {
     await expect(requestQuote({ ...withCredential, ...extra })).rejects.toThrow(message);
     expect(keysRead).toBe(0);
+    expect(gateway!.requests).toHaveLength(0);
+  });
+
+  it('without --credential, a malformed source asset is refused before the gateway is asked', async () => {
+    await expect(requestQuote({ sourceAsset: 'not-a-caip19-asset' })).rejects.toThrow();
     expect(gateway!.requests).toHaveLength(0);
   });
 

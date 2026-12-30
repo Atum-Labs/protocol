@@ -31,6 +31,7 @@ import {
   readCliIdentity,
 } from './award-originator';
 import { credentialFlags, gatewayFlag, shellArg } from './shell-arg';
+import { assertRequestId } from '../request-inputs';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -205,6 +206,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     ...pay
   } = params;
   const now = params.now ?? Date.now;
+  // A --request-id the gateway cannot read is refused before anything is read or asked.
+  if (params.requestId !== undefined) assertRequestId(params.requestId, '');
   const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
   // Known before the source is: refused before the gateway is asked for the batch.
   if (identity) assertCliProviderSignsIdentity(params.provider ?? 'raw');

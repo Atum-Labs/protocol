@@ -83,6 +83,7 @@ export async function runRequestQuote(params: RequestQuoteCommandParams): Promis
       destinationAccount: params.receiver,
       requestId: resolvedRequestId,
       maxSourceAmount: params.maxSourceAmount,
+      fulfillmentAmount: params.amount,
       quoteDeadlineSeconds: params.quoteDeadlineSeconds,
       fulfillmentDeadlineSeconds: params.fulfillmentDeadlineSeconds,
     },

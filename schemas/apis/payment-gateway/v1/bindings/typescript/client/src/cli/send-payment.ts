@@ -462,7 +462,6 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
         },
         DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
-        options.serverPrepare === true,
       );
       if (options.serverPrepare) {
         assertServerPreparable(sourceAsset, {
