@@ -154,6 +154,7 @@ func TestPreparePresentation_SaysWhatToDoOnARefusal(t *testing.T) {
 		"`FULFILLMENT_DEADLINE_ORDER`: `fulfillment_deadline` is not after `quote_deadline`",
 		"content that cannot be put in the form that is signed",
 		"`CREDENTIAL_NOT_USABLE`: no credential has every type this gateway requires, or one of a required type is about another account than the holder, is not valid now, or is also a `SenderComplianceCredential`",
+		"Leave out any credential of a required type that is refused for one of these reasons, even if you also send a good one",
 		"`SOURCE_ACCOUNT_NOT_SIGNER`: the holder is `source.account`",
 		"EIP-7702",
 		"`INVALID_REQUEST`: `holder_account` is not a valid address",

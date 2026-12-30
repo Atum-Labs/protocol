@@ -283,7 +283,7 @@ const catalogJSON = `{
     },
     "CREDENTIAL_NOT_USABLE": {
       "public_code": "CREDENTIAL_NOT_USABLE",
-      "public_message": "No credential in verifiable_credentials has every type this gateway requires, or one of a required type is about another account than the holder, is not valid now, or is also a SenderComplianceCredential, which cannot be combined with another type. Send one of the required type that is about the holder, valid now and not a SenderComplianceCredential. If the key of the account it is about can sign, you can name that account as holder_account instead, where this gateway accepts one.",
+      "public_message": "No credential in verifiable_credentials has every type this gateway requires, or one of a required type is about another account than the holder, is not valid now, or is also a SenderComplianceCredential, which cannot be combined with another type. Leave out each refused credential, even beside a good one, and send one of the required type without these problems. If the key of the account it is about can sign, you can name that account as holder_account instead, where this gateway accepts one.",
       "http_status": 400,
       "docs_slug": "credential-not-usable",
       "retry_classification": "NOT_RETRYABLE_FIX_REQUEST",

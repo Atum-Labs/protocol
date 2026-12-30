@@ -550,9 +550,11 @@ paths:
               is refused too, unless it is the one its `proof` is signed under: leave it out.
             - `CREDENTIAL_NOT_USABLE`: no credential has every type this gateway requires, or one of
               a required type is about another account than the holder, is not valid now, or is also
-              a `SenderComplianceCredential`, which cannot be combined with another type. Send one
-              of the required type that is about the holder, or ask its issuer for a new one. If the
-              key of the account it is about can sign, you can name that account as
+              a `SenderComplianceCredential`, which cannot be combined with another type. Leave out
+              any credential of a required type that is refused for one of these reasons, even if
+              you also send a good one, and send one of the required type that is about the holder,
+              valid now and not a `SenderComplianceCredential`, or ask its issuer for a new one. If
+              the key of the account it is about can sign, you can name that account as
               `holder_account` instead, where this gateway accepts one.
             - `MISSING_SENDER_AUTH`: `sender_auth` is missing, or one of its signatures is still
               empty. Sign it first.
