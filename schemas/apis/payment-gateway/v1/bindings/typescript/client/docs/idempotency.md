@@ -35,7 +35,8 @@ create a second payment or open a second batch rather than recovering the first.
 The CLIs are the exception, because a command invocation is a one-shot request:
 `send-payment` and `request-quote` generate an id when `--request-id` is omitted
 and print it back, so you can re-run with `--request-id <id>` to retry the same
-one. A bare re-run, with no `--request-id`, is a **separate** payment or batch.
+one, with the same `--credential` and `--envelope-domain` if the first run had them (see the
+proof rule below). A bare re-run, with no `--request-id`, is a **separate** payment or batch.
 
 ## The two guarantees
 

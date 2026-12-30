@@ -454,8 +454,8 @@ it signs, it checks each quote's settler signature, that its `quote_id` is the q
 the quote request's `settler_requirements` admit its signer. A list entry names the signer on the
 source chain, `did:pkh:<source chain>:<address>`, as the gateway compares it.
 
-`request-quote --request-id <id>` run again with the same id recovers the quote request that id
-opened. The gateway keeps the deadlines of the first attempt, so the output carries those, and
+`request-quote --request-id <id>` run again with the same id, and the same `--credential` and
+`--envelope-domain` if the first run had them, recovers the quote request that id opened. The gateway keeps the deadlines of the first attempt, so the output carries those, and
 `award-quote --from` pays it as before.
 
 At a terminal, `award-quote <quote_request_id>` awards without a file: you pick the quote with the
@@ -482,8 +482,10 @@ for another account, use `awardQuote` with a `selectorSigner`.
 `PRIVATE_KEY` as `source.account`, for an EVM, Tron or Solana source. With `--provider turnkey`, or
 for a Stellar source, award with `awardQuote` and `createAwardOriginator`. `request-quote` takes the
 same two options: the quote request is then signed and presents your credentials too, and an award
-it makes at a terminal presents them. An award is judged on its own presentation, so from a script
-pass them to `award-quote --from` as well.
+it makes at a terminal presents them. An award is judged on its own presentation, so pass them to a
+later `award-quote` as well: `--from` from a script, `<quote_request_id>` at a terminal. Each
+credential must be about the presenting account (its `credentialSubject.id` that account's
+`did:pkh`, as the verifier compares them); one that is not is refused before the key is read.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see

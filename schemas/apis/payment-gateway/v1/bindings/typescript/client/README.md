@@ -213,9 +213,12 @@ lookup.
 
 `1` is the case that reverses that order. It means the outcome is **unknown**, not
 that nothing happened: a request that timed out may still have been accepted, and
-you may not have a `payment_id` to look up. Re-run with the same `--request-id`,
-which resolves to the payment if one was created and creates it if not. The id is
-printed on failure for exactly this.
+you may not have a `payment_id` to look up. Re-run with the same `--request-id`, and
+the same `--credential`, `--envelope-domain` and key if the first run had them (without
+`--credential` if it had none), which resolves to the payment if one was created and
+creates it if not. A retry with another proof, or none, is a different request. The id is
+printed on failure for exactly this, in a command that keeps those options and names the
+`--gateway` you chose.
 
 `payment-status` is a lookup, so its exit code reports whether the lookup worked
 (`0`) or not (`1`), never the payment's outcome — read `status` for that.
@@ -370,7 +373,9 @@ Re-preparing with the same `--request-id` targets the **same payment** — the d
 is derived from the id, so it cannot pay twice — but it does not reproduce the same bytes.
 The deadlines are stamped from the clock on each run and the signature covers them, so two
 prepared documents for one payment always differ in `quote_deadline`,
-`fulfillment_deadline` and the signature.
+`fulfillment_deadline` and the signature. Keep `--credential` and `--envelope-domain` as in
+the first run, or leave `--credential` out if it had none: a request with another proof, or
+none, is a different request.
 
 ### Approving the source token from the CLI
 
@@ -459,13 +464,18 @@ gateway's `/v1/defaults` names the fulfillment verifier, whose signature release
 known escrow address is not enough on its own. You can still answer `y`; check first that you trust
 that gateway.
 
-`q` stops without signing anything. `quote-status <quote_request_id>` shows the quotes again, and
-`award-quote <quote_request_id>` lets you pick and pay one later, with the same table and the same
-`Gateway:` and `Pay …? [y/N]` lines. Quotes whose settler signature does not verify, or whose signer
+`q` stops without signing anything more. Without `--credential` nothing was signed; with it, the
+quote request was already signed and sent with your credentials. `quote-status <quote_request_id>`
+shows the quotes again, and `award-quote <quote_request_id>` lets you pick and pay one later, with
+the same table and the same `Gateway:` and `Pay …? [y/N]` lines. After `request-quote --credential`,
+pass the same `--credential` and `--envelope-domain` to that `award-quote`, by id too: an award is
+judged on its own presentation. The command `request-quote` prints for it carries both. Quotes whose settler signature does not verify, or whose signer
 the quote request's `settler_requirements` (`--allow-settler`) do not admit, are left out.
 
 From a script or an agent (stdout or stdin is not a terminal), `request-quote` prints the quotes
-and the quote request it sent as JSON, and signs nothing unless `--credential` is given. `award-quote --from` pays from that
+and the quote request it sent as JSON, and signs nothing unless `--credential` is given. The quote
+request on `stdout` is printed without the proof and presentation `--credential` adds, which
+`award-quote --from` does not need, so the file you save holds no credentials. `award-quote --from` pays from that
 output without asking: the cheapest quote, or the `quote_id` you name. Awarding the cheapest without
 naming it needs `--max-source-amount` on `request-quote`, so the price is bounded when no one is
 asked.
@@ -1367,8 +1377,9 @@ covers `submitPayment`, `createQuoteRequest` and `awardQuote` alike.
   deterministically from it, so retries line up on their own.
 - On the CLIs, `--request-id` is optional; when omitted an id is generated and
   printed, so you can re-run with `--request-id <id>` to re-attempt the same
-  payment or recover the same batch. A bare re-run, with no `--request-id`, is a
-  **separate** payment or batch.
+  payment or recover the same batch, keeping `--credential` and `--envelope-domain`
+  as in the first run (a retry with another proof, or none, is a different request).
+  A bare re-run, with no `--request-id`, is a **separate** payment or batch.
 - Re-sending an id returns what it created the first time — the original payment,
   or the original quote-request batch — and creates nothing new.
 - A genuinely new request needs a **new** `request_id`. Reusing one with different
