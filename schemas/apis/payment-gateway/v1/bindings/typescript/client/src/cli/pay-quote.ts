@@ -533,6 +533,12 @@ export async function offerQuotes(
         : `Collection is over for ${quoteRequestId}. List the quotes with:`,
     );
     terminal.write(`  quote-status ${shellArg(quoteRequestId)}${gatewayFlag(pay.gateway)}`);
+    // quote-status cannot know the credential file, so the award command is printed whole here.
+    if (pay.identityFlags) {
+      terminal.write(
+        `Then award one with: award-quote ${shellArg(quoteRequestId)}${awardFlags(pay)}`,
+      );
+    }
     return 0;
   }
   if (quotes.length === 0) {

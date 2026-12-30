@@ -98,7 +98,31 @@ describe('quote-status at a terminal', () => {
       '100150 units',
       '100420 units',
     ]);
-    expect(lines.at(-1)).toBe('Award one with: award-quote qr_test');
+    expect(lines.slice(-2)).toEqual([
+      'Award one with: award-quote qr_test',
+      // It cannot see the credential file, so it says when the award needs the options again.
+      'If the quote request was opened with --credential, add the same --credential and ' +
+        '--envelope-domain.',
+    ]);
+  });
+
+  it('asks for the credential options when the quotes show the quote request presented them', () => {
+    const presented = quote('cc', '100150', 60);
+    (presented.fulfillment_quote as Record<string, unknown>).payment_request_json = JSON.stringify({
+      request_id: 'quote-presented',
+      proof: { type: 'EcdsaSecp256k1RecoverySignature2020' },
+    });
+
+    const lines = formatQuoteStatus(
+      'qr_test',
+      { quote_request_id: 'qr_test', status: 'ready', quotes: [presented] },
+      NOW,
+    );
+
+    expect(lines.at(-1)).toBe(
+      'Award one with: award-quote qr_test --credential <file> --envelope-domain <did>, the ones ' +
+        'the quote request was opened with',
+    );
   });
 
   it('names the gateway it read from in the award command, when one was chosen', () => {

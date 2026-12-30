@@ -242,6 +242,31 @@ describe('request-quote --credential at a terminal', () => {
     );
   });
 
+  it.each([
+    ['still collecting', { status: 'collecting' }, 'Still collecting quotes'],
+    ['over without quotes listed', { status: 'ready' }, 'Collection is over'],
+  ])(
+    'prints the whole award command, both options included, when the batch is %s',
+    async (_l, reply, said) => {
+      await start(
+        {
+          'POST /v1/payments/quote-requests': () => ({
+            body: { quote_request_id: 'qr_test', idempotent_replay: false, ...reply },
+          }),
+        },
+        true,
+      );
+
+      await requestQuote({ ...withCredential, credential: 'my id.json' });
+
+      expect(lines.join('\n')).toContain(said);
+      expect(lines).toContain(
+        `Then award one with: award-quote qr_test --credential 'my id.json' --envelope-domain ` +
+          ENVELOPE_DOMAIN,
+      );
+    },
+  );
+
   it('names the gateway this run was pointed at in the commands it prints', async () => {
     await requestQuote({ ...withCredential, gateway: 'http://gateway.example:8080/a b' }, ['quit']);
 

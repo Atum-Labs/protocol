@@ -172,6 +172,23 @@ export function awardOf(
     : undefined;
 }
 
+/** Whether a quote's copy of the quote request carries the proof or presentation it was opened with. */
+function quotedRequestPresented(quotes: readonly { fulfillment_quote?: unknown }[]): boolean {
+  return quotes.some((quote) => {
+    const json = (quote.fulfillment_quote as { payment_request_json?: unknown } | null)
+      ?.payment_request_json;
+    if (typeof json !== 'string') return false;
+    try {
+      const body: unknown = JSON.parse(json);
+      return (
+        typeof body === 'object' && body !== null && ('proof' in body || 'presentation' in body)
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** What `quote-status` shows a person: a header, the quotes cheapest first, and how to award. */
 export function formatQuoteStatus(
   quoteRequestId: string,
@@ -192,10 +209,23 @@ export function formatQuoteStatus(
   if (!quotes.length) return lines;
   lines.push('', formatQuoteTable(quotes, now, tokens));
   if (!award) {
-    lines.push(
-      '',
-      `Award one with: award-quote ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}`,
-    );
+    const command = `award-quote ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}`;
+    // The award presents the originator's credentials again when the quote request did, which the
+    // quotes' copy of it shows when it kept the proof. This command never saw the credential file.
+    if (quotedRequestPresented(quotes)) {
+      lines.push(
+        '',
+        `Award one with: ${command} --credential <file> --envelope-domain <did>, the ones the ` +
+          'quote request was opened with',
+      );
+    } else {
+      lines.push(
+        '',
+        `Award one with: ${command}`,
+        'If the quote request was opened with --credential, add the same --credential and ' +
+          '--envelope-domain.',
+      );
+    }
   }
   return lines;
 }
