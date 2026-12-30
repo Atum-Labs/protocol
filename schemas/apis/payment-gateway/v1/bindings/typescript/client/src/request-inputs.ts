@@ -92,6 +92,38 @@ export function assertRequestId(
   }
 }
 
+// The largest amounts the gateway accepts, as the API description states them.
+const MAX_FULFILLMENT_AMOUNT = 10n ** 30n;
+const MAX_SOLANA_FULFILLMENT_AMOUNT = 2n ** 64n - 1n;
+const MAX_SOURCE_AMOUNT = 2n ** 256n - 1n;
+
+/**
+ * Refuses an amount above what the gateway accepts: a fulfillment amount over 10^30, or over 2^64 - 1
+ * for a Solana destination, and a cap over 2^256 - 1. Amounts that are no whole number are left to
+ * the checks that name them.
+ */
+function assertAmountBounds(params: RequestInputs): void {
+  if (isCanonicalPositiveInteger(params.fulfillmentAmount)) {
+    const solana = assetChainId(params.destinationAsset).startsWith('solana:');
+    const max = solana ? MAX_SOLANA_FULFILLMENT_AMOUNT : MAX_FULFILLMENT_AMOUNT;
+    if (BigInt(params.fulfillmentAmount) > max) {
+      throw new Error(
+        `payment-gateway-client: fulfillmentAmount ${params.fulfillmentAmount} is more than the ` +
+          `gateway accepts (${solana ? '2^64 - 1 for a Solana destination' : '10^30'})`,
+      );
+    }
+  }
+  if (
+    isCanonicalPositiveInteger(params.maxSourceAmount) &&
+    BigInt(params.maxSourceAmount) > MAX_SOURCE_AMOUNT
+  ) {
+    throw new Error(
+      `payment-gateway-client: maxSourceAmount ${params.maxSourceAmount} is more than the gateway ` +
+        'accepts (2^256 - 1)',
+    );
+  }
+}
+
 /** Refuses a fulfillment amount that is not a positive whole number of the token's smallest units. */
 export function assertFulfillmentAmount(fulfillmentAmount: unknown): void {
   if (!isCanonicalPositiveInteger(fulfillmentAmount)) {
@@ -128,6 +160,7 @@ export function checkQuoteRequestInputs(params: RequestInputs, defaultQuoteSecon
   resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
   resolveDeadlineWindows(params, defaultQuoteSeconds);
   assertFulfillmentAmount(params.fulfillmentAmount);
+  assertAmountBounds(params);
 }
 
 /**
@@ -151,4 +184,5 @@ export function checkPaymentRequestInputs(
   assetChainId(params.destinationAsset);
   assertRequestId(params.requestId, ' -- it is the idempotency key');
   assertFulfillmentAmount(params.fulfillmentAmount);
+  assertAmountBounds(params);
 }

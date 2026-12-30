@@ -414,6 +414,11 @@ describe('request-quote --credential at a terminal', () => {
     ['a cap of 0', { maxSourceAmount: '0' }, 'maxSourceAmount must be a positive base-10 integer'],
     ['an amount in tokens', { amount: '1.5' }, 'fulfillmentAmount must be a positive whole number'],
     ['an amount of 0', { amount: '0' }, 'fulfillmentAmount must be a positive whole number'],
+    [
+      'an amount over what the gateway accepts',
+      { amount: (10n ** 30n + 1n).toString() },
+      'is more than the gateway accepts',
+    ],
     ['an amount that is not a number', { amount: 'abc' }, 'fulfillmentAmount must be a positive'],
     [
       'a request id with a space',

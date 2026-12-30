@@ -53,6 +53,7 @@ import {
   readCliIdentity,
 } from './award-originator';
 import { exitAfterFlush } from './exit-after-flush';
+import { printable } from './terminal';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -401,7 +402,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         requestId = prepared.request_id;
         warnIfQuoteWindowClosed(prepared);
         console.error(
-          `submitting request_id ${requestId} (quote_deadline ${prepared.quote_deadline})`,
+          // The file's quote_deadline is unchecked text, so it is printed with control
+          // characters shown as '?'.
+          `submitting request_id ${requestId} (quote_deadline ${printable(String(prepared.quote_deadline))})`,
         );
         const submittedCode = await submitAndReport({
           client,
@@ -837,7 +840,7 @@ function quoteWindowOpen(request: PaymentRequest): boolean {
 function warnIfQuoteWindowClosed(request: PaymentRequest): void {
   if (quoteWindowOpen(request)) return;
   console.error(
-    `warning: this request's quote_deadline (${request.quote_deadline}) has passed by this machine's ` +
+    `warning: this request's quote_deadline (${printable(String(request.quote_deadline))}) has passed by this machine's ` +
       'clock, and the gateway refuses a closed quote window. Sending anyway, since the gateway goes ' +
       'by its own clock. If it rejects this, prepare a fresh request — and give the next one a ' +
       'longer --quote-deadline-seconds, which is an option of the form that builds a request, not ' +

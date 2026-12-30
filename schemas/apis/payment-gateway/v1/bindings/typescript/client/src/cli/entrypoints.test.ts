@@ -703,6 +703,23 @@ describe('argument handling, with no gateway reachable', () => {
     });
   });
 
+  it("--submit prints a file's quote_deadline with no terminal escape in it", async () => {
+    const file = join(SCRATCH, 'recovery-hostile-deadline.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        request_id: 'recovery-hostile-deadline',
+        quote_deadline: '2020-01-01\u001b[2J',
+        sender_auth: { signed_messages: [{ message: '0x1', signature: '0xab' }] },
+      }),
+    );
+
+    const result = await run(binPath('send-payment'), ['--submit', file, '--gateway', UNREACHABLE]);
+
+    expect(result.stderr).toContain('submitting request_id recovery-hostile-deadline');
+    expect(result.stderr).not.toContain('\u001b');
+  });
+
   it('asks for a fresh request from the gateway that prepared a closed --server-prepared file', async () => {
     const file = join(SCRATCH, 'recovery-server-prepared.json');
     writeFileSync(
