@@ -163,14 +163,15 @@ export async function assertCliIdentityPresentable(
         "gateway compares the proof's signer with source.account in that form",
     );
   }
-  // The verifier refuses a credential about anyone but the presentation's holder. Checked here so
-  // another subject's credential is neither signed nor sent; the refusal names its index only.
+  // The verifier refuses a credential about anyone but the presentation's holder, and one whose
+  // credentialSubject is not a single object with an id. Checked here so such a credential is
+  // neither signed nor sent; the refusal names its index only.
   const holder = didForAccount(chainId, account);
   identity.credentials.forEach((credential, index) => {
-    if (subjectIdsOf(credential).some((id) => !sameHolderDID(id, holder))) {
+    if (!sameHolderDID(subjectIdOf(credential), holder)) {
       throw new Error(
-        `--credential: credential ${index} is about another subject: a presentation by ${holder} ` +
-          'carries only credentials about that holder',
+        `--credential: credential ${index} is not about ${holder}: a presentation carries only ` +
+          'credentials whose credentialSubject is one object with that id',
       );
     }
   });
@@ -191,13 +192,12 @@ export async function assertCliIdentityPresentable(
 
 const TRON_BASE58 = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 
-/** The `credentialSubject.id` values a credential names, one per subject that has one. */
-function subjectIdsOf(credential: unknown): unknown[] {
+/** The `credentialSubject.id` of a credential whose subject is one object, else `undefined`. */
+function subjectIdOf(credential: unknown): unknown {
   const subject = (credential as { credentialSubject?: unknown }).credentialSubject;
-  const subjects = Array.isArray(subject) ? subject : [subject];
-  return subjects
-    .filter((s): s is { id: unknown } => typeof s === 'object' && s !== null && 'id' in s)
-    .map((s) => s.id);
+  return typeof subject === 'object' && subject !== null && !Array.isArray(subject)
+    ? (subject as { id?: unknown }).id
+    : undefined;
 }
 
 /**

@@ -410,7 +410,7 @@ describe('argument handling, with no gateway reachable', () => {
       [
         "another subject's credential",
         ['--credential', STRANGERS, '--envelope-domain', ENVELOPE_DOMAIN],
-        '--credential: credential 0 is about another subject',
+        '--credential: credential 0 is not about',
       ],
       // What the builder refuses without the network is refused before the key too, with the
       // credential or without it.

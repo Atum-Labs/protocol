@@ -153,17 +153,35 @@ describe('assertCliIdentityPresentable', () => {
       );
 
     await expect(present([credentialFor(stranger)])).rejects.toThrow(
-      '--credential: credential 0 is about another subject',
+      '--credential: credential 0 is not about',
     );
     await expect(present([credentialFor(holder), credentialFor(stranger)])).rejects.toThrow(
-      '--credential: credential 1 is about another subject',
+      '--credential: credential 1 is not about',
     );
     // On another chain the same address is another holder, as the verifier reads it.
     await expect(present([credentialFor(didForAccount('eip155:8453', account))])).rejects.toThrow(
-      'credential 0 is about another subject',
+      'credential 0 is not about',
     );
     // The refusal names the index, never what the credential says.
     await expect(present([credentialFor(stranger)])).rejects.not.toThrow(stranger);
+  });
+
+  it.each<[string, (c: Record<string, unknown>) => Record<string, unknown>]>([
+    ['no credentialSubject', ({ credentialSubject: _s, ...rest }) => rest],
+    ['a subject without an id', (c) => ({ ...c, credentialSubject: { role: 'psp' } })],
+    ['a subject named by @id only', (c) => ({ ...c, credentialSubject: { '@id': holder } })],
+    [
+      'an array of subjects, each the holder',
+      (c) => ({ ...c, credentialSubject: [{ id: holder }, { id: holder }] }),
+    ],
+  ])('refuses a credential with %s', async (_l, reshape) => {
+    await expect(
+      assertCliIdentityPresentable(
+        { credentials: [reshape(credentialFor(holder))], domain: ENVELOPE_DOMAIN },
+        'eip155:42161',
+        account,
+      ),
+    ).rejects.toThrow(`--credential: credential 0 is not about ${holder}`);
   });
 
   it('accepts an EVM holder in another letter case, and refuses a base58 one', async () => {
@@ -189,7 +207,7 @@ describe('assertCliIdentityPresentable', () => {
         chainId,
         solanaAccount,
       ),
-    ).rejects.toThrow('credential 0 is about another subject');
+    ).rejects.toThrow('credential 0 is not about');
   });
 });
 
@@ -314,8 +332,11 @@ describe('presentOnRequest', () => {
       'eip155:42161',
       new ethers.Wallet(ethers.id('a stranger')).address,
     );
-    const verdicts = async (subject: string) => {
-      const identity = { credentials: [credentialFor(subject)], domain: ENVELOPE_DOMAIN };
+    const verdicts = async (subject: unknown) => {
+      const identity = {
+        credentials: [{ ...credentialFor(holder), credentialSubject: subject }],
+        domain: ENVELOPE_DOMAIN,
+      };
       const cli = await assertCliIdentityPresentable(identity, 'eip155:42161', wallet.address).then(
         () => 'accepted',
         () => 'refused',
@@ -335,8 +356,11 @@ describe('presentOnRequest', () => {
       return { cli, verifier };
     };
 
-    expect(await verdicts(holder.toLowerCase())).toEqual({ cli: 'accepted', verifier: 'accepted' });
-    expect(await verdicts(stranger)).toEqual({ cli: 'refused', verifier: 'refused' });
+    const both = (verdict: string) => ({ cli: verdict, verifier: verdict });
+    expect(await verdicts({ id: holder.toLowerCase(), role: 'psp' })).toEqual(both('accepted'));
+    expect(await verdicts({ id: stranger, role: 'psp' })).toEqual(both('refused'));
+    expect(await verdicts({ role: 'psp' })).toEqual(both('refused'));
+    expect(await verdicts([{ id: holder, role: 'psp' }])).toEqual(both('refused'));
   });
 
   it('refuses a Stellar source before signing anything', async () => {

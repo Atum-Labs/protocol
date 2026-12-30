@@ -620,7 +620,7 @@ describe('award-quote --credential', () => {
     });
 
     expect(code).toBe(EXIT_ERROR);
-    expect(lines.join('\n')).toContain('--credential: credential 1 is about another subject');
+    expect(lines.join('\n')).toContain('--credential: credential 1 is not about');
     expect(gateway.requests).toHaveLength(sentBefore);
     expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
@@ -635,7 +635,7 @@ describe('award-quote --credential', () => {
     [
       "another subject's credential",
       () => credentialFor(didForAccount('eip155:42161', STRANGER)),
-      '--credential: credential 0 is about another subject',
+      '--credential: credential 0 is not about',
     ],
   ])(
     'an award by id refuses %s once the batch is read, before anything else is asked',

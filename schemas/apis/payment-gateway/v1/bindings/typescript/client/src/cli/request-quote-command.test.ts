@@ -412,7 +412,7 @@ describe('request-quote --credential at a terminal', () => {
             credentialFor(didForAccount('eip155:42161', RECEIVER)),
           ]),
       },
-      '--credential: credential 1 is about another subject',
+      '--credential: credential 1 is not about',
     ],
     [
       'a Tron sender spelled in hex',
