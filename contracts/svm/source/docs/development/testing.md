@@ -417,10 +417,10 @@ Runs `configureMint`, the function `scripts/configure-token.ts` sends its transa
 | 18.6 | v4 escrow: mint allowed without a delegate argument |
 | 18.7 | Pre-funded MintFeeConfig still takes the one transaction  |
 
-### 19. Escrow IDL Check (7 tests)
+### 19. Escrow IDL Check (10 tests)
 
-19.1, 19.2 and 19.6 run `scripts/configure-token.ts` against the local validator, with a chosen IDL
-served as the escrow's on-chain one.
+19.1, 19.2, 19.6, 19.8 and 19.10 run `scripts/configure-token.ts` against the local validator, with a
+chosen IDL served as the escrow's on-chain one. 19.10 also runs `scripts/read-state.ts`.
 
 | Test | Description                                                                 |
 | ---- | --------------------------------------------------------------------------- |
