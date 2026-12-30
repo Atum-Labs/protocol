@@ -27,6 +27,7 @@ import { gatewayLine } from './gateway-line';
 import {
   assertCliCanSignIdentity,
   assertCliIdentityPresentable,
+  assertCliProviderSignsIdentity,
   readCliIdentity,
 } from './award-originator';
 import { credentialFlags, shellArg } from './shell-arg';
@@ -203,6 +204,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
   } = params;
   const now = params.now ?? Date.now;
   const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
+  // Known before the source is: refused before the gateway is asked for the batch.
+  if (identity) assertCliProviderSignsIdentity(params.provider ?? 'raw');
 
   let quoteRequestId: string;
   let quoteRequest: CreateQuoteRequest | undefined;

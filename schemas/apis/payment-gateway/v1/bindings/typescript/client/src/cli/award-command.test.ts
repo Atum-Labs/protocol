@@ -596,6 +596,24 @@ describe('award-quote --credential', () => {
     expect(awards()).toHaveLength(0);
   });
 
+  it('refuses --provider turnkey for an award by id before asking the gateway for the batch', async () => {
+    await start();
+    const sentBefore = gateway.requests.length;
+
+    const code = await award(['qr_test'], {
+      interactive: true,
+      provider: 'turnkey',
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('needs --provider raw');
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(sentBefore);
+  });
+
   it('refuses --provider turnkey before the Turnkey config or a key is read', async () => {
     const loadTurnkeyConfig = jest.spyOn(turnkeyEnv, 'loadTurnkeyConfigFromEnv');
     await start();

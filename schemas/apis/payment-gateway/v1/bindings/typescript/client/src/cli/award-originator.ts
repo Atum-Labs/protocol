@@ -84,9 +84,11 @@ const SDK_ROUTE = {
   request: 'sign with the SDK: signDeclaration and buildEnvelopeForAccount',
 } as const;
 
-/** Refuses an identity this CLI cannot sign, before a key is read. */
-export function assertCliCanSignIdentity(
-  namespace: string,
+/**
+ * Refuses a signer the CLI cannot present with, which is known before the source chain is: the
+ * presentation is signed with PRIVATE_KEY.
+ */
+export function assertCliProviderSignsIdentity(
   provider: string,
   use: keyof typeof SDK_ROUTE = 'award',
 ): void {
@@ -96,6 +98,15 @@ export function assertCliCanSignIdentity(
         `another signer, ${SDK_ROUTE[use]}`,
     );
   }
+}
+
+/** Refuses an identity this CLI cannot sign, before a key is read. */
+export function assertCliCanSignIdentity(
+  namespace: string,
+  provider: string,
+  use: keyof typeof SDK_ROUTE = 'award',
+): void {
+  assertCliProviderSignsIdentity(provider, use);
   if (!['eip155', 'tron', 'solana'].includes(namespace)) {
     throw new Error(
       `--credential is not available for a ${namespace} source in this CLI. To present it, ` +
