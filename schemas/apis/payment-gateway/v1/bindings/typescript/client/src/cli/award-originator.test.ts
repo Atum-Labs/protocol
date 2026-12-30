@@ -139,6 +139,58 @@ describe('assertCliIdentityPresentable', () => {
       ),
     ).rejects.toThrow('--credential: the credentials cannot be presented');
   });
+
+  it('refuses a credential about another subject, alone or among its own, naming only its index', async () => {
+    const stranger = didForAccount(
+      'eip155:42161',
+      new ethers.Wallet(ethers.id('a stranger')).address,
+    );
+    const present = (credentials: unknown[]) =>
+      assertCliIdentityPresentable(
+        { credentials, domain: ENVELOPE_DOMAIN },
+        'eip155:42161',
+        account,
+      );
+
+    await expect(present([credentialFor(stranger)])).rejects.toThrow(
+      '--credential: credential 0 is about another subject',
+    );
+    await expect(present([credentialFor(holder), credentialFor(stranger)])).rejects.toThrow(
+      '--credential: credential 1 is about another subject',
+    );
+    // On another chain the same address is another holder, as the verifier reads it.
+    await expect(present([credentialFor(didForAccount('eip155:8453', account))])).rejects.toThrow(
+      'credential 0 is about another subject',
+    );
+    // The refusal names the index, never what the credential says.
+    await expect(present([credentialFor(stranger)])).rejects.not.toThrow(stranger);
+  });
+
+  it('accepts an EVM holder in another letter case, and refuses a base58 one', async () => {
+    await expect(
+      assertCliIdentityPresentable(
+        { credentials: [credentialFor(holder.toLowerCase())], domain: ENVELOPE_DOMAIN },
+        'eip155:42161',
+        account,
+      ),
+    ).resolves.toBeUndefined();
+
+    const solanaAccount = bs58.encode(solana.publicKey);
+    const chainId = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+    // The same account with one letter of its base58 address in the other case: another key.
+    const swapped = didForAccount(
+      chainId,
+      solanaAccount.replace(/[a-z]/, (c) => c.toUpperCase()),
+    );
+    expect(swapped).not.toBe(didForAccount(chainId, solanaAccount));
+    await expect(
+      assertCliIdentityPresentable(
+        { credentials: [credentialFor(swapped, true)], domain: ENVELOPE_DOMAIN },
+        chainId,
+        solanaAccount,
+      ),
+    ).rejects.toThrow('credential 0 is about another subject');
+  });
 });
 
 // send-payment and request-quote: the request is signed as a document by its source account, and
@@ -253,6 +305,38 @@ describe('presentOnRequest', () => {
       }),
     ).resolves.toBeDefined();
     expect(again.presentation.proof).not.toEqual(first.presentation.proof);
+  });
+
+  it('judges whose credentials a presentation may carry as the verifier does', async () => {
+    const holder = didForAccount('eip155:42161', wallet.address);
+    const asset = 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+    const stranger = didForAccount(
+      'eip155:42161',
+      new ethers.Wallet(ethers.id('a stranger')).address,
+    );
+    const verdicts = async (subject: string) => {
+      const identity = { credentials: [credentialFor(subject)], domain: ENVELOPE_DOMAIN };
+      const cli = await assertCliIdentityPresentable(identity, 'eip155:42161', wallet.address).then(
+        () => 'accepted',
+        () => 'refused',
+      );
+      const presented = await presentOnRequest(
+        requestFrom(wallet.address, asset, 'quote'),
+        wallet.privateKey,
+        identity,
+      );
+      const verifier = await verifyRequestPresentation(presented.presentation, {
+        holder,
+        challenge: await computeRequestHash(presented),
+      }).then(
+        () => 'accepted',
+        () => 'refused',
+      );
+      return { cli, verifier };
+    };
+
+    expect(await verdicts(holder.toLowerCase())).toEqual({ cli: 'accepted', verifier: 'accepted' });
+    expect(await verdicts(stranger)).toEqual({ cli: 'refused', verifier: 'refused' });
   });
 
   it('refuses a Stellar source before signing anything', async () => {

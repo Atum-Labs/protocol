@@ -343,6 +343,7 @@ describe('argument handling, with no gateway reachable', () => {
     const CREDENTIAL = join(SCRATCH, 'refused-credential.json');
     const SEVENTEEN = join(SCRATCH, 'seventeen-credentials.json');
     const UNBUNDLED = join(SCRATCH, 'unbundled-context-credential.json');
+    const STRANGERS = join(SCRATCH, 'another-subjects-credential.json');
     const build = [
       '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
       '100000',
@@ -362,6 +363,14 @@ describe('argument handling, with no gateway reachable', () => {
         JSON.stringify(Array.from({ length: 17 }, () => credentialFor(SENDER_DID))),
       );
       writeFileSync(UNBUNDLED, JSON.stringify(credentialUnderUnbundledContext(SENDER_DID)));
+      writeFileSync(
+        STRANGERS,
+        JSON.stringify(
+          credentialFor(
+            didForAccount('eip155:42161', '0x90F79bf6EB2c4f870365E785982E1f101E93b906'),
+          ),
+        ),
+      );
     });
 
     it.each([
@@ -394,6 +403,11 @@ describe('argument handling, with no gateway reachable', () => {
         'a credential it cannot present',
         ['--credential', UNBUNDLED, '--envelope-domain', ENVELOPE_DOMAIN],
         '--credential: the credentials cannot be presented',
+      ],
+      [
+        "another subject's credential",
+        ['--credential', STRANGERS, '--envelope-domain', ENVELOPE_DOMAIN],
+        '--credential: credential 0 is about another subject',
       ],
     ])('send-payment refuses %s', async (_label, flags, message) => {
       const result = await run(binPath('send-payment'), [...build, ...flags]);

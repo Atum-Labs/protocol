@@ -596,6 +596,30 @@ describe('award-quote --credential', () => {
     expect(awards()).toHaveLength(0);
   });
 
+  it("refuses another subject's credential before the gateway is asked or a key is read", async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+    const sentBefore = gateway.requests.length;
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify([
+        credentialFor(HOLDER),
+        credentialFor(didForAccount('eip155:42161', STRANGER)),
+      ]),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential: credential 1 is about another subject');
+    expect(gateway.requests).toHaveLength(sentBefore);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
   it('refuses --provider turnkey for an award by id before asking the gateway for the batch', async () => {
     await start();
     const sentBefore = gateway.requests.length;

@@ -281,6 +281,17 @@ describe('request-quote --credential at a terminal', () => {
       '--credential is not available for a stellar source in this CLI',
     ],
     [
+      'a credential about another subject, second in the file',
+      {
+        readFile: () =>
+          JSON.stringify([
+            credentialFor(HOLDER),
+            credentialFor(didForAccount('eip155:42161', RECEIVER)),
+          ]),
+      },
+      '--credential: credential 1 is about another subject',
+    ],
+    [
       'a Tron sender spelled in hex',
       {
         sender: '41' + depositor.address.slice(2).toLowerCase(),
