@@ -1,5 +1,11 @@
 import type { AwardedQuote, CreateQuoteRequest } from '../generated/types.gen';
-import { describePayment, formatQuoteStatus, formatQuoteTable, sortQuotes } from './quote-table';
+import {
+  describePayment,
+  formatQuoteStatus,
+  formatQuoteTable,
+  quotesCarryCredentialsWarning,
+  sortQuotes,
+} from './quote-table';
 import { tokenKey } from './token-amount';
 
 const NOW = Date.parse('2026-11-09T12:00:00Z');
@@ -98,7 +104,59 @@ describe('quote-status at a terminal', () => {
       '100150 units',
       '100420 units',
     ]);
-    expect(lines.at(-1)).toBe('Award one with: award-quote qr_test');
+    expect(lines.slice(-2)).toEqual([
+      'Award one with: award-quote qr_test',
+      // It cannot see the credential file, so it says when the award needs the options again.
+      'If the quote request was opened with --credential, add the same --credential and ' +
+        '--envelope-domain.',
+    ]);
+  });
+
+  it('asks for the credential options when the quotes show the quote request presented them', () => {
+    const presented = quote('cc', '100150', 60);
+    (presented.fulfillment_quote as Record<string, unknown>).payment_request_json = JSON.stringify({
+      request_id: 'quote-presented',
+      proof: { type: 'EcdsaSecp256k1RecoverySignature2020' },
+    });
+
+    const lines = formatQuoteStatus(
+      'qr_test',
+      { quote_request_id: 'qr_test', status: 'ready', quotes: [presented] },
+      NOW,
+    );
+
+    expect(lines.at(-1)).toBe(
+      'Award one with: award-quote qr_test --credential <file> --envelope-domain <did>, the ones ' +
+        'the quote request was opened with',
+    );
+  });
+
+  it('names the gateway it read from in the award command, when one was chosen', () => {
+    const lines = formatQuoteStatus(
+      'qr_test',
+      { quote_request_id: 'qr_test', status: 'ready', quotes: [quote('cc', '100150', 60)] },
+      NOW,
+      undefined,
+      'http://127.0.0.1:8080',
+    );
+
+    expect(lines.join('\n')).toContain(
+      'Award one with: award-quote qr_test --gateway http://127.0.0.1:8080',
+    );
+  });
+
+  it("warns when a quote's copy of the quote request holds a presentation, and only then", () => {
+    const withCopy = (copy: Record<string, unknown>) => {
+      const q = quote('cc', '100150', 60);
+      (q.fulfillment_quote as Record<string, unknown>).payment_request_json = JSON.stringify(copy);
+      return q;
+    };
+
+    expect(quotesCarryCredentialsWarning([withCopy({ presentation: {} })])).toContain(
+      'holds the presentation of your credentials',
+    );
+    expect(quotesCarryCredentialsWarning([withCopy({ proof: {} })])).toBeUndefined();
+    expect(quotesCarryCredentialsWarning([quote('dd', '100150', 60)])).toBeUndefined();
   });
 
   it('names the payment of an awarded quote request and offers no award', () => {
@@ -149,7 +207,9 @@ describe('quote-status at a terminal', () => {
 
 describe('the payment a person confirms', () => {
   const receiver = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+  const escrow = '0x00000000000000000000000000000000E5c20001';
   const request = {
+    escrow_contract_address: escrow,
     source: {
       asset_identifier: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
       account: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
@@ -164,10 +224,10 @@ describe('the payment a person confirms', () => {
     fulfillment_deadline: '2026-11-09T12:10:00Z',
   } as CreateQuoteRequest;
 
-  it('names both amounts in units, both chains as CAIP-2, the receiver in full, and when it refunds', () => {
+  it('names both amounts in units, both chains as CAIP-2, the escrow and the receiver in full, and when it refunds', () => {
     expect(describePayment(request, quote('e2', '100150', 60), NOW)).toBe(
-      `Pay 100150 units of 0xaf88…5831 on eip155:42161 → 100000 units of 0x8335…2913 on ` +
-        `eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
+      `Pay 100150 units of 0xaf88…5831 on eip155:42161 into escrow ${escrow} → ` +
+        `100000 units of 0x8335…2913 on eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
     );
   });
 
@@ -192,19 +252,30 @@ describe('the payment a person confirms', () => {
     ]);
 
     expect(describePayment(request, quote('e2', '100150', 60), NOW, tokens)).toBe(
-      'Pay 0.10015 USDC (100150 units) on eip155:42161 → 0.1 USDC (100000 units) on ' +
-        `eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
+      `Pay 0.10015 USDC (100150 units) on eip155:42161 into escrow ${escrow} → ` +
+        `0.1 USDC (100000 units) on eip155:8453 to ${receiver}, refundable if not delivered by 2026-11-09T12:10:00Z (in 10m 0s)`,
     );
   });
 
-  it('shows control characters in the receiver as ?', () => {
-    const odd = {
-      ...request,
-      destination: [{ ...request.destination[0], account: `${receiver}\r\u001b[2K0x1234` }],
-    };
+  it.each([
+    ['escrow', (odd: string) => ({ ...request, escrow_contract_address: odd }), escrow, ' → '],
+    [
+      'receiver',
+      (odd: string) => ({
+        ...request,
+        destination: [{ ...request.destination[0], account: odd }],
+      }),
+      receiver,
+      ', refundable',
+    ],
+  ])(
+    'shows control characters in the %s as ?, line breaks and tabs included',
+    (_name, withAccount, account, after) => {
+      const odd = withAccount(`${account}\r\n\t\u001b[2K0x1234`) as CreateQuoteRequest;
 
-    expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
-      `to ${receiver}??[2K0x1234, refundable`,
-    );
-  });
+      expect(describePayment(odd, quote('e2', '100150', 60), NOW)).toContain(
+        ` ${account}????[2K0x1234${after}`,
+      );
+    },
+  );
 });

@@ -133,9 +133,10 @@ const AWARD_HASH = /^0x[0-9a-f]{64}$/;
  * signer: a stand-in that throws once it is handed the bytes to sign. The real signer is never
  * called, so no wallet or KMS prompt is spent on it.
  */
-async function dryRun(
+export async function dryRun(
   sign: (signer: HolderSigner, challenge: string) => Promise<unknown>,
   ed25519: boolean,
+  failure = "payment-gateway-client: the originator's credentials cannot be presented",
 ): Promise<void> {
   const reached = new Error('reached the signer');
   const stop = (): never => {
@@ -148,9 +149,6 @@ async function dryRun(
     await sign(standIn, '0x' + '00'.repeat(32));
   } catch (e) {
     if (e === reached) return;
-    throw new Error(
-      `payment-gateway-client: the originator's credentials cannot be presented: ${(e as Error).message}`,
-      { cause: e },
-    );
+    throw new Error(`${failure}: ${(e as Error).message}`, { cause: e });
   }
 }

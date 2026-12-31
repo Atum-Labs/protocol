@@ -33,11 +33,17 @@ import {
   shortAccount,
   sortQuotes,
 } from './quote-table';
-import { printCliError, type Terminal } from './terminal';
-import { gatewayLine } from './gateway-line';
+import { AnswerCancelled, printCliError, type Terminal } from './terminal';
+import { confirmGatewayLine, gatewayLine } from './gateway-line';
 import { createQuoteSelector } from './quote-selector';
-import { assertCliCanSignIdentity, cliAwardOriginator, type CliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  cliAwardOriginator,
+  type CliIdentity,
+} from './award-originator';
 import type { TokenInfos } from './token-amount';
+import { gatewayFlag, shellArg } from './shell-arg';
 
 /** How the depositor signs and how long to follow the payment: the same options as send-payment. */
 export interface PayOptions {
@@ -55,6 +61,26 @@ export interface PayOptions {
   now?: () => number;
   /** The originator's credentials the award presents, signed with the raw key. */
   identity?: CliIdentity;
+  /**
+   * The `--credential` and `--envelope-domain` options as a command line reads them back
+   * (`credentialFlags`), for the hints that print a command to award with later or again.
+   */
+  identityFlags?: string;
+  /**
+   * Set when this run already signed and sent the quote request with the originator's credentials
+   * (`request-quote --credential`), so a cancelled award doesn't say nothing was signed.
+   */
+  quoteRequestSigned?: boolean;
+  /**
+   * The gateway, when `--gateway` or `GATEWAY_URL` chose one (`chosenGateway`), so a printed
+   * command reaches it from any shell.
+   */
+  gateway?: string;
+}
+
+/** What a printed `award-quote` command needs besides its ids: the credential options and gateway. */
+function awardFlags(options: PayOptions): string {
+  return `${options.identityFlags ?? ''}${gatewayFlag(options.gateway)}`;
 }
 
 export interface PayQuoteParams extends PayOptions {
@@ -72,6 +98,16 @@ export interface PayQuoteParams extends PayOptions {
   retryCommand?: string;
   /** The listed tokens, so amounts read as tokens. */
   tokens?: TokenInfos;
+}
+
+/**
+ * What a cancelled award says. After request-quote --credential the quote request, with the
+ * originator's credentials, was already signed and sent, so "nothing signed" would be wrong.
+ */
+export function nothingSigned(quoteRequestSigned: boolean | undefined): string {
+  return quoteRequestSigned
+    ? 'No award signed (the quote request was already signed and sent with your credentials).'
+    : 'Nothing signed.';
 }
 
 /** The award default key: one quote, one award, so re-running the same award replays it. */
@@ -206,7 +242,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     const { chainId, namespace } = parseAssetIdentifier(quoteRequest.source.asset_identifier);
     const depositor = quoteRequest.source.account;
     assertSelfSelected(quoteRequest);
-    if (params.identity) assertCliCanSignIdentity(namespace, provider);
+    if (params.identity) {
+      assertCliCanSignIdentity(namespace, provider);
+      // Credentials the presentation cannot carry are refused before the key is read.
+      await assertCliIdentityPresentable(params.identity, chainId, depositor);
+    }
     // Every check that needs no key runs before the person is asked for one.
     const assertAwardable = async () => {
       const problem = await quoteProblem(quoteRequestId, quoteRequest, quote, now());
@@ -214,17 +254,18 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
       const expired = !isAwarded(quote) && awardDeadlineOf(quote) <= now();
       throw new Error(
         `quote ${quote.quote_id} cannot be awarded: ${problem}` +
-          (expired ? `. ${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
+          (expired ? `. ${expiredAdvice(quoteRequestId, quoteRequest, params.gateway)}` : ''),
       );
     };
     await assertAwardable();
 
     if (params.confirm) {
+      terminal.write(confirmGatewayLine(client));
       const answer = await terminal.ask(
         `${describePayment(quoteRequest, quote, now(), params.tokens)}? [y/N] `,
       );
       if (!['y', 'yes'].includes(answer.toLowerCase())) {
-        terminal.write('Nothing signed.');
+        terminal.write(nothingSigned(params.quoteRequestSigned));
         return undefined;
       }
     }
@@ -304,14 +345,23 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
     });
   } catch (error) {
     printCliError(error, terminal, gatewayLine(client));
+    // A question cancelled at the confirmation comes before any key or signature.
+    if (error instanceof AnswerCancelled) {
+      terminal.write(nothingSigned(params.quoteRequestSigned));
+      return EXIT_ERROR;
+    }
     const code = getErrorResponse(error)?.code;
     if (code === 'QUOTE_REQUEST_ALREADY_AWARDED') {
       // Retrying cannot help: the quote request is spent.
       terminal.write(await alreadyAwardedAdvice(client, quoteRequestId));
     } else if (sent && code !== 'QUOTES_EXPIRED') {
       const flag =
-        requestId === defaultAwardRequestId(quote.quote_id) ? '' : ` --request-id ${requestId}`;
-      const command = params.retryCommand ?? `award-quote ${quoteRequestId} ${quote.quote_id}`;
+        requestId === defaultAwardRequestId(quote.quote_id)
+          ? ''
+          : ` --request-id ${shellArg(requestId)}`;
+      const command =
+        params.retryCommand ??
+        `award-quote ${shellArg(quoteRequestId)} ${shellArg(quote.quote_id)}${awardFlags(params)}`;
       terminal.write(`Retry this same award with: ${command}${flag}`);
     }
     return EXIT_ERROR;
@@ -322,10 +372,11 @@ export async function payQuote(params: PayQuoteParams): Promise<number | undefin
 export function expiredAdvice(
   quoteRequestId: string,
   quoteRequest: CreateQuoteRequest | undefined,
+  gateway?: string,
 ): string {
   if (!depositsAsOriginator(quoteRequest?.executor)) return 'Open a new quote request.';
   return (
-    `If you funded the deposit, do not fund again. Run \`quote-status ${quoteRequestId}\`: if no ` +
+    `If you funded the deposit, do not fund again. Run \`quote-status ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}\`: if no ` +
     'quote was awarded, award another open quote with the source_amount you funded, if the quote ' +
     "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
     'refundUnreserved. A new quote request needs a new deposit_nonce.'
@@ -368,18 +419,22 @@ export function quoteHeader(
 /**
  * Shows `quotes` and lets the person pick one: with the arrow keys where the terminal reads keys
  * one at a time, else by number. No `quote` means the person quit, or every quote expired first.
+ *
+ * @param outcome - what the run has signed when every quote expires: "Nothing signed." unless the
+ *   caller already signed the quote request
  */
 export async function pickQuote<T extends Quote | AwardedQuote>(
   terminal: Terminal,
   quotes: readonly T[],
   now: () => number,
   tokens?: TokenInfos,
+  outcome = nothingSigned(false),
 ): Promise<{ quote?: T; expired: boolean }> {
   if (terminal.choose) {
     const selector = createQuoteSelector(quotes, now(), tokens);
     await terminal.choose(selector);
     const expired = selector.state === 'all-expired';
-    if (expired) terminal.write('All quotes expired. Nothing signed.');
+    if (expired) terminal.write(`All quotes expired. ${outcome}`);
     return { quote: selector.chosen, expired };
   }
   terminal.write(formatQuoteTable(quotes, now(), tokens));
@@ -404,6 +459,8 @@ export async function pickQuote<T extends Quote | AwardedQuote>(
 export function batchQuoteRequest(
   sent: CreateQuoteRequest,
   response: CreateQuoteRequestResponse,
+  /** The options the recovery command needs besides its id (`credentialFlags`, `gatewayFlag`). */
+  recoveryFlags = '',
 ): CreateQuoteRequest {
   if (response.idempotent_replay !== true) return sent;
   const qr = response.quote_request_id;
@@ -422,7 +479,7 @@ export function batchQuoteRequest(
   if (problem !== undefined) {
     throw new Error(
       `request_id ${sent.request_id} already opened quote request ${qr}, and ${problem}. ` +
-        `Award its quotes at a terminal with: award-quote ${qr}`,
+        `Award its quotes at a terminal with: award-quote ${shellArg(qr)}${recoveryFlags}`,
     );
   }
   return { ...sent, quote_deadline: quoteDeadline!, fulfillment_deadline: fulfillmentDeadline! };
@@ -456,10 +513,10 @@ export async function offerQuotes(
       terminal.write(
         `Quote request ${quoteRequestId} is already awarded, to payment ${award.paymentId}. See it with:`,
       );
-      terminal.write(`  payment-status ${award.paymentId}`);
+      terminal.write(`  payment-status ${shellArg(award.paymentId)}${gatewayFlag(pay.gateway)}`);
     } else {
       terminal.write(`Quote request ${quoteRequestId} is already awarded. See it with:`);
-      terminal.write(`  quote-status ${quoteRequestId}`);
+      terminal.write(`  quote-status ${shellArg(quoteRequestId)}${gatewayFlag(pay.gateway)}`);
     }
     return 0;
   }
@@ -475,7 +532,13 @@ export async function offerQuotes(
         ? `Still collecting quotes (${quoteRequestId}). List them with:`
         : `Collection is over for ${quoteRequestId}. List the quotes with:`,
     );
-    terminal.write(`  quote-status ${quoteRequestId}`);
+    terminal.write(`  quote-status ${shellArg(quoteRequestId)}${gatewayFlag(pay.gateway)}`);
+    // quote-status cannot know the credential file, so the award command is printed whole here.
+    if (pay.identityFlags) {
+      terminal.write(
+        `Then award one with: award-quote ${shellArg(quoteRequestId)}${awardFlags(pay)}`,
+      );
+    }
     return 0;
   }
   if (quotes.length === 0) {
@@ -515,12 +578,27 @@ export async function offerQuotes(
   }
   terminal.write(quoteHeader(listed.length, quoteRequestId, quoteRequest, params.tokens));
   terminal.write('');
-  const { quote: chosen, expired } = await pickQuote(terminal, listed, now, params.tokens);
+  let picked: { quote?: AwardedQuote | Quote; expired: boolean };
+  try {
+    picked = await pickQuote(
+      terminal,
+      listed,
+      now,
+      params.tokens,
+      nothingSigned(pay.quoteRequestSigned),
+    );
+  } catch (error) {
+    if (!(error instanceof AnswerCancelled)) throw error;
+    printCliError(error, terminal);
+    terminal.write(nothingSigned(pay.quoteRequestSigned));
+    return EXIT_ERROR;
+  }
+  const { quote: chosen, expired } = picked;
   if (!chosen) {
     terminal.write(
       expired
         ? 'Request new quotes to pay.'
-        : `Nothing signed. Award later with: award-quote ${quoteRequestId}`,
+        : `${nothingSigned(pay.quoteRequestSigned)} Award later with: award-quote ${shellArg(quoteRequestId)}${awardFlags(pay)}`,
     );
     return 0;
   }

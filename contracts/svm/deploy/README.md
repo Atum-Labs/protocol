@@ -340,10 +340,12 @@ per wallet and mint, in step 11, and only for a wallet that moves to v5. Extendi
    confirm each serves v5 (the settler's `Solana plugin initialized` boot log lists every
    configured escrow id in `escrowProgramIds`, veri-fill's chain check passes) before the next
    step. Until then every v5 payment is declined.
-10. **`CONTRACT_VERSIONS`.** List `v5` after `v4` for the cluster's chain in each environment
-    (`solana:<genesis>=v4,v5`). The list only says which versions a payment may name, so v4 stays
-    the default and clients opt in to v5 by naming its escrow. Making v5 the default is a later,
-    separate change.
+10. **`CONTRACT_VERSIONS`.** Precondition: the environment must already list `solana` in
+    `V2_CHAINS` (`PAYMENT_GW_DEPOSIT_REQUEST_HASH_V2_CHAINS`), the namespaces whose clients sign
+    deposit request hash v2. The gateway refuses to start with v5 listed and `solana` missing. Then list `v5` after `v4` for the
+    cluster's chain in each environment (`solana:<genesis>=v4,v5`). The list only says which versions
+    a payment may name, so v4 stays the default and clients opt in to v5 by naming its escrow. Making
+    v5 the default is a later, separate change.
 11. **Delegates, a cutover per wallet and mint.** A token account holds one SPL delegate, and
     `create_delegate` points it at the calling program's `escrow_delegate` PDA. So creating a
     wallet's v5 `EscrowDelegate` for a mint moves that wallet and mint off v4: every later v4

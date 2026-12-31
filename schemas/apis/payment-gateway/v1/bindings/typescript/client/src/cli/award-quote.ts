@@ -9,6 +9,8 @@ import { runAwardQuote } from './award-command';
 import { processTerminal } from './terminal';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
+import { chosenGateway, gatewayLeftOutNote } from './shell-arg';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -27,7 +29,8 @@ program
       '                                 Scripts use this; with no quote_id, the cheapest quote',
       '                                 (needs request-quote --max-source-amount).',
       '  <quote_request_id> [quote_id]  at a terminal only: with no quote_id, pick one with the',
-      '                                 arrow keys. Shows what you pay and asks first.',
+      '                                 arrow keys. Shows the gateway, what you pay and the',
+      '                                 escrow, and asks first.',
     ].join('\n'),
   )
   .version(PACKAGE_VERSION)
@@ -101,7 +104,8 @@ Script:
   PRIVATE_KEY=0x... award-quote --from quotes.json --wait
 
 At a terminal:
-  award-quote <quote_request_id>   pick a quote with ↑/↓ and Enter, then confirm what you pay
+  award-quote <quote_request_id>   pick a quote with ↑/↓ and Enter, then confirm the gateway,
+                                   what you pay and the escrow
 
 With --from the deposit commits the quote request you sent, so a quote of a quote request
 someone else opened cannot be awarded with it. Every quote's settler signature, and its signer
@@ -126,10 +130,14 @@ makes it if not.`,
   )
   .action(async (ids: string[], options) => {
     const terminal = processTerminal();
-    process.exit(
+    const client = new PaymentGatewayClient({ BASE: options.gateway });
+    const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+    if (gatewayNote) console.error(gatewayNote);
+    return exitAfterFlush(
       await runAwardQuote({
-        client: new PaymentGatewayClient({ BASE: options.gateway }),
+        client,
         terminal,
+        gateway: chosenGateway(options.gateway, client.request.config.BASE),
         args: ids,
         from: options.from,
         requestId: options.requestId,

@@ -12,9 +12,10 @@ import {
   payQuote,
   quoteProblem,
   settlerProblem,
+  type PayOptions,
 } from './pay-quote';
 import type { SelectorKey } from './quote-selector';
-import type { Terminal } from './terminal';
+import { AnswerCancelled, type Terminal } from './terminal';
 import { tokenKey, type TokenInfos } from './token-amount';
 import { scriptedChoose } from '../test-support/terminal';
 
@@ -101,9 +102,11 @@ describe('paying a quote at a terminal', () => {
     answers: (string | Error)[],
     response = collected(),
     picker: { keys?: SelectorKey[]; screens?: string[][]; tokens?: TokenInfos } = {},
+    pay: PayOptions = {},
   ) {
     const { terminal, events } = scriptedTerminal(answers, picker.keys, picker.screens);
     const run = offerQuotes({
+      ...pay,
       client,
       terminal,
       quoteRequest: body,
@@ -121,7 +124,9 @@ describe('paying a quote at a terminal', () => {
     gateway.received('POST', '/v1/payments/awards') as Array<{
       body: {
         quote_id: string;
-        sender_auth: { signed_messages: { message: string; signature: string }[] };
+        sender_auth: {
+          signed_messages: { message: string; message_prehash: string; signature: string }[];
+        };
       };
       violation?: string;
     }>;
@@ -204,7 +209,9 @@ describe('paying a quote at a terminal', () => {
         `2 quotes (qr_test) for 0.098 USDC (98000 units) on eip155:8453 to ${RECEIVER}`,
       );
       expect(screens[0][1]).toContain('0.099 USDC (99000 units)');
-      expect(asked(events)[0]).toMatch(/^Pay 0\.099 USDC \(99000 units\) on eip155:42161 → /);
+      expect(asked(events)[0]).toMatch(
+        /^Pay 0\.099 USDC \(99000 units\) on eip155:42161 into escrow 0x[0-9a-fA-F]{40} → /,
+      );
     });
 
     it('q signs nothing and says how to award later', async () => {
@@ -258,17 +265,61 @@ describe('paying a quote at a terminal', () => {
   it('a question cancelled by a closed stdin or Ctrl-C signs nothing', async () => {
     await start();
     const body = await quoteRequest();
-    const cancelled = () => new Error('cancelled before an answer: nothing signed');
+    const cancelled = () => new AnswerCancelled();
 
     const atPick = offer(body, [cancelled()]);
-    await expect(atPick.run).rejects.toThrow('nothing signed');
+    await expect(atPick.run).resolves.toBe(EXIT_ERROR);
+    expect(written(atPick.events)).toContain('cancelled before an answer');
+    expect(written(atPick.events)).toContain('Nothing signed.');
 
     const atConfirm = offer(body, ['', cancelled()]);
     await expect(atConfirm.run).resolves.toBe(EXIT_ERROR);
+    expect(written(atConfirm.events)).toContain('Nothing signed.');
     expect(written(atConfirm.events)).not.toContain('Retry');
 
     expect(awards()).toHaveLength(0);
     expect([...atPick.events, ...atConfirm.events]).not.toContainEqual({ key: true });
+  });
+
+  describe('after request-quote --credential signed and sent the quote request', () => {
+    const SIGNED =
+      'No award signed (the quote request was already signed and sent with your credentials).';
+
+    it('every quote expiring in the picker does not say nothing was signed', async () => {
+      await start();
+      const body = await quoteRequest();
+      const soon = await signedQuoteFor(body, { sourceAmount: '99000', awardWithinSeconds: 1 });
+      const { terminal, events } = scriptedTerminal([]);
+      terminal.choose = async (selector) => selector.tick(Date.now() + 2_000);
+
+      const code = await offerQuotes({
+        client,
+        terminal,
+        quoteRequest: body,
+        response: collected([soon]),
+        quoteRequestSigned: true,
+      });
+
+      expect(code).toBe(0);
+      expect(written(events)).toContain(`All quotes expired. ${SIGNED}`);
+      expect(written(events)).not.toMatch(/nothing signed/i);
+    });
+
+    it.each([
+      ['at the numbered picker', [new AnswerCancelled()]],
+      ['at the confirmation', ['', new AnswerCancelled()]],
+    ])('a question cancelled %s does not say nothing was signed', async (_l, answers) => {
+      await start();
+      const body = await quoteRequest();
+
+      const { run, events } = offer(body, answers, collected(), {}, { quoteRequestSigned: true });
+
+      await expect(run).resolves.toBe(EXIT_ERROR);
+      expect(written(events)).toContain(SIGNED);
+      expect(written(events)).not.toMatch(/nothing signed/i);
+      expect(events).not.toContainEqual({ key: true });
+      expect(awards()).toHaveLength(0);
+    });
   });
 
   it('leaves out a quote whose settler signature does not verify', async () => {
@@ -324,10 +375,39 @@ describe('paying a quote at a terminal', () => {
     expect(events.findIndex((e) => 'key' in e)).toBeGreaterThan(confirm);
     const line = asked(events)[1];
     const prefix =
-      `Pay 99000 units of 0xaf88…5831 on eip155:42161 → 98000 units of 0x8335…2913 on ` +
-      `eip155:8453 to ${RECEIVER}, refundable if not delivered by ${body.fulfillment_deadline} (in `;
+      `Pay 99000 units of 0xaf88…5831 on eip155:42161 into escrow ` +
+      `${body.escrow_contract_address} → 98000 units of 0x8335…2913 on eip155:8453 to ${RECEIVER}, refundable if not delivered by ${body.fulfillment_deadline} (in `;
     expect(line.slice(0, prefix.length)).toBe(prefix);
     expect(line.slice(prefix.length)).toMatch(/^\d+m \d+s\)\? \[y\/N\] $/);
+  });
+
+  it('warns of a gateway that is not an Atum one right before the question, and y still awards', async () => {
+    await start();
+    const body = await quoteRequest();
+
+    const { run, events } = offer(body, ['', 'y']);
+
+    await expect(run).resolves.toBe(EXIT_PENDING);
+    const confirm = events.findIndex((e) => 'ask' in e && e.ask.startsWith('Pay '));
+    expect(events[confirm - 1]).toEqual({
+      write: `Gateway: ${gateway.url}   ⚠ not an Atum gateway; it also chooses who can release the deposit`,
+    });
+    expect(awards()).toHaveLength(1);
+  });
+
+  it('names the escrow the deposit lets take the money', async () => {
+    await start();
+    const escrow = '0x00000000000000000000000000000000e5c20001'; // not the one /v1/defaults lists
+    const body = { ...(await quoteRequest()), escrow_contract_address: escrow };
+    cheap = await signedQuoteFor(body, { sourceAmount: '99000' });
+
+    const { run, events } = offer(body, ['', 'y'], collected([cheap]));
+    await run;
+
+    const shown = / into escrow (\S+) → /.exec(asked(events)[1])?.[1];
+    const permit = JSON.parse(awards()[0].body.sender_auth.signed_messages[0].message_prehash);
+    expect(shown).toBe(escrow);
+    expect(permit.message.spender.toLowerCase()).toBe(escrow);
   });
 
   it('says there are no quotes, with the reasons settlers gave', async () => {

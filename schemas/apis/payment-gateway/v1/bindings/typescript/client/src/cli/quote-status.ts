@@ -3,12 +3,14 @@
 import { Command } from 'commander';
 import { PaymentGatewayClient } from '../index';
 import { PACKAGE_VERSION } from '../version';
-import { formatQuoteStatus } from './quote-table';
+import { formatQuoteStatus, quotesCarryCredentialsWarning } from './quote-table';
 import { tokenInfos } from './token-amount';
 import { printCliError, processTerminal } from './terminal';
 import { gatewayLine } from './gateway-line';
+import { chosenGateway, gatewayLeftOutNote } from './shell-arg';
 import { loadCliEnv } from './load-env';
 import { runCli } from './run-cli';
+import { exitAfterFlush } from './exit-after-flush';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -49,7 +51,9 @@ Output:
 
       if (!terminal.interactive) {
         console.log(JSON.stringify(response, null, 2));
-        process.exit(0);
+        const warning = quotesCarryCredentialsWarning(response.quotes);
+        if (warning) console.error(warning);
+        return exitAfterFlush(0);
       }
       const sources = (response.quotes ?? []).map(
         (q) => (q.fulfillment_quote as { source?: { id?: unknown } } | null)?.source?.id,
@@ -58,13 +62,16 @@ Output:
         client,
         [...new Set(sources)].filter((id): id is string => typeof id === 'string'),
       );
-      for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens)) {
+      const gateway = chosenGateway(options.gateway, client.request.config.BASE);
+      const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+      if (gatewayNote) terminal.write(gatewayNote);
+      for (const line of formatQuoteStatus(quoteRequestId, response, Date.now(), tokens, gateway)) {
         terminal.write(line);
       }
-      process.exit(0);
+      return exitAfterFlush(0);
     } catch (error) {
       printCliError(error, terminal, gatewayLine(client));
-      process.exit(1);
+      return exitAfterFlush(1);
     }
   });
 

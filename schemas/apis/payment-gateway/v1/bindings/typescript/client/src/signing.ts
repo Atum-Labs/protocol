@@ -112,9 +112,9 @@ export type {
 export { verifyFulfillmentQuote } from './quote-verify';
 export type { FulfillmentQuoteVerification } from './quote-verify';
 
-// Checking who settled a payment: the winning settler's presentation on its status or completed
-// response, bound to the payment's quote. Here rather than at the root because it canonicalizes
-// with JSON-LD.
+// Checking the settler behind a quote: its presentation on a quote request's quote, a payment's
+// status or a completed response, bound to the quote. Here rather than at the root because it
+// canonicalizes with JSON-LD.
 export { verifySettlerIdentity, SETTLER_PRESENTATION_DOMAINS } from './settler-identity-verify';
 export type {
   VerifySettlerIdentityOptions,

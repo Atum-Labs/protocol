@@ -73,7 +73,7 @@ Prefixes also group by the subsystem that failed:
 - **`COUNTERPARTY_*`** (4) - counterparty gateway and its webhooks (e.g. `COUNTERPARTY_TIMEOUT`)
 - **`QUOTE_*`** (7) - quoting, auctions and awards (e.g. `QUOTE_DEADLINE_EXPIRED`, `QUOTE_REQUEST_ALREADY_AWARDED`)
 - **`CHALLENGE_*`** (2) - session nonces and challenges (e.g. `CHALLENGE_REPLAYED`)
-- **`CREDENTIAL_*`** (2) - credentials carried in a presentation (e.g. `CREDENTIAL_UNTRUSTED`)
+- **`CREDENTIAL_*`** (3) - credentials carried in a presentation (e.g. `CREDENTIAL_UNTRUSTED`)
 
 Suffixes group by outcome, so read them as `*_SUFFIX` rather than `SUFFIX_*`:
 

@@ -52,6 +52,7 @@ const PACKAGES = [
   'schemas/declarations/PaymentRequestEnvelope/v1/bindings/go',
   'schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing',
   'schemas/declarations/common/ld-data-integrity/go',
+  'schemas/declarations/common/ld-data-integrity/go/eip712',
 ];
 
 /** Rewrite in-repo imports to their flattened location. One mechanical prefix substitution. */

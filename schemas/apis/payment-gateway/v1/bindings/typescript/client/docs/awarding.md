@@ -9,8 +9,16 @@ before the award, which then signs only the reserve.
 |---|---|---|
 | 1. Build the quote request | `prepareQuoteRequest` | nothing |
 | 2. Open it and collect quotes | `quoteRequests.createQuoteRequest` | nothing |
-| 3. Check a quote (optional) | `verifyFulfillmentQuote` from `/signing` | nothing |
+| 3. Check a quote (optional) | `verifyFulfillmentQuote` or `verifySettlerIdentity` from `/signing` | nothing |
 | 4. Award the chosen quote | `awardQuote` | the deposit and the reserve |
+
+To choose by who the settler is, and not only by its key, check the quote's `settler_identity` with
+`verifySettlerIdentity` in step 3. It checks the quote as `verifyFulfillmentQuote` does, and
+returns the credentials the settler presented with it, for you to check. See
+[Checking a settler's identity](./signing.md#checking-a-settlers-identity). Its `did` can name
+another chain than `signerDID` does for the same settler, so an exact match against a list of
+`signerDID` values can miss it: compare the account addresses instead, ignoring letter case for an
+EVM address.
 
 ## On Stellar
 
@@ -69,8 +77,9 @@ import { verifyFulfillmentQuote } from '@atumlabs/payment-gateway-client/signing
 const client = new PaymentGatewayClient({ BASE: 'https://payment-gw.production-testnet.atum.xyz' });
 
 // 1-2. Build and open the quote request. Keep the body: the award signs it.
+const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
 const quoteRequest = await client.prepareQuoteRequest({
-  depositor: '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
+  depositor,
   fulfillmentAmount: '100000',
   sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
   destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
@@ -101,19 +110,35 @@ for (const quote of batch.quotes ?? []) {
 }
 if (!chosen) throw new Error('no quote to award');
 
-// 4. Award it.
+// 4. Award it. A key that does not derive the depositor's address throws here.
 const { paymentId, response } = await client.awardQuote({
   requestId: 'award-order-1234',
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
-  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  depositorSigner: createSenderSigner('eip155:42161', {
+    privateKey: process.env.PRIVATE_KEY!,
+    pinnedAddress: depositor,
+  }),
 });
 console.log(paymentId, response.status);
 ```
 
 From here the payment is tracked like any other, with `getPaymentStatus` or `waitForStatus`. See
 [Tracking a payment](../README.md#tracking-a-payment).
+
+### Pin each signer to its key
+
+Pass `pinnedAddress` to `createSenderSigner`, set to the address of the key that signs. That is
+`source.account` for `depositorSigner` and `quote_selector` for `selectorSigner`, unless another key
+signs for the account. Then pin that key's own address:
+
+- the owner's, for a contract account that accepts the owner's signature under ERC-1271;
+- the delegate signer's, for a Stellar payer whose delegate is a separate key.
+
+A signer for any other address then throws instead of signing, and no award is sent: a private key
+when you create the signer, a Turnkey wallet when it is asked to sign. `awardQuote` does not catch
+every wrong key itself: without the pin, it can send an award the gateway refuses.
 
 ### What `awardQuote` checks before it signs
 
@@ -299,8 +324,11 @@ console.log(response.status);
   `depositId` to `awardQuote`, as above, and it refuses such a quote before it signs anything.
 - **`quoteSelector` is required and must be able to sign.** For a contract account without
   ERC-1271, name a key account of yours. A depositor that can sign can name itself. Create its
-  signer before you fund, with `pinnedAddress` set to the `quoteSelector` address, as above, so a
-  wrong key throws before any money moves.
+  signer before you fund, with `pinnedAddress` set to the address of the key that signs for it
+  ([Pin each signer to its key](#pin-each-signer-to-its-key)), so a wrong private key throws before
+  any money moves. A Turnkey signer checks the pin only when it signs, so check its wallet before you
+  fund: `resolveTurnkeyAddresses` returns the wallet's addresses without signing, and its `eip155`
+  entry must be the address you pin, ignoring letter case.
 - **Leave time for the payout.** `fulfillmentDeadlineSeconds` counts from when you build the quote
   request, so it has to cover choosing, funding and the settler's wait for the source chain as well as the payout.
 - **Use a new `depositNonce` for each quote request.** The escrow accepts each nonce once per
@@ -372,7 +400,10 @@ const { paymentId, response } = await client.awardQuote({
   quoteRequestId: opened.quote_request_id,
   quoteRequest,
   quote: chosen,
-  depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+  depositorSigner: createSenderSigner('eip155:42161', {
+    privateKey: process.env.PRIVATE_KEY!,
+    pinnedAddress: depositor,
+  }),
   originator,
 });
 ```
@@ -423,17 +454,23 @@ it signs, it checks each quote's settler signature, that its `quote_id` is the q
 the quote request's `settler_requirements` admit its signer. A list entry names the signer on the
 source chain, `did:pkh:<source chain>:<address>`, as the gateway compares it.
 
-`request-quote --request-id <id>` run again with the same id recovers the quote request that id
-opened. The gateway keeps the deadlines of the first attempt, so the output carries those, and
+`request-quote --request-id <id>` run again with the same id, and the same `--credential` and
+`--envelope-domain` if the first run had them, recovers the quote request that id opened. The gateway keeps the deadlines of the first attempt, so the output carries those, and
 `award-quote --from` pays it as before.
 
 At a terminal, `award-quote <quote_request_id>` awards without a file: you pick the quote with the
 arrow keys, or name it as a second argument. It signs the quote request as the chosen quote carries
-it in `payment_request_json`, which the gateway checks against the quote request it stored, and it
-prints what you pay, receiver in full, and the `fulfillment_deadline` after which an undelivered
-payment is refundable, and asks before signing. It refuses a quote request whose escrow,
-fulfillment verifier or fulfillment proxy is not the one `/v1/defaults` lists, which is what
-`request-quote` sets. From a script it refuses bare ids.
+it in `payment_request_json`, which the gateway checks against the quote request it stored. It
+refuses a quote request whose escrow, fulfillment verifier or fulfillment proxy is not the one
+`/v1/defaults` lists, which is what `request-quote` sets. From a script it refuses bare ids.
+
+Every award at a terminal asks before it signs. It shows the gateway, what you pay, the escrow and
+the receiver in full, and the `fulfillment_deadline` after which an undelivered payment is
+refundable. The `Gateway:` line ends with
+`⚠ not an Atum gateway; it also chooses who can release the deposit` when it is neither Atum's mainnet
+nor testnet gateway. `request-quote` takes the fulfillment verifier, whose signature releases the
+deposit, from that gateway's `/v1/defaults`, so check that you trust the gateway before you answer
+`y`, even when you know the escrow.
 
 It reads the depositor key as `send-payment` does: `PRIVATE_KEY`, a prompt, or
 `--provider turnkey`. One key signs both the deposit and the reserve, so the CLI awards only quote
@@ -443,7 +480,13 @@ for another account, use `awardQuote` with a `selectorSigner`.
 `--credential <file>` adds your identity: the file holds your credential, or an array of them, and
 `--envelope-domain` names the environment the presentation is for. The presentation is signed with
 `PRIVATE_KEY` as `source.account`, for an EVM, Tron or Solana source. With `--provider turnkey`, or
-for a Stellar source, award with `awardQuote` and `createAwardOriginator`.
+for a Stellar source, award with `awardQuote` and `createAwardOriginator`. `request-quote` takes the
+same two options: the quote request is then signed and presents your credentials too, and an award
+it makes at a terminal presents them. An award is judged on its own presentation, so pass them to a
+later `award-quote` as well: `--from` from a script, `<quote_request_id>` at a terminal. Each
+credential must be about the presenting account: its `credentialSubject` one object whose `id` is
+that account's `did:pkh`, as the verifier compares them. One that is not is refused before the key
+is read.
 
 Its `--request-id` defaults to `award-<quote_id hex>`, so running the same award again resolves to
 the same payment. Exit codes are those of `send-payment`; see
