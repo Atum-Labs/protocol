@@ -39,9 +39,14 @@ fs_permissions = [
 [fuzz]
 runs = 10000
 
+# A local `forge test` runs each invariant_ function with this many sequences of `depth` calls. CI
+# runs 400 (FOUNDRY_INVARIANT_RUNS in the evm-contracts job of .github/workflows/ci.yml). Depth stays
+# at 100 so the vacuity checks in each suite's afterInvariant hold.
+# Do not set `forge-config: default.invariant.*` inline on an invariant_ function: it overrides
+# FOUNDRY_INVARIANT_RUNS, and CI fails when an invariant ran a different number of times.
 [invariant]
 fail_on_revert = true
-runs = 1
+runs = 64
 depth = 100
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
