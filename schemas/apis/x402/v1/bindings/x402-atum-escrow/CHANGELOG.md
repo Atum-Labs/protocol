@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled payment request code now accepts a direct deposit that the originator reserves and the settler fulfills.
 ### Added
 
 - Support for `@x402/core` up to 2.34. `AtumEscrowServerScheme` declares the

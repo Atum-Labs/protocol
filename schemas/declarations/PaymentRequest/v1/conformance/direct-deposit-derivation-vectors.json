@@ -176,6 +176,54 @@
       "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
       "releaser": "0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9",
       "unreservedHash": "0x25dc020c5683ea5164a5048f05ee00958dad80bfc929b09283a4efd838acf30c"
+    },
+    {
+      "name": "reserve by the originator, fulfill by the settler (v1)",
+      "request": "{\"deposit_nonce\":\"7\",\"destination\":[{\"account\":\"0xbbbb\",\"asset_identifier\":\"eip155:8453/erc20:0xaaaa\"}],\"escrow_contract_address\":\"0x000000000000000000000000000000000000e5c0\",\"executor\":{\"deposit\":\"originator\",\"fulfill\":\"settler\",\"reserve\":\"originator\"},\"fulfillment_amount\":\"750000\",\"fulfillment_deadline\":\"2030-01-01T00:10:00Z\",\"fulfillment_verifier\":{\"account\":\"0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9\",\"endpoint\":\"https://veri-fill.example.com\"},\"max_source_amount\":\"1000000000000000000000\",\"quote_deadline\":\"2030-01-01T00:00:00Z\",\"quote_selector\":\"0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb\",\"request_id\":\"default-deposit-request-hash\",\"source\":{\"account\":\"0x00000000000000000000000000000000000A11cE\",\"asset_identifier\":\"eip155:31337/erc20:0x00000000000000000000000000000000000070Ce\"},\"version\":\"1.0\"}",
+      "chainId": "31337",
+      "escrow": "0x000000000000000000000000000000000000e5c0",
+      "version": 1,
+      "depositId": "0xab346d06d4abffab74aa79d969ca268d9f19fdc3d621361434fa2516b2e703e8",
+      "token": "0x00000000000000000000000000000000000070Ce",
+      "amount": "1000000000000000000000",
+      "nonce": "7",
+      "depositRequestHash": "0xd97f5aa0145198478030e88a468cfa5850a05e4755903df821a0adea32e27bf5",
+      "destination": "eip155:8453/erc20:0xaaaa@0xbbbb",
+      "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
+      "releaser": "0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9",
+      "unreservedHash": "0x38a6d0d5588384462ce83be9eefd52d4583397a42984d56e8ca78bf7e6fa4aa1"
+    },
+    {
+      "name": "reserve by the originator, fulfill by the settler (v2)",
+      "request": "{\"deposit_nonce\":\"7\",\"destination\":[{\"account\":\"0xbbbb\",\"asset_identifier\":\"eip155:8453/erc20:0xaaaa\"}],\"escrow_contract_address\":\"0x000000000000000000000000000000000000e5c0\",\"executor\":{\"deposit\":\"originator\",\"fulfill\":\"settler\",\"reserve\":\"originator\"},\"fulfillment_amount\":\"750000\",\"fulfillment_deadline\":\"2030-01-01T00:10:00Z\",\"fulfillment_verifier\":{\"account\":\"0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9\",\"endpoint\":\"https://veri-fill.example.com\"},\"max_source_amount\":\"1000000000000000000000\",\"quote_deadline\":\"2030-01-01T00:00:00Z\",\"quote_selector\":\"0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb\",\"request_id\":\"default-deposit-request-hash\",\"source\":{\"account\":\"0x00000000000000000000000000000000000A11cE\",\"asset_identifier\":\"eip155:31337/erc20:0x00000000000000000000000000000000000070Ce\"},\"version\":\"1.0\"}",
+      "chainId": "31337",
+      "escrow": "0x000000000000000000000000000000000000e5c0",
+      "version": 2,
+      "depositId": "0x5dfdf556ae70944e3cb7f8d3fc93b0eb83d69136388703c312d692ad4bb7b2fa",
+      "token": "0x00000000000000000000000000000000000070Ce",
+      "amount": "1000000000000000000000",
+      "nonce": "7",
+      "depositRequestHash": "0x8a4db803713c727e0ea2eb3dba1cf1852c3d0f9248289e35d9bc40e739ffdc50",
+      "destination": "eip155:8453/erc20:0xaaaa@0xbbbb",
+      "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
+      "releaser": "0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9",
+      "unreservedHash": "0x6054666f0b7d416daee99f2655458881e5d535ea0f07e3578d91e3fea0974fc4"
+    },
+    {
+      "name": "reserve and fulfill by the settler (v2)",
+      "request": "{\"deposit_nonce\":\"7\",\"destination\":[{\"account\":\"0xbbbb\",\"asset_identifier\":\"eip155:8453/erc20:0xaaaa\"}],\"escrow_contract_address\":\"0x000000000000000000000000000000000000e5c0\",\"executor\":{\"deposit\":\"originator\",\"fulfill\":\"settler\",\"reserve\":\"settler\"},\"fulfillment_amount\":\"750000\",\"fulfillment_deadline\":\"2030-01-01T00:10:00Z\",\"fulfillment_verifier\":{\"account\":\"0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9\",\"endpoint\":\"https://veri-fill.example.com\"},\"max_source_amount\":\"1000000000000000000000\",\"quote_deadline\":\"2030-01-01T00:00:00Z\",\"quote_selector\":\"0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb\",\"request_id\":\"default-deposit-request-hash\",\"source\":{\"account\":\"0x00000000000000000000000000000000000A11cE\",\"asset_identifier\":\"eip155:31337/erc20:0x00000000000000000000000000000000000070Ce\"},\"version\":\"1.0\"}",
+      "chainId": "31337",
+      "escrow": "0x000000000000000000000000000000000000e5c0",
+      "version": 2,
+      "depositId": "0x7b912854dd83f2e031ff99667884e0bcd0638561de9cccee182fe869c49bf845",
+      "token": "0x00000000000000000000000000000000000070Ce",
+      "amount": "1000000000000000000000",
+      "nonce": "7",
+      "depositRequestHash": "0x76a7ba3624eea85f8351e84b209f404acb5aa66027668fe978c15dd6ad61857e",
+      "destination": "eip155:8453/erc20:0xaaaa@0xbbbb",
+      "reserver": "0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb",
+      "releaser": "0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9",
+      "unreservedHash": "0x330fce50dd7c90a474be90fb43721a3804a8681405bc3f7a0724c74642518199"
     }
   ],
   "refused": [
@@ -196,7 +244,7 @@
       "reason": "executor"
     },
     {
-      "name": "reserve by the originator",
+      "name": "reserve and fulfill by the originator",
       "request": "{\"deposit_nonce\":\"7\",\"destination\":[{\"account\":\"0xbbbb\",\"asset_identifier\":\"eip155:8453/erc20:0xaaaa\"}],\"escrow_contract_address\":\"0x000000000000000000000000000000000000e5c0\",\"executor\":{\"deposit\":\"originator\",\"fulfill\":\"originator\",\"reserve\":\"originator\"},\"fulfillment_amount\":\"750000\",\"fulfillment_deadline\":\"2030-01-01T00:10:00Z\",\"fulfillment_verifier\":{\"account\":\"0x83743f550bcdb5bE905766E2E3CB9a86c6823cC9\",\"endpoint\":\"https://veri-fill.example.com\"},\"max_source_amount\":\"1000000000000000000000\",\"quote_deadline\":\"2030-01-01T00:00:00Z\",\"quote_selector\":\"0x9139213bE0cF31C8B1bD609f1d953605e20bD2Cb\",\"request_id\":\"default-deposit-request-hash\",\"source\":{\"account\":\"0x00000000000000000000000000000000000A11cE\",\"asset_identifier\":\"eip155:31337/erc20:0x00000000000000000000000000000000000070Ce\"},\"version\":\"1.0\"}",
       "chainId": "31337",
       "escrow": "0x000000000000000000000000000000000000e5c0",
