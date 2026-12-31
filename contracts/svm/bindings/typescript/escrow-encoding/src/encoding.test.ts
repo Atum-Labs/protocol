@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Pubkey } from './pubkey';
 import { encodeU64LE } from './encoding-utils';
+import { EncodingError, InvalidHexError, InvalidPubkeyLengthError } from './errors';
 import { generateNonce, REPLAY_SLOTS, REPLAY_BUCKETS } from './nonce-generator';
 
 // NOTE: the deposit / reserve / release / refund hash spec is validated in
@@ -25,6 +26,14 @@ describe('encodeU64LE', () => {
     // 1700000000 = 0x6553F100, little-endian: 00 F1 53 65 00 00 00 00
     expect(bytesToHex(encodeU64LE(1700000000n))).toBe('00f1536500000000');
   });
+  it('should encode u64 boundaries', () => {
+    expect(bytesToHex(encodeU64LE(0n))).toBe('0000000000000000');
+    expect(bytesToHex(encodeU64LE((1n << 64n) - 1n))).toBe('ffffffffffffffff');
+  });
+  it('should reject out-of-range u64 values', () => {
+    expect(() => encodeU64LE(-1n)).toThrow(EncodingError);
+    expect(() => encodeU64LE(1n << 64n)).toThrow(EncodingError);
+  });
 });
 
 describe('Pubkey', () => {
@@ -44,6 +53,14 @@ describe('Pubkey', () => {
 
     const nonZeroPk = Pubkey.fromHex(SAMPLE_PUBKEY_HEX);
     expect(nonZeroPk.isZero()).toBe(false);
+  });
+  it('should reject non-hex pubkey input', () => {
+    expect(() => Pubkey.fromHex('1g' + '02'.repeat(31))).toThrow(InvalidHexError);
+    expect(() => Pubkey.fromHex('zz'.repeat(32))).toThrow(InvalidHexError);
+  });
+  it('should reject odd-length and wrong-length pubkey hex', () => {
+    expect(() => Pubkey.fromHex('abc')).toThrow(InvalidHexError);
+    expect(() => Pubkey.fromHex('abcd')).toThrow(InvalidPubkeyLengthError);
   });
 });
 
