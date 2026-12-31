@@ -281,6 +281,12 @@ contract EscrowInvariantsHandler is TestHelpers {
         Deposit memory d = s_deposits[index];
         uint256[NUM_TOKENS] memory depositorsBefore = _depositorBalances();
         if (d.reserved) {
+            IEscrow.RefundUnreservedInput memory unreservedInput = _refundUnreservedInput(d);
+            vm.prank(d.depositor);
+            try s_escrow.refundUnreserved(unreservedInput) {
+                ghostReleasedAndRefunded++;
+                return;
+            } catch {}
             IEscrow.RefundInput memory input = _refundInput(d);
             vm.prank(relayer);
             s_escrow.refund(input);
