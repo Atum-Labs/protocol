@@ -638,9 +638,9 @@ combinations, and `Validate` refuses any other:
 | `"originator"` | `"settler"` | the originator deposits and reserves in one transaction; the settler fulfills |
 
 Every leg to the originator (the string `"originator"`, or reserve and fulfill both the
-originator's) is refused. A quote request is reserved by the settler only:
-its payer deposits after a quote is chosen, so `ValidateQuoteRequest` / `validateQuoteRequestJSON`
-refuses reserve by the originator, which a payment may have.
+originator's) is refused. A quote request may use the same executor combinations as a payment,
+including `{ "deposit": "originator", "reserve": "originator", "fulfill": "settler" }` for a payer
+that funds and reserves in one transaction after it chooses a quote.
 
 Nothing is signed off chain: the deposit on chain is the authorization, so the request carries no
 `sender_auth`. A settler checks the deposit at the finalized block before it bids, and when the

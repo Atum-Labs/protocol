@@ -62,10 +62,6 @@ const directDepositMaxDestinationBytes = 256
 // deposit may have.
 const directDepositExecutorDetail = "an originator-executed deposit names each leg, with reserve by the settler, or reserve by the originator and fulfill by the settler"
 
-// directDepositQuoteExecutorDetail is the executor refusal for a quote request reserved by the
-// originator, which a payment may be.
-const directDepositQuoteExecutorDetail = "a quote request is reserved by the settler: the payer funds it only after a quote is chosen"
-
 // directDepositMembers are the root members these rules read, beyond executor and destination.
 var directDepositMembers = []string{"deposit_nonce", "quote_selector", "fulfillment_verifier", "max_source_amount", "request_id", "source"}
 
@@ -92,11 +88,6 @@ func validateDirectDeposit(executor any, root map[string]json.RawMessage, capOpt
 	fulfill, _ := legs["fulfill"].(string)
 	if reserve != "settler" && (reserve != "originator" || fulfill != "settler") {
 		return directDepositRefusal(DirectDepositRuleExecutor, directDepositExecutorDetail)
-	}
-	// capOptional is set only for a quote request. No gateway takes one reserved by the originator:
-	// the payer deposits after a quote is chosen, and the gateway reserves it.
-	if capOptional && reserve == "originator" {
-		return directDepositRefusal(DirectDepositRuleExecutor, directDepositQuoteExecutorDetail)
 	}
 	if _, present := root["sender_auth"]; present {
 		return directDepositRefusal(DirectDepositRuleSenderAuth, "an originator-executed deposit carries no sender_auth")

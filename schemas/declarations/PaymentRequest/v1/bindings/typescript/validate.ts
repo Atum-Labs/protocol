@@ -238,13 +238,6 @@ function validateDirectDeposit(document: unknown, cap: DirectDepositCap): void {
       'executor',
       'an originator-executed deposit names each leg, with reserve by the settler, or reserve by the originator and fulfill by the settler',
     );
-  // No gateway takes a quote request reserved by the originator: the payer deposits after a quote
-  // is chosen, and the gateway reserves it. A payment may be.
-  if (cap === 'optional' && reserve === 'originator')
-    throw new DirectDepositRuleError(
-      'executor',
-      'a quote request is reserved by the settler: the payer funds it only after a quote is chosen',
-    );
   if (hasOwn(root, 'sender_auth'))
     throw new DirectDepositRuleError(
       'sender_auth',
