@@ -44,25 +44,20 @@ export class Pubkey {
       hex = hex.slice(2);
     }
 
+    // Strict hex check first, matching the Stellar package: parseInt alone
+    // would accept a pair like "1g" as 1.
+    if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
+      throw new InvalidHexError();
+    }
     if (hex.length !== 64) {
       throw new InvalidPubkeyLengthError();
     }
 
-    try {
-      const bytes = new Uint8Array(32);
-      for (let i = 0; i < 32; i++) {
-        bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-        if (isNaN(bytes[i])) {
-          throw new InvalidHexError();
-        }
-      }
-      return new Pubkey(bytes);
-    } catch (e) {
-      if (e instanceof InvalidPubkeyLengthError || e instanceof InvalidHexError) {
-        throw e;
-      }
-      throw new InvalidHexError();
+    const bytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
     }
+    return new Pubkey(bytes);
   }
 
   /**
