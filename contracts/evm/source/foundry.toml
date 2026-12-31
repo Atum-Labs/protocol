@@ -31,6 +31,9 @@ fs_permissions = [
     # Read-only: test/Escrow.directDepositVectors.t.sol runs the direct deposit fixture the Go and
     # TypeScript encoders assert against through the real escrow (CORE-3049).
     { access = "read", path = "../conformance/direct-deposit-vectors.json" },
+    # Read-only: test/Escrow.feeVectors.t.sol runs the fee fixture the Solana and Stellar suites also
+    # read through `determineFee`.
+    { access = "read", path = "../../conformance/fees/vectors.json" },
     # Read-only: test/Escrow.awardSdkVectors.t.sol submits the awards the TypeScript SDK built to
     # the real escrow and Permit2.
     { access = "read", path = "../../../schemas/declarations/PaymentRequest/v1/conformance/award-sdk-vectors.json" },
