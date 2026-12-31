@@ -38,13 +38,10 @@ import { getPermanentDelegate, unpackMint } from "@solana/spl-token";
 import { configureMint } from "./mint-config.ts";
 import {
   fetchProtocolConfig,
+  formatIdlAuthority,
   loadVerifiedProgramInfo,
 } from "./solana-admin-utils.ts";
-import {
-  assertEscrowIdlMatchesRepo,
-  escrowVersion,
-  readRepoEscrowIdl,
-} from "./escrow-idl-check.ts";
+import { verifiedRepoEscrowIdl } from "./escrow-idl-check.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -143,19 +140,14 @@ async function main(): Promise<void> {
     repoRoot: REPO_ROOT,
     programName: "escrow",
   });
-  const version = await escrowVersion(
+  const { version, idl } = await verifiedRepoEscrowIdl(
     connection,
     SVM_ROOT,
-    escrowInfo.programId
+    escrowInfo
   );
-  const repoIdl = readRepoEscrowIdl(SVM_ROOT, version);
-  assertEscrowIdlMatchesRepo(escrowInfo.onchainIdl, repoIdl, version);
   // Built from the repo copy, so nothing signed here comes from the on-chain IDL account.
-  const program = new Program(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    { ...(repoIdl as any), address: escrowInfo.programId.toBase58() },
-    provider
-  );
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const program = new Program(idl as any, provider);
   // Only a v5 escrow pins a permanent delegate.
   const pinsDelegate = version === "v5";
   if (permanentDelegate && !pinsDelegate) {
@@ -174,6 +166,9 @@ async function main(): Promise<void> {
   console.log(`  Authority:       ${authority.publicKey.toBase58()}`);
   console.log(`  Mint:            ${mintPubkey.toBase58()}`);
   console.log(`  Program:         ${escrowInfo.programId.toBase58()}`);
+  console.log(
+    `  IDL authority:   ${formatIdlAuthority(escrowInfo.idlAccount)}`
+  );
   console.log(`  ProtocolConfig:  ${protocolConfig.toBase58()}`);
   console.log(`  fee_percentage_6: ${feePercentage6}`);
   console.log(`  min_fee_6:        ${minFee6}`);

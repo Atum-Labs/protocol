@@ -44,8 +44,11 @@ Read the [escrow state](../../programs/escrow/src/state.rs),
 
 Identify the actual fee payer, upgrade authority, buffer authority, pauser, protocol administrator
 and IDL authority. Read the program and config accounts rather than assuming one signer holds every
-role. If an authority is a multisig, use its reviewed proposal and signing process. Changing upgrade
-authority does not also change IDL authority.
+role. If an authority is a multisig, use its reviewed proposal and signing process. The upgrade
+authority can rewrite an IDL in a mutable Program Metadata account, which can also name a second,
+delegated authority. The older `anchor:idl` account has its own authority, which changing the upgrade
+authority does not change. `read-state.ts` prints the writer of whichever account serves the IDL as
+`IDL authority`, or `nobody, frozen` when the account can no longer change.
 
 Build reproducible artifacts for the exact target IDs and toolchain. Review how `declare_id!` and
 the generated IDLs receive those IDs. A binary with a different declared program ID can deploy but

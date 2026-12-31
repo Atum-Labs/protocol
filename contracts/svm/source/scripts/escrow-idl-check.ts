@@ -80,3 +80,24 @@ export function assertEscrowIdlMatchesRepo(
     );
   }
 }
+
+/**
+ * The repo IDL of the deployed escrow version, addressed to the program, once the on-chain IDL
+ * matches it in every checked definition. Scripts build their calls and decoders from it.
+ */
+export async function verifiedRepoEscrowIdl(
+  connection: Connection,
+  svmRoot: string,
+  escrow: { programId: PublicKey; onchainIdl: unknown }
+): Promise<{ version: Version; idl: Record<string, unknown> }> {
+  const version = await escrowVersion(connection, svmRoot, escrow.programId);
+  const repoIdl = readRepoEscrowIdl(svmRoot, version);
+  assertEscrowIdlMatchesRepo(escrow.onchainIdl, repoIdl, version);
+  return {
+    version,
+    idl: {
+      ...(repoIdl as Record<string, unknown>),
+      address: escrow.programId.toBase58(),
+    },
+  };
+}
