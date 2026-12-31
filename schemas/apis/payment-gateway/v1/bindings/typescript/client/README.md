@@ -3,6 +3,33 @@
 TypeScript client for Atum Payment Gateway API with CLI support.
 Full documentation: [docs.atum.xyz](https://docs.atum.xyz).
 
+## API and product changes (RSS)
+
+This package's [changelog](./CHANGELOG.md) lists **releases of `@atumlabs/payment-gateway-client`**
+only. Payment Gateway API behaviour, new features, breaking changes, and advance notices are
+published on the [changelog](https://docs.atum.xyz/changelog) at docs.atum.xyz.
+
+Subscribe by RSS in one of these ways:
+
+- **Breaking and notices** — [breaking feed](https://docs.atum.xyz/changelog/breaking/rss.xml):
+  entries tagged Breaking, Deprecated, or Upcoming (advance notice of a breaking change).
+- **Other updates** — [product updates feed](https://docs.atum.xyz/changelog/updates/rss.xml):
+  everything else on the changelog page.
+- **All changes** — [all changes feed](https://docs.atum.xyz/changelog/rss.xml): every entry.
+
+Pick the split feeds **or** the all-changes feed, not both: each changelog entry is in exactly one
+of the two split feeds, and the all feed repeats them. Most integrators want the **breaking** feed
+and optionally the **updates** feed.
+
+The same URLs are exported for use in your own onboarding or ops UI:
+
+```typescript
+import { ATUM_CHANGELOG_FEEDS, ATUM_DOCS_CHANGELOG_URL } from '@atumlabs/payment-gateway-client';
+
+console.log(ATUM_DOCS_CHANGELOG_URL);
+console.log(ATUM_CHANGELOG_FEEDS.breaking);
+```
+
 > Copyright 2026 Atum Labs, Inc.
 >
 > Licensed under the Apache License, Version 2.0. See the `LICENSE` file

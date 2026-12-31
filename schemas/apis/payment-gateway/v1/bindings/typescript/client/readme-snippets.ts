@@ -37,6 +37,8 @@ import {
   submitPaymentShadow,
   serverPreparedPaymentShadow,
   PreparedPaymentMismatchError,
+  ATUM_CHANGELOG_FEEDS,
+  ATUM_DOCS_CHANGELOG_URL,
   type DirectDepositPaymentRequest,
   type TronWebLike,
   type ConfirmationOptions,
@@ -438,3 +440,7 @@ export async function serverPrepare() {
 
 // Not in the README's code, which only names it: the error a caller catches.
 void PreparedPaymentMismatchError;
+
+// --- API and product changes (RSS) -----------------------------------------------
+void ATUM_DOCS_CHANGELOG_URL;
+void ATUM_CHANGELOG_FEEDS.breaking;

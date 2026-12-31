@@ -472,6 +472,13 @@ export type PaymentGatewayClientConfig = Partial<OpenAPIConfig> &
 
 export const defaultGateway: string = generatedDefaultGateway;
 
+export {
+  ATUM_CHANGELOG_FEEDS,
+  ATUM_DOCS_CHANGELOG_URL,
+  ATUM_DOCS_ORIGIN,
+  type AtumChangelogFeed,
+} from './docs-urls';
+
 /**
  * Default request-layer configuration, with `BASE` set to this package's default
  * gateway ({@link defaultGateway}, production-testnet).
