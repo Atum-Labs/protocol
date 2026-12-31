@@ -879,12 +879,29 @@ describe('refusals shared by prepareQuoteDeposit and awardQuote', () => {
     );
   });
 
+  it('accepts a quote request reserved by the originator for prepareQuoteDeposit and awardQuote', async () => {
+    const quoteRequest = JSON.parse(
+      JSON.stringify({
+        ...(await client.prepareQuoteRequest(terms())),
+        executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' },
+      }),
+    ) as CreateQuoteRequest;
+    expect(quoteRequest.executor).toEqual({
+      deposit: 'originator',
+      reserve: 'originator',
+      fulfill: 'settler',
+    });
+    const { deposit } = await client.prepareQuoteDeposit(depositParams(quoteRequest));
+    expect(deposit.unreserved.reserver.toLowerCase()).toBe(depositorWallet.address.toLowerCase());
+    const { paymentId, request } = await client.awardQuote(awardParams(quoteRequest));
+    expect(paymentId).toBe(deposit.depositId);
+    expect(request.reserve_auth).toBeDefined();
+    expect('sender_auth' in request).toBe(false);
+    expect(awards()).toHaveLength(1);
+  });
+
   it.each<[string, Partial<CreateQuoteRequest>]>([
     ['a string executor', { executor: 'originator' }],
-    [
-      'a reserve by the originator',
-      { executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' } },
-    ],
     ['no deposit_nonce', { deposit_nonce: undefined }],
     ['a zero max_source_amount', { max_source_amount: '0' }],
   ])('refuse a quote request with %s, which no gateway takes', async (_label, change) => {
