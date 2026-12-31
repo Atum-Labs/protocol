@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled EVM escrow encoding's ABI adds `directDepositAndReserve(DirectDepositAndReserveInput)` and the `ReserveDepositIdMismatch` error. This package does not build that call yet, so its payments are unchanged until a new escrow is deployed and a release starts calling it.
+
 ### Added
 
 - `ATUM_DOCS_CHANGELOG_URL`, `ATUM_DOCS_ORIGIN`, `ATUM_CHANGELOG_FEEDS` and `AtumChangelogFeed`:

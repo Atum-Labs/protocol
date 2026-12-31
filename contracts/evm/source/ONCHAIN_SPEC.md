@@ -90,6 +90,7 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Active: deposit()
     [*] --> Unreserved: directDeposit()
+    [*] --> Active: directDepositAndReserve()
     Unreserved --> Active: reserve()
     Unreserved --> Refunded: refundUnreserved()
     Active --> Released: release()
@@ -220,9 +221,32 @@ stateDiagram-v2
   token disallowed since the deposit is different: `reserve()` reverts `TokenNotAllowed` and
   `refundUnreserved()` still works
 - Implementation note: the body is `EscrowReserveLib.reserve` (`src/EscrowReserveLib.sol`), an
-  external library the escrow delegatecalls with its raw calldata, purely for EIP-170; see
+  external library the escrow delegatecalls with its raw calldata (`msg.data`, selector included,
+  so the same call serves `directDepositAndReserve`), purely for EIP-170; see
   [Contract size and the reserve library](#contract-size-and-the-reserve-library). Storage, the
   emitted event and `address(this)` are the escrow's
+
+**`directDepositAndReserve(DirectDepositAndReserveInput calldata input) returns (bytes32 depositId)`**
+- `directDeposit(input.deposit)` followed by `reserve()` of that deposit, in one call from the
+  owner (CORE-5876). For an originator that runs both steps itself (`executor.deposit` and
+  `executor.reserve` both `originator`) and wants no window where the deposit sits unreserved
+- Runs the two bodies in order with nothing skipped or reordered: every check, write, event and
+  transfer is the one the two separate calls make, so storage and logs equal the two-call path
+  (`Deposited`, `DepositCommitments`, `DepositReserved`, then the overpayment refund's transfer).
+  The full `amount` is pulled, and the part above `sourceAmount` is sent back in the same call
+- The `ReserveInput` is not passed: its `depositor`, `token`, `amount` and `depositWitness` are the
+  deposit half's (`msg.sender` and `input.deposit`). `reserveWitness.depositId` must equal the id the
+  deposit half derived, else `ReserveDepositIdMismatch(depositId, reserveDepositId)`. Without that
+  check a signature for an older unreserved deposit with the same tuple (another nonce) would
+  reserve the older one and leave the new one unreserved
+- Caller: anyone, as for `directDeposit`; the caller is the depositor. The reserver's EIP-712
+  signature over `reserveWitness` is the gate, as for `reserve()`. The id is computable before the
+  call (see `directDeposit`), so the reserver can sign before the deposit exists. `whenNotPaused`
+- All or nothing: a revert in either half undoes both, so no deposit, fee snapshot, spent nonce or
+  consumed quote key is left behind, and the nonce can be used again
+- Errors: those of `directDeposit` and `reserve()`, plus `ReserveDepositIdMismatch`. No new event
+- `deposit()`, `directDeposit()`, `reserve()`, `refundUnreserved()`, `release()` and `refund()` are
+  unchanged; the deposit it creates settles like any reserved deposit
 
 **`depositMany(DepositInput[] calldata depositInputs) returns (bytes32[] memory depositIds)`**
 - Batch version of `deposit()` for gas efficiency
@@ -1435,6 +1459,12 @@ Added with the direct deposit path (CORE-3048):
 | --- | --- | --- |
 | `NonceAlreadyUsed(uint256)` | `0x91cab504` | `directDeposit`: the owner already spent this nonce in an earlier direct deposit |
 
+Added with `directDepositAndReserve` (CORE-5876):
+
+| Error | Selector | Raised when |
+| --- | --- | --- |
+| `ReserveDepositIdMismatch(bytes32,bytes32)` | `0x0e7aae1d` | `directDepositAndReserve`: `reserveWitness.depositId` is not the id of the deposit the call creates; the arguments are that id, then the witness's |
+
 `directDeposit()` and `reserve()` raise only existing errors otherwise: `directDeposit` adds
 `NonExactTransfer` from the pull; `reserve` raises `DepositNotFound`, `InvalidWitnessValues`,
 `SettlerCannotBeZeroAddress`, `QuoteHashCannotBeEmpty`, `InvalidSourceAmount`, `TokenNotAllowed`,
@@ -1623,10 +1653,18 @@ that slot. The unreserved refund now includes a library delegatecall too.
 
 ### Contract size and the reserve library
 
-`Escrow` is 24,381 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
-Solidity 0.8.27), 195 bytes under EIP-170. `EscrowReserveLib` is 5,055 bytes. Both `reserve()` and
-`refundUnreserved()` delegate their raw calldata after the selector (`msg.data[4:]`) to this
-external library. Moving the unreserved refund body into the library makes room for the
+`Escrow` is 24,567 bytes of runtime code at the repo's optimizer profile (max runs, via-ir,
+Solidity 0.8.27), 9 bytes under EIP-170. `EscrowReserveLib` is 6,178 bytes. `refundUnreserved()`
+delegates its raw calldata after the selector (`msg.data[4:]`) to this external library.
+`reserve()` and `directDepositAndReserve()` share one call site that passes the whole `msg.data`;
+the library switches on the selector, decodes the input and, for the atomic call, re-derives the
+direct deposit id and builds the `ReserveInput` itself. A second call site, or a shared private
+function with a constant argument (which the via-IR optimizer specializes into a second copy), did
+not fit under EIP-170 (CORE-5876). The atomic call costs `directDeposit` and `reserve()` some gas
+(the shared deposit body and the library's selector switch): in `snapshots/EscrowDirectDepositTest.json`
+`direct_deposit_success` rose by 672 and `reserve_success` by 337, and every other entry point by
+22 for one more dispatcher branch. `snapshots/EscrowDirectDepositAndReserveTest.json` has the atomic
+call's own keys. Moving the unreserved refund body into the library makes room for the
 per-deposit fee snapshot and its getter without changing the optimizer profile or the existing
 funding, reservation and refund input structs.
 
@@ -1638,8 +1676,9 @@ or clears state, including the fee snapshot, before outbound token transfers.
 
 The library is a second deployed address, deterministic from its own initcode, that deploy tooling
 must deploy first and link. Its address is part of the escrow's initcode hash, so both deployment
-pins change with this fix. The library's reserve-witness typehash mirrors the escrow's private
-one and test/EncodingExamples.verify.t.sol ties both copies to source. Any subsequent change must
+pins change with this fix. The library's reserve-witness and deposit-witness typehashes and its
+direct deposit domain tag mirror the escrow's private constants, and
+test/EncodingExamples.verify.t.sol ties both copies to source. Any subsequent change must
 recheck the small remaining EIP-170 margin.
 
 The quote consumption check fits because `validateFeeConfig`, the pure fee-bounds

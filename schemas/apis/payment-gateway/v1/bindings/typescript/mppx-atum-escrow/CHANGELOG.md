@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled EVM escrow encoding's ABI adds `directDepositAndReserve(DirectDepositAndReserveInput)` and the `ReserveDepositIdMismatch` error. This package builds no escrow calls itself, so its payments are unchanged until a new escrow is deployed and an integrator uses the new entry point.
 - The bundled payment gateway client exports docs changelog RSS URLs (`ATUM_CHANGELOG_FEEDS`, `ATUM_DOCS_CHANGELOG_URL`). This package does not import them, so its payments are unchanged.
 - The bundled payment request code now accepts a direct deposit that the originator reserves and the settler fulfills.
 - The bundled payment gateway client's command-line tools gain `--credential` and `--envelope-domain` on `send-payment` and `request-quote`, and refuse a credential file the presentation cannot carry before a key is read. The checks the client's request builders make before their first network read moved to a module of their own, unchanged. This package ships no command-line tools and presents no credentials, so its payments are unchanged.

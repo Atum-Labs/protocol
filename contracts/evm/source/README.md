@@ -24,7 +24,7 @@ The system enables users to deposit funds with specific conditions, allows compe
 
 **Key Point**: On this flow depositors never interact with the blockchain directly - they only provide offchain signatures. The settler executes all onchain transactions, creating a gasless experience for depositors.
 
-**Originator-executed (direct) deposits**: an account that cannot sign a Permit2 message (for example a Tempo access key) approves the escrow and calls `directDeposit()` itself in one batch, depositing its maximum source amount unreserved. The settler later submits `reserve()` with the reserver's signature, which charges the winning quote and refunds the rest to the depositor. Release and refund then work as above. Until `reserve()`, only the depositor can take the deposit back, alone and with no signature, with `refundUnreserved()`; the releaser cannot refund it. See ONCHAIN_SPEC.md, `directDeposit()`, `reserve()` and `refundUnreserved()`.
+**Originator-executed (direct) deposits**: an account that cannot sign a Permit2 message (for example a Tempo access key) approves the escrow and calls `directDeposit()` itself in one batch, depositing its maximum source amount unreserved. The settler later submits `reserve()` with the reserver's signature, which charges the winning quote and refunds the rest to the depositor. Release and refund then work as above. Until `reserve()`, only the depositor can take the deposit back, alone and with no signature, with `refundUnreserved()`; the releaser cannot refund it. An originator that runs both steps itself can call `directDepositAndReserve()` instead: the same two steps in one call, all or nothing, so the deposit is never left unreserved. See ONCHAIN_SPEC.md, `directDeposit()`, `directDepositAndReserve()`, `reserve()` and `refundUnreserved()`.
 
 ### Escrow Contract States
 
@@ -32,6 +32,7 @@ The system enables users to deposit funds with specific conditions, allows compe
 stateDiagram-v2
     [*] --> Active: deposit()
     [*] --> Unreserved: directDeposit()
+    [*] --> Active: directDepositAndReserve()
     Unreserved --> Active: reserve()
     Unreserved --> Refunded: refundUnreserved()
     Active --> Released: release()
