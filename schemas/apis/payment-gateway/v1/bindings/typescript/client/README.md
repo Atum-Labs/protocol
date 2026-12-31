@@ -19,7 +19,8 @@ Subscribe by RSS in one of these ways:
 
 Pick the split feeds **or** the all-changes feed, not both: each changelog entry is in exactly one
 of the two split feeds, and the all feed repeats them. Most integrators want the **breaking** feed
-and optionally the **updates** feed.
+and optionally the **updates** feed. Each RSS feed carries at most the **15** newest items (Mintlify
+limit); the full history stays on the [changelog](https://docs.atum.xyz/changelog) page.
 
 The same URLs are exported for use in your own onboarding or ops UI:
 
