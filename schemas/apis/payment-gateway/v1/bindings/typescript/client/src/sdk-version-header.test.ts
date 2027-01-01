@@ -69,10 +69,7 @@ describe('X-Atum-Sdk-Version on the wire', () => {
     ['payments.resolvePayment', (c) => c.payments.resolvePayment({ requestId: 'r' })],
     ['payments.getPaymentTimeline', (c) => c.payments.getPaymentTimeline({ paymentId: 'p' })],
     ['payments.preparePayment', (c) => c.payments.preparePayment({ requestBody: body })],
-    [
-      'payments.preparePresentation',
-      (c) => c.payments.preparePresentation({ requestBody: body }),
-    ],
+    ['payments.preparePresentation', (c) => c.payments.preparePresentation({ requestBody: body })],
     [
       'authorizations.authorizePayment',
       (c) => c.authorizations.authorizePayment({ requestBody: body }),

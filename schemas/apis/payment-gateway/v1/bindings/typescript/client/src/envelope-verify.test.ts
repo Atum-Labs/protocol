@@ -583,7 +583,10 @@ describe('verifyEnvelope', () => {
   it('checks the dates against the current time when now is absent', async () => {
     const created = new Date(Date.now() - 1_000).toISOString();
     // Known-to-Atum only: the partner fixture credential carries a fixed expirationDate.
-    const envelope = await build([knownToAtumCredential(holder)], { created, challenge: 'req-now' });
+    const envelope = await build([knownToAtumCredential(holder)], {
+      created,
+      challenge: 'req-now',
+    });
     await expect(
       verifyEnvelope(envelope, options({ challenge: 'req-now', now: undefined })),
     ).resolves.toBeDefined();
