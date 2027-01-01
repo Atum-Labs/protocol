@@ -57,7 +57,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -65,6 +64,7 @@ import (
 	fqe "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/FulfillmentQuoteEnvelope/v1/bindings/go/generated"
 	jsonmembers "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/PaymentRequest/v1/bindings/go/jsonmembers"
 	lddataintegrity "github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/common/ld-data-integrity/go"
+	"github.com/atum-labs/protocol/schemas/apis/payment-gateway/v1/bindings/go/client/internal/schemas/declarations/common/ld-data-integrity/go/eip712"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/mr-tron/base58"
@@ -347,46 +347,24 @@ type VerifyVPOptions struct {
 	// originator envelopes sets it; nothing else should.
 	AcceptPaymentRequestEnvelopeTypedProof bool
 
-	// AcceptSessionPresentationTypedProof also accepts a secp256k1 holder
-	// proof in the typed form a key behind a typed-data policy signs to sign
-	// in: a signature over the EIP-712 digest of AtumSessionPresentation{domain,
-	// challenge, holder, proofHash, docHash}
-	// (lddataintegrity.SessionPresentationTypedDigest), with domain, challenge
-	// and holder rebuilt from the presentation being verified. proofHash and
-	// docHash are the same two hashes the raw form signs, so it binds the same
-	// challenge, domain, holder and credentials. Taken only for an undeclared
-	// presentation, one whose signed `type` is VerifiablePresentation alone, as a
-	// session presentation is: never for a PaymentRequestEnvelope or a
-	// FulfillmentQuoteEnvelope. A verifier of session presentations sets it;
-	// nothing else should.
+	// AcceptSessionPresentationTypedProof also accepts the typed form a key
+	// behind a typed-data policy signs to sign in: an EthereumEip712Signature2021
+	// proof, whose signature is over the presentation itself as EIP-712 typed
+	// data under the "Atum Session" domain at version 2, primary type
+	// VerifiablePresentation (package eip712). The verifier rebuilds the types
+	// from the presentation and refuses any difference from the ones the proof
+	// embeds, so every member of the presentation and its credentials is signed.
+	//
+	// The form is chosen by proof.type, never by trying digests: a proof of type
+	// EthereumEip712Signature2021 is verified this way, and only for an
+	// undeclared presentation, one whose `type` is VerifiablePresentation alone,
+	// as a session presentation is. A PaymentRequestEnvelope, a
+	// FulfillmentQuoteEnvelope, or any presentation while this is off, carrying
+	// that proof type is refused with ErrUnsupportedProofType. The version 1
+	// typed form (an EcdsaSecp256k1RecoverySignature2020 proof over the EIP-712
+	// digest of AtumSessionPresentation) is no longer accepted anywhere. A
+	// verifier of session presentations sets it; nothing else should.
 	AcceptSessionPresentationTypedProof bool
-
-	// ContractHolderSignature lets a contract wallet be the holder: when the
-	// holder is a did:pkh:eip155:<chain id>:0x<address> account that no
-	// accepted form's signer matches, the verifier asks it whether that
-	// contract accepts the signature (EIP-1271 isValidSignature) over the
-	// session typed digest. The chain id is a decimal with no leading zero and
-	// the address 0x and 40 hex digits; a holder written any other way is
-	// refused as a signer/holder mismatch without asking. It is consulted only
-	// when the presentation is undeclared, and it is only ever offered the
-	// session typed digest: never the raw digest, which carries no domain or
-	// holder a policy could read, and never another typed form. Nil, as
-	// everywhere but a session verifier, keeps a contract holder refused. Set
-	// without AcceptSessionPresentationTypedProof, VerifyVP refuses every
-	// presentation as misconfigured, since it would never be asked.
-	// Its call is bounded by Context, as the issuer key resolver's is.
-	ContractHolderSignature ContractSignatureVerifier
-}
-
-// ContractSignatureVerifier answers whether a contract wallet accepts a signature over a digest,
-// as EIP-1271's isValidSignature(digest, signature) does on the chain the holder names. chain is
-// the holder's CAIP-2 network ("eip155:<chain id>"), contract its 0x address as the holder DID
-// writes it, sig a copy of the 65-byte r || s || v the proof carries, with v always 27 or 28: a
-// proof whose v is 0 or 1 is offered as 27 or 28, as an ecrecover-based isValidSignature expects.
-// A false answer refuses the presentation; an error leaves it unverified
-// (ErrVPContractSignatureUnavailable).
-type ContractSignatureVerifier interface {
-	VerifyContractSignature(ctx context.Context, chain string, contract string, digest [32]byte, sig []byte) (bool, error)
 }
 
 // The proof forms VPResult.ProofForm reports.
@@ -411,12 +389,14 @@ type VPResult struct {
 	// any fragment stripped.
 	Holder string
 
-	// Cryptosuite is the verified proof type.
+	// Cryptosuite is the verified proof type: EcdsaSecp256k1RecoverySignature2020,
+	// Ed25519Signature2020, or EthereumEip712Signature2021 for a typed session
+	// presentation.
 	Cryptosuite string
 
-	// SignerAddress is the 20-byte EVM-style hash recovered from the JWS
-	// signature when Cryptosuite == EcdsaSecp256k1RecoverySignature2020.
-	// Zero value for ed25519.
+	// SignerAddress is the 20-byte EVM-style hash recovered from the
+	// signature when Cryptosuite is EcdsaSecp256k1RecoverySignature2020 or
+	// EthereumEip712Signature2021. Zero value for ed25519.
 	SignerAddress common.Address
 
 	// Ed25519PublicKey is the 32-byte ed25519 public key parsed from the
@@ -471,14 +451,9 @@ type VPResult struct {
 	// ProofForm is the form of the holder proof that verified: ProofFormRaw
 	// (every ed25519 proof, and a secp256k1 proof over keccak256(proofHash ||
 	// docHash)), ProofFormSettlerTyped, ProofFormPaymentRequestTyped or
-	// ProofFormSessionTyped.
+	// ProofFormSessionTyped. ProofFormSessionTyped keeps its value, and now
+	// means an EthereumEip712Signature2021 session presentation.
 	ProofForm string
-
-	// ContractHolder is true when the holder is a contract wallet whose
-	// acceptance of the signature ContractHolderSignature confirmed. The holder
-	// is then the contract, and SignerAddress the key that signed for it, which
-	// differs from the holder's address.
-	ContractHolder bool
 }
 
 // IssuerTrustObservation is a single audit-mode issuer-trust signal:
@@ -541,12 +516,6 @@ func VerifyVP(envelopeJSON []byte, opts VerifyVPOptions) (result VPResult, err e
 	}
 	if err := checkExtraContexts(opts); err != nil {
 		return VPResult{}, err
-	}
-	// A contract verifier is consulted only for the session typed form, so without it the verifier
-	// would never be asked and every contract holder would be refused as a mismatch. That is a
-	// misconfiguration, refused here rather than found from refused sign-ins.
-	if opts.ContractHolderSignature != nil && !opts.AcceptSessionPresentationTypedProof {
-		return VPResult{}, fmt.Errorf("VerifyVPOptions.ContractHolderSignature is set without AcceptSessionPresentationTypedProof, so it would never be asked: %w", ErrMalformedProof)
 	}
 
 	// Refused before any typed read. encoding/json matches a member name to a
@@ -652,11 +621,15 @@ func VerifyVP(envelopeJSON []byte, opts VerifyVPOptions) (result VPResult, err e
 		return VPResult{}, fmt.Errorf("proof.created %s exceeds MaxFutureSkew %s (now=%s): %w", created, opts.MaxFutureSkew, opts.Now, ErrVPFreshnessFailure)
 	}
 
+	// Dispatched on proof.type, never by trial: each type has exactly one
+	// verification path.
 	switch envelope.Proof.Type {
 	case ProofTypeSecp256k1Recovery2020:
 		return verifyVPSecp256k1(envelopeJSON, &envelope, rawVCs, opts, created)
 	case ProofTypeEd25519Signature2020:
 		return verifyVPEd25519(envelopeJSON, &envelope, rawVCs, opts, created)
+	case ProofTypeEthereumEip712Signature2021:
+		return verifyVPEip712(envelopeJSON, &envelope, rawVCs, opts, created)
 	default:
 		return VPResult{}, fmt.Errorf("unsupported VP proof type %q: %w", envelope.Proof.Type, ErrUnsupportedProofType)
 	}
@@ -715,20 +688,14 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	// inside it are verified by `VerifyVCProof`, raw or `SettlerProof`, as
 	// before.
 	//
-	// A session presentation (undeclared) may also be signed in the session
-	// form, where the caller accepts it. The settler form stays accepted there
-	// as before.
-	session := opts.AcceptSessionPresentationTypedProof && undeclaredPresentation(envelope.Type)
+	// A session presentation's typed form is not tried here: it has a proof
+	// type of its own, EthereumEip712Signature2021 (verifyVPEip712), and the
+	// version 1 typed digest under this proof type is not accepted.
 	var forms []string
 	var typed []lddataintegrity.TypedProofDigest
 	switch {
 	case !slices.Contains(envelope.Type, lddataintegrity.PaymentRequestEnvelopeType):
 		forms, typed = append(forms, ProofFormSettlerTyped), append(typed, lddataintegrity.SettlerProofTypedDigest)
-		if session {
-			forms = append(forms, ProofFormSessionTyped)
-			typed = append(typed, lddataintegrity.SessionPresentationTypedProofDigest(
-				envelope.Proof.Domain, envelope.Proof.Challenge, envelope.Holder))
-		}
 	case opts.AcceptPaymentRequestEnvelopeTypedProof:
 		forms, typed = append(forms, ProofFormPaymentRequestTyped), append(typed, lddataintegrity.PaymentRequestEnvelopeProofTypedDigest)
 	}
@@ -751,23 +718,8 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	// ExpectedHolder is. Chain-aware compare: case-insensitive for
 	// eip155 (EIP-55), exact byte-compare on tron (base58check is
 	// case-sensitive).
-	//
-	// When no form's signer is the holder, a session presentation's holder
-	// may still be a contract wallet that accepts the session-form signature
-	// (EIP-1271). That is only ever a did:pkh:eip155 account written as
-	// contractHolderOf requires, whose signer simply didn't match: any other
-	// refusal (a holder on another chain, a malformed one) is returned as it
-	// is, as it would be without a contract verifier. Only the session typed
-	// digest is offered to the contract, and only after every local check
-	// below has passed.
-	mismatch := signerMatchesHolderSecp256k1(addr, envelope.Holder)
-	var contract contractHolderRef
-	if mismatch != nil {
-		ref, ok := contractHolderOf(envelope.Holder)
-		if !session || opts.ContractHolderSignature == nil || !errors.Is(mismatch, ErrVPSignerHolderMismatch) || !ok {
-			return VPResult{}, mismatch
-		}
-		contract = ref
+	if err := signerMatchesHolderSecp256k1(addr, envelope.Holder); err != nil {
+		return VPResult{}, err
 	}
 
 	var issuerTrustObservations []IssuerTrustObservation
@@ -776,19 +728,6 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, reader, &issuerTrustObservations)
 	if err != nil {
 		return VPResult{}, err
-	}
-
-	// The contract is asked last. Asking it costs the verifier a network call
-	// and a chain read, so a presentation reaches it only once its credentials
-	// have passed issuer trust and their own proofs: a caller with no trusted
-	// credential for the holder can't make the verifier ask anything.
-	contractHolder := false
-	if mismatch != nil {
-		signer, err := verifyContractHolder(hash, signature, envelope, contract, opts)
-		if err != nil {
-			return VPResult{}, err
-		}
-		addr, proofForm, contractHolder = signer, ProofFormSessionTyped, true
 	}
 
 	return VPResult{
@@ -801,8 +740,178 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 		PassThroughClaims:       passThrough,
 		IssuerTrustObservations: issuerTrustObservations,
 		ProofForm:               proofForm,
-		ContractHolder:          contractHolder,
 	}, nil
+}
+
+// verifyVPEip712 verifies a session presentation signed as an EthereumEip712Signature2021 proof:
+// the presentation itself is the EIP-712 message, under the "Atum Session" domain at version 2 and
+// the VerifiablePresentation primary type. It is reached only through proof.type, and only for an
+// undeclared presentation where the caller accepts the session typed form; anything else carrying
+// this proof type is refused as an unsupported proof type. The proof's challenge and domain were
+// compared with the expected ones before dispatch, and both are signed: they are members of the
+// typed message.
+//
+// No JSON-LD step reads the proof. The suite context does not define `challenge`, so an expansion
+// would drop it; the EIP-712 signature covers it directly.
+func verifyVPEip712(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json.RawMessage, opts VerifyVPOptions, created time.Time) (VPResult, error) {
+	if !opts.AcceptSessionPresentationTypedProof || !undeclaredPresentation(envelope.Type) {
+		return VPResult{}, fmt.Errorf("VP proof type %q is accepted only for a session presentation (type VerifiablePresentation alone), by a verifier that accepts the session typed form: %w",
+			envelope.Proof.Type, ErrUnsupportedProofType)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(envelopeJSON, &doc); err != nil {
+		return VPResult{}, fmt.Errorf("failed to parse the session presentation: %w", errors.Join(ErrMalformedQuote, err))
+	}
+	// The same admission check the raw form gets from canonicalization. The holder signature reads
+	// the presentation as JSON, but its credentials are still read with JSON-LD below, so a
+	// presentation the raw form refuses (an @id, a blank-node label, nesting past the depth budget,
+	// an oversized document) is refused here too, before anything else reads it.
+	unsigned, _, err := documentForCanonicalization(envelopeJSON)
+	if err != nil {
+		return VPResult{}, err
+	}
+	if err := lddataintegrity.CheckCanonicalizable(unsigned); err != nil {
+		return VPResult{}, fmt.Errorf("%w: %w", ErrMalformedQuote, err)
+	}
+	// The @context is exactly the session presentation's: the W3C credentials, FulfillmentQuoteEnvelope
+	// and suite contexts, in that order. Nothing else names a context the verifier would have to load.
+	if !isSessionPresentationContext(doc["@context"]) {
+		return VPResult{}, fmt.Errorf("session presentation @context %v is not %v: %w", doc["@context"], sessionPresentationContext, ErrMalformedQuote)
+	}
+	// Every @context URL the presentation names, its credentials' included, is one the per-call loader
+	// resolves: a bundled context or one the caller supplies. Canonicalization fails closed on any
+	// other, so the raw form refuses such a presentation whether or not credential proofs are checked;
+	// the typed form refuses it the same way.
+	loader := verifyLoader(opts)
+	if err := checkContextURLsResolve(unsigned, loader); err != nil {
+		return VPResult{}, fmt.Errorf("%w: %w", ErrMalformedQuote, err)
+	}
+	verified, err := eip712.Verify(doc, eip712.SessionDomain, eip712.SessionPrimaryType)
+	if err != nil {
+		if errors.Is(err, eip712.ErrMalformedProof) {
+			// Wrapped in this package's sentinel too, so the umbrella errors.Is(err,
+			// ErrMalformedProof) callers use keeps working, as do the eip712 sentinels.
+			return VPResult{}, fmt.Errorf("%w: %w", ErrMalformedProof, err)
+		}
+		return VPResult{}, err
+	}
+
+	// The proof names the holder's key: a did:pkh account has one verification method,
+	// #blockchainAccountId, and the profile requires exactly that DID URL. The signature binds the
+	// holder below; this keeps the signer label a consumer reads from naming anyone else, or any
+	// other method.
+	if want := envelope.Holder + sessionVerificationMethodFragment; envelope.Proof.VerificationMethod != want {
+		return VPResult{}, fmt.Errorf("proof.verificationMethod %q is not the holder's %q: %w",
+			envelope.Proof.VerificationMethod, want, ErrVPVerificationMethodMismatch)
+	}
+
+	// Bind the signer to the holder: the holder is always the key that signed.
+	addr := verified.Signer
+	if err := signerMatchesHolderSecp256k1(addr, envelope.Holder); err != nil {
+		return VPResult{}, err
+	}
+
+	var issuerTrustObservations []IssuerTrustObservation
+	reader := newCredentialReader(envelopeJSON, loader)
+	matcher := newReservedTypeMatcher(matcherNames(opts), reader, suppliedContextURLs(opts))
+	attested, passThrough, err := verifyVCPolicies(envelope.VerifiableCredential, rawVCs, opts, matcher, reader, &issuerTrustObservations)
+	if err != nil {
+		return VPResult{}, err
+	}
+
+	return VPResult{
+		Holder:                  stripDIDFragment(envelope.Holder),
+		Cryptosuite:             ProofTypeEthereumEip712Signature2021,
+		SignerAddress:           addr,
+		DIDNetwork:              didNetwork(envelope.Holder),
+		Created:                 created,
+		AttestedClaims:          attested,
+		PassThroughClaims:       passThrough,
+		IssuerTrustObservations: issuerTrustObservations,
+		ProofForm:               ProofFormSessionTyped,
+	}, nil
+}
+
+// checkContextURLsResolve refuses a document that names, under any @context member at any depth, a
+// URL loader does not resolve (lddataintegrity.ErrUnknownContext): the rule canonicalization applies
+// to every context it meets. The admission check has already limited each @context to a URL or a
+// list of URLs; anything else is refused here too. Members are visited in sorted order, so the same
+// document is refused for the same URL on every run.
+func checkContextURLsResolve(v any, loader *lddataintegrity.DocumentLoader) error {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if k != "@context" {
+				if err := checkContextURLsResolve(t[k], loader); err != nil {
+					return err
+				}
+				continue
+			}
+			urls, ok := contextURLs(t[k])
+			if !ok {
+				return fmt.Errorf("an @context that is not a URL or a list of URLs: %w", lddataintegrity.ErrNotCanonicalizable)
+			}
+			for _, u := range urls {
+				if _, err := loader.LoadDocument(u); err != nil {
+					return err
+				}
+			}
+		}
+	case []any:
+		for _, e := range t {
+			if err := checkContextURLsResolve(e, loader); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// contextURLs returns the URLs an @context value names: one string, or a list of strings.
+func contextURLs(v any) ([]string, bool) {
+	switch t := v.(type) {
+	case string:
+		return []string{t}, true
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, e := range t {
+			s, ok := e.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// sessionVerificationMethodFragment is the fragment of a session presentation's verificationMethod:
+// the holder's did:pkh account's one verification method.
+const sessionVerificationMethodFragment = "#blockchainAccountId"
+
+// sessionPresentationContext is the @context of a session presentation signed as an
+// EthereumEip712Signature2021 proof, exactly.
+var sessionPresentationContext = []string{w3cVCV1ContextURL, fulfillmentQuoteEnvelopeContextURL, eip712.SuiteContextURL}
+
+// isSessionPresentationContext reports whether ctx, as encoding/json decodes it, is exactly
+// sessionPresentationContext.
+func isSessionPresentationContext(ctx any) bool {
+	list, ok := ctx.([]any)
+	if !ok || len(list) != len(sessionPresentationContext) {
+		return false
+	}
+	for i, want := range sessionPresentationContext {
+		if got, ok := list[i].(string); !ok || got != want {
+			return false
+		}
+	}
+	return true
 }
 
 // undeclaredPresentation reports whether a presentation's signed `type` is
@@ -811,73 +920,6 @@ func verifyVPSecp256k1(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []j
 // names its declaration, and is never one.
 func undeclaredPresentation(types []string) bool {
 	return len(types) == 1 && types[0] == "VerifiablePresentation"
-}
-
-// contractHolderRef is the chain and contract a contract-wallet holder names.
-type contractHolderRef struct {
-	chain    string // CAIP-2, "eip155:<chain id>"
-	contract string // 0x and 40 hex digits, as the holder DID writes it
-}
-
-var (
-	contractHolderChainID = regexp.MustCompile(`^[1-9][0-9]*$`)
-	contractHolderAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
-)
-
-// contractHolderOf reports the chain and contract a holder names when it can
-// be a contract wallet: a did:pkh:eip155:<chain id>:0x<address> account, its
-// chain id a decimal with no leading zero and its address 0x and 40 hex
-// digits, the shape a typed-data policy names a holder in. EIP-1271 is an EVM
-// contract interface, so a holder on another chain never is one. A chain id
-// such as "01" or "0x10b9", or an address without its 0x or with 0X, would
-// name the same account under a second spelling, which a contract verifier
-// could read as another chain or answer for unseen, so none of them is asked
-// about. Mirror of the TypeScript contractHolderOf.
-func contractHolderOf(holder string) (contractHolderRef, bool) {
-	seg, ok := splitDIDPKH(holder)
-	if !ok || !strings.EqualFold(seg[2], "eip155") ||
-		!contractHolderChainID.MatchString(seg[3]) || !contractHolderAddress.MatchString(seg[4]) {
-		return contractHolderRef{}, false
-	}
-	return contractHolderRef{chain: "eip155:" + seg[3], contract: seg[4]}, true
-}
-
-// verifyContractHolder asks opts.ContractHolderSignature whether the contract
-// the holder names accepts the signature over the session typed digest, and
-// returns the key that signed it. A false answer is the signer/holder
-// mismatch it would have been; an error leaves the presentation unverified.
-func verifyContractHolder(hash HashResult, signature []byte, envelope *fqe.SchemaJson, holder contractHolderRef, opts VerifyVPOptions) (common.Address, error) {
-	if len(hash.ProofHash) != 32 || len(hash.DocHash) != 32 || len(signature) != 65 {
-		return common.Address{}, fmt.Errorf("session typed digest: hashes must be 32 bytes and the signature 65: %w", ErrMalformedProof)
-	}
-	var proofHash, docHash [32]byte
-	copy(proofHash[:], hash.ProofHash)
-	copy(docHash[:], hash.DocHash)
-	digest := lddataintegrity.SessionPresentationTypedDigest(envelope.Proof.Domain, envelope.Proof.Challenge, envelope.Holder, proofHash, docHash)
-	ctx := opts.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// The contract gets a copy, with v as 27 or 28. The raw recovery above already refused any v
-	// but 0, 1, 27 and 28, and an ecrecover-based isValidSignature refuses a v of 0 or 1, though the
-	// signature is the same one.
-	sig := slices.Clone(signature)
-	if sig[64] < 27 {
-		sig[64] += 27
-	}
-	accepted, err := opts.ContractHolderSignature.VerifyContractSignature(ctx, holder.chain, holder.contract, digest, sig)
-	if err != nil {
-		return common.Address{}, fmt.Errorf("contract holder %s on %s: %w", holder.contract, holder.chain, errors.Join(ErrVPContractSignatureUnavailable, err))
-	}
-	if !accepted {
-		return common.Address{}, fmt.Errorf("contract holder %s on %s does not accept the session signature: %w", holder.contract, holder.chain, ErrVPSignerHolderMismatch)
-	}
-	signer, err := lddataintegrity.RecoverSecp256k1Signer(digest[:], signature)
-	if err != nil {
-		// The contract's acceptance is what binds the holder; the key is reported when it recovers.
-		return common.Address{}, nil
-	}
-	return signer, nil
 }
 
 func verifyVPEd25519(envelopeJSON []byte, envelope *fqe.SchemaJson, rawVCs []json.RawMessage, opts VerifyVPOptions, created time.Time) (VPResult, error) {

@@ -22,9 +22,16 @@ import {
   type PayOptions,
 } from './pay-quote';
 import { awardDeadlineOf, awardOf, shortAccount } from './quote-table';
-import { printCliError, type Terminal } from './terminal';
+import { AnswerCancelled, printCliError, type Terminal } from './terminal';
 import { gatewayLine } from './gateway-line';
-import { readCliIdentity } from './award-originator';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  assertCliProviderSignsIdentity,
+  readCliIdentity,
+} from './award-originator';
+import { credentialFlags, gatewayFlag, shellArg } from './shell-arg';
+import { assertRequestId } from '../request-inputs';
 import { tokenInfos } from './token-amount';
 
 const QUOTE_ID = /^0x[0-9a-fA-F]{64}$/;
@@ -161,11 +168,6 @@ export function contractsProblem(
   return differs.length ? `its ${differs.join('; its ')}` : undefined;
 }
 
-/** A path as a shell reads it back as one argument. */
-function shellArg(value: string): string {
-  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 function readableQuoteRequestOf(fulfillmentQuote: unknown): CreateQuoteRequest | undefined {
   try {
     return quoteRequestOf(fulfillmentQuote);
@@ -186,6 +188,8 @@ export async function runAwardQuote(params: AwardCommandParams): Promise<number>
     return await awardQuoteFromArgs(params);
   } catch (error) {
     printCliError(error, params.terminal, gatewayLine(params.client));
+    // A question cancelled at the picker: award-quote signs nothing before the award.
+    if (error instanceof AnswerCancelled) params.terminal.write('Nothing signed.');
     return EXIT_ERROR;
   }
 }
@@ -202,7 +206,20 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     ...pay
   } = params;
   const now = params.now ?? Date.now;
+  // A --request-id the gateway cannot read is refused before anything is read or asked.
+  if (params.requestId !== undefined) assertRequestId(params.requestId, '');
   const identity = readCliIdentity(credential, envelopeDomain, params.readFile);
+  // Known before the source is: refused before the gateway is asked for the batch.
+  if (identity) assertCliProviderSignsIdentity(params.provider ?? 'raw');
+  // The rest is judged against the quote request's source as soon as that is known: with --from,
+  // from the saved file before the gateway is asked anything; by ids, once the batch names it,
+  // before any other request or the picker. payQuote checks again before the key is read.
+  const checkIdentity = async (body: CreateQuoteRequest) => {
+    if (!identity) return;
+    const { chainId, namespace } = parseAssetIdentifier(body.source.asset_identifier);
+    assertCliCanSignIdentity(namespace, params.provider ?? 'raw');
+    await assertCliIdentityPresentable(identity, chainId, body.source.account);
+  };
 
   let quoteRequestId: string;
   let quoteRequest: CreateQuoteRequest | undefined;
@@ -214,6 +231,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     ({ quoteRequestId, quoteRequest } = readRequestQuoteOutput(from, params.readFile));
     assertSelfSelected(quoteRequest);
     quoteId = args[0];
+    await checkIdentity(quoteRequest);
   } else {
     if (!terminal.interactive) throw new Error(SCRIPT_NEEDS_FROM);
     if (args.length < 1 || args.length > 2) {
@@ -240,7 +258,8 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
         ? alreadyAwardedMessage(quoteRequestId, award)
         : `quote request ${quoteRequestId} holds no quote ${wanted} (status ${batch.status}, ` +
             `${quotes.length} quotes)` +
-            (batchError || `. \`quote-status ${quoteRequestId}\` lists them.`),
+            (batchError ||
+              `. \`quote-status ${shellArg(quoteRequestId)}${gatewayFlag(params.gateway)}\` lists them.`),
     );
   }
   if (quote && award && award.quoteId.toLowerCase() !== quote.quote_id.toLowerCase()) {
@@ -252,7 +271,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       `no quote of ${quoteRequestId} can be awarded (status ${batch.status}, ${quotes.length} quotes)` +
         batchError +
         leftOut.map((l) => `\n  ${shortAccount(l.quote.quote_id)}: ${l.reason}`).join('') +
-        (expired ? `\n${expiredAdvice(quoteRequestId, quoteRequest)}` : ''),
+        (expired ? `\n${expiredAdvice(quoteRequestId, quoteRequest, params.gateway)}` : ''),
     );
   };
 
@@ -267,6 +286,7 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
         .find((body) => body !== undefined);
       if (quoteRequest === undefined) throw nothingToAward();
     }
+    await checkIdentity(quoteRequest);
     const [sourceDefaults, destinationDefaults] = await Promise.all(
       [quoteRequest.source.asset_identifier, quoteRequest.destination[0]?.asset_identifier].map(
         (asset) => client.fetchChainDefaults(parseAssetIdentifier(asset).chainId),
@@ -309,7 +329,9 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
       const picked = await pickQuote(terminal, awardable, now, tokens);
       if (!picked.quote) {
         terminal.write(
-          picked.expired ? expiredAdvice(quoteRequestId, quoteRequest) : 'Nothing signed.',
+          picked.expired
+            ? expiredAdvice(quoteRequestId, quoteRequest, params.gateway)
+            : 'Nothing signed.',
         );
         return EXIT_ERROR;
       }
@@ -339,10 +361,11 @@ async function awardQuoteFromArgs(params: AwardCommandParams): Promise<number> {
     retryCommand:
       (from !== undefined
         ? `award-quote --from ${shellArg(from)} ${quote.quote_id}`
-        : `award-quote ${quoteRequestId} ${quote.quote_id}`) +
-      (credential !== undefined
-        ? ` --credential ${shellArg(credential)} --envelope-domain ${shellArg(envelopeDomain!)}`
-        : ''),
+        : `award-quote ${shellArg(quoteRequestId)} ${shellArg(quote.quote_id)}`) +
+      credentialFlags(
+        credential !== undefined ? { credential, envelopeDomain: envelopeDomain! } : undefined,
+      ) +
+      gatewayFlag(params.gateway),
   });
   // Declining at the prompt did nothing, which is exit 1 for a command that pays.
   return code ?? EXIT_ERROR;

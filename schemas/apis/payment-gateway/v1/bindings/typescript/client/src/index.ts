@@ -68,6 +68,13 @@ import { isApiError, isGatewayTimeoutError } from './errors';
 import type { ChainDefaults } from './chain-adapters';
 import { getChainAdapter } from './chain-adapters';
 import { assetChainId, parseAssetIdentifier } from './asset-identifier';
+import {
+  assertFulfillmentAmount,
+  assertPayableAccount,
+  assertRequestId,
+  resolveDeadlineWindows,
+  type DeadlineWindows,
+} from './request-inputs';
 import { validate as validateChainAccount } from '@atum-labs/chain-address';
 import type { SolanaClusterUnixTimeReader } from './chain-adapters/solana-clock';
 import { resolveSolanaIssuedAt } from './chain-adapters/solana-clock';
@@ -81,11 +88,7 @@ import {
   assertStellarDelegateUsable,
   resolveStellarDelegate,
 } from './chain-adapters/stellar-delegate';
-import {
-  describeValue,
-  isCanonicalPositiveInteger,
-  resolveMaxSourceAmount,
-} from './max-source-amount';
+import { resolveMaxSourceAmount } from './max-source-amount';
 import {
   assertDirectDepositFulfillmentAmount,
   assertDirectDepositHashVersion,
@@ -120,7 +123,6 @@ import {
   deriveDirectDeposit,
   deterministicStellarNonce,
   assertStellarSignable,
-  REQUEST_ID_PATTERN,
   type DirectDeposit,
 } from '@atum-labs/payment-request-sender-auth';
 
@@ -428,16 +430,6 @@ export async function signPaymentRequest(
   return request;
 }
 
-/**
- * Refuses a receiver its destination chain cannot pay, before anything is signed or submitted.
- *
- * Applies the gateway's ingress rules for account format, so a caller finds out here rather
- * than through a 400. Whether a given settler can pay the account is decided server side.
- */
-function assertPayableAccount(assetIdentifier: string, account: string): void {
-  validateChainAccount(assetChainId(assetIdentifier), account);
-}
-
 // Settlers decline a request whose reserve leg is not theirs, so the payer would wait out the
 // quote window for no quote.
 function assertSettlerReserve(executor: PaymentRequest['executor'], method: string): void {
@@ -480,6 +472,13 @@ export type PaymentGatewayClientConfig = Partial<OpenAPIConfig> &
   };
 
 export const defaultGateway: string = generatedDefaultGateway;
+
+export {
+  ATUM_CHANGELOG_FEEDS,
+  ATUM_DOCS_CHANGELOG_URL,
+  ATUM_DOCS_ORIGIN,
+  type AtumChangelogFeed,
+} from './docs-urls';
 
 /**
  * Default request-layer configuration, with `BASE` set to this package's default
@@ -559,49 +558,6 @@ function depositRequestHashVersionToSign(defaults: ChainDefaults): 1 | 2 {
     `payment-gateway-client: the gateway accepts depositRequestHash versions ${JSON.stringify(defaults.depositRequestHashVersions)} ` +
       'for this chain, none of which this build signs; upgrade @atumlabs/payment-gateway-client',
   );
-}
-
-/** The quote and fulfillment windows in seconds, with defaults applied and validated. */
-interface DeadlineWindows {
-  quoteDeadlineSeconds: number;
-  fulfillmentDeadlineSeconds: number;
-}
-
-/**
- * Resolve the quote/fulfillment windows (applying defaults) and validate them. Shared by
- * preparePaymentRequest and prepareQuoteRequest, each of which passes its own default quote
- * window, and by prepareDirectDepositRequest, which requires both windows beforehand so no
- * default applies. Builders call it before any network read so a bad value fails fast, and turn
- * the windows into timestamps later with {@link stampDeadlines}.
- */
-function resolveDeadlineWindows(
-  params: { quoteDeadlineSeconds?: number; fulfillmentDeadlineSeconds?: number },
-  defaultQuoteSeconds: number,
-): DeadlineWindows {
-  const quoteDeadlineSeconds = params.quoteDeadlineSeconds ?? defaultQuoteSeconds;
-  const fulfillmentDeadlineSeconds =
-    params.fulfillmentDeadlineSeconds ?? DEFAULT_FULFILLMENT_DEADLINE_SECONDS;
-  if (!Number.isFinite(quoteDeadlineSeconds) || !Number.isFinite(fulfillmentDeadlineSeconds)) {
-    throw new Error(
-      'quoteDeadlineSeconds and fulfillmentDeadlineSeconds must be finite numbers of seconds.',
-    );
-  }
-  if (quoteDeadlineSeconds <= 0 || fulfillmentDeadlineSeconds <= 0) {
-    throw new Error(
-      'quoteDeadlineSeconds and fulfillmentDeadlineSeconds must be positive numbers of seconds.',
-    );
-  }
-  if (quoteDeadlineSeconds >= fulfillmentDeadlineSeconds) {
-    const fulfillmentSource =
-      params.fulfillmentDeadlineSeconds === undefined ? ', the default' : '';
-    throw new Error(
-      `quoteDeadlineSeconds (${quoteDeadlineSeconds}) must be strictly less than ` +
-        `fulfillmentDeadlineSeconds (${fulfillmentDeadlineSeconds}${fulfillmentSource}). The ` +
-        `gateway rejects a quote_deadline that is not before fulfillment_deadline. When you ` +
-        `raise quoteDeadlineSeconds, raise fulfillmentDeadlineSeconds by the same amount.`,
-    );
-  }
-  return { quoteDeadlineSeconds, fulfillmentDeadlineSeconds };
 }
 
 /**
@@ -843,24 +799,6 @@ function singleChainOf(response: GetDefaultsResponse, chainId: string): ChainDef
     );
   }
   return single;
-}
-
-/**
- * Refuses a missing request id, with the builder's reason appended to the message, and an id the
- * gateway cannot read. The strict reader that computes
- * depositRequestHash v2, and that the gateway reads payment and quote requests with, takes only
- * {@link REQUEST_ID_PATTERN}, so an id outside it is refused here rather than after a build.
- */
-function assertRequestId(requestId: string | undefined, why: string): asserts requestId is string {
-  if (!requestId) {
-    throw new Error(`payment-gateway-client: requestId is required${why}`);
-  }
-  if (!REQUEST_ID_PATTERN.test(requestId)) {
-    throw new Error(
-      `payment-gateway-client: requestId ${JSON.stringify(requestId)} does not match ${REQUEST_ID_PATTERN.source}: ` +
-        "use 1 to 128 ASCII letters, digits, '.', '_' or '-'",
-    );
-  }
 }
 
 /**
@@ -1247,12 +1185,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       sourceAsset: params.sourceAsset,
       destinationAsset: params.destinationAsset,
     });
-    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
-      throw new Error(
-        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
-          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
-      );
-    }
+    assertFulfillmentAmount(params.fulfillmentAmount);
     const sourceChainId = assetChainId(params.sourceAsset);
     const destinationChainId = assetChainId(params.destinationAsset);
 
@@ -1948,12 +1881,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
         'quote-request and reuse it on retry',
     );
     const maxSourceAmount = resolveMaxSourceAmount(params.maxSourceAmount, 'optional');
-    if (!isCanonicalPositiveInteger(params.fulfillmentAmount)) {
-      throw new Error(
-        `payment-gateway-client: fulfillmentAmount must be a positive whole number of the ` +
-          `destination token's smallest units, got ${describeValue(params.fulfillmentAmount)}`,
-      );
-    }
+    assertFulfillmentAmount(params.fulfillmentAmount);
     const windows = resolveDeadlineWindows(params, DEFAULT_QUOTE_DEADLINE_SECONDS);
     for (const [name, value] of Object.entries(windows)) {
       if (!Number.isInteger(value)) {
@@ -2055,7 +1983,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    * ```ts
    * import { verifyFulfillmentQuote } from '@atumlabs/payment-gateway-client/signing';
    *
-   * const quoteRequest = await client.prepareQuoteRequest({ ..., maxSourceAmount: '101000' });
+   * const quoteRequest = await client.prepareQuoteRequest({ depositor, ..., maxSourceAmount: '101000' });
    * const opened = await client.quoteRequests.createQuoteRequest({ requestBody: quoteRequest, wait: true });
    * // The cheapest quote signed by a settler you accept.
    * const trustedSettlers = new Set(['did:pkh:eip155:1:0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc']);
@@ -2072,7 +2000,7 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
    *   quoteRequestId: opened.quote_request_id,
    *   quoteRequest,
    *   quote: chosen,
-   *   depositorSigner: createSenderSigner(chainId, { privateKey }),
+   *   depositorSigner: createSenderSigner(chainId, { privateKey, pinnedAddress: depositor }),
    * });
    * ```
    */
@@ -2258,6 +2186,11 @@ export interface AwardQuoteParams {
   /**
    * Signs `sender_auth`: the owner of the quote request's `source.account`. Required, except for a
    * direct deposit, which carries no `sender_auth`.
+   *
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is `source.account`, unless another key signs for it: then pin that
+   * key's own address, such as the owner's for a contract account that accepts the owner's signature
+   * under ERC-1271, or the delegate signer's on Stellar.
    */
   depositorSigner?: SenderSigner;
   /**
@@ -2270,6 +2203,10 @@ export interface AwardQuoteParams {
    * Signs `reserve_auth`: the quote request's `quote_selector`. Required when it names an account
    * other than `source.account`, or when you pass no `depositorSigner`; otherwise `depositorSigner`
    * signs the reserve.
+   *
+   * Create it with `pinnedAddress` set to the address of the key that signs, so a wrong key throws
+   * instead of signing. That is the `quote_selector`, unless another key signs for it, as for
+   * `depositorSigner`.
    */
   selectorSigner?: SenderSigner;
   /**

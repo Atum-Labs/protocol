@@ -8,7 +8,11 @@ Shared Go primitives for W3C Data Integrity 1.0 signing + verification.
   Callers register vendored JSON-LD contexts; unknown URLs fail-closed
   (SSRF defense on pre-auth verification paths).
 - **Generic W3C contexts** vendored byte-identical: W3C VC v1,
-  EcdsaSecp256k1RecoverySignature2020 v2, and Ed25519Signature2020 v1.
+  EcdsaSecp256k1RecoverySignature2020 v2, Ed25519Signature2020 v1, and
+  the EthereumEip712Signature2021 v1 suite context (pinned to the W3C CCG
+  spec commit named in `document_loader.go`). The last one does not define
+  `challenge` for its proof type, so JSON-LD expansion drops a proof's
+  challenge: nothing reads it through JSON-LD.
 - **Atum credential contexts**: known-to-atum v1 and v2, kyc v1 and
   sender-compliance v1, each under `https://schemas.atum.xyz/credentials/`.
   known-to-atum v2 defines every v1 term as v1 does and adds the
@@ -31,6 +35,13 @@ Shared Go primitives for W3C Data Integrity 1.0 signing + verification.
   algorithm (keccak256 for secp256k1, sha-256 for ed25519).
 - **Signature recovery** for secp256k1 (returns the EVM address recovered
   from the JWS + signing input).
+- **EthereumEip712Signature2021** in the `eip712` sub-package: the type
+  generation, signing and strict verification of a proof that signs the JSON
+  document itself as EIP-712 typed data (go-ethereum `signer/core/apitypes`),
+  and the session presentation's version 2 domain. A sub-package so that only
+  the modules that use it take on apitypes' dependencies. The profile is
+  `../eip712-signature-2021.md`; `../conformance/eip712-session-vectors.json`
+  pins it for Go and TS.
 
 ## What this lib does NOT own
 

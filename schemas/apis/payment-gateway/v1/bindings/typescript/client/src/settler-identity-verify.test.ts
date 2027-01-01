@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 
+import type { AwardedQuote, Quote } from './generated/types.gen';
 import { SETTLER_PRESENTATION_DOMAINS, verifySettlerIdentity } from './signing';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- the upstream package is loaded the way
@@ -94,9 +95,9 @@ const QUOTE = {
   payment_request_json: '{"request_id":"qr-1"}',
 };
 
-async function signedQuote(signer: ethers.Wallet = settler) {
+async function signedQuote(signer: ethers.Wallet = settler, terms: Partial<typeof QUOTE> = {}) {
   const fulfillmentQuote = (await ldSigning.signQuote(
-    { ...QUOTE, settler_address: signer.address },
+    { ...QUOTE, ...terms, settler_address: signer.address },
     signer.privateKey,
     { created: '2035-01-15T10:00:00Z' },
   )) as Record<string, unknown>;
@@ -104,9 +105,12 @@ async function signedQuote(signer: ethers.Wallet = settler) {
   return { quoteId, fulfillmentQuote };
 }
 
-// A completed response carrying the awarded quote, with the settler's presentation bound to
+// A response carrying its quote, with the settler's presentation bound to
 // quoteId (the quote's hash unless told otherwise).
-async function completedWithQuote(quote: { quoteId: string; fulfillmentQuote: unknown }) {
+async function completedWithQuote(quote: {
+  quoteId: string;
+  fulfillmentQuote: Record<string, unknown>;
+}) {
   return {
     quote_id: quote.quoteId,
     fulfillment_quote: quote.fulfillmentQuote,
@@ -127,6 +131,86 @@ describe('verifySettlerIdentity', () => {
     expect(got.quoteChecked).toBe(false);
     expect(got.knownToAtumCredentials).toHaveLength(1);
     expect(got.otherCredentials).toEqual([OTHER]);
+    expect(got.credentialsNotAboutSettler).toEqual([]);
+  });
+
+  const ANOTHER = `did:pkh:eip155:42161:${ethers.Wallet.createRandom().address.toLowerCase()}`;
+  const about = (credentialSubject: unknown) => ({
+    ...OTHER,
+    id: 'urn:uuid:7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d',
+    credentialSubject,
+    proof: { ...OTHER.proof, created: '2035-01-02T00:00:00Z' },
+  });
+
+  it.each([
+    ['another account', about({ id: ANOTHER })],
+    ['nobody by id', about({})],
+    ['a did that is not an account', about({ id: 'did:web:settler.example' })],
+  ])('lists another credential about %s as not about the settler', async (_name, credential) => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [KNOWN_TO_ATUM, OTHER, credential]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.reason).toBeUndefined();
+    expect(got.valid).toBe(true);
+    expect(got.otherCredentials).toEqual([OTHER, credential]);
+    expect(got.credentialsNotAboutSettler).toEqual([credential]);
+  });
+
+  it.each([
+    ['on another chain', about({ id: `did:pkh:eip155:1:${settler.address.toLowerCase()}` })],
+    ['in checksum case', about({ id: `did:pkh:eip155:42161:${settler.address}` })],
+  ])("takes another credential naming the settler's account %s as its own", async (_name, own) => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [KNOWN_TO_ATUM, own]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.reason).toBeUndefined();
+    expect(got.otherCredentials).toEqual([own]);
+    expect(got.credentialsNotAboutSettler).toEqual([]);
+  });
+
+  it('refuses a credential that lists the settler among several subjects', async () => {
+    const response = {
+      quote_id: QUOTE_ID,
+      settler_identity: {
+        did: HOLDER,
+        presentation: await presentation(QUOTE_ID, DOMAIN, [
+          KNOWN_TO_ATUM,
+          about([{ id: HOLDER }, { id: ANOTHER }]),
+        ]),
+      },
+    };
+
+    const got = await verifySettlerIdentity(response, { expectedDomain: DOMAIN });
+
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/credentialSubject/);
+  });
+
+  it.each([
+    [60, true],
+    [61, false],
+  ])('with the presentation dated %i seconds after now, valid is %p', async (seconds, valid) => {
+    const got = await verifySettlerIdentity(await status(), {
+      expectedDomain: DOMAIN,
+      now: new Date(Date.parse(CREATED) - seconds * 1000),
+    });
+
+    expect(got.valid).toBe(valid);
+    if (!valid) expect(got.reason).toMatch(/proof\.created/);
   });
 
   it('checks the quote the response carries was signed by the presentation holder', async () => {
@@ -137,6 +221,30 @@ describe('verifySettlerIdentity', () => {
     expect(got.valid).toBe(true);
     expect(got.did).toBe(HOLDER);
     expect(got.quoteChecked).toBe(true);
+  });
+
+  it("refuses one quote's settler_identity on another quote of the same settler", async () => {
+    const first = await completedWithQuote(await signedQuote());
+    const second = await signedQuote(settler, { source_amount: '2000000' });
+    // Literals, so neither type compiles without settler_identity.
+    const quote: Quote = {
+      quote_id: first.quote_id,
+      fulfillment_quote: first.fulfillment_quote,
+      settler_identity: first.settler_identity,
+    };
+    const swapped: AwardedQuote = {
+      quote_id: second.quoteId,
+      fulfillment_quote: second.fulfillmentQuote,
+      settler_identity: first.settler_identity,
+      awarded_payment_id: null,
+    };
+
+    expect((await verifySettlerIdentity(quote, { expectedDomain: DOMAIN })).valid).toBe(true);
+    const got = await verifySettlerIdentity(swapped, { expectedDomain: DOMAIN });
+
+    expect(second.quoteId).not.toBe(first.quote_id);
+    expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/challenge/);
   });
 
   it('refuses a quote signed by a key other than the presentation holder', async () => {
@@ -158,6 +266,7 @@ describe('verifySettlerIdentity', () => {
     );
 
     expect(got.valid).toBe(false);
+    expect(got.reason).toMatch(/^the quote does not check: /);
     expect(got.reason).toMatch(/quote_id is not the quote's hash/);
   });
 

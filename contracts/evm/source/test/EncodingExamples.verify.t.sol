@@ -868,6 +868,20 @@ contract EncodingExamplesVerifyTest is Test {
         );
     }
 
+    // CORE-5876: `directDepositAndReserve` has the library re-derive the direct deposit id, so the
+    // library also carries the deposit typehash and the direct deposit domain tag.
+    function test_depositWitnessTypeHash_tiedToReserveLibSource() public view {
+        _assertTypeHashTiedToSource(
+            RESERVE_LIB_SOURCE_PATH, EXPECTED_DEPOSIT_WITNESS_TYPE_HASH, "DEPOSIT_WITNESS_TYPE_HASH"
+        );
+    }
+
+    function test_directDepositDomainTag_tiedToEscrowAndReserveLibSource() public view {
+        bytes32 expected = keccak256("Escrow:directDeposit:v1");
+        _assertTypeHashTiedToEscrowSource(expected, "DIRECT_DEPOSIT_DOMAIN_TAG");
+        _assertTypeHashTiedToSource(RESERVE_LIB_SOURCE_PATH, expected, "DIRECT_DEPOSIT_DOMAIN_TAG");
+    }
+
     function test_depositWitnessTypeHash_tiedToEscrowSource() public view {
         _assertTypeHashTiedToEscrowSource(EXPECTED_DEPOSIT_WITNESS_TYPE_HASH, "DEPOSIT_WITNESS_TYPE_HASH");
     }

@@ -56,6 +56,8 @@ export type { CreateWalletInput, CreateWalletResult } from './wallets';
 export {
   ALLOWANCE_GRANT_SELECTORS,
   applyPolicies,
+  assertSessionHoldersAreSigner,
+  buildAllowSessionPresentationEip712Policy,
   buildAllowSessionPresentationTypedDataPolicy,
   buildAllowSettlerIdentityTypedDataPolicy,
   buildAllowSignRawPayloadPolicy,
@@ -68,6 +70,9 @@ export {
   listPolicies,
   planPolicyChanges,
   selectorAllowedFor,
+  sessionHolderAccount,
+  SESSION_PRESENTATION_EIP712_DOMAIN_VERSION,
+  SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
   SESSION_PRESENTATION_VERIFYING_CONTRACT,
   SETTLER_IDENTITY_VERIFYING_CONTRACT,
   TURNKEY_MAX_POLICIES,

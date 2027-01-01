@@ -15,6 +15,7 @@ export {
   KNOWN_TO_ATUM_V2_CONTEXT_URL,
   KYC_V1_CONTEXT_URL,
   SENDER_COMPLIANCE_V1_CONTEXT_URL,
+  EIP712_SIGNATURE_2021_V1_CTX_URL,
 } from "./documentLoader.js";
 
 export { canonicalize } from "./canonicalize.js";
@@ -87,6 +88,34 @@ export {
   sessionPresentationTypedProofDigest,
 } from "./session-presentation-proof.js";
 export type { SessionPresentationTypedData } from "./session-presentation-proof.js";
+
+export {
+  ETHEREUM_EIP712_SIGNATURE_2021,
+  EIP712_SIGNATURE_2021_SUITE_CONTEXT_URL,
+  SESSION_PRESENTATION_EIP712_DOMAIN,
+  SESSION_PRESENTATION_EIP712_PRIMARY_TYPE,
+  Eip712ProofError,
+  Eip712LimitError,
+  EIP712_MAX_STRUCT_VALUES,
+  EIP712_MAX_DEPTH,
+  EIP712_MAX_FIELDS,
+  generateEip712Types,
+  eip712EncodeType,
+  eip712DomainSeparator,
+  eip712HashStruct,
+  eip712Digest,
+  eip712ProofOptions,
+  eip712Message,
+  parseEip712Types,
+  signEip712Proof,
+  verifyEip712Proof,
+} from "./eip712-signature-2021.js";
+export type {
+  Eip712Domain,
+  Eip712ErrorCode,
+  Eip712Types,
+  Eip712Verified,
+} from "./eip712-signature-2021.js";
 
 export {
   encodeEd25519ProofValue,

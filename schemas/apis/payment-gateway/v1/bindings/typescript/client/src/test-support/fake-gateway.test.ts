@@ -29,6 +29,24 @@ describe('fake gateway', () => {
     return { status: res.status, body: await res.json() };
   }
 
+  it('answers a failed asynchronous responder with a 500, rather than leaving the request open', async () => {
+    gateway = await startFakeGateway({
+      responders: {
+        'GET /v1/defaults': async () => {
+          throw new Error('signing the canned answer failed');
+        },
+      },
+    });
+
+    const res = await fetch(`${gateway.url}/v1/defaults?chain_id=eip155:42161`);
+
+    expect(res.status).toBe(500);
+    await expect(res.json()).resolves.toMatchObject({
+      code: 'FAKE_GATEWAY_RESPONDER_FAILED',
+      message: expect.stringContaining('signing the canned answer failed'),
+    });
+  });
+
   it('serves a contract-valid response on the happy path', async () => {
     gateway = await startFakeGateway();
     const res = await fetch(`${gateway.url}/v1/defaults?chain_id=eip155:42161`);

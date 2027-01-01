@@ -35,7 +35,8 @@ create a second payment or open a second batch rather than recovering the first.
 The CLIs are the exception, because a command invocation is a one-shot request:
 `send-payment` and `request-quote` generate an id when `--request-id` is omitted
 and print it back, so you can re-run with `--request-id <id>` to retry the same
-one. A bare re-run, with no `--request-id`, is a **separate** payment or batch.
+one, with the same `--credential` and `--envelope-domain` if the first run had them (see the
+proof rule below). A bare re-run, with no `--request-id`, is a **separate** payment or batch.
 
 ## The two guarantees
 
@@ -122,10 +123,16 @@ the request:
   can take longer than that to answer. An expired deadline on a re-submission is
   **not** an error; the request resolves onto what already exists, so nothing is
   scheduled against it.
-- **The signature.** Re-signing is fine. So is re-sending the original signature.
+- **The signature.** Re-signing `sender_auth` is fine. So is re-sending the original signature.
+
+One signature does identify the request: the signer of its own `proof`. A retry must keep the proof
+signer of the submission it retries, the same key if that one carried a proof and none if it had
+none. Adding or removing the proof, or signing it with another key, makes it a different request,
+and can create a second payment or open a second batch. An award has no such rule.
 
 Which means both retry styles work: keep the exact bytes from the first attempt,
-or rebuild and re-sign. What must not change is the `request_id`. A request that
+or rebuild and re-sign. What must not change is the `request_id` and, except on an
+award, the signer of the request's own `proof`. A request that
 declares a direct deposit is the exception: its deadlines are part of the deposit
 you fund, so a rebuilt request names a deposit you did not fund. Re-send the bytes
 you stored.
@@ -271,7 +278,7 @@ prepared again, which names another deposit.
 | `400 QUOTE_DEADLINE_NOT_FUTURE` or `FULFILLMENT_DEADLINE_NOT_FUTURE` | Nothing was stored. | Deposit at version 1: prepare again with the same `requestId` and `depositNonce` you stored and `depositRequestHashVersion` unset where the gateway publishes one, and submit only if the returned `depositRequestHashVersion` is the one you stored and `deposit.depositId` is the one you funded; otherwise refund the deposit with `refundUnreserved` and start again. Pass the stored version only to a gateway that publishes none: at version 1 the method then reports the deprecation warning, and under `--throw-deprecation` it rejects, so refund the deposit there. Version 2: refund the deposit, then prepare and fund a new one with a new `depositNonce`. |
 | Another `400`, such as `MALFORMED_REQUEST_BODY` or `INVALID_REQUEST_ID` | Nothing was stored. | Deposit at version 1: if `requestId` is invalid, refund the original deposit before starting again. Otherwise prepare with corrected terms, the same `requestId` and `depositNonce`, and `depositRequestHashVersion` as in the deadline row above: unset where the gateway publishes one, the stored version only where it publishes none. Submit only if the returned `depositRequestHashVersion` is the one you stored and the new `deposit.depositId` is the one you funded; otherwise, or if the method rejects under `--throw-deprecation`, refund the original deposit with `refundUnreserved` before starting again. Version 2: refund the deposit before preparing and funding a corrected request with a new `depositNonce`. |
 | `503 SERVICE_PAUSED` | Nothing was stored. | Re-submit the same bytes later. If the deadlines have passed by then, follow the deadline row. |
-| Payment `failed` with `NO_QUOTES_RECEIVED`, `QUOTES_EXPIRED` or `NO_SETTLER_FOR_CORRIDOR` | No settler reserved the deposit. | Refund the deposit. A new attempt needs a new `request_id` and a new `depositNonce`, whatever the error's retry guidance says about the `request_id` alone. |
+| Payment `failed` with `NO_QUOTES_RECEIVED`, `QUOTES_EXPIRED`, `NO_SETTLER_FOR_CORRIDOR` or `NO_SETTLER_FOR_VERIFIER` | No settler reserved the deposit. | Refund the deposit. A new attempt needs a new `request_id` and a new `depositNonce`, whatever the error's retry guidance says about the `request_id` alone. |
 | Payment `failed` with any other code | A settler may have reserved the deposit before the payment failed, or it may already be settled. | Try `refundUnreserved`. If it reverts while the escrow is paused, try again later; otherwise contact support with the `payment_id`, and do not fund again. |
 
 Refund only once the payment has failed, the gateway never stored it, it stored it under

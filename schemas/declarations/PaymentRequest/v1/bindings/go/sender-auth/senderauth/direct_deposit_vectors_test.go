@@ -73,6 +73,12 @@ func directDepositVectors(t *testing.T) directDepositVectorFile {
 		d["fulfillment_deadline"] = "2030-01-01T00:10:00.000Z"
 		d["fulfillment_proxy"] = "0x000000000000000000000000000000000000f0f0"
 	}
+	originatorReserves := func(d map[string]any) {
+		d["executor"] = map[string]any{"deposit": "originator", "reserve": "originator", "fulfill": "settler"}
+	}
+	settlerFulfills := func(d map[string]any) {
+		d["executor"] = map[string]any{"deposit": "originator", "reserve": "settler", "fulfill": "settler"}
+	}
 	goldens := []struct {
 		name    string
 		edit    func(map[string]any)
@@ -94,6 +100,11 @@ func directDepositVectors(t *testing.T) directDepositVectorFile {
 		{"mixed-case addresses with a wrong checksum (v2)", wrongChecksum, DirectDepositHashV2},
 		{"sdk-shaped request (v1)", sdkShaped, DirectDepositHashV1},
 		{"sdk-shaped request (v2)", sdkShaped, DirectDepositHashV2},
+		// The originator deposits and reserves in one transaction and the settler fulfills. v1 does
+		// not commit the executor, so the id is the known answer's; v2 does, so it is another id.
+		{"reserve by the originator, fulfill by the settler (v1)", originatorReserves, DirectDepositHashV1},
+		{"reserve by the originator, fulfill by the settler (v2)", originatorReserves, DirectDepositHashV2},
+		{"reserve and fulfill by the settler (v2)", settlerFulfills, DirectDepositHashV2},
 	}
 	for _, g := range goldens {
 		request := vectorRequest(t, g.edit)

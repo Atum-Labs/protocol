@@ -85,6 +85,8 @@ commander, dotenv, jsonld, tweetnacl, and zod)`,
         // Re-exported from an inlined workspace sibling, like InvalidAccountError above.
         'deriveDirectDeposit',
         'deriveQuoteDirectDeposit',
+        'ATUM_DOCS_CHANGELOG_URL',
+        'ATUM_CHANGELOG_FEEDS',
       ],
       // The signing surface moved to its own subpath so the JSON-LD stack is opt-in. Checking it
       // HERE is what proves the subpath actually resolves from the packed tarball -- an exports

@@ -228,8 +228,8 @@ describe('validatePaymentRequestJSON: originator-executed deposit rules', () => 
   });
 });
 
-// The one difference is a direct deposit that names no max_source_amount. Present, the member is
-// held to the same rule.
+// One difference: a direct deposit that names no max_source_amount, which a quote request may
+// leave out. Present, max_source_amount is held to the same rule.
 describe('validateQuoteRequestJSON: originator-executed deposit rules', () => {
   const thrownBy = (validate: (json: string) => void, document: string): unknown => {
     try {

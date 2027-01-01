@@ -51,6 +51,7 @@ import { buildEscrowDestination, buildReserveMessage } from '@atum-labs/payment-
 import {
   EVM_PERMIT2,
   SESSION_PRESENTATION_VERIFYING_CONTRACT,
+  assertSessionHoldersAreSigner,
   SETTLER_IDENTITY_VERIFYING_CONTRACT,
   TRON_PERMIT2,
   parseCowswapHook,
@@ -123,6 +124,7 @@ interface Cfg {
     stellarSigners?: Record<string, string[]>;
     originatorDeposit?: Record<string, { escrows: string[]; maxAmount: string; refundUnreserved?: boolean }>;
     sessionPresentation?: { expectedDomain: string; holders: string[] };
+    sessionPresentationEip712?: { expectedDomain: string; holders: string[]; pin?: 'full' | 'fallback' };
   };
   /** Settler configs: the settler's Stellar account(s) per Stellar chain key. */
   stellarSigners?: Record<string, string[]>;
@@ -983,12 +985,16 @@ async function main() {
   }
 
 
-  // ── Sender: session sign-in as the configured holders ────────────────────
-  // The typed session presentation, as `signSessionPresentation` sends it through a typed-data
-  // signer. Each DENY differs from the ALLOW in one binding, so a denial is attributable to it.
+  // ── Sender: session sign-in as the configured holders, version 1 (deprecated) ──
+  // The version 1 typed session presentation, which verifiers no longer accept; these rows run only
+  // while a sub-org still carries the deprecated `sessionPresentation` block. Each DENY differs from the ALLOW in one binding, so a denial is attributable to it.
   // `domain.version` and the message selectors are not live-verified until these rows pass.
   if (isSender && cfg.senderExtras?.sessionPresentation) {
     const { expectedDomain, holders } = cfg.senderExtras.sessionPresentation;
+    // The verifier binds the signer to the holder, so a holder that is not this key's account
+    // would pass the ALLOW probe below and still be refused at every sign-in. Refuse the run instead
+    // of certifying it. The probes keep each DID exactly as written.
+    assertSessionHoldersAreSigner(holders, evmAddr);
     const sessionTypes = (primary: string) => ({
       [primary]: [
         { name: 'domain', type: 'string' },
@@ -1087,6 +1093,170 @@ async function main() {
         client.executeActivity('ACTIVITY_TYPE_SIGN_RAW_PAYLOADS', 'sign_raw_payloads', {
           signWith: evmAddr,
           payloads: [payloadOf(session()), payloadOf(session({ holder: otherHolder }))],
+          encoding: 'PAYLOAD_ENCODING_EIP712',
+          hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+        }),
+    });
+  }
+
+  // ── Sender: session sign-in, EthereumEip712Signature2021 form ──────────────
+  // The real session presentation from the shared vectors (one Known-to-Atum credential), typed
+  // by the pinned generator: `@context` field names, nested structs and a struct array. The
+  // positive control proves Turnkey parses that payload; each DENY differs from it in one binding.
+  // With `pin: 'fallback'` the nested bindings are not in the policy, so their rows expect ALLOW.
+  if (isSender && cfg.senderExtras?.sessionPresentationEip712) {
+    const { expectedDomain, holders, pin = 'full' } = cfg.senderExtras.sessionPresentationEip712;
+    // The verifier binds the signer to the holder, so a holder that is not this key's account would
+    // pass the ALLOW probe below and still be refused at every sign-in. Refuse the run instead of
+    // certifying it. The probes keep each DID exactly as written.
+    assertSessionHoldersAreSigner(holders, evmAddr, 'sessionPresentationEip712');
+    const full = pin === 'full';
+    const vectorsPath = path.resolve(
+      __dirname,
+      '../../../../../schemas/declarations/common/ld-data-integrity/conformance/eip712-session-vectors.json',
+    );
+    const vectors = JSON.parse(fs.readFileSync(vectorsPath, 'utf8')) as {
+      domain: { name: string; version: string; verifyingContract: string };
+      presentation: Record<string, unknown>;
+      proofOptions: Record<string, unknown>;
+      expected: { types: Record<string, Array<{ name: string; type: string }>> };
+    };
+    const otherHolder = 'did:pkh:eip155:1:0x00000000000000000000000000000000000000aa';
+    if (holders.includes(otherHolder))
+      throw new Error(`sessionPresentationEip712.holders must not list the probe holder ${otherHolder}`);
+    const vp712 = (
+      over: {
+        name?: string;
+        version?: string;
+        verifyingContract?: string;
+        primary?: string;
+        holder?: string;
+        domain?: string;
+        proofPurpose?: string;
+        proofType?: string;
+        drop?: { type: string; field: string };
+      } = {},
+    ) => {
+      const domain = {
+        ...vectors.domain,
+        ...(over.name ? { name: over.name } : {}),
+        ...(over.version ? { version: over.version } : {}),
+        ...(over.verifyingContract ? { verifyingContract: over.verifyingContract } : {}),
+      };
+      const types = JSON.parse(JSON.stringify(vectors.expected.types)) as typeof vectors.expected.types;
+      if (over.drop) types[over.drop.type] = types[over.drop.type].filter((f) => f.name !== over.drop!.field);
+      if (over.primary) {
+        types[over.primary] = types.VerifiablePresentation;
+        delete types.VerifiablePresentation;
+      }
+      const message = {
+        ...vectors.presentation,
+        holder: over.holder ?? holders[0],
+        proof: {
+          ...vectors.proofOptions,
+          challenge: 'policy-probe-challenge',
+          domain: over.domain ?? expectedDomain,
+          proofPurpose: over.proofPurpose ?? 'authentication',
+          ...(over.proofType ? { type: over.proofType } : {}),
+        },
+      };
+      return { domain, types, message };
+    };
+    const payload712 = (td: ReturnType<typeof vp712>) =>
+      JSON.stringify(ethers.TypedDataEncoder.getPayload(td.domain, td.types, td.message));
+    const sign712 = (td: ReturnType<typeof vp712>) =>
+      client.signRawPayload({
+        signWith: evmAddr,
+        payload: payload712(td),
+        encoding: 'PAYLOAD_ENCODING_EIP712',
+        hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+      });
+
+    for (const holder of holders) {
+      tests.push({
+        name: `Sender EIP-712 session presentation as ${holder} at ${expectedDomain} (positive control; pin ${pin})`,
+        expect: 'ALLOW',
+        run: () => sign712(vp712({ holder })),
+      });
+    }
+    for (const [name, over, expect] of [
+      ['another primary type', { primary: 'VerifiablePresentationV2' }, 'DENY'],
+      ['another domain name', { name: 'Atum Sessions' }, 'DENY'],
+      ['domain version 1 (the v1 typed form)', { version: '1' }, 'DENY'],
+      ['another verifying contract (the settler identity sentinel)', { verifyingContract: SETTLER_IDENTITY_VERIFYING_CONTRACT }, 'DENY'],
+      ['another holder', { holder: otherHolder }, 'DENY'],
+      ['types narrowed: no holder field', { drop: { type: 'VerifiablePresentation', field: 'holder' } }, 'DENY'],
+      ['another environment (proof.domain)', { domain: `${expectedDomain}.other` }, full ? 'DENY' : 'ALLOW'],
+      ['proof purpose assertionMethod', { proofPurpose: 'assertionMethod' }, full ? 'DENY' : 'ALLOW'],
+      ['another proof type (proof.type)', { proofType: 'EcdsaSecp256k1RecoverySignature2020' }, full ? 'DENY' : 'ALLOW'],
+      ['types narrowed: no proof.domain field', { drop: { type: 'Proof', field: 'domain' } }, full ? 'DENY' : 'ALLOW'],
+    ] as const) {
+      tests.push({
+        name: `Sender EIP-712 session presentation with ${name}`,
+        expect,
+        run: () => sign712(vp712(over)),
+      });
+    }
+    if (!cfg.senderExtras.sessionPresentation) {
+      tests.push({
+        name: 'Sender v1 typed session presentation (AtumSessionPresentation) with only the EIP-712 allow',
+        expect: 'DENY',
+        run: () =>
+          client.signRawPayload({
+            signWith: evmAddr,
+            payload: JSON.stringify(
+              ethers.TypedDataEncoder.getPayload(
+                { name: 'Atum Session', version: '1', verifyingContract: SESSION_PRESENTATION_VERIFYING_CONTRACT },
+                {
+                  AtumSessionPresentation: [
+                    { name: 'domain', type: 'string' },
+                    { name: 'challenge', type: 'string' },
+                    { name: 'holder', type: 'string' },
+                    { name: 'proofHash', type: 'bytes32' },
+                    { name: 'docHash', type: 'bytes32' },
+                  ],
+                },
+                {
+                  domain: expectedDomain,
+                  challenge: 'policy-probe-challenge',
+                  holder: holders[0],
+                  proofHash: '0x' + '11'.repeat(32),
+                  docHash: '0x' + '22'.repeat(32),
+                },
+              ),
+            ),
+            encoding: 'PAYLOAD_ENCODING_EIP712',
+            hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
+          }),
+      });
+    } else {
+      note('sessionPresentation (v1) is also configured, so the v1-form DENY row is skipped.');
+    }
+    tests.push({
+      name: 'Sender EIP-712 session presentation preimage signed raw with HASH_FUNCTION_KECCAK256',
+      expect: 'DENY',
+      run: () => {
+        const td = vp712();
+        const preimage = ethers.concat([
+          '0x1901',
+          ethers.TypedDataEncoder.hashDomain(td.domain),
+          ethers.TypedDataEncoder.from(td.types).hash(td.message),
+        ]);
+        return client.signRawPayload({
+          signWith: evmAddr,
+          payload: preimage,
+          encoding: 'PAYLOAD_ENCODING_HEXADECIMAL',
+          hashFunction: 'HASH_FUNCTION_KECCAK256',
+        });
+      },
+    });
+    tests.push({
+      name: 'Sender batch signRawPayloads of two EIP-712 session presentations',
+      expect: 'DENY',
+      run: () =>
+        client.executeActivity('ACTIVITY_TYPE_SIGN_RAW_PAYLOADS', 'sign_raw_payloads', {
+          signWith: evmAddr,
+          payloads: [payload712(vp712()), payload712(vp712({ holder: otherHolder }))],
           encoding: 'PAYLOAD_ENCODING_EIP712',
           hashFunction: 'HASH_FUNCTION_NOT_APPLICABLE',
         }),

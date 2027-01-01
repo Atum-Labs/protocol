@@ -13,18 +13,20 @@ import (
 )
 
 type specSchema struct {
-	Ref         string                `yaml:"$ref"`
-	Type        string                `yaml:"type"`
-	Description string                `yaml:"description"`
-	Required    []string              `yaml:"required"`
-	Properties  map[string]specSchema `yaml:"properties"`
-	Items       *specSchema           `yaml:"items"`
-	MinItems    *int                  `yaml:"minItems"`
-	MaxItems    *int                  `yaml:"maxItems"`
-	Enum        []string              `yaml:"enum"`
-	OneOf       []any                 `yaml:"oneOf"`
-	GoType      string                `yaml:"x-go-type"`
-	Example     any                   `yaml:"example"`
+	Ref                  string                `yaml:"$ref"`
+	Type                 string                `yaml:"type"`
+	Description          string                `yaml:"description"`
+	Required             []string              `yaml:"required"`
+	Properties           map[string]specSchema `yaml:"properties"`
+	Items                *specSchema           `yaml:"items"`
+	MinItems             *int                  `yaml:"minItems"`
+	MaxItems             *int                  `yaml:"maxItems"`
+	Enum                 []string              `yaml:"enum"`
+	OneOf                []any                 `yaml:"oneOf"`
+	GoType               string                `yaml:"x-go-type"`
+	Pattern              string                `yaml:"pattern"`
+	AdditionalProperties any                   `yaml:"additionalProperties"`
+	Example              any                   `yaml:"example"`
 }
 
 func loadSpecSchemas(t *testing.T) map[string]specSchema {

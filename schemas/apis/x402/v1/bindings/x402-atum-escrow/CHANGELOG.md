@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled EVM escrow encoding's ABI adds `directDepositAndReserve(DirectDepositAndReserveInput)` and the `ReserveDepositIdMismatch` error. This package does not build that call yet, so its payments are unchanged until a new escrow is deployed and a release starts calling it.
+- The bundled payment request code now accepts a direct deposit that the originator reserves and the settler fulfills.
 ### Added
 
 - Support for `@x402/core` up to 2.34. `AtumEscrowServerScheme` declares the
@@ -23,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The payment request declaration describes `destination` as exactly one destination asset. Only
+  descriptions and comments changed, so this package's code and payments are unchanged.
 - The bundled Stellar escrow encoding documents the ten-member `EscrowActiveDeposit` record the Soroban escrow now stores in place of a hash-only entry. `computeActiveDepositHash` is unchanged, so integrators that read a deposit hash see the same value.
 - **Breaking if you import `@atumlabs/x402-atum-escrow/fetch`: list `@x402/fetch` in your own
   dependencies.** It is now an optional peer dependency, so package managers do not add it, and without
@@ -39,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Merchants, from 2.21: `HTTPFacilitatorClient` gives up after `timeoutMs` (30 seconds by default,
     90 from 2.26), so set it above your routes' `maxTimeoutSeconds`.
   - Merchants, from 2.29: `@x402/express` requires Express 4.22.3 or later, or 5.3 or later.
-- The workspace declarations package gains conformance vectors for the typed (EIP-712) session presentation and for contract-wallet (EIP-1271) holders. They are test data this package neither ships nor reads, so its code and payments are unchanged.
+- The workspace declarations package gains conformance vectors for the typed session presentation, an `EthereumEip712Signature2021` proof that replaces the earlier typed (EIP-712) form. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The workspace declarations package gains conformance vectors for awarding a quote funded by a direct deposit. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The workspace declarations package gains conformance vectors for the proof of a payment request that carries credentials. They are test data this package neither ships nor reads, so its code and payments are unchanged.
 - The bundled EVM escrow encoding hashes a Permit2 whose typed data declares `EIP712Domain` in its `types`, as a request the payment gateway prepares does, where it threw. The permits this package builds do not declare it, so what it signs and checks is unchanged. The bundled account check also trims surrounding whitespace in linear time rather than quadratic, and accepts and refuses the same accounts as before.

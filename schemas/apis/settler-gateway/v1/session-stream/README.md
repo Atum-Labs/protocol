@@ -370,7 +370,15 @@ signed quote, sent in `SubmitBid.presentation`. It adds three bindings:
 - **Credentials** — `verifiableCredential` carries the Atum-issued credential naming you as a
   settler. The gateway checks that it comes from an issuer it recognizes, that its subject is your
   holder DID, that it is currently valid, and that the issuer's own signature verifies. This
-  credential is issued to you out of band; you cannot mint it yourself.
+  credential is issued to you out of band; you cannot mint it yourself. You can add
+  credentials from other issuers, which the originator judges for itself. The gateway never fetches
+  a JSON-LD context, and one it does not know makes the whole presentation fail, so ask Atum before
+  you send a credential that uses its issuer's own context.
+
+**Your presentation is shown to others.** The gateway returns it whole, with every credential in it,
+next to your quote. Everyone who reads the quote request gets it, even when your quote is not
+chosen, and when your quote wins, so does everyone who reads the payment. Include only credentials
+you are willing to share.
 
 > **Gotcha:** the envelope's `@context` MUST include **both** the W3C VC v1 context and the
 > `FulfillmentQuoteEnvelope` v1 context. Without the latter, JSON-LD expansion silently drops
@@ -821,6 +829,19 @@ of 200 KiB puts the report over the limit on its own.
 Keep messages far below these limits. `error_json` rarely needs more than a few KiB: if it grows,
 shorten long free text such as `revert_reason` first, and keep `transaction_hash` and `chain_id`,
 which the originator uses to find the transaction.
+
+### Limits on what the originator receives
+
+Your signed quote and your `presentation` are also returned to the originator. To be returned, each
+must be:
+
+- at most **256 KiB** as compact JSON, where each `<`, `>`, `&`, U+2028 and U+2029 counts as six bytes,
+  because it is escaped in the response;
+- nested at most **32 levels** deep, counting objects and arrays.
+
+On a quote request, a quote over either limit is not offered to the originator. On a payment it can
+still win, but the originator does not receive it. With a `presentation` over either limit your quote
+still counts, but the originator sees it without your identity, and may skip it for that reason.
 
 ## Working with embedded JSON
 

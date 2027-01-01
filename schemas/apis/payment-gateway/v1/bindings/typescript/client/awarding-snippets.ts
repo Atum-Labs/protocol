@@ -46,8 +46,9 @@ export async function awardCheapestQuote() {
     BASE: 'https://payment-gw.production-testnet.atum.xyz',
   });
 
+  const depositor = '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640';
   const quoteRequest = await client.prepareQuoteRequest({
-    depositor: '0xF0D07a1c182Bc68a757C641014e0bAE7C4f17640',
+    depositor,
     fulfillmentAmount: '100000',
     sourceAsset: 'eip155:42161/erc20:0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
     destinationAccount: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
@@ -81,7 +82,10 @@ export async function awardCheapestQuote() {
     quoteRequestId: opened.quote_request_id,
     quoteRequest,
     quote: chosen,
-    depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+    depositorSigner: createSenderSigner('eip155:42161', {
+      privateKey: process.env.PRIVATE_KEY!,
+      pinnedAddress: depositor,
+    }),
   });
   console.log(paymentId, response.status);
 }
@@ -167,6 +171,7 @@ export async function awardDirectDeposit(client: PaymentGatewayClient, chosen: Q
 // --- Presenting your identity ------------------------------------------------------
 export async function awardWithIdentity(
   client: PaymentGatewayClient,
+  depositor: string,
   opened: { quote_request_id: string },
   quoteRequest: CreateQuoteRequest,
   chosen: Quote,
@@ -184,7 +189,10 @@ export async function awardWithIdentity(
     quoteRequestId: opened.quote_request_id,
     quoteRequest,
     quote: chosen,
-    depositorSigner: createSenderSigner('eip155:42161', { privateKey: process.env.PRIVATE_KEY! }),
+    depositorSigner: createSenderSigner('eip155:42161', {
+      privateKey: process.env.PRIVATE_KEY!,
+      pinnedAddress: depositor,
+    }),
     originator,
   });
   console.log(paymentId, response.status);

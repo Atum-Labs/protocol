@@ -8,7 +8,7 @@ import { signedQuoteFor, tronBase58 } from '../test-support/quotes';
 import { contractsProblem, runAwardQuote, SCRIPT_NEEDS_FROM } from './award-command';
 import { EXIT_ERROR, EXIT_PENDING } from './payment-outcome';
 import type { SelectorKey } from './quote-selector';
-import type { Terminal } from './terminal';
+import { AnswerCancelled, type Terminal } from './terminal';
 import * as turnkeyEnv from './turnkey-env';
 import { scriptedChoose } from '../test-support/terminal';
 import { computeAwardHash } from '@atum-labs/award-hash';
@@ -17,6 +17,7 @@ import { computePaymentId as computeTronPaymentId } from '@atum-labs/tvm-escrow-
 import { didForAccount } from '../signing';
 import {
   credentialFor,
+  credentialUnderUnbundledContext,
   ENVELOPE_DOMAIN,
   verifyAwardPresentation,
 } from '../test-support/credentials';
@@ -69,7 +70,11 @@ afterEach(async () => {
 /** What the person saw when the selector opened, one entry per selector. */
 let screens: string[][];
 
-function terminal(interactive: boolean, answers: string[] = [], keys?: SelectorKey[]): Terminal {
+function terminal(
+  interactive: boolean,
+  answers: (string | Error)[] = [],
+  keys?: SelectorKey[],
+): Terminal {
   return {
     ...(keys ? { choose: scriptedChoose(keys, screens) } : {}),
     interactive,
@@ -78,6 +83,7 @@ function terminal(interactive: boolean, answers: string[] = [], keys?: SelectorK
       asked.push(question);
       const answer = answers.shift();
       if (answer === undefined) throw new Error(`unexpected question: ${question}`);
+      if (answer instanceof Error) throw answer;
       return answer;
     },
   };
@@ -143,12 +149,14 @@ function award(
     from?: string;
     file?: string;
     interactive?: boolean;
-    answers?: string[];
+    answers?: (string | Error)[];
     keys?: SelectorKey[];
     provider?: string;
     credential?: string;
     credentialFile?: string;
     envelopeDomain?: string;
+    requestId?: string;
+    gateway?: string;
   } = {},
 ) {
   return runAwardQuote({
@@ -156,6 +164,8 @@ function award(
     terminal: terminal(options.interactive ?? false, options.answers, options.keys),
     args,
     from: options.from,
+    requestId: options.requestId,
+    gateway: options.gateway,
     provider: options.provider,
     credential: options.credential,
     envelopeDomain: options.envelopeDomain,
@@ -573,6 +583,7 @@ describe('award-quote --credential', () => {
     await start();
     const body = await quoteRequest();
     listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+    const sentBefore = gateway.requests.length;
 
     const code = await award([], {
       from: FILE,
@@ -586,9 +597,119 @@ describe('award-quote --credential', () => {
     });
 
     expect(code).toBe(EXIT_ERROR);
-    expect(lines.join('\n')).toContain("the originator's credentials cannot be presented");
+    // With --from the saved quote request names the source, so nothing reaches the gateway.
+    expect(gateway.requests).toHaveLength(sentBefore);
+    // Refused by the dry run before the key is read, not only before the award is sent.
+    expect(lines.join('\n')).toContain('--credential: the credentials cannot be presented');
+    expect(keysRead).toBe(0);
     expect(lines.join('\n')).not.toContain('Retry this same award');
     expect(awards()).toHaveLength(0);
+  });
+
+  it("refuses another subject's credential before the gateway is asked or a key is read", async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+    const sentBefore = gateway.requests.length;
+
+    const code = await award([], {
+      from: FILE,
+      file: requestQuoteOutput(body),
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify([
+        credentialFor(HOLDER),
+        credentialFor(didForAccount('eip155:42161', STRANGER)),
+      ]),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('--credential: credential 1 is not about');
+    expect(gateway.requests).toHaveLength(sentBefore);
+    expect(keysRead).toBe(0);
+    expect(awards()).toHaveLength(0);
+  });
+
+  it.each<[string, () => unknown, string]>([
+    [
+      'a credential it cannot present',
+      () => credentialUnderUnbundledContext(HOLDER),
+      '--credential: the credentials cannot be presented',
+    ],
+    [
+      "another subject's credential",
+      () => credentialFor(didForAccount('eip155:42161', STRANGER)),
+      '--credential: credential 0 is not about',
+    ],
+  ])(
+    'an award by id refuses %s once the batch is read, before anything else is asked',
+    async (_l, credentialOf, message) => {
+      await start();
+      const body = await quoteRequest();
+      listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+      const sentBefore = gateway.requests.length;
+
+      const code = await award(['qr_test'], {
+        interactive: true,
+        keys: ['enter'],
+        credential: CREDENTIAL,
+        credentialFile: JSON.stringify(credentialOf()),
+        envelopeDomain: ENVELOPE_DOMAIN,
+      });
+
+      expect(code).toBe(EXIT_ERROR);
+      expect(lines.join('\n')).toContain(message);
+      // The batch alone: no defaults or token reads, and no picker or question.
+      expect(gateway.requests.slice(sentBefore).map((r) => `${r.method} ${r.path}`)).toEqual([
+        'GET /v1/payments/quote-requests/qr_test',
+      ]);
+      expect(screens).toHaveLength(0);
+      expect(asked).toHaveLength(0);
+      expect(keysRead).toBe(0);
+    },
+  );
+
+  it.each([
+    ['by id', ['qr_test'], { interactive: true }],
+    ['with --from', [], { from: FILE }],
+  ])(
+    'refuses a --request-id the gateway cannot read, %s, before reading anything',
+    async (_l, args, extra) => {
+      await start();
+      const body = await quoteRequest();
+      listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+      const sentBefore = gateway.requests.length;
+
+      const code = await award(args, {
+        ...extra,
+        file: requestQuoteOutput(body),
+        requestId: 'award with spaces',
+      });
+
+      expect(code).toBe(EXIT_ERROR);
+      expect(lines.join('\n')).toContain('requestId "award with spaces" does not match');
+      expect(gateway.requests).toHaveLength(sentBefore);
+      expect(asked).toHaveLength(0);
+      expect(keysRead).toBe(0);
+    },
+  );
+
+  it('refuses --provider turnkey for an award by id before asking the gateway for the batch', async () => {
+    await start();
+    const sentBefore = gateway.requests.length;
+
+    const code = await award(['qr_test'], {
+      interactive: true,
+      provider: 'turnkey',
+      credential: CREDENTIAL,
+      credentialFile: JSON.stringify(credentialFor(HOLDER)),
+      envelopeDomain: ENVELOPE_DOMAIN,
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('needs --provider raw');
+    expect(keysRead).toBe(0);
+    expect(gateway.requests).toHaveLength(sentBefore);
   });
 
   it('refuses --provider turnkey before the Turnkey config or a key is read', async () => {
@@ -912,6 +1033,22 @@ describe('award-quote when no quote can be awarded', () => {
     expect(lines.join('\n')).not.toContain('Open a new quote request');
   });
 
+  it('names the chosen gateway in the command that lists the quotes when the named one is missing', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award(['qr_test', QUOTE_ID], {
+      interactive: true,
+      gateway: 'http://gateway.example:8080',
+    });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain(
+      '`quote-status qr_test --gateway http://gateway.example:8080` lists them.',
+    );
+  });
+
   it.each<[string, (body: CreateQuoteRequest) => Parameters<typeof award>]>([
     ['by ids at a terminal', () => [['qr_test'], { interactive: true }]],
     ['--from from a script', (body) => [[], { from: FILE, file: requestQuoteOutput(body) }]],
@@ -1007,6 +1144,20 @@ describe('award-quote when no quote can be awarded', () => {
     expect(code).toBe(EXIT_ERROR);
     expect(lines.join('\n')).toContain(`quote ${forged.quote_id} cannot be awarded: `);
     expect(lines.join('\n')).not.toContain('Open a new quote request');
+    expect(awards()).toHaveLength(0);
+  });
+
+  it('a question cancelled at the numbered picker says nothing was signed', async () => {
+    await start();
+    const body = await quoteRequest();
+    listed = { quotes: [await signedQuoteFor(body, { sourceAmount: '99000' })] };
+
+    const code = await award(['qr_test'], { interactive: true, answers: [new AnswerCancelled()] });
+
+    expect(code).toBe(EXIT_ERROR);
+    expect(lines.join('\n')).toContain('cancelled before an answer');
+    expect(lines).toContain('Nothing signed.');
+    expect(keysRead).toBe(0);
     expect(awards()).toHaveLength(0);
   });
 

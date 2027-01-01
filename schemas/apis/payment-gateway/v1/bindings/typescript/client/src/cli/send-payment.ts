@@ -14,6 +14,7 @@ import { parseSeconds } from './parse-seconds';
 import { runCli } from './run-cli';
 import { ApiError } from '../generated/core/ApiError';
 import { PACKAGE_VERSION } from '../version';
+import { assertRequestId, checkPaymentRequestInputs } from '../request-inputs';
 import type { PaymentRequest } from '../generated';
 import { EXIT_COMPLETED, EXIT_ERROR } from './payment-outcome';
 import { DEFAULT_WAIT_SECONDS } from '../payment-tracking';
@@ -35,6 +36,24 @@ import { isCanonicalPositiveInteger } from '../max-source-amount';
 import { loadCliEnv } from './load-env';
 import { gatewayLine, isNotFound } from './gateway-line';
 import { assertServerPreparable } from '../server-prepare';
+import { generatedRequestId } from './request-id';
+import {
+  chosenGateway,
+  credentialFlags,
+  gatewayFlag,
+  gatewayLeftOutNote,
+  keepProofNote,
+  shellArg,
+  type CredentialOptions,
+} from './shell-arg';
+import {
+  assertCliCanSignIdentity,
+  assertCliIdentityPresentable,
+  presentOnRequest,
+  readCliIdentity,
+} from './award-originator';
+import { exitAfterFlush } from './exit-after-flush';
+import { printable } from './terminal';
 
 // Load an optional .env from the working directory before anything reads the
 // environment. CLI-only: see load-env.ts for why the SDK must not do this.
@@ -90,7 +109,7 @@ program
   )
   .option(
     '--request-id <id>',
-    'Idempotency key; seeds the on-chain deposit nonce. Re-run with the SAME id to re-attempt one payment — it resolves to the original instead of paying twice. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE payment (a second charge).',
+    'Idempotency key; seeds the on-chain deposit nonce. Re-run with the SAME id to re-attempt one payment — it resolves to the original instead of paying twice. Omitted, an id is generated and printed, which makes every bare re-run a SEPARATE payment (a second charge). Keep --credential and --envelope-domain as in the first run: with another proof, or none, it is a different request.',
   )
   .option('--request-id-prefix <prefix>', 'Custom request ID prefix (default: pmt-gw-cli)')
   .option(
@@ -115,6 +134,14 @@ program
   )
   .addOption(new Option('--whitelistSettler <did>').argParser(collect).default([]).hideHelp())
   .option('--provider <raw|turnkey>', 'Sender signing provider', 'raw')
+  .option(
+    '--credential <file>',
+    'A JSON file holding your credential, or an array of them. The request is also signed as a document and carries a presentation of them bound to it, both with PRIVATE_KEY as <sender> (EVM, Tron, Solana). Needs --envelope-domain. A retry with the same --request-id must keep both options as in the first run',
+  )
+  .option(
+    '--envelope-domain <did>',
+    'The environment the presentation is for, e.g. did:web:devnet.atum.network',
+  )
   .option(
     '--auto-accept',
     'Award the first valid quote at or under max_source_amount instead of waiting for quote_deadline; faster, but gives up competitive pricing',
@@ -220,8 +247,16 @@ Signing (default --provider raw):
                TURNKEY_API_PUBLIC_KEY, TURNKEY_API_PRIVATE_KEY.
                The <sender> arg is verified against the Turnkey wallet address.
 
+Identity (optional):
+  --credential cred.json --envelope-domain did:web:<env>.atum.network
+               the request also carries your credentials: it is signed as a document and
+               presents them, both with PRIVATE_KEY as <sender> and bound to this request.
+               With --prepare-only the file carries both; the presentation is dated when it
+               is signed and the gateway refuses an old one, so send it promptly.
+
 Output:
-  PaymentRequest JSON  → stderr (for debugging/logging)
+  PaymentRequest JSON  → stderr (for debugging/logging); with --credential it includes your
+                         credentials, so keep stderr out of shared logs
   PaymentResponse JSON → stdout (for parsing/automation)
   Outcome summary      → stderr
 
@@ -245,7 +280,9 @@ as of the last check rather than as of the submit.
 
   Re-preparing with the same --request-id targets the same payment: the deposit nonce
   comes from the id, so it cannot pay twice. It does not reproduce the same bytes —
-  the deadlines are stamped from the clock and the signature covers them.
+  the deadlines are stamped from the clock and the signature covers them. Keep
+  --credential and --envelope-domain as in the first run: a request with another
+  proof, or none, is a different request.
 
   Intending to submit later? The document is only submittable while its quote
   window is open, and the default is ${DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS}s, so widen it with
@@ -278,7 +315,8 @@ was paid. Do not chain a payment-conditional step off a --prepare-only run.
 
 Exit 1 means unknown, not "nothing happened" — a request that timed out may still
 have been accepted, and you may have no payment_id to look up. Re-run with the same
---request-id, which resolves to the payment if one was created and creates it if not.
+--request-id, and the same --credential and --envelope-domain if the first run had them,
+which resolves to the payment if one was created and creates it if not.
 
 After submission, you can check payment status at eg http://PAYMENT_GW/v1/payments/PAYMENT_ID/status
 
@@ -296,6 +334,16 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
     // Which call a --server-prepare failure came from, so the catch can say what to do next.
     let serverPrepareStage: 'prepare' | 'submit' | undefined;
     const client = new PaymentGatewayClient({ BASE: options.gateway });
+    // How a retry has to be run: with the same --credential and --envelope-domain, or without them.
+    const credentialOptions: CredentialOptions | undefined =
+      options.credential !== undefined && options.envelopeDomain
+        ? { credential: options.credential, envelopeDomain: options.envelopeDomain }
+        : undefined;
+    // A printed command names the gateway this run was pointed at, so it reaches it from any shell,
+    // unless its URL holds a login or a query, which is never printed.
+    const gateway = gatewayFlag(chosenGateway(options.gateway, client.request.config.BASE));
+    const gatewayNote = gatewayLeftOutNote(options.gateway, client.request.config.BASE);
+    if (gatewayNote) console.error(gatewayNote);
     try {
       // Which of the two forms this is, settled before anything else runs. Commander cannot do it:
       // the arguments are optional so --submit can omit them, so "you gave neither / you gave both"
@@ -318,7 +366,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       if (
         typeof options.serverPrepared === 'string' &&
         options.serverPrepared !== 'none' &&
-        !/^0x[0-9a-f]{64}$/.test(options.serverPrepared)
+        !V2_HASH.test(options.serverPrepared)
       ) {
         throw new Error(
           '--server-prepared takes what --prepare-only printed: the deposit-request-hash-v2, 0x and ' +
@@ -354,7 +402,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         requestId = prepared.request_id;
         warnIfQuoteWindowClosed(prepared);
         console.error(
-          `submitting request_id ${requestId} (quote_deadline ${prepared.quote_deadline})`,
+          // The file's quote_deadline is unchecked text, so it is printed with control
+          // characters shown as '?'.
+          `submitting request_id ${requestId} (quote_deadline ${printable(String(prepared.quote_deadline))})`,
         );
         const submittedCode = await submitAndReport({
           client,
@@ -380,7 +430,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           waitFor: options.waitFor,
           waitSeconds: options.waitSeconds,
         });
-        process.exit(submittedCode);
+        return exitAfterFlush(submittedCode);
       }
 
       // Both checks run before the key prompt below, in the order the arguments appear. Asking for
@@ -390,6 +440,36 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
       // Detect chain type from the CAIP-19 source asset. Parsing it here names a malformed
       // identifier before any key prompt or network call.
       const sourceChainId = assetChainId(sourceAsset);
+      // The credential file, the domain and what can sign them are all checked before the key is
+      // asked for. The presentation is signed with PRIVATE_KEY as <sender>, so it needs the raw
+      // key, and a Stellar source (whose key may be a delegate's) is refused.
+      const identity = readCliIdentity(options.credential, options.envelopeDomain);
+      if (identity) {
+        assertCliCanSignIdentity(sourceChainId.split(':')[0], options.provider, 'request');
+        await assertCliIdentityPresentable(identity, sourceChainId, sender);
+      }
+      if (options.delegateSigner && !sourceChainId.startsWith('stellar:')) {
+        throw new Error('--delegate-signer applies only to a stellar: source asset');
+      }
+      // request_id is required by the library (no silent auto-gen). A CLI invocation is a distinct
+      // one-shot payment, so generate an id when --request-id isn't given; pass --request-id <id>
+      // to make a retry reproduce the SAME payment (idempotent).
+      const resolvedRequestId =
+        options.requestId ?? generatedRequestId(options.requestIdPrefix || 'pmt-gw-cli');
+      // What the builder would refuse without the network, refused before the key is asked for.
+      checkPaymentRequestInputs(
+        {
+          sourceAsset,
+          destinationAsset,
+          destinationAccount: receiver,
+          requestId: resolvedRequestId,
+          maxSourceAmount: options.maxSourceAmount,
+          fulfillmentAmount: amount,
+          quoteDeadlineSeconds: options.quoteDeadlineSeconds,
+          fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
+        },
+        DEFAULT_PAYMENT_QUOTE_DEADLINE_SECONDS,
+      );
       if (options.serverPrepare) {
         assertServerPreparable(sourceAsset, {
           quoteDeadlineSeconds:
@@ -422,10 +502,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // Pin <sender> to the key so a wrong key/sender pair fails fast, matching
         // the Turnkey path above. A Stellar payer may sign with a separate delegate key, which
         // does not derive the sender, so that case is declared with --delegate-signer
-        // and the pin is left off for it alone.
-        if (options.delegateSigner && !sourceChainId.startsWith('stellar:')) {
-          throw new Error('--delegate-signer applies only to a stellar: source asset');
-        }
+        // and the pin is left off for it alone (checked to be a Stellar source above).
         signer = createSenderSigner(sourceChainId, {
           provider: 'raw',
           privateKey,
@@ -435,12 +512,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         throw new Error(`Unknown --provider '${options.provider}' (expected 'raw' or 'turnkey')`);
       }
 
-      // request_id is required by the library (no silent auto-gen). A CLI invocation is a distinct
-      // one-shot payment, so generate an id when --request-id isn't given; pass --request-id <id>
-      // to make a retry reproduce the SAME payment (idempotent).
-      const resolvedRequestId =
-        options.requestId ??
-        `${options.requestIdPrefix || 'pmt-gw-cli'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      // Set once the key is read, so a refusal before it prints no retry advice.
       requestId = resolvedRequestId;
 
       // The G strkey of the Stellar key that will sign, so the build can refuse a payer whose escrow
@@ -465,7 +537,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             fulfillmentDeadlineSeconds: options.fulfillmentDeadlineSeconds,
           })
         : undefined;
-      const paymentRequest = serverPrepared
+      let paymentRequest = serverPrepared
         ? serverPrepared.paymentRequest
         : await client.preparePaymentRequest({
             depositor: sender,
@@ -502,6 +574,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
           delegate_signer: delegateSigner,
         };
       }
+      // After sender_auth, so the document proof covers the request as it is sent. The raw key is
+      // <sender>'s: createSenderSigner above pinned it.
+      if (identity) paymentRequest = await presentOnRequest(paymentRequest, privateKey, identity);
 
       // --prepare-only stops here. The signed request is the result in this mode, so it goes to
       // stdout — where the stderr echo below would leave it unpipeable — and nothing is submitted.
@@ -513,8 +588,9 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         // dedups on it. Claiming "same document" would invite a byte comparison that fails on every
         // honest run, and teach the reader to ignore the difference.
         console.error(
-          `request_id: ${requestId}  (re-preparing with this id targets the same payment, but stamps ` +
-            'fresh deadlines and a fresh signature, so the document itself will differ)',
+          `request_id: ${requestId}  (re-preparing with this id${credentialFlags(credentialOptions)}${gateway} ` +
+            'targets the same payment, but stamps fresh deadlines and a fresh signature, so the ' +
+            `document itself will differ${keepProofNote(credentialOptions)})`,
         );
         // The window is the thing that catches people out: the gateway refuses a request whose
         // quote deadline has passed, and the default is measured in seconds. Print the actual
@@ -522,15 +598,25 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         console.error(
           `quote_deadline: ${paymentRequest.quote_deadline}  (the gateway refuses this document after that instant; pass --quote-deadline-seconds to widen it)`,
         );
-        // A request the gateway prepared is sent back as such, with the v2 its response carried.
-        const v2 = serverPrepared?.depositRequestHashV2;
+        // A request the gateway prepared is sent back as such, with the v2 its response carried. A
+        // header that is not a v2 is left out of the command, which --submit would refuse anyway,
+        // and the gateway chose it, so it never reaches a line the person pastes unchecked.
+        const sentV2 = serverPrepared?.depositRequestHashV2;
+        const v2 = typeof sentV2 === 'string' && !V2_HASH.test(sentV2) ? undefined : sentV2;
+        if (v2 !== sentV2) {
+          console.error(
+            "warning: the gateway's X-Atum-Deposit-Request-Hash-V2 is not a deposit-request-hash-v2 " +
+              '(0x and 64 lowercase hex digits), so the command below leaves it out',
+          );
+        }
         const submitCommand = serverPrepared
           ? `send-payment --submit <file> --server-prepared${
-              v2 === undefined ? '' : ` ${v2 ?? 'none'}`
+              v2 === undefined ? '' : ` ${shellArg(v2 ?? 'none')}`
             }`
           : 'send-payment --submit <file>';
+        const submitWhere = `${submitCommand}${gateway}`;
         console.error(
-          `prepared: nothing was submitted and no payment exists. Send it with \`${submitCommand}\`.`,
+          `prepared: nothing was submitted and no payment exists. Send it with \`${submitWhere}\`.`,
         );
         // The file is the authorization, not a draft of one. Said at the moment it lands on disk,
         // because that is when it starts being something worth protecting.
@@ -539,13 +625,15 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
             'holding it can send it, with no key. Delete it once the payment is sent or the request ' +
             'is abandoned.',
         );
-        process.exit(EXIT_COMPLETED);
+        return exitAfterFlush(EXIT_COMPLETED);
       }
 
       // Output PaymentRequest to stderr as JSON
       console.error(JSON.stringify(paymentRequest, null, 2));
       console.error(
-        `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
+        `request_id: ${requestId}  (re-run with --request-id ${shellArg(resolvedRequestId)}` +
+          `${credentialFlags(credentialOptions)}${gateway} to retry this same payment` +
+          `${keepProofNote(credentialOptions)})`,
       );
 
       if (options.serverPrepare) serverPrepareStage = 'submit';
@@ -560,7 +648,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         waitFor: options.waitFor,
         waitSeconds: options.waitSeconds,
       });
-      process.exit(exitCode);
+      return exitAfterFlush(exitCode);
     } catch (error) {
       // If this is an API error, we have a JSON response - output it to stdout
       if (error instanceof ApiError && error.body) {
@@ -577,7 +665,7 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
         const hint = serverPrepareFailureHint(error, assetChainId(sourceAsset));
         if (hint) {
           console.error(hint);
-          process.exit(EXIT_ERROR);
+          return exitAfterFlush(EXIT_ERROR);
         }
       }
 
@@ -603,18 +691,33 @@ Permit2 contract addresses, for the approval named under PREREQUISITE above:
                 `sending it again is the first thing to try)`
               : `request_id: ${requestId}  (this file's quote window has closed, so sending it again ` +
                 `will be refused. Ask whoever holds the key to prepare a fresh request with ` +
-                `--request-id ${requestId}: that targets this same payment, so it cannot pay twice)`
+                `--request-id ${shellArg(requestId)}` +
+                // A file the gateway prepared is prepared there again.
+                (options.serverPrepared !== undefined ? ' --server-prepare' : '') +
+                gateway +
+                // The file's own proof is part of what identifies it, so the fresh request needs one
+                // by the same key, or none.
+                (submittedRequest !== undefined && 'proof' in submittedRequest
+                  ? `, the same --credential and --envelope-domain, and the same key`
+                  : `, without --credential`) +
+                `: that targets this same payment, so it cannot pay twice)`
             : serverPrepareStage === 'submit'
               ? // The gateway that prepared it is the one that has to prepare it again.
-                `request_id: ${requestId}  (re-run with --request-id ${requestId} --server-prepare ` +
-                `--gateway ${client.request.config.BASE} to retry this same payment)`
-              : `request_id: ${requestId}  (re-run with --request-id ${requestId} to retry this same payment)`,
+                `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)} ` +
+                `--server-prepare${gateway}${credentialFlags(credentialOptions)} to retry ` +
+                `this same payment${keepProofNote(credentialOptions)})`
+              : `request_id: ${requestId}  (re-run with --request-id ${shellArg(requestId)}` +
+                `${credentialFlags(credentialOptions)}${gateway} to retry this same payment` +
+                `${keepProofNote(credentialOptions)})`,
         );
       }
 
-      process.exit(EXIT_ERROR);
+      return exitAfterFlush(EXIT_ERROR);
     }
   });
+
+/** A deposit-request-hash-v2 as --server-prepared takes it: 0x and 64 lowercase hex digits. */
+const V2_HASH = /^0x[0-9a-f]{64}$/;
 
 /**
  * What to do after a failed --server-prepare call, or undefined for a failure with nothing
@@ -685,6 +788,9 @@ async function readPaymentRequest(file: string): Promise<PaymentRequest> {
       'this does not look like a PaymentRequest: no request_id. Produce one with `send-payment --prepare-only`',
     );
   }
+  // The gateway reads only ids of REQUEST_ID_PATTERN. Refusing another here, before the file is
+  // sent, also keeps a hostile id (shell syntax, terminal escapes) out of every line printed below.
+  assertRequestId(request.request_id, '');
 
   // The whole point of this command is that the authorization is already in the file. Submitting an
   // unsigned request would be rejected remotely for a reason that reads like a gateway problem.
@@ -734,7 +840,7 @@ function quoteWindowOpen(request: PaymentRequest): boolean {
 function warnIfQuoteWindowClosed(request: PaymentRequest): void {
   if (quoteWindowOpen(request)) return;
   console.error(
-    `warning: this request's quote_deadline (${request.quote_deadline}) has passed by this machine's ` +
+    `warning: this request's quote_deadline (${printable(String(request.quote_deadline))}) has passed by this machine's ` +
       'clock, and the gateway refuses a closed quote window. Sending anyway, since the gateway goes ' +
       'by its own clock. If it rejects this, prepare a fresh request — and give the next one a ' +
       'longer --quote-deadline-seconds, which is an option of the form that builds a request, not ' +

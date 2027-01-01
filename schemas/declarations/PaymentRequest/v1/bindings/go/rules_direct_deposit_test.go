@@ -110,7 +110,8 @@ func TestValidate_DirectDeposit(t *testing.T) {
 }
 
 // ValidateQuoteRequest differs from Validate in one case only: a direct deposit that names no
-// max_source_amount. Present, the member is held to the same rule.
+// max_source_amount, which a quote request may leave out. Present, max_source_amount is held to
+// the same rule.
 func TestValidateQuoteRequest_DirectDeposit(t *testing.T) {
 	admitted := 0
 	for _, vector := range loadDirectDepositRuleVectors(t).Vectors {

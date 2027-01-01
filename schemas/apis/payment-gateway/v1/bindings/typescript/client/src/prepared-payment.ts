@@ -53,6 +53,14 @@ export interface VerifiedPreparedPayment {
   paymentRequest: PaymentRequest;
   nextSteps: PrepareNextStep[];
   submitEndpoint: PreparePaymentResponse['submit_endpoint'];
+  /**
+   * Where the gateway prepares the identity proofs for this request, once its `sender_auth` is
+   * signed: `PaymentsService.preparePresentation` calls it. Absent where the gateway does not, or
+   * where it names an endpoint this version does not know.
+   * `signDeclaration` and `buildEnvelopeForAccount` from `@atumlabs/payment-gateway-client/signing`
+   * build the same proofs without it.
+   */
+  presentationEndpoint?: NonNullable<PreparePaymentResponse['presentation_endpoint']>;
   /** The depositRequestHash version the permit's witness commits to. */
   depositRequestHashVersion: 1 | 2;
   /**
@@ -118,12 +126,7 @@ function checkEnvelope(response: PreparePaymentResponse): void {
     throw new PreparedPaymentMismatchError('response', 'an object', JSON.stringify(response));
   }
   requireEqual('next_steps', JSON.stringify(NEXT_STEPS), JSON.stringify(response.next_steps));
-  const endpoint = response.submit_endpoint as Partial<typeof SUBMIT_ENDPOINT> | undefined;
-  requireEqual(
-    'submit_endpoint',
-    `${SUBMIT_ENDPOINT.method} ${SUBMIT_ENDPOINT.path}`,
-    `${endpoint?.method} ${endpoint?.path}`,
-  );
+  requireEndpoint('submit_endpoint', SUBMIT_ENDPOINT, response.submit_endpoint);
   requireEqual('funds_moved', 'false', JSON.stringify(response.funds_moved));
   if (typeof response.request_hash !== 'string' || !REQUEST_HASH.test(response.request_hash)) {
     throw new PreparedPaymentMismatchError(
@@ -134,7 +137,29 @@ function checkEnvelope(response: PreparePaymentResponse): void {
   }
 }
 
-const SUBMIT_ENDPOINT = { method: 'POST', path: '/v1/payments' };
+interface Endpoint {
+  method: string;
+  path: string;
+}
+
+const SUBMIT_ENDPOINT: Endpoint = { method: 'POST', path: '/v1/payments' };
+const PRESENTATION_ENDPOINT: Endpoint = {
+  method: 'POST',
+  path: '/v1/payments/prepare/presentation',
+};
+
+/** Whether `actual` is the presentation endpoint this version calls. */
+function isPresentationEndpoint(actual: unknown): boolean {
+  const { method, path } = objectOr(actual);
+  return method === PRESENTATION_ENDPOINT.method && path === PRESENTATION_ENDPOINT.path;
+}
+
+/** Refuses unless `actual` is `expected`: the signed request is sent there. */
+export function requireEndpoint(field: string, expected: Endpoint, actual: unknown): void {
+  const { method, path } = objectOr(actual);
+  requireEqual(field, `${expected.method} ${expected.path}`, `${method} ${path}`);
+}
+
 const REQUEST_HASH = /^0x[0-9a-f]{64}$/;
 
 /** How many entries `list` has, worded for a mismatch: `1 entry`, `2 entries`, `not a list`. */
@@ -578,6 +603,9 @@ export function verifyPreparedPayment(
     paymentRequest: response.payment_request,
     nextSteps: response.next_steps,
     submitEndpoint: response.submit_endpoint,
+    ...(isPresentationEndpoint(response.presentation_endpoint) && {
+      presentationEndpoint: response.presentation_endpoint,
+    }),
     depositRequestHashVersion: version,
   };
 }

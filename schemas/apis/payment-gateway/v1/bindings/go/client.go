@@ -115,6 +115,11 @@ type ClientInterface interface {
 
 	PreparePayment(ctx context.Context, body PreparePaymentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PreparePresentationWithBody request with any body
+	PreparePresentationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PreparePresentation(ctx context.Context, body PreparePresentationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateQuoteRequestWithBody request with any body
 	CreateQuoteRequestWithBody(ctx context.Context, params *CreateQuoteRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -248,6 +253,30 @@ func (c *Client) PreparePaymentWithBody(ctx context.Context, contentType string,
 
 func (c *Client) PreparePayment(ctx context.Context, body PreparePaymentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPreparePaymentRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PreparePresentationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreparePresentationRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PreparePresentation(ctx context.Context, body PreparePresentationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreparePresentationRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -686,6 +715,46 @@ func NewPreparePaymentRequestWithBody(server string, contentType string, body io
 	return req, nil
 }
 
+// NewPreparePresentationRequest calls the generic PreparePresentation builder with application/json body
+func NewPreparePresentationRequest(server string, body PreparePresentationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreparePresentationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPreparePresentationRequestWithBody generates requests for PreparePresentation with any type of body
+func NewPreparePresentationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/payments/prepare/presentation")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewCreateQuoteRequestRequest calls the generic CreateQuoteRequest builder with application/json body
 func NewCreateQuoteRequestRequest(server string, params *CreateQuoteRequestParams, body CreateQuoteRequestJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -1019,6 +1088,11 @@ type ClientWithResponsesInterface interface {
 
 	PreparePaymentWithResponse(ctx context.Context, body PreparePaymentJSONRequestBody, reqEditors ...RequestEditorFn) (*PreparePaymentHTTPResponse, error)
 
+	// PreparePresentationWithBodyWithResponse request with any body
+	PreparePresentationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreparePresentationHTTPResponse, error)
+
+	PreparePresentationWithResponse(ctx context.Context, body PreparePresentationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreparePresentationHTTPResponse, error)
+
 	// CreateQuoteRequestWithBodyWithResponse request with any body
 	CreateQuoteRequestWithBodyWithResponse(ctx context.Context, params *CreateQuoteRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateQuoteRequestHTTPResponse, error)
 
@@ -1203,6 +1277,33 @@ func (r PreparePaymentHTTPResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r PreparePaymentHTTPResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type PreparePresentationHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *PreparePresentationResponse
+	JSON400      *ErrorResponse
+	JSON401      *ErrorResponse
+	JSON413      *ErrorResponse
+	JSON500      *ErrorResponse
+	JSON501      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r PreparePresentationHTTPResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreparePresentationHTTPResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1445,6 +1546,23 @@ func (c *ClientWithResponses) PreparePaymentWithResponse(ctx context.Context, bo
 		return nil, err
 	}
 	return ParsePreparePaymentHTTPResponse(rsp)
+}
+
+// PreparePresentationWithBodyWithResponse request with arbitrary body returning *PreparePresentationHTTPResponse
+func (c *ClientWithResponses) PreparePresentationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreparePresentationHTTPResponse, error) {
+	rsp, err := c.PreparePresentationWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreparePresentationHTTPResponse(rsp)
+}
+
+func (c *ClientWithResponses) PreparePresentationWithResponse(ctx context.Context, body PreparePresentationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreparePresentationHTTPResponse, error) {
+	rsp, err := c.PreparePresentation(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreparePresentationHTTPResponse(rsp)
 }
 
 // CreateQuoteRequestWithBodyWithResponse request with arbitrary body returning *CreateQuoteRequestHTTPResponse
@@ -1900,6 +2018,67 @@ func ParsePreparePaymentHTTPResponse(rsp *http.Response) (*PreparePaymentHTTPRes
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePreparePresentationHTTPResponse parses an HTTP response from a PreparePresentationWithResponse call
+func ParsePreparePresentationHTTPResponse(rsp *http.Response) (*PreparePresentationHTTPResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreparePresentationHTTPResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PreparePresentationResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON501 = &dest
 
 	}
 

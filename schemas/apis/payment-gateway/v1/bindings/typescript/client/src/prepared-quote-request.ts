@@ -16,6 +16,7 @@ import {
   namespaceOf,
   requireAccount,
   requireAsset,
+  requireEndpoint,
   requireEqual,
 } from './prepared-payment';
 
@@ -81,12 +82,7 @@ function checkEnvelope(response: PrepareQuoteRequestResponse): void {
     throw new PreparedPaymentMismatchError('response', 'an object', JSON.stringify(response));
   }
   requireEqual('next_steps', JSON.stringify(['submit']), JSON.stringify(response.next_steps));
-  const endpoint = response.submit_endpoint as Partial<typeof SUBMIT_ENDPOINT> | undefined;
-  requireEqual(
-    'submit_endpoint',
-    `${SUBMIT_ENDPOINT.method} ${SUBMIT_ENDPOINT.path}`,
-    `${endpoint?.method} ${endpoint?.path}`,
-  );
+  requireEndpoint('submit_endpoint', SUBMIT_ENDPOINT, response.submit_endpoint);
   requireEqual('funds_moved', 'false', JSON.stringify(response.funds_moved));
 }
 

@@ -25,6 +25,17 @@ export interface Terminal {
   choose?<T extends ListedQuote>(selector: QuoteSelector<T>): Promise<void>;
 }
 
+/**
+ * What `ask` rejects with when stdin closes or Ctrl-C is pressed before an answer. It says nothing of
+ * what was signed: the caller knows, and says it.
+ */
+export class AnswerCancelled extends Error {
+  constructor() {
+    super('cancelled before an answer');
+    this.name = 'AnswerCancelled';
+  }
+}
+
 /** The text with control characters shown as `?`, so only printable text reaches the screen. */
 export function printable(text: string): string {
   // eslint-disable-next-line no-control-regex -- matching control characters is the point
@@ -50,7 +61,7 @@ export function processTerminal(): Terminal {
         // Ctrl-C closes the question, so the command ends as "nothing done" instead of waiting.
         rl.on('SIGINT', () => rl.close());
         rl.on('close', () => {
-          if (!answered) reject(new Error('cancelled before an answer: nothing signed'));
+          if (!answered) reject(new AnswerCancelled());
         });
       });
     },

@@ -99,7 +99,8 @@ export const $PaymentRequest = {
         },
         request_id: {
             type: 'string',
-            description: 'Unique identifier for this payment request (used for idempotency)',
+            description: `Unique identifier for this payment request (used for idempotency). \`POST /v1/payments\`
+accepts 1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`.`,
             example: 'req_123456789'
         },
         source: {
@@ -107,8 +108,7 @@ export const $PaymentRequest = {
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.`,
+            description: 'The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.',
             minItems: 1,
             maxItems: 16,
             items: {
@@ -117,14 +117,19 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).',
+            description: `The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+\`POST /v1/payments\` accepts an amount greater than zero and at most 10^30; for a Solana
+destination it must also fit in 64 bits.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit).',
+            description: `The maximum amount willing to be spent from the source (in the smallest unit).
+\`POST /v1/payments\` requires it, at most 2^256 - 1. For a signed payment it equals the
+amount authorized in \`sender_auth\`, written without leading zeros. For a direct deposit
+it is the amount deposited, greater than zero.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -308,7 +313,8 @@ export const $SubmitPaymentRequest = {
         },
         request_id: {
             type: 'string',
-            description: 'Unique identifier for this payment request (used for idempotency)',
+            description: `Unique identifier for this payment request (used for idempotency). \`POST /v1/payments\`
+accepts 1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`.`,
             example: 'req_123456789'
         },
         source: {
@@ -316,8 +322,7 @@ export const $SubmitPaymentRequest = {
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.`,
+            description: 'The destination asset, as a one-element array. `POST /v1/payments` accepts exactly one.',
             minItems: 1,
             maxItems: 16,
             items: {
@@ -326,14 +331,19 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).',
+            description: `The exact amount to be received at the destination (in the smallest unit, e.g., wei for ETH, cents for USD).
+\`POST /v1/payments\` accepts an amount greater than zero and at most 10^30; for a Solana
+destination it must also fit in 64 bits.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
         },
         max_source_amount: {
             type: 'string',
-            description: 'The maximum amount willing to be spent from the source (in the smallest unit).',
+            description: `The maximum amount willing to be spent from the source (in the smallest unit).
+\`POST /v1/payments\` requires it, at most 2^256 - 1. For a signed payment it equals the
+amount authorized in \`sender_auth\`, written without leading zeros. For a direct deposit
+it is the amount deposited, greater than zero.`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '1000000'
@@ -954,8 +964,10 @@ submission for up to 30 seconds — and an expired deadline on a re-submission i
 error, because the request is resolved onto the payment that already exists rather than
 used to create one.
 
-Re-signing with fresh deadlines is equally fine and returns the same payment. What you
-must NOT change is the request_id, and what you must not change under it is the
+Re-signing with fresh deadlines is equally fine and returns the same payment. A
+re-submission must keep the signer of the request's own \`proof\`, though, or have none if
+the first had none: otherwise it is a different request. What you must NOT change is the
+request_id, and what you must not change under it is the
 payment's economics — source, destination, fulfillment_amount, max_source_amount — which
 are rejected with 409 IDEMPOTENCY_TERMS_MISMATCH. Deadlines and the signature are
 exempt precisely so that a re-attempt is possible.
@@ -1032,8 +1044,8 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
                 }
             ],
             description: `The winning settler, as it presented itself on its quote. Present when \`status\` is
-\`completed\` and the settler presented credentials the gateway verified; absent when it
-presented none. See \`SettlerIdentity\`.
+\`completed\`, and the gateway verified the settler's signed presentation and can return
+it; absent otherwise. See \`SettlerIdentity\`.
 `
         },
         error: {
@@ -1163,8 +1175,8 @@ representation (which would normalize timestamps and reorder JSON-LD envelope fi
                 }
             ],
             description: `The winning settler, as it presented itself on its quote. Present once a quote has been
-awarded and the settler presented credentials the gateway verified; absent when it
-presented none. See \`SettlerIdentity\`.
+awarded, when the gateway verified the settler's signed presentation and can return it;
+absent otherwise. See \`SettlerIdentity\`.
 `
         },
         error: {
@@ -1238,7 +1250,8 @@ As on the quote-request endpoints, the free-form decline detail is never relayed
 
 export const $SettlerIdentity = {
     type: 'object',
-    description: `Who settled the payment, as the winning settler presented itself on its quote.
+    description: `The settler behind a quote, as it presented itself on that quote. On a payment, it is the
+winning settler.
 
 \`did\` is the holder whose signature over \`presentation\` the gateway verified when the
 quote arrived, and the account the gateway found had signed the quote. A caller holding
@@ -1247,13 +1260,18 @@ itself. \`roles\` lists the Known to Atum roles the gateway vouches for: those o
 Atum credentials whose signature it verified and whose issuer it trusts. It is absent
 when it vouches for none. \`presentation\` is the settler's signed presentation: its Known
 to Atum credential and any other credentials the settler chose to present. The gateway
-does not check those other credentials; verify them, and the presentation, yourself.
+does not check those other credentials, nor whether they are about this settler; verify
+them, and the presentation, yourself.
 `,
     required: ['did', 'presentation'],
     properties: {
         did: {
             type: 'string',
-            description: "The settler's DID, the presentation's verified holder.",
+            description: `The settler's DID, the presentation's verified holder. The DID that signed the quote can
+name another chain for the same settler, so compare the account addresses, not the
+whole DIDs. An EVM address keeps the letter case the settler used, so ignore case when
+comparing it.
+`,
             example: 'did:pkh:eip155:42161:0x742d35cc6634c0532925a3b8d8c5e48c4e6b4a72'
         },
         roles: {
@@ -1261,19 +1279,22 @@ does not check those other credentials; verify them, and the presentation, yours
             items: {
                 type: 'string'
             },
-            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`. Absent when it
-vouches for none.
+            description: `The Known to Atum roles the gateway vouches for, such as \`settler\`, as of when the
+quote arrived. A credential that expires or is withdrawn later does not change them.
+The gateway does not vouch for a Known to Atum credential in \`presentation\` whose role
+is not listed here. A listed role means at least one credential with that role checked,
+not that each one did. Absent when it vouches for none.
 `
         },
         presentation: {
             type: 'object',
             description: `A W3C Verifiable Presentation of type \`FulfillmentQuoteEnvelope\`, as the settler signed
-it. Its \`proof.challenge\` is this payment's \`quote_id\`, and its \`proof.domain\` is the
+it. Its \`proof.challenge\` is the \`quote_id\` of its quote, and its \`proof.domain\` is the
 settler domain of the network: \`did:web:settler.atum.network\` on mainnet and
 \`did:web:settler.testnet.atum.network\` on testnet.
 
-Returned verbatim, except that JSON whitespace may be compacted and \`<\`, \`>\` and \`&\`
-escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
+Returned verbatim, except that JSON whitespace may be compacted and \`<\`, \`>\`, \`&\`,
+U+2028 and U+2029 escaped on the wire; the holder signature is canonicalization-based (URDNA2015) and
 unaffected by either. Never re-serialized through a typed representation.
 `,
             'x-go-type': 'json.RawMessage'
@@ -1301,6 +1322,7 @@ rather than on \`message\`, which is written for a person and may be reworded.
 - \`NO_QUOTES_RECEIVED\`: no quotes arrived within the auction window
 - \`QUOTES_EXPIRED\`: quotes arrived but none could be selected
 - \`NO_SETTLER_FOR_CORRIDOR\`: no settler serves this source and destination pair
+- \`NO_SETTLER_FOR_VERIFIER\`: the settlers that could serve the request do not accept the \`fulfillment_verifier\` it names, so change the verifier, not the source and destination pair
 - \`SERVICE_BUSY\`: no capacity was available to start an auction
 - \`INSUFFICIENT_FUNDS\`: the paying account held too little of the source token to fund the deposit
 - \`MISSING_TOKEN_APPROVAL\`: the paying account had not approved Permit2 for enough of the source token
@@ -1406,6 +1428,8 @@ Asset identifiers use a CAIP-19-like format with "/" separator and support frien
             type: 'string',
             description: `Unique identifier for tracking this payment request.
 Used for idempotency and matching responses to requests.
+1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`. Any other is refused with
+\`400\` \`INVALID_REQUEST_ID\`.
 `,
             example: 'req_123456789'
         },
@@ -1610,6 +1634,23 @@ does not know must not submit the request.
         submit_endpoint: {
             '$ref': '#/components/schemas/PrepareSubmitEndpoint'
         },
+        presentation_endpoint: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/PrepareSubmitEndpoint'
+                }
+            ],
+            description: `Where to have the gateway prepare the unsigned identity proofs for this request, once
+its \`sender_auth\` is signed: \`POST /v1/payments/prepare/presentation\`. It is optional,
+for a payer that presents credentials with the payment and has no other way to build
+the proofs, and it is not one of \`next_steps\`. Absent where this gateway does not
+prepare them.
+`,
+            example: {
+                method: 'POST',
+                path: '/v1/payments/prepare/presentation'
+            }
+        },
         funds_moved: {
             type: 'boolean',
             description: `Always \`false\`: preparing a request moves no funds. Funds move only after the signed
@@ -1654,6 +1695,218 @@ export const $PrepareSubmitMethod = {
     description: 'The HTTP method to submit a prepared request with.',
     enum: ['POST'],
     'x-enum-varnames': ['PrepareSubmitMethodPost']
+} as const;
+
+export const $PreparePresentationRequest = {
+    type: 'object',
+    description: `A signed payment request, and whose identity to present with it.
+`,
+    additionalProperties: false,
+    required: ['payment_request', 'verifiable_credentials'],
+    properties: {
+        payment_request: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/PaymentRequest'
+                }
+            ],
+            description: `The payment request, with every \`signature\` in \`sender_auth.signed_messages\` filled
+in, exactly as it will be submitted. The proofs cover it as sent here, so changing it
+afterwards, other than by adding them, makes them invalid. A \`proof\` or \`presentation\`
+it already carries is ignored; the ones returned here replace them.
+`,
+            'x-go-type': 'json.RawMessage'
+        },
+        holder_account: {
+            type: 'string',
+            description: `The account whose key will sign the two digests, and which the credentials are about,
+in the source chain's address format. Left out, it is the request's \`source.account\`,
+provided that account's own key signed \`sender_auth\`. A smart contract account has no
+key to sign with, so it must name an account here. An account with an EIP-7702
+delegation that takes another signature format cannot be the holder here. Some gateways accept only
+\`source.account\` as the holder, and there a smart contract account cannot present
+credentials.
+`,
+            example: '0x742D35cC6634c0532925a3b844Bc9e7595F41360'
+        },
+        verifiable_credentials: {
+            type: 'array',
+            description: `The holder's issuer-signed credentials, 1 to 16, exactly as their issuers signed them.
+Their format is checked here. If this gateway requires credential types, for example
+\`KnownToAtumVerifiableCredential\`, one credential must have them all, and each credential
+of a required type must be valid now, about the holder, and not also a
+\`SenderComplianceCredential\`. Whether they are genuine and accepted is decided when the
+request is submitted.
+`,
+            minItems: 1,
+            maxItems: 16,
+            items: {
+                '$ref': '#/components/schemas/VerifiableCredential'
+            },
+            'x-go-type': '[]json.RawMessage'
+        }
+    }
+} as const;
+
+export const $PreparePresentationResponse = {
+    type: 'object',
+    description: `The identity proofs for a signed payment request, complete but for the holder's
+signatures. Nothing was stored or submitted.
+`,
+    required: ['vp_signing'],
+    properties: {
+        vp_signing: {
+            '$ref': '#/components/schemas/PresentationSigning'
+        }
+    }
+} as const;
+
+export const $PresentationSigning = {
+    type: 'object',
+    description: `What the holder signs, and the documents its signatures complete.
+
+\`payment_request.signing_input\` and \`presentation.signing_input\` are bare digests: nothing
+in them says what they authorize, so a wrong one could be a transfer. By default the holder
+is \`source.account\`, whose key pays. Do not sign with it unless you have recomputed both
+digests. Without that check you are trusting this response, which is safe only with a key
+that holds no funds and can authorize nothing else. Where the gateway accepts another
+\`holder_account\`, that can be one the credentials are about.
+
+To recompute them, compute them from your own request and credentials, with the \`created\`
+given here, and compare. Atum's libraries do it: in Go, \`PrepareProofs\` in
+\`schemas/declarations/PaymentRequestEnvelope/v1/bindings/go/signing\` of the \`protocol\`
+repository. The TypeScript client needs no comparison: \`signDeclaration\` and
+\`buildEnvelopeForAccount\` build both proofs, and each signs only digests it computed itself.
+Another JSON-LD library gives other digests, because the context documents these libraries
+use are not the ones the context URLs serve.
+
+To finish the request when \`cryptosuite\` is \`EcdsaSecp256k1RecoverySignature2020\`:
+
+1. Sign each \`signing_input\` with the holder's key as it is, without hashing it again or
+   adding a message prefix.
+2. Write each signature as the 65 bytes \`r\`, \`s\` and \`v\`, with \`v\` 27 or 28 and \`s\` in the
+   lower half of the curve order.
+3. Encode those bytes as base64url without padding, and put \`jws_prefix\` in front. That is
+   the proof's \`jws\`.
+4. Add the first \`jws\` to \`payment_request.unsigned_proof\`, and set the result as the
+   request's \`proof\`.
+5. Add the second \`jws\` to the \`proof\` inside \`presentation.unsigned_presentation\`, and set
+   the result as the request's \`presentation\`.
+
+Change nothing else in either document, the spelling of \`created\` included. More values of
+\`cryptosuite\` may be added, with their own way to sign: a client that meets one it does not
+know must not sign.
+`,
+    required: ['holder', 'verification_method', 'created', 'cryptosuite', 'challenge', 'domain', 'payment_request', 'presentation'],
+    properties: {
+        holder: {
+            type: 'string',
+            description: `did:pkh of the account that signs both digests, on the request's source chain.
+`,
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360'
+        },
+        verification_method: {
+            type: 'string',
+            description: "DID URL of the holder's signing key, the `verificationMethod` of both proofs.",
+            example: 'did:pkh:eip155:8453:0x742d35cc6634c0532925a3b844bc9e7595f41360#blockchainAccountId'
+        },
+        created: {
+            type: 'string',
+            description: `The \`created\` time of both proofs, as an ISO 8601 date-time a few seconds in the past.
+The proofs are accepted only for a few minutes from it. It is part of what is signed,
+so keep its spelling.
+`,
+            example: '2026-12-03T10:15:30Z'
+        },
+        cryptosuite: {
+            type: 'string',
+            description: `How both proofs are signed, the \`type\` of each. \`EcdsaSecp256k1RecoverySignature2020\`
+for a secp256k1 holder.
+`,
+            example: 'EcdsaSecp256k1RecoverySignature2020'
+        },
+        challenge: {
+            type: 'string',
+            description: `The presentation's \`challenge\`: the request's \`request_hash\`. It is the hash
+\`POST /v1/payments/prepare\` returned, if you have changed none of the terms since.
+`,
+            example: '0xbfbc93b3e51eb4ad108b8dff22b6fcd2bf066679dd9a3a6a22cab920f7a335d0'
+        },
+        domain: {
+            type: 'string',
+            description: `The presentation's \`domain\`: the one this gateway accepts presentations for, such as
+\`did:web:atum.network\` on Mainnet.
+`,
+            example: 'did:web:atum.network'
+        },
+        jws_prefix: {
+            type: 'string',
+            description: `What every \`jws\` of this \`cryptosuite\` starts with: its encoded header and two dots.
+Present when the proofs carry a \`jws\`.
+`,
+            example: 'eyJhbGciOiJFUzI1NkstUiIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19..'
+        },
+        payment_request: {
+            '$ref': '#/components/schemas/UnsignedPaymentRequestProof'
+        },
+        presentation: {
+            '$ref': '#/components/schemas/UnsignedPresentation'
+        }
+    }
+} as const;
+
+export const $UnsignedPaymentRequestProof = {
+    type: 'object',
+    description: "The payment request's own proof, and what the holder signs for it.",
+    required: ['signing_input', 'unsigned_proof'],
+    properties: {
+        signing_input: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]+$',
+            description: `What the holder signs, as \`0x\` and lowercase hex digits. For
+\`EcdsaSecp256k1RecoverySignature2020\` it is a 32-byte digest.
+`,
+            example: '0x5a1f0c3e7d9b2a4c6e8f1032547698badcfe0123456789abcdef0123456789ab'
+        },
+        unsigned_proof: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/DataIntegrityProof'
+                }
+            ],
+            description: `The request's \`proof\` without its signature. With \`jws\` added, set it as the request's
+\`proof\`.
+`,
+            'x-go-type': 'json.RawMessage'
+        }
+    }
+} as const;
+
+export const $UnsignedPresentation = {
+    type: 'object',
+    description: "The holder's presentation, and what the holder signs for it.",
+    required: ['signing_input', 'unsigned_presentation'],
+    properties: {
+        signing_input: {
+            type: 'string',
+            pattern: '^0x[0-9a-f]+$',
+            description: `What the holder signs, as \`0x\` and lowercase hex digits. For
+\`EcdsaSecp256k1RecoverySignature2020\` it is a 32-byte digest.
+`,
+            example: '0x9c4e2b7a1d3f5068e7c9ab0d2f416385746a5b9c8d7e6f0123456789abcdef01'
+        },
+        unsigned_presentation: {
+            oneOf: [
+                {
+                    '$ref': '#/components/schemas/PaymentRequestEnvelope'
+                }
+            ],
+            description: `The presentation, with the credentials you sent, whose \`proof\` has no signature yet.
+With \`jws\` added to that \`proof\`, set it as the request's \`presentation\`.
+`,
+            'x-go-type': 'json.RawMessage'
+        }
+    }
 } as const;
 
 export const $PrepareQuoteRequestRequest = {
@@ -2081,6 +2334,8 @@ the canonical value exported by the bindings' Version constant.
             type: 'string',
             description: `Client-supplied idempotency key for this quote-request. The same request_id from the
 same originator returns the same quote_request_id. Independent of the award-call request_id.
+1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`. Any other is refused with
+\`400\` \`INVALID_REQUEST_ID\`, or \`MALFORMED_REQUEST_BODY\` on a direct deposit.
 `,
             example: 'qr-2026-04-29-001'
         },
@@ -2089,8 +2344,8 @@ same originator returns the same quote_request_id. Independent of the award-call
         },
         destination: {
             type: 'array',
-            description: `Array of destination assets for the settlement agent to choose from (at least one required, at most 16).
-The ceiling bounds the fan-out one request can buy: every consumer iterates this list.
+            description: `Exactly one destination asset, as a one-element array. An otherwise valid request that
+names more than one is refused with \`400\` \`MALFORMED_REQUEST_BODY\`.
 `,
             minItems: 1,
             maxItems: 16,
@@ -2100,7 +2355,9 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
         },
         fulfillment_amount: {
             type: 'string',
-            description: 'The exact amount to be received at the destination (smallest unit, e.g. wei or cents).',
+            description: `The exact amount to be received at the destination (smallest unit, e.g. wei or cents).
+Greater than zero and at most 10^30; for a Solana destination it must also fit in 64 bits.
+`,
             minLength: 1,
             pattern: '^[0-9]+$',
             example: '100000000'
@@ -2109,7 +2366,7 @@ The ceiling bounds the fan-out one request can buy: every consumer iterates this
             type: 'string',
             description: `Optional cap on what the originator is willing to spend from source (smallest unit).
 Quotes with source_amount above this are filtered. No cap applied if omitted; an empty
-string is refused.
+string is refused. At most 2^256 - 1; for a direct deposit, also greater than zero.
 `,
             minLength: 1,
             pattern: '^[0-9]+$',
@@ -2391,6 +2648,18 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when the
+gateway verified the settler's signed presentation and can return it; absent otherwise.
+Everyone who reads the quote request gets it for every quote, awarded or not. See
+\`SettlerIdentity\`.
+`
         }
     }
 } as const;
@@ -2418,6 +2687,18 @@ still never re-serializes the quote through a typed struct (that renormalizes ti
 values and WOULD change quote_hash), so the Go binding exposes it as a raw JSON passthrough.
 `,
             'x-go-type': 'json.RawMessage'
+        },
+        settler_identity: {
+            allOf: [
+                {
+                    '$ref': '#/components/schemas/SettlerIdentity'
+                }
+            ],
+            description: `The settler that made this quote, as it presented itself when quoting. Present when the
+gateway verified the settler's signed presentation and can return it; absent otherwise.
+Everyone who reads the quote request gets it for every quote, awarded or not. See
+\`SettlerIdentity\`.
+`
         },
         awarded_payment_id: {
             type: 'string',
@@ -2492,7 +2773,8 @@ batch back. You may re-send the original bytes unchanged: \`quote_deadline\` bou
 collection window and is short, so it will usually have expired by the time you
 retry, and an expired deadline on a re-submission is not an error — the request is
 resolved onto the batch that already exists rather than used to open one.
-Re-signing with fresh deadlines is equally fine and returns the same batch.
+Re-signing with fresh deadlines is equally fine and returns the same batch, as long as
+the request's own \`proof\` keeps its signer, or is absent if the first had none.
 
 The window is NOT extended either way: it belongs to the batch, and \`quote_deadline\`
 in this response is the batch's own. \`status\` is the batch's state now.
@@ -2569,8 +2851,8 @@ When the gateway can tell why no settler was asked, \`error\` says why.
                 }
             ],
             description: `Why the request has no quotes, when no settler was asked and the gateway can tell why:
-\`NO_SETTLER_FOR_CORRIDOR\` or \`SERVICE_BUSY\`. Same meaning and same absence rules as on
-the status endpoint.
+\`NO_SETTLER_FOR_CORRIDOR\`, \`NO_SETTLER_FOR_VERIFIER\` or \`SERVICE_BUSY\`. Same meaning
+and same absence rules as on the status endpoint.
 `
         }
     }
@@ -2743,6 +3025,9 @@ Present only on a closed request with an empty \`quotes\` array:
 
 - \`NO_SETTLER_FOR_CORRIDOR\`: no settler serves this source and destination pair, and
   \`requested_count\` is 0.
+- \`NO_SETTLER_FOR_VERIFIER\`: the settlers that could serve the request do not accept the
+  \`fulfillment_verifier\` it names, and \`requested_count\` is 0. Change the verifier, not
+  the source and destination pair.
 - \`SERVICE_BUSY\`: no capacity was available to start the auction.
 
 Absent in every other case: while \`status\` is \`collecting\`; whenever a settler was
@@ -2838,7 +3123,8 @@ signatures that authorize the payment.
             description: `Idempotency key of this award call, scoped to the source account and originator. It
 shares one namespace with the \`request_id\` of POST /v1/payments, so use a value not
 used there. \`sender_auth\` commits to the quote request's \`request_id\`, not to this
-one.
+one. 1 to 128 characters, each a letter, a digit, \`.\`, \`_\` or \`-\`. Any other is refused
+with \`400\` \`INVALID_REQUEST_ID\`.
 `,
             example: 'award-2026-04-29-001'
         },
