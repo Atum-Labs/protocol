@@ -161,6 +161,11 @@ describe('X-Atum-Sdk-Version on the wire', () => {
     expect(seen[0].versions).toEqual(['9.9.9']);
   });
 
+  it('does not send the header when sendSdkVersion is false', async () => {
+    await client({ sendSdkVersion: false }).health.healthCheck();
+    expect(seen[0].versions).toEqual([]);
+  });
+
   it('does not change the request otherwise: same method, path and answer', async () => {
     const result = await client().health.healthCheck();
     expect(result).toEqual({});
