@@ -692,11 +692,17 @@ depositRequestHash v2 in `X-Atum-Deposit-Request-Hash-V2`, unless you pass `xAtu
 yourself. They are used for compatibility diagnostics only and never change how the payment is
 processed.
 
-Every call the client makes also sends `X-Atum-Sdk-Version: <this package's version>` (for example
-`7.1.0`), so the gateway's operators can tell which releases are calling before a change reaches
-them. It is optional and informational: the gateway does not require it and answers the same
-without it. The client sets it on every service method, with or without `HEADERS` or a `session`;
-a value you pass yourself in `HEADERS` (any casing) is sent as given and not replaced.
+By default, every call sends `X-Atum-Sdk-Version: <this package's version>` (for example `7.1.0`), so
+the gateway's operators can tell which releases are calling before a change reaches them. It is
+informational: the gateway does not require it and answers the same without it. The client sets it
+on every service method, with or without `HEADERS` or a `session`; a value you pass yourself in
+`HEADERS` (any casing) is sent as given and not replaced.
+
+To omit the header entirely:
+
+```typescript
+const client = new PaymentGatewayClient({ sendSdkVersion: false });
+```
 
 ### Tracking a payment
 

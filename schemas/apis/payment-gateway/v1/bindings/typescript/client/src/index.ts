@@ -465,10 +465,15 @@ export interface SessionAuthorizer {
  * `session` sends a session token on every request (see {@link SessionAuthorizer}).
  * Use it rather than `TOKEN`: `TOKEN` can only send `Authorization: Bearer`, which a
  * token bound to a key is not accepted with.
+ *
+ * `sendSdkVersion` controls `X-Atum-Sdk-Version`: when true (the default), every gateway request
+ * carries this package's version. Set it to false to omit that header entirely.
  */
 export type PaymentGatewayClientConfig = Partial<OpenAPIConfig> &
   RequestTimeouts & {
     session?: SessionAuthorizer;
+    /** When true (default), send `X-Atum-Sdk-Version` on every request. */
+    sendSdkVersion?: boolean;
   };
 
 export const defaultGateway: string = generatedDefaultGateway;
@@ -1059,10 +1064,10 @@ export class PaymentGatewayClient extends GeneratedPaymentGatewayClient {
       syncWaitTimeoutMs: config?.syncWaitTimeoutMs,
     };
 
-    const { session, ...requestConfig } = config ?? {};
+    const { session, sendSdkVersion = true, ...requestConfig } = config ?? {};
     const withSession = session ? withSessionHeaders(requestConfig, session) : requestConfig;
     // Last before the timeout interceptor, so it sees the headers the caller and the session set.
-    const withVersion = withSdkVersionHeader(withSession);
+    const withVersion = sendSdkVersion ? withSdkVersionHeader(withSession) : withSession;
 
     super(
       { ...requestConfig, BASE: base, ...withRequestTimeout(withVersion, timeouts) },
