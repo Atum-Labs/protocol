@@ -1,10 +1,18 @@
 import { keccak_256 } from '@noble/hashes/sha3';
+import { EncodingError } from './errors';
+
+const MAX_U64 = (1n << 64n) - 1n;
 
 /**
  * Encodes a bigint as 8-byte little-endian Uint8Array.
  * This matches Solana/Borsh convention and Rust's `to_le_bytes()`.
+ * Values outside 0..=2^64-1 are rejected rather than silently truncated,
+ * matching the Stellar package's guard.
  */
 export function encodeU64LE(value: bigint): Uint8Array {
+  if (typeof value !== 'bigint' || value < 0n || value > MAX_U64) {
+    throw new EncodingError('u64 out of range');
+  }
   const buffer = new Uint8Array(8);
   let v = value;
   for (let i = 0; i < 8; i++) {
