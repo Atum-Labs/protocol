@@ -223,6 +223,11 @@ message FulfillmentResultEnvelope {
   google.protobuf.Timestamp timestamp = 7;
   // Quote API addition (proto3-additive; empty on the single-payment flow).
   string payment_id = 8;                       // Quote-API settlement key
+  // veri-fill's signed FulfillmentVerdict JSON for the delivery fulfillment_confirmation_json
+  // reports, forwarded VERBATIM: decoding it into a type that does not model every member breaks
+  // its signature check. Empty when the publisher holds no verdict, or holds one over 8 KiB or
+  // not valid UTF-8. A reader MUST NOT treat an empty value as a malformed message.
+  string fulfillment_verdict_json = 12;
 }
 
 // Published by Settler Gateway → consumed by Payment Gateway
