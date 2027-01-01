@@ -346,9 +346,64 @@ and the award take the escrow from the quote request.
 **If you sent an award and got no answer**, do not refund and do not award another quote yet. Read
 `getQuoteRequestStatus` first. If a quote carries `awarded_payment_id`, the award was accepted:
 retry it with that quote and the same `requestId`, or follow that payment. If none does, send the
-same award again, or, once its `award_deadline` has passed, continue as below.
+same award again, or, once its `award_deadline` has passed, continue with
+[If the quote expires after you fund](#if-the-quote-expires-after-you-fund).
+
+#### Depositing and reserving in one transaction
+
+The escrow's `directDepositAndReserve` funds the deposit and reserves it for the chosen quote in one
+call, so the awarded settler only has to fulfill. Open the quote request with
+`reserve: 'originator'`, which needs `fulfill: 'settler'`, and use `prepareQuoteDepositAndReserve`
+in place of `prepareQuoteDeposit`:
+
+```typescript
+const quoteRequest = await client.prepareQuoteRequest({
+  // ...as above
+  directDeposit: { depositNonce: 4711n, fulfill: 'settler', reserve: 'originator' },
+});
+
+// Once you have chosen a quote. The selector signs the reserve here; nothing is sent.
+const { calls, reserveAuth } = await client.prepareQuoteDepositAndReserve({
+  ...depositParams,
+  selectorSigner,
+});
+await sendFromContractAccount(calls); // approve(0), approve(source_amount), directDepositAndReserve
+
+// Award it with the same reserve, before the quote's award_deadline.
+const response = await client.quoteRequests.awardQuote({
+  requestBody: buildDirectDepositAward({
+    requestId: 'award-order-1234',
+    quoteRequestId: opened.quote_request_id,
+    quoteId: chosen.quote_id,
+    reserveAuth,
+  }),
+});
+```
+
+- **The approval, the deposit and the reserve are all exactly the quote's `source_amount`.** Nothing
+  comes back from the escrow. `maxSourceAmount` stays optional and only limits which quotes are
+  accepted: a quote above it is refused before anything is signed.
+- **The deposit is reserved for this quote from the start.** It cannot pay another quote, and
+  `refundUnreserved` reverts on it, so the payer cannot take it back alone. Leave enough time to
+  award: pass `now` as a later time, as above, and award as soon as the transaction is mined.
+- **Award the quote you reserved for, and no other.** The deposit id does not name the quote, so
+  `awardQuote` cannot tell another quote with the same `source_amount` apart; the gateway refuses
+  that award. With the `award-quote` command, pass the quote's id.
+- **Fund it only with these calls.** `prepareQuoteDeposit` also accepts this quote request, but a
+  plain `directDeposit` leaves the deposit unreserved, which the award of this quote request does not
+  accept. `refundUnreserved` returns a deposit made that way.
+- **`getDepositHash` does not return `deposit.unreservedHash` for it**, because the deposit is
+  already reserved. Check that the transaction's `directDepositAndReserve` call succeeded instead.
+- **The escrow checks the selector's signature in the transaction**, and reverts on a wrong one.
 
 #### If the quote expires after you fund
+
+**If you reserved the deposit yourself** (`reserve: 'originator'`), neither another quote nor
+`refundUnreserved` is open to you. Do not fund again. Read `getQuoteRequestStatus`: if a quote carries
+`awarded_payment_id`, retry the award with that quote and the same `requestId`. If none does, only a
+refund signed by the quote request's `fulfillment_verifier` returns the deposit, and nothing starts
+one on its own: contact the gateway's operator with the deposit id. The rest of this section is for a
+deposit the settler reserves.
 
 If you have not awarded it, the deposit can pay another open quote of the same quote request only if
 its `source_amount` is the same and the quote request's `fulfillment_deadline` has not passed.

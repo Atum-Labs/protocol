@@ -328,6 +328,9 @@ names the deposit (see [Funding the deposit yourself](awarding.md#funding-the-de
 - A deposit you did not award stays in the escrow. Award an open quote of the same quote request
   with the same `source_amount`, or take the deposit back with `refundUnreserved`. For a new quote
   request, use a new `request_id`, a new `deposit_nonce` and a new deposit.
+- If you reserved the deposit yourself (`reserve: 'originator'`), it can pay only the quote you
+  reserved it for, and `refundUnreserved` reverts on it: see
+  [If the quote expires after you fund](awarding.md#if-the-quote-expires-after-you-fund).
 
 ## A note on addresses
 

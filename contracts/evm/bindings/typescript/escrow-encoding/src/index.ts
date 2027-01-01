@@ -58,19 +58,22 @@ export type {
   PermitWitnessTransferFromWithDestinationParams,
 } from './deposit-encoder';
 
-// Direct deposit path: directDeposit and reserve calldata, the funding batch, the deposit
-// id, the active-deposit hashes of both states, and the DepositReserved overlay
+// Direct deposit path: directDeposit, reserve and directDepositAndReserve calldata, the funding
+// batches, the deposit id, the active-deposit hashes of both states, and the DepositReserved overlay
 export {
   DIRECT_DEPOSIT_DOMAIN_TAG,
   DEPOSIT_WITNESS_TYPE_HASH,
+  DIRECT_DEPOSIT_AND_RESERVE_SELECTOR,
   RESERVE_SELECTOR,
   applyDepositReserved,
+  buildDirectDepositAndReserveBatch,
   buildDirectDepositFundingBatch,
   computeActiveDepositHash,
   computeDepositWitnessHash,
   computeDirectDepositId,
   decodeDepositReservedLog,
   destinationHash,
+  encodeDirectDepositAndReserveCalldata,
   encodeDirectDepositCalldata,
   encodeReserveCalldata,
   reservedActiveDeposit,
@@ -81,6 +84,7 @@ export type {
   Call,
   DepositReserved,
   DepositWitness,
+  DirectDepositAndReserveInput,
   DirectDepositIdParams,
   DirectDepositInput,
   ReserveInput,
