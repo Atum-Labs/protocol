@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The bundled EVM escrow encoding's ABI adds `directDepositAndReserve(DirectDepositAndReserveInput)` and the `ReserveDepositIdMismatch` error. This package does not build that call yet, so its payments are unchanged until a new escrow is deployed and a release starts calling it.
 - The bundled payment request code now accepts a direct deposit that the originator reserves and the settler fulfills.
+- The bundled EVM escrow encoding can now build the `directDepositAndReserve` call. This package does not use it, so its payments are unchanged.
 ### Added
 
 - Support for `@x402/core` up to 2.34. `AtumEscrowServerScheme` declares the
