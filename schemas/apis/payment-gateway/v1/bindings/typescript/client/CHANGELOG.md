@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every request the client makes to the gateway now carries `X-Atum-Sdk-Version`, the version of this package, so the gateway's operators can see which releases are calling before a change reaches them. It is informational: the gateway does not require it and answers the same without it. It is set once, on every service method, whether or not you pass `HEADERS` or a `session`; a value you set yourself in `HEADERS` is sent as given and is not replaced. The value is the package version injected at build time, the same one `--version` prints.
+- The OpenAPI spec declares `X-Atum-Sdk-Version` as an optional header on `submitPayment`, `createQuoteRequest` and `awardQuote`, so those three methods take an optional `xAtumSdkVersion` argument. A value passed there is sent as given, like one set in `HEADERS`.
 - `ATUM_DOCS_CHANGELOG_URL`, `ATUM_DOCS_ORIGIN`, `ATUM_CHANGELOG_FEEDS` and `AtumChangelogFeed`:
   stable docs URLs for the public changelog and its RSS feeds (`all`, `breaking`, `updates`).
   The README's "API and product changes (RSS)" section describes which feed to subscribe to.

@@ -200,6 +200,8 @@ func TestVerifyEnvelope_AcceptsAnEd25519Holder(t *testing.T) {
 func TestVerifyEnvelope_ChecksTheDatesAgainstTheCurrentTimeWhenNowIsZero(t *testing.T) {
 	v := sdkVectors(t)
 	opts := vectorBuildOptions(t, v)
+	// Known-to-Atum only: the partner conformance credential has a pinned expirationDate.
+	opts.HolderVCs = []json.RawMessage{v.Build.HolderVCs[0]}
 	opts.Now = time.Now().Add(-time.Second).UTC().Truncate(time.Second)
 	envelope, err := BuildEnvelope(opts)
 	require.NoError(t, err)

@@ -158,6 +158,25 @@ func (siw *ServerInterfaceWrapper) SubmitPayment(c *gin.Context) {
 
 	}
 
+	// ------------- Optional header parameter "X-Atum-Sdk-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Atum-Sdk-Version")]; found {
+		var XAtumSdkVersion string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Atum-Sdk-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Atum-Sdk-Version", valueList[0], &XAtumSdkVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Atum-Sdk-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XAtumSdkVersion = &XAtumSdkVersion
+
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -195,6 +214,27 @@ func (siw *ServerInterfaceWrapper) AwardQuote(c *gin.Context) {
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter wait: %w", err), http.StatusBadRequest)
 		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-Atum-Sdk-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Atum-Sdk-Version")]; found {
+		var XAtumSdkVersion string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Atum-Sdk-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Atum-Sdk-Version", valueList[0], &XAtumSdkVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Atum-Sdk-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XAtumSdkVersion = &XAtumSdkVersion
+
 	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -247,6 +287,27 @@ func (siw *ServerInterfaceWrapper) CreateQuoteRequest(c *gin.Context) {
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter wait: %w", err), http.StatusBadRequest)
 		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-Atum-Sdk-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Atum-Sdk-Version")]; found {
+		var XAtumSdkVersion string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Atum-Sdk-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Atum-Sdk-Version", valueList[0], &XAtumSdkVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Atum-Sdk-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XAtumSdkVersion = &XAtumSdkVersion
+
 	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
