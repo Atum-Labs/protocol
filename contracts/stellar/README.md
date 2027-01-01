@@ -31,8 +31,8 @@ python3 conformance/regenerate_vectors.py --check   # vectors.json matches the l
 ```
 
 **SDK version:** the contracts use soroban-sdk 30 (Protocol 30, Bell). It is pinned to `=30.0.0-rc.1`, a release
-candidate, and the audit freezes on it; if stable 30.0.0 is published before the fix re-review, the change from rc.1
-to stable is reviewed then. Testnet is on Protocol 30, and mainnet upgrades after its vote. Tests and clippy were run with SDK 30; the wasm build needs stellar-cli 30+; see "Reproducible build" in
+candidate, and the audited commit and the fix commit in Cyfrin's report both use it; if stable 30.0.0 is published, the
+change from rc.1 to stable needs its own review. Testnet is on Protocol 30, and mainnet upgrades after its vote. Tests and clippy were run with SDK 30; the wasm build needs stellar-cli 30+; see "Reproducible build" in
 `deploy/README.md` and `source/docs/DECISIONS.md`.
 
 The hash-anchor tests in `contracts/escrow/src/test_anchors.rs` pin every digest. Never regenerate their
