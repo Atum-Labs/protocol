@@ -36,6 +36,9 @@ export const DEPOSIT_WITNESS_TYPE_HASH = keccak256(
 /** The 4-byte selector of reserve(ReserveInput). */
 export const RESERVE_SELECTOR = '0xb4b6913b';
 
+/** The 4-byte selector of directDepositAndReserve(DirectDepositAndReserveInput). */
+export const DIRECT_DEPOSIT_AND_RESERVE_SELECTOR = '0x31dba09e';
+
 const MAX_UINT256 = (1n << 256n) - 1n;
 const coder = AbiCoder.defaultAbiCoder();
 
@@ -175,6 +178,50 @@ export const DIRECT_DEPOSIT_ABI = [
     stateMutability: 'nonpayable',
   },
   {
+    type: 'function',
+    name: 'directDepositAndReserve',
+    inputs: [
+      {
+        name: 'input',
+        type: 'tuple',
+        components: [
+          {
+            name: 'deposit',
+            type: 'tuple',
+            components: [
+              { name: 'token', type: 'address' },
+              { name: 'amount', type: 'uint256' },
+              { name: 'nonce', type: 'uint256' },
+              {
+                name: 'depositWitness',
+                type: 'tuple',
+                components: [
+                  { name: 'depositRequestHash', type: 'bytes32' },
+                  { name: 'destination', type: 'string' },
+                  { name: 'reserver', type: 'address' },
+                  { name: 'releaser', type: 'address' },
+                ],
+              },
+            ],
+          },
+          {
+            name: 'reserveWitness',
+            type: 'tuple',
+            components: [
+              { name: 'depositId', type: 'bytes32' },
+              { name: 'quoteHash', type: 'bytes32' },
+              { name: 'settler', type: 'address' },
+              { name: 'sourceAmount', type: 'uint256' },
+            ],
+          },
+          { name: 'reserveSignature', type: 'bytes' },
+        ],
+      },
+    ],
+    outputs: [{ name: 'depositId', type: 'bytes32' }],
+    stateMutability: 'nonpayable',
+  },
+  {
     type: 'event',
     name: 'DepositReserved',
     inputs: [
@@ -254,6 +301,17 @@ export interface ReserveInput {
   token: string;
   amount: bigint | string;
   depositWitness: DepositWitness;
+  reserveWitness: ReserveWitness;
+  reserveSignature: string;
+}
+
+/**
+ * IEscrow.DirectDepositAndReserveInput: the direct deposit and the reserver's signed reservation of
+ * it, for directDepositAndReserve. The reservation's depositor, token, amount and deposit witness
+ * are the deposit's, so they are not repeated.
+ */
+export interface DirectDepositAndReserveInput {
+  deposit: DirectDepositInput;
   reserveWitness: ReserveWitness;
   reserveSignature: string;
 }
@@ -448,6 +506,84 @@ export function encodeReserveCalldata(input: ReserveInput): string {
     );
   }
   return data;
+}
+
+/**
+ * The calldata of escrow.directDepositAndReserve(input), selector 0x31dba09e: a direct deposit and
+ * its reservation in one call. The bounds checked are directDeposit's and reserve's
+ * that need no chain state, plus that the charge fits the deposit. The escrow also reverts when
+ * `reserveWitness.depositId` is not the id the deposit derives, which needs the chain id, escrow
+ * and caller: check it with computeDirectDepositId before calling (the payment-gateway client does).
+ */
+export function encodeDirectDepositAndReserveCalldata(input: DirectDepositAndReserveInput): string {
+  const deposit = input.deposit;
+  const witness = validatedWitness(deposit.depositWitness);
+  const amount = positiveUint256('amount', deposit.amount);
+  const rw = input.reserveWitness;
+  const quoteHash = normalizeBytes32('quoteHash', rw.quoteHash);
+  if (quoteHash === ZeroHash) {
+    throw new Error('reserve witness quoteHash is empty');
+  }
+  const sourceAmount = positiveUint256('sourceAmount', rw.sourceAmount);
+  if (sourceAmount > amount) {
+    throw new Error(
+      `reserve witness sourceAmount ${sourceAmount} exceeds the deposited amount ${amount}`,
+    );
+  }
+  const depositId = normalizeBytes32('depositId', rw.depositId);
+  if (depositId === ZeroHash) {
+    throw new Error('reserve witness depositId is empty');
+  }
+  const signature = hexlify(getBytes(input.reserveSignature));
+  if (signature === '0x') {
+    throw new Error('reserveSignature is empty');
+  }
+  const data = escrowInterface().encodeFunctionData('directDepositAndReserve', [
+    {
+      deposit: {
+        token: nonZeroAddress('token', deposit.token),
+        amount,
+        nonce: uint256('nonce', deposit.nonce),
+        depositWitness: witnessTuple(witness),
+      },
+      reserveWitness: {
+        depositId,
+        quoteHash,
+        settler: nonZeroAddress('settler', rw.settler),
+        sourceAmount,
+      },
+      reserveSignature: signature,
+    },
+  ]);
+  if (data.slice(0, 10) !== DIRECT_DEPOSIT_AND_RESERVE_SELECTOR) {
+    throw new Error(
+      `directDepositAndReserve selector is ${data.slice(0, 10)}, expected ` +
+        `${DIRECT_DEPOSIT_AND_RESERVE_SELECTOR}: the ABI drifted`,
+    );
+  }
+  return data;
+}
+
+/**
+ * The three calls the owner account sends to deposit and reserve atomically, in order:
+ * token.approve(escrow, 0), token.approve(escrow, amount), escrow.directDepositAndReserve(input).
+ * The escrow returns `amount - sourceAmount` in the same call, which is nothing when a deposit is
+ * made for exactly the quote it reserves. The reset to zero is the same Tempo access-key discipline
+ * as {@link buildDirectDepositFundingBatch}.
+ */
+export function buildDirectDepositAndReserveBatch(
+  escrow: string,
+  input: DirectDepositAndReserveInput,
+): Call[] {
+  const escrowAddress = normalizeAddressField('escrow', escrow);
+  const call = encodeDirectDepositAndReserveCalldata(input);
+  const token = nonZeroAddress('token', input.deposit.token);
+  const amount = positiveUint256('amount', input.deposit.amount);
+  return [
+    { to: token, data: erc20Interface.encodeFunctionData('approve', [escrowAddress, 0n]) },
+    { to: token, data: erc20Interface.encodeFunctionData('approve', [escrowAddress, amount]) },
+    { to: escrowAddress, data: call },
+  ];
 }
 
 /**

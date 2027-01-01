@@ -357,10 +357,11 @@ describe('DIRECT_DEPOSIT_ABI matches the compiler-emitted Escrow ABI', () => {
     expect(compiler.length).toBeGreaterThan(50);
   });
 
-  it('declares exactly directDeposit, reserve and DepositReserved', () => {
+  it('declares exactly directDeposit, reserve, directDepositAndReserve and DepositReserved', () => {
     expect(declared.map((f) => `${f.type}:${f.name}`)).toEqual([
       'function:directDeposit',
       'function:reserve',
+      'function:directDepositAndReserve',
       'event:DepositReserved',
     ]);
   });

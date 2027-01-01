@@ -14,7 +14,8 @@ import (
 )
 
 // Encoders for the originator-executed direct deposit path (CORE-3048, CORE-3049): the
-// `directDeposit` and `reserve` calldata, the three-call funding batch, the deposit id, the
+// `directDeposit`, `reserve` and `directDepositAndReserve` calldata, the three-call funding batch,
+// the deposit id, the
 // active-deposit hashes both states of a direct deposit store, and the `DepositReserved` overlay.
 //
 // Nothing here is derived from a transcribed constant that the contract could contradict silently:
@@ -37,6 +38,10 @@ const MaxDestinationBytes = 256
 
 // ReserveSelector is the 4-byte selector of reserve(ReserveInput).
 var ReserveSelector = [4]byte{0xb4, 0xb6, 0x91, 0x3b}
+
+// DirectDepositAndReserveSelector is the 4-byte selector of
+// directDepositAndReserve(DirectDepositAndReserveInput).
+var DirectDepositAndReserveSelector = [4]byte{0x31, 0xdb, 0xa0, 0x9e}
 
 // Call is one transaction of a batch: a target and its calldata. Value is always zero.
 type Call struct {
@@ -208,6 +213,100 @@ func EncodeReserve(input contracts.IEscrowReserveInput) ([]byte, error) {
 			data[:4], ReserveSelector)
 	}
 	return data, nil
+}
+
+// EncodeDirectDepositAndReserve returns the calldata of escrow.directDepositAndReserve(input),
+// selector 0x31dba09e: a direct deposit and its reservation in one call. The bounds
+// checked are directDeposit's and reserve's that need no chain state, plus that the charge fits the
+// deposit. The escrow also reverts when input.ReserveWitness.DepositId is not the id the deposit
+// derives, which needs the chain id, escrow and caller: check it with DirectDepositID first.
+func EncodeDirectDepositAndReserve(input contracts.IEscrowDirectDepositAndReserveInput) ([]byte, error) {
+	deposit := input.Deposit
+	if deposit.Token == (common.Address{}) {
+		return nil, errors.New("token is the zero address")
+	}
+	if err := requireUint256("nonce", deposit.Nonce); err != nil {
+		return nil, err
+	}
+	if err := requirePositiveUint256("amount", deposit.Amount); err != nil {
+		return nil, err
+	}
+	if err := validateDirectWitness(deposit.DepositWitness); err != nil {
+		return nil, err
+	}
+	rw := input.ReserveWitness
+	if rw.DepositId == [32]byte{} {
+		return nil, errors.New("reserve witness depositId is empty")
+	}
+	if rw.Settler == (common.Address{}) {
+		return nil, errors.New("reserve witness settler is the zero address")
+	}
+	if rw.QuoteHash == [32]byte{} {
+		return nil, errors.New("reserve witness quoteHash is empty")
+	}
+	if err := requirePositiveUint256("reserve witness sourceAmount", rw.SourceAmount); err != nil {
+		return nil, err
+	}
+	if rw.SourceAmount.Cmp(deposit.Amount) > 0 {
+		return nil, fmt.Errorf("reserve witness sourceAmount %s exceeds the deposited amount %s",
+			rw.SourceAmount, deposit.Amount)
+	}
+	if len(input.ReserveSignature) == 0 {
+		return nil, errors.New("reserveSignature is empty")
+	}
+	data, err := packEscrowCall("directDepositAndReserve", input)
+	if err != nil {
+		return nil, err
+	}
+	if [4]byte(data[:4]) != DirectDepositAndReserveSelector {
+		return nil, fmt.Errorf("directDepositAndReserve selector is %x, expected %x: the binding drifted",
+			data[:4], DirectDepositAndReserveSelector)
+	}
+	return data, nil
+}
+
+// DirectDepositAndReserveBatch returns the three calls the owner account sends to deposit and
+// reserve atomically, in order:
+//
+//	token.approve(escrow, 0), token.approve(escrow, amount), escrow.directDepositAndReserve(input)
+//
+// The escrow returns amount - sourceAmount in the same call, which is nothing when a deposit is
+// made for exactly the quote it reserves. The reset to zero is the same Tempo access-key
+// discipline as DirectDepositFundingBatch.
+func DirectDepositAndReserveBatch(
+	escrow common.Address,
+	input contracts.IEscrowDirectDepositAndReserveInput,
+) ([]Call, error) {
+	call, err := EncodeDirectDepositAndReserve(input)
+	if err != nil {
+		return nil, err
+	}
+	reset, fund, err := approvePair(escrow, input.Deposit.Amount)
+	if err != nil {
+		return nil, err
+	}
+	return []Call{
+		{To: input.Deposit.Token, Data: reset},
+		{To: input.Deposit.Token, Data: fund},
+		{To: escrow, Data: call},
+	}, nil
+}
+
+// approvePair packs approve(escrow, 0) and approve(escrow, amount).
+func approvePair(escrow common.Address, amount *big.Int) ([]byte, []byte, error) {
+	erc20, err := contracts.IERC20MetaData.GetAbi()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load IERC20 ABI: %w", err)
+	}
+	reset, err := erc20.Pack("approve", escrow, big.NewInt(0))
+	if err != nil {
+		return nil, nil, fmt.Errorf("pack approve(escrow, 0): %w", err)
+	}
+	fund, err := erc20.Pack("approve", escrow, amount)
+	if err != nil {
+		return nil, nil, fmt.Errorf("pack approve(escrow, amount): %w", err)
+	}
+	return reset, fund, nil
 }
 
 // DirectDepositFundingBatch returns the three calls the owner account sends, in order:

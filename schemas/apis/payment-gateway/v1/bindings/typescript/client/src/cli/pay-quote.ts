@@ -15,6 +15,7 @@ import type {
 import { getErrorResponse } from '../errors';
 import { parseAssetIdentifier } from '../asset-identifier';
 import { quoteSelectorOf, readAwardInputs, sameAccount } from '../award-quote';
+import { originatorReserves } from '../direct-deposit-request';
 import { normalizeAddress } from '../sender_auth_schemes/tron';
 import { createSenderSigner } from '../signers';
 import type { SenderSigner } from '../signers';
@@ -375,6 +376,14 @@ export function expiredAdvice(
   gateway?: string,
 ): string {
   if (!depositsAsOriginator(quoteRequest?.executor)) return 'Open a new quote request.';
+  if (originatorReserves(quoteRequest)) {
+    return (
+      `If you deposited and reserved, do not fund again. Run \`quote-status ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}\`: if no ` +
+      'quote was awarded, the deposit stays reserved for the quote you chose, and only a refund ' +
+      "signed by the request's fulfillment_verifier returns it: contact the gateway's operator " +
+      'with the deposit id. A new quote request needs a new deposit_nonce.'
+    );
+  }
   return (
     `If you funded the deposit, do not fund again. Run \`quote-status ${shellArg(quoteRequestId)}${gatewayFlag(gateway)}\`: if no ` +
     'quote was awarded, award another open quote with the source_amount you funded, if the quote ' +

@@ -138,6 +138,18 @@ const DIRECT_DEPOSIT_ADVICE =
   "request's fulfillment_deadline has not passed, or take the deposit back with the escrow's " +
   'refundUnreserved. A new quote request needs a new deposit_nonce.';
 
+const RESERVED_DEPOSIT_ADVICE =
+  'If you deposited and reserved, do not fund again. Run `quote-status qr_test`: if no quote was ' +
+  'awarded, the deposit stays reserved for the quote you chose, and only a refund signed by the ' +
+  "request's fulfillment_verifier returns it: contact the gateway's operator with the deposit id. " +
+  'A new quote request needs a new deposit_nonce.';
+
+/** The direct quote request of a payer that also reserves its deposit. */
+const reservedQuoteRequest = async (): Promise<CreateQuoteRequest> => ({
+  ...(await directQuoteRequest()),
+  executor: { deposit: 'originator', reserve: 'originator', fulfill: 'settler' },
+});
+
 /** What request-quote printed from a script, holding the body it sent. */
 function requestQuoteOutput(body: CreateQuoteRequest): string {
   return JSON.stringify({ quote_request_id: 'qr_test', status: 'ready', quote_request: body });
@@ -1164,6 +1176,7 @@ describe('award-quote when no quote can be awarded', () => {
   it.each<[string, () => Promise<CreateQuoteRequest>, string]>([
     ['to open a new quote request', () => quoteRequest(), 'Open a new quote request.'],
     ['what to do with a direct deposit', directQuoteRequest, DIRECT_DEPOSIT_ADVICE],
+    ['what to do with a reserved deposit', reservedQuoteRequest, RESERVED_DEPOSIT_ADVICE],
   ])('says %s when every quote expires while the person picks', async (_case, request, advice) => {
     await start(DIRECT_DEFAULTS);
     const body = await request();

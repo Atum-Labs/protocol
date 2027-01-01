@@ -36,7 +36,9 @@ import type { ChainDefaults } from './chain-adapters';
 import {
   assertQuoteDepositHashVersion,
   directDepositSourceChainId,
-  IF_FUNDED,
+  fundedAdviceFor,
+  IF_RESERVED,
+  originatorReserves,
 } from './direct-deposit-request';
 import type {
   AwardedQuote,
@@ -138,7 +140,11 @@ export function readQuoteInputs(params: {
   assertAwardOpen(
     quote,
     params.now,
-    params.mayBeFunded && depositsAsOriginator(quoteRequest.executor),
+    params.mayBeFunded && depositsAsOriginator(quoteRequest.executor)
+      ? originatorReserves(quoteRequest)
+        ? IF_RESERVED
+        : EXPIRED_IF_FUNDED
+      : undefined,
   );
   if (typeof fq.source_amount !== 'string' || !POSITIVE_DECIMAL_UINT.test(fq.source_amount)) {
     throw new Error(
@@ -185,7 +191,7 @@ const EXPIRED_IF_FUNDED =
   'fulfillment_deadline has not passed, or take the deposit back with refundUnreserved. A new ' +
   'quote request needs a new depositNonce';
 
-function assertAwardOpen(quote: Quote | AwardedQuote, now: number, mayBeFunded = false): void {
+function assertAwardOpen(quote: Quote | AwardedQuote, now: number, fundedAdvice?: string): void {
   const deadline: unknown = quote.fulfillment_quote.award_deadline;
   const awardDeadline = typeof deadline === 'string' ? Date.parse(deadline) : Number.NaN;
   if (Number.isNaN(awardDeadline)) {
@@ -195,7 +201,7 @@ function assertAwardOpen(quote: Quote | AwardedQuote, now: number, mayBeFunded =
   if (!isAwarded(quote) && awardDeadline <= now) {
     throw new Error(
       `payment-gateway-client: the quote's award_deadline ${String(deadline)} has passed` +
-        (mayBeFunded ? `. ${EXPIRED_IF_FUNDED}` : ''),
+        (fundedAdvice !== undefined ? `. ${fundedAdvice}` : ''),
     );
   }
 }
@@ -258,7 +264,11 @@ export function noDirectDeposit(): Error {
  * Refuses an award whose quote names another deposit than the one the payer funded, before anything
  * is signed: a quote with another `source_amount` names another deposit.
  */
-export function assertFundedDeposit(inputs: AwardInputs, fundedDepositId: string): void {
+export function assertFundedDeposit(
+  inputs: AwardInputs,
+  fundedDepositId: string,
+  quoteRequest: CreateQuoteRequest,
+): void {
   if (inputs.directDeposit === undefined) {
     throw new Error(
       'payment-gateway-client: depositId is for a direct deposit, and the quote request declares ' +
@@ -270,7 +280,7 @@ export function assertFundedDeposit(inputs: AwardInputs, fundedDepositId: string
     throw new Error(
       `payment-gateway-client: the quote's source_amount ${inputs.sourceAmount} names deposit ` +
         `${named}, not ${fundedDepositId}, the deposit you funded: award only a quote with the ` +
-        `source_amount you deposited. ${IF_FUNDED}`,
+        `source_amount you deposited. ${fundedAdviceFor(quoteRequest)}`,
     );
   }
 }
@@ -281,18 +291,18 @@ export function assertNotGatewaySelector(
   selector: string,
   gatewaySelector: string,
   named: string = selector,
-  mayBeFunded = false,
+  fundedAdvice?: string,
 ): void {
   if (sameAccount(namespace, selector, gatewaySelector)) {
     throw new Error(
       `payment-gateway-client: quote_selector ${named} is the gateway's own selector, which ` +
-        `signs no award${mayBeFunded ? `. ${IF_FUNDED}` : '; name the depositor or your own account'}`,
+        `signs no award${fundedAdvice !== undefined ? `. ${fundedAdvice}` : '; name the depositor or your own account'}`,
     );
   }
 }
 
 /** The reserve of a direct deposit, unsigned. Throws on input the escrow could never accept. */
-function directReserveInput(
+export function directReserveInput(
   params: { quoteRequest: CreateQuoteRequest; quote: Quote | AwardedQuote; inputs: AwardInputs },
   deposit: DirectDeposit,
 ): ReserveMessageInput {
@@ -323,17 +333,18 @@ export function checkDirectDeposit(params: {
   if (inputs.directDeposit === undefined) throw noDirectDeposit();
   // An accepted award is replayed as the gateway stored it, whatever its defaults say now.
   if (!isAwarded(params.quote)) {
+    const fundedAdvice = params.mayBeFunded ? fundedAdviceFor(params.quoteRequest) : undefined;
     assertNotGatewaySelector(
       inputs.namespace,
       inputs.selector,
       chainDefaults.quoteSelector,
       inputs.selector,
-      params.mayBeFunded,
+      fundedAdvice,
     );
     assertQuoteDepositHashVersion(
       chainDefaults.directDepositRequestHashVersion,
       inputs.chainId,
-      params.mayBeFunded,
+      fundedAdvice,
     );
   }
   buildReserveMessage(directReserveInput(params, inputs.directDeposit));

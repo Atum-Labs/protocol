@@ -3,7 +3,7 @@
  * approve + directDeposit, then submits a request that names that deposit. Nothing here signs,
  * reads the network, or builds a funding transaction; the wallet that funds the deposit owns that.
  */
-import type { SubmitPaymentRequest } from './generated/types.gen';
+import type { CreateQuoteRequest, SubmitPaymentRequest } from './generated/types.gen';
 import type { ChainDefaults } from './chain-adapters';
 import { parseAssetIdentifier } from './asset-identifier';
 import {
@@ -23,6 +23,14 @@ import {
 
 /** Who performs the payout on the destination chain. The deposit is always the payer's, and the reserve the settler's. */
 export type DirectDepositFulfill = 'settler' | 'originator';
+
+/**
+ * Who reserves a quote's deposit. `'settler'`: the payer deposits, and the awarded settler
+ * reserves. `'originator'`: the payer deposits and reserves in one call,
+ * `directDepositAndReserve`, with the quote selector's signature over the chosen quote; the
+ * settler then only fulfills.
+ */
+export type DirectDepositReserve = 'settler' | 'originator';
 
 /** A direct-deposit request: the body `payments.submitPayment` takes, never carrying sender_auth. */
 export type DirectDepositPaymentRequest = Omit<SubmitPaymentRequest, 'sender_auth'>;
@@ -178,17 +186,38 @@ export const IF_FUNDED =
   'does, take the deposit back with refundUnreserved';
 
 /**
+ * `IF_FUNDED` for a deposit the payer reserved in the same call: `refundUnreserved` reverts on it,
+ * and no other quote can use it.
+ */
+export const IF_RESERVED =
+  'If you deposited and reserved, do not fund again: read getQuoteRequestStatus, and if a quote ' +
+  'carries awarded_payment_id, retry the award with that quote and the same requestId; if none ' +
+  'does, the deposit stays reserved for the quote you chose, and only a refund signed by the ' +
+  "request's fulfillment_verifier returns it: contact the gateway's operator with the deposit id";
+
+/** Whether the payer of this quote request reserves its own deposit, so it cannot be taken back. */
+export function originatorReserves(quoteRequest: CreateQuoteRequest | undefined): boolean {
+  const executor = quoteRequest?.executor;
+  return typeof executor === 'object' && executor.reserve === 'originator';
+}
+
+/** What a payer that may have funded this quote request's deposit should do with it. */
+export function fundedAdviceFor(quoteRequest: CreateQuoteRequest): string {
+  return originatorReserves(quoteRequest) ? IF_RESERVED : IF_FUNDED;
+}
+
+/**
  * Refuses a direct deposit for a quote unless the gateway derives direct deposits at
- * depositRequestHash version 2, the one that commits the quoted terms. With `mayBeFunded`, the
+ * depositRequestHash version 2, the one that commits the quoted terms. With `fundedAdvice`, the
  * refusal says what to do with the deposit instead of naming another way to pay.
  */
 export function assertQuoteDepositHashVersion(
   published: unknown,
   sourceChainId: string,
-  mayBeFunded = false,
+  fundedAdvice?: string,
 ): void {
   if (published === 2) return;
-  const ifFunded = mayBeFunded ? `. ${IF_FUNDED}` : '';
+  const ifFunded = fundedAdvice !== undefined ? `. ${fundedAdvice}` : '';
   if (published === undefined || published === null) {
     throw new DirectDepositError(
       'version_unpublished',
@@ -202,7 +231,7 @@ export function assertQuoteDepositHashVersion(
       'gateway_version',
       `a direct deposit for a quote commits depositRequestHash version 2, but the gateway derives ` +
         `direct deposits from ${sourceChainId} at version 1` +
-        (mayBeFunded ? ifFunded : ': use prepareDirectDepositRequest'),
+        (ifFunded || ': use prepareDirectDepositRequest'),
     );
   }
   throw unknownGatewayVersion(published, sourceChainId, ifFunded);
@@ -502,6 +531,24 @@ export function directDepositNonce(depositNonce: bigint | string): string {
   }
   // Canonical decimal, so a rebuild with '007' or 7n writes the same bytes as '7'.
   return BigInt(depositNonce).toString();
+}
+
+/**
+ * Refuses, before any network call, a reserve other than `'settler'` or `'originator'`, and an
+ * originator reserve with an originator fulfill, which the PaymentRequest rules do not admit.
+ */
+export function assertDirectDepositReserve(reserve: unknown, fulfill: DirectDepositFulfill): void {
+  if (reserve !== 'settler' && reserve !== 'originator') {
+    throw new Error(
+      `payment-gateway-client: reserve must be 'settler' or 'originator', got ${describeValue(reserve)}`,
+    );
+  }
+  if (reserve === 'originator' && fulfill !== 'settler') {
+    throw new Error(
+      "payment-gateway-client: reserve 'originator' needs fulfill 'settler': the settler fulfills " +
+        'a deposit the payer reserves itself',
+    );
+  }
 }
 
 /** Builds the request body with no network access. */
