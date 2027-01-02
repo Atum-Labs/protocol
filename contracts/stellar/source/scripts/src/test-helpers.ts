@@ -7,6 +7,7 @@
 import {
   Account,
   Address,
+  Contract,
   Keypair,
   SorobanDataBuilder,
   StrKey,
@@ -21,7 +22,7 @@ import { deriveContractId, sha256, toHex, tokenBalanceKey } from './ids.js';
 import type { SorobanRpc } from './runner.js';
 
 export interface SentOp {
-  readonly kind: 'upload' | 'create' | 'invoke' | 'extend';
+  readonly kind: 'upload' | 'create' | 'invoke' | 'extend' | 'restore';
   readonly source: string;
   readonly fn?: string;
   readonly contract?: string;
@@ -147,6 +148,92 @@ export class FakeChain implements SorobanRpc {
     });
   }
 
+  /** Network minimum TTL a restored entry comes back with */
+  minPersistentTtl = 50;
+
+  /** Test setup: any entry, live for `liveFor` ledgers (negative: archived) */
+  seedEntry(key: xdr.LedgerKey, liveFor: number) {
+    this.entries.set(key.toXDR('base64'), {
+      val: { type: 'contractData', contractData: {} },
+      liveUntil: this.latestLedger + liveFor,
+    });
+  }
+
+  /** Test setup: the entry is no longer served (removed, or evicted) */
+  dropEntry(key: xdr.LedgerKey) {
+    this.entries.delete(key.toXDR('base64'));
+  }
+
+  /** Contract events served by getEvents, and the node's retention */
+  readonly events: rpc.Api.EventResponse[] = [];
+  oldestLedger = 1;
+  getEventsCalls = 0;
+
+  /** Test setup: an event emitted by `contract` at `ledger` */
+  addEvent(contract: string, ledger: number, topic: xdr.ScVal[], value: xdr.ScVal) {
+    this.events.push({
+      id: `${ledger}-${this.events.length}`,
+      type: 'contract',
+      ledger,
+      ledgerClosedAt: '',
+      transactionIndex: 0,
+      operationIndex: 0,
+      txHash: '',
+      contractId: new Contract(contract),
+      topic,
+      value,
+    });
+  }
+
+  async getHealth() {
+    return {
+      status: 'healthy' as const,
+      latestLedger: this.latestLedger,
+      oldestLedger: this.oldestLedger,
+      ledgerRetentionWindow: 0,
+    };
+  }
+
+  async getEvents(req: rpc.Api.GetEventsRequest): Promise<rpc.Api.GetEventsResponse> {
+    this.getEventsCalls++;
+    const limit = req.limit ?? 100;
+    let start: number;
+    let end = Number.MAX_SAFE_INTEGER;
+    let skip = 0;
+    if (req.cursor !== undefined) {
+      const [l, n] = req.cursor.split(':').map(Number) as [number, number];
+      start = l;
+      skip = n;
+    } else {
+      if (req.startLedger < this.oldestLedger)
+        throw new Error('startLedger must be within the retention window');
+      start = req.startLedger;
+      end = req.endLedger ?? end;
+    }
+    const matches = (ev: rpc.Api.EventResponse) =>
+      req.filters.some(
+        (f) =>
+          (f.contractIds ?? []).includes(ev.contractId?.contractId() ?? '') &&
+          (f.topics ?? []).some(
+            (t) =>
+              t.length === ev.topic.length &&
+              t.every((seg, i) => seg === '*' || seg === ev.topic[i]?.toXDR('base64')),
+          ),
+      );
+    const all = this.events
+      .filter((ev) => ev.ledger >= start && ev.ledger < end && matches(ev))
+      .sort((a, b) => a.ledger - b.ledger);
+    const page = all.slice(skip, skip + limit);
+    return {
+      events: page,
+      cursor: `${start}:${skip + page.length}`,
+      latestLedger: this.latestLedger,
+      oldestLedger: this.oldestLedger,
+      latestLedgerCloseTime: '',
+      oldestLedgerCloseTime: '',
+    };
+  }
+
   /** Test setup: the ledger a seeded entry lives until, undefined if it is not stored */
   liveUntilOf(key: xdr.LedgerKey): number | undefined {
     return this.entries.get(key.toXDR('base64'))?.liveUntil;
@@ -193,7 +280,15 @@ export class FakeChain implements SorobanRpc {
     };
     const source = tx.source;
     if (op.type === 'extendFootprintTtl') {
-      return { kind: 'extend', source, footprintKeys: this.footprintLen(tx) };
+      return {
+        kind: 'extend',
+        source,
+        footprintKeys: this.footprintLen(tx),
+        args: this.footprint(tx, 'readOnly'),
+      };
+    }
+    if (op.type === 'restoreFootprint') {
+      return { kind: 'restore', source, args: this.footprint(tx, 'readWrite') };
     }
     const f = op.func;
     if (f?.type === 'hostFunctionTypeUploadContractWasm')
@@ -241,6 +336,32 @@ export class FakeChain implements SorobanRpc {
     return ext.type === 'sorobanData' ? ext.value.resources.footprint.readOnly.length : 0;
   }
 
+  /** The footprint's keys as base64 XDR */
+  private footprint(tx: Transaction, which: 'readOnly' | 'readWrite'): string[] {
+    // The SDK's envelope is a plain tagged object, as footprintLen reads it
+    const env = tx.toEnvelope() as unknown as {
+      value: {
+        tx: {
+          ext: {
+            type: string;
+            value: { resources: { footprint: Record<typeof which, xdr.LedgerKey[]> } };
+          };
+        };
+      };
+    };
+    const ext = env.value.tx.ext;
+    if (ext.type !== 'sorobanData') return [];
+    return ext.value.resources.footprint[which].map((k) => k.toXDR('base64'));
+  }
+
+  /** Footprint keys whose entry is stored but whose TTL has run out */
+  private archivedIn(keys: readonly string[]): string[] {
+    return keys.filter((k) => {
+      const s = this.entries.get(k);
+      return s !== undefined && s.liveUntil < this.latestLedger;
+    });
+  }
+
   private contractIdFor(source: string, salt: Uint8Array) {
     return deriveContractId(this.passphrase, source, salt);
   }
@@ -267,9 +388,23 @@ export class FakeChain implements SorobanRpc {
       return new Address(id).toScVal();
     }
     if (op.kind === 'extend') {
+      const keys = op.args as string[];
+      if (this.archivedIn(keys).length > 0) throw new Error('archived entry in footprint');
+      // As ExtendFootprintTtl: only the footprint's entries, and never shortened
       if (mutate)
-        for (const s of this.entries.values())
-          s.liveUntil = this.latestLedger + this.requestedExtend;
+        for (const k of keys) {
+          const s = this.entries.get(k);
+          if (s !== undefined)
+            s.liveUntil = Math.max(s.liveUntil, this.latestLedger + this.requestedExtend);
+        }
+      return undefined;
+    }
+    if (op.kind === 'restore') {
+      if (mutate)
+        for (const k of op.args as string[]) {
+          const s = this.entries.get(k);
+          if (s !== undefined) s.liveUntil = this.latestLedger + this.minPersistentTtl;
+        }
       return undefined;
     }
     const ctor = this.ctor.get(op.contract as string);
@@ -332,6 +467,24 @@ export class FakeChain implements SorobanRpc {
     this.simulated.push(op.kind === 'invoke' ? (op.fn as string) : op.kind);
     if (op.kind === 'extend')
       this.requestedExtend = Number((tx.operations[0] as unknown as { extendTo: number }).extendTo);
+    const archived = op.kind === 'extend' ? this.archivedIn(op.args as string[]) : [];
+    if (archived.length > 0) {
+      // The real RPC answers a footprint with archived entries with a restore preamble
+      return {
+        id: '1',
+        latestLedger: this.latestLedger,
+        events: [],
+        _parsed: true,
+        transactionData: new SorobanDataBuilder(this.sorobanDataOf(tx)),
+        minResourceFee: '100',
+        restorePreamble: {
+          minResourceFee: '50',
+          transactionData: new SorobanDataBuilder().setReadWrite(
+            archived.map((k) => xdr.LedgerKey.fromXDR(k, 'base64')),
+          ),
+        },
+      } as unknown as rpc.Api.SimulateTransactionResponse;
+    }
     try {
       const retval = this.run(op, false);
       return {
@@ -343,7 +496,7 @@ export class FakeChain implements SorobanRpc {
         transactionData: new SorobanDataBuilder(this.sorobanDataOf(tx)),
         minResourceFee: '100',
         // the real RPC returns a result for every invokeHostFunction (void for upload), none for extend
-        ...(op.kind === 'extend'
+        ...(op.kind === 'extend' || op.kind === 'restore'
           ? {}
           : { result: { auth: [], retval: retval ?? xdr.ScVal.scvVoid() } }),
       } as unknown as rpc.Api.SimulateTransactionResponse;

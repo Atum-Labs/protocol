@@ -15,7 +15,8 @@
     "lint:fix": "eslint --fix src && prettier --write .",
     "stellar-deploy": "tsx src/deploy.ts",
     "smoke": "tsx src/smoke-deposit-release.ts",
-    "scenarios": "tsx src/smoke-scenarios.ts"
+    "scenarios": "tsx src/smoke-scenarios.ts",
+    "keeper": "tsx src/keeper.ts"
   },
   "dependencies": {
     "@atum-labs/stellar-escrow-encoding": "workspace:*",
