@@ -40,6 +40,9 @@ pub struct Escrow;
 
 /// A deposit's deadline may be at most this far past its `issued_at`.
 const MAX_DEPOSIT_VALIDITY_SECS: u64 = 24 * 60 * 60;
+/// `rescue` is refused until this long after a deposit's deadline: payment-gw's 30-day cap on a
+/// fulfilment deadline, plus 7 days to release or refund after it.
+const RESCUE_GRACE_SECS: u64 = 37 * 24 * 60 * 60;
 
 #[contractimpl]
 impl Escrow {
@@ -205,6 +208,11 @@ impl Escrow {
         }
         set_persistent(&env, &quote_key, &true);
         set_persistent(&env, &key, &active);
+        set_persistent(
+            &env,
+            &DataKey::DepositDeadline(deposit_id.clone()),
+            &input.deadline,
+        );
 
         // Reserve signature before the token call, so the external call happens last
         let reserve_digest = signatures::compute_reserve_hash(
@@ -316,6 +324,39 @@ impl Escrow {
             depositor: witness.depositor,
             token: witness.token,
             amount: witness.amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Operator backstop for a deposit that no one can release or refund (a lost releaser key, a
+    /// reader bug): the default admin returns the full `amount` to the recorded depositor, as
+    /// `refund` does, without the releaser's signature. Never before the deadline plus
+    /// `RESCUE_GRACE_SECS`; the caller cannot choose the recipient or the amount.
+    pub fn rescue(env: Env, deposit_id: BytesN<32>) -> Result<(), Error> {
+        bump_instance(&env);
+        access::require_not_paused(&env)?;
+        access::require_default_admin(&env);
+        let key = DataKey::ActiveDeposit(deposit_id.clone());
+        let deadline_key = DataKey::DepositDeadline(deposit_id.clone());
+        let store = env.storage().persistent();
+        let d: ActiveDeposit = store.get(&key).ok_or(Error::DepositNotFound)?;
+        let deadline: u64 = store.get(&deadline_key).ok_or(Error::DepositNotFound)?;
+        if env.ledger().timestamp() < deadline.saturating_add(RESCUE_GRACE_SECS) {
+            return Err(Error::RescueTooEarly);
+        }
+        store.remove(&key);
+        store.remove(&deadline_key);
+        token::Client::new(&env, &d.token).transfer(
+            &env.current_contract_address(),
+            &d.depositor,
+            &d.amount,
+        );
+        events::Rescued {
+            deposit_id,
+            depositor: d.depositor,
+            token: d.token,
+            amount: d.amount,
         }
         .publish(&env);
         Ok(())
@@ -470,11 +511,12 @@ impl Escrow {
     /// TTL. See the TTL policy in `storage.rs`.
     pub fn extend_deposit_ttl(env: Env, deposit_id: BytesN<32>) -> Result<(), Error> {
         bump_instance(&env);
-        let key = DataKey::ActiveDeposit(deposit_id);
+        let key = DataKey::ActiveDeposit(deposit_id.clone());
         if !env.storage().persistent().has(&key) {
             return Err(Error::DepositNotFound);
         }
         bump(&env, &key);
+        bump(&env, &DataKey::DepositDeadline(deposit_id));
         Ok(())
     }
 

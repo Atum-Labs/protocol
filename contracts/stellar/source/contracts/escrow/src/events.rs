@@ -22,7 +22,7 @@ pub struct Deposited {
 }
 
 /// The two ActiveDeposit members `Deposited` does not carry, so a log-only consumer can rebuild a
-/// Release/RefundWitness. Refund is the escape hatch and there is no rescue function.
+/// Release/RefundWitness.
 #[contractevent]
 pub struct DepositCommitments {
     #[topic]
@@ -44,6 +44,17 @@ pub struct Released {
 
 #[contractevent]
 pub struct Refunded {
+    #[topic]
+    pub deposit_id: BytesN<32>,
+    #[topic]
+    pub depositor: Address,
+    pub token: Address,
+    pub amount: i128,
+}
+
+/// The default admin returned a deposit to its depositor with `rescue`.
+#[contractevent]
+pub struct Rescued {
     #[topic]
     pub deposit_id: BytesN<32>,
     #[topic]
