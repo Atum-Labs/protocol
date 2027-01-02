@@ -147,6 +147,19 @@ regex = '''\b([1-9A-HJ-NP-Za-km-z]{87,88})\b'''
 secretGroup = 1
 entropy = 4.5
 
+# The keeper's Rust/XDR parity fixture carries a public Stellar contract address.
+# Restrict this exception to this rule, exact value and test file; other values
+# and files retain the inherited detector, including during PR history scans.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Public contract address in the keeper XDR parity fixture"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^contracts/stellar/source/scripts/src/keeper\.test\.ts$''']
+regexes = ['''^CAWPJA4K5J4SMUMRKJP6HU6CW7VTJACYX7RX3ZPFVV56HMRIS6V6QW6R$''']
+
 [allowlist]
 description = "Deterministic, publicly known test material and public identifiers"
 paths = [
